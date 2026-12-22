@@ -6,7 +6,7 @@ mod midi;
 mod mxl;
 
 type Result<T> = std::result::Result<T, String>;
-const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N] [--beam N] [--bpm N] [--weights FILE | --classic]
+const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts] [--beam N] [--bpm N] [--weights FILE | --classic]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
 bcno-apf INPUT.mid OUTPUT.json --split-midi N [--beam N]
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
@@ -49,6 +49,7 @@ pub fn run() -> Result<()> {
             "--weights" => model.weights = Some(load_weights(opts.next().ok_or(HELP)?)?),
             "--bpm" => model.bpm = Some(bpm(opts.next().ok_or(HELP)?)?),
             "--left" => left = true,
+            "--two-parts" => model.two_parts = true,
             "--split-midi" => {
                 model.split = Some(
                     opts.next()
@@ -73,6 +74,9 @@ pub fn run() -> Result<()> {
     }
     if left && model.split.is_some() {
         return Err("--left and --split-midi are mutually exclusive".into());
+    }
+    if model.two_parts && (left || model.split.is_some() || midi::is_midi(&args[0])) {
+        return Err("--two-parts requires MusicXML without --left or --split-midi".into());
     }
     if midi::is_midi(&args[0]) {
         return midi::run(&args[0], &args[1], left, width, model);
@@ -140,6 +144,7 @@ fn read_part<'a, 'b>(
     left: bool,
     clock: &mut bem::Clock,
     split: Option<i32>,
+    mut boundaries: Option<&mut Vec<i32>>,
 ) -> Result<[Vec<Event<'a, 'b>>; 2]> {
     let mut hands: [Vec<Event>; 2] = [vec![], vec![]];
     let mut ties = HashMap::<(usize, i32), usize>::new();
@@ -181,7 +186,13 @@ fn read_part<'a, 'b>(
                                 .checked_add(offset)
                                 .filter(|t| *t >= 0)
                                 .ok_or("テンポ位置が範囲外です")?;
-                            clock.changes.insert(tick, bpm(value)?);
+                            let tempo = bpm(value)?;
+                            if boundaries.is_some()
+                                && clock.changes.get(&tick).is_some_and(|old| *old != tempo)
+                            {
+                                return Err("conflicting tempos within part".into());
+                            }
+                            clock.changes.insert(tick, tempo);
                         }
                     }
                     continue;
@@ -280,6 +291,9 @@ fn read_part<'a, 'b>(
                 return Err("タイが重複しています".into());
             }
         }
+        if let Some(b) = boundaries.as_deref_mut() {
+            b.push(end);
+        }
     }
     if !ties.is_empty() {
         return Err("タイの終了音がありません".into());
@@ -365,7 +379,7 @@ fn extract<'a, 'b>(
     if parts.next().is_some() {
         return Err("ピアノ1パートのみを指定してください".into());
     }
-    let mut hands = read_part(part, left, clock, split)?;
+    let mut hands = read_part(part, left, clock, split, None)?;
     if hands.iter().all(Vec::is_empty) {
         return Err("音符がありません".into());
     }
@@ -375,6 +389,126 @@ fn extract<'a, 'b>(
     Ok(hands)
 }
 
+// Explicit two-part convention: first part right, second part left.
+fn extract_two<'a, 'b>(
+    doc: &'a Document<'b>,
+    clock: &mut bem::Clock,
+) -> Result<[Vec<Event<'a, 'b>>; 2]> {
+    let root = doc.root_element();
+    if !root.has_tag_name("score-partwise")
+        || doc
+            .descendants()
+            .any(|n| n.is_element() && n.tag_name().namespace().is_some())
+    {
+        return Err("two-part input requires unnamespaced score-partwise".into());
+    }
+    let parts: Vec<_> = root.children().filter(|p| p.has_tag_name("part")).collect();
+    if parts.len() != 2 {
+        return Err("--two-parts requires exactly two parts".into());
+    }
+    let mut result = [vec![], vec![]];
+    let mut resolution = None;
+    let mut expected_boundaries = None;
+    for (i, part) in parts.into_iter().enumerate() {
+        for n in part
+            .descendants()
+            .filter(|n| n.has_tag_name("staff") || n.has_tag_name("staves"))
+        {
+            if n.text().map(str::trim) != Some("1") {
+                return Err("--two-parts requires single-staff parts".into());
+            }
+        }
+        let mut local = bem::Clock {
+            override_bpm: clock.override_bpm,
+            ..Default::default()
+        };
+        let mut boundaries = Vec::new();
+        let mut hands = read_part(part, i == 1, &mut local, None, Some(&mut boundaries))?;
+        if let Some(expected) = &expected_boundaries {
+            if expected != &boundaries {
+                return Err("two-part measure boundaries must match".into());
+            }
+        } else {
+            expected_boundaries = Some(boundaries);
+        }
+        let d = local.divisions.max(1);
+        if resolution.replace(d).is_some_and(|old| old != d) {
+            return Err("two-part divisions must match".into());
+        }
+        for (tick, bpm) in local.changes {
+            if clock
+                .changes
+                .insert(tick, bpm)
+                .is_some_and(|old| old != bpm)
+            {
+                return Err("conflicting part tempos".into());
+            }
+        }
+        result[i] = std::mem::take(&mut hands[i]);
+        result[i].sort_by_key(|e| (e.note.on, e.note.p));
+    }
+    clock.divisions = resolution.unwrap_or(1);
+    if result.iter().all(Vec::is_empty) {
+        return Err("no notes".into());
+    }
+    Ok(result)
+}
+
+#[test]
+fn two_parts_explicit() {
+    let xml = r#"<score-partwise><part id="R"><measure><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration></note></measure></part><part id="L"><measure><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>2</octave></pitch><duration>4</duration></note></measure></part></score-partwise>"#;
+    assert!(annotate(xml, false, None).is_err());
+    let model = Model {
+        two_parts: true,
+        ..Default::default()
+    };
+    let (out, count) = generate(xml, false, None, model).unwrap();
+    assert_eq!(count, 2);
+    let doc = parse_xml(&out).unwrap();
+    let hands = extract_two(&doc, &mut bem::Clock::default()).unwrap();
+    assert_eq!(hands[0][0].note.p, 72);
+    assert_eq!(hands[1][0].note.p, 88);
+    assert!(hands.iter().all(|h| h.len() == 1 && h[0].fixed.is_some()));
+    let bad = xml.replacen("<divisions>4", "<divisions>8", 1);
+    assert!(generate(
+        &bad,
+        false,
+        None,
+        Model {
+            two_parts: true,
+            ..Default::default()
+        }
+    )
+    .is_err());
+}
+
+#[test]
+fn two_parts_measure_alignment() {
+    fn part(id: &str, first: i32, second: i32) -> String {
+        format!(
+            r#"<part id="{id}"><measure implicit="yes"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>{first}</duration></note></measure><measure><note><rest/><duration>{second}</duration></note></measure></part>"#
+        )
+    }
+    for (a, b, ok) in [(1, 4, true), (2, 3, false), (1, 3, false)] {
+        let xml = format!(
+            "<score-partwise>{}{}</score-partwise>",
+            part("R", 1, 4),
+            part("L", a, b)
+        );
+        let doc = parse_xml(&xml).unwrap();
+        assert_eq!(extract_two(&doc, &mut bem::Clock::default()).is_ok(), ok);
+    }
+    let xml = format!(
+        "<score-partwise>{}{}</score-partwise>",
+        part("R", 1, 4),
+        part("L", 1, 4).replace(
+            "<measure><note><rest/><duration>4</duration></note></measure>",
+            ""
+        )
+    );
+    assert!(extract_two(&parse_xml(&xml).unwrap(), &mut bem::Clock::default()).is_err());
+}
+
 #[cfg(test)]
 fn annotate(input: &str, left: bool, width: Option<usize>) -> Result<(String, usize)> {
     generate(input, left, width, Model::default())
@@ -382,6 +516,7 @@ fn annotate(input: &str, left: bool, width: Option<usize>) -> Result<(String, us
 
 #[derive(Default)]
 struct Model {
+    two_parts: bool,
     classic: bool,
     split: Option<i32>,
     bpm: Option<f64>,
@@ -398,7 +533,11 @@ fn generate(
         override_bpm: if model.classic { Some(120.) } else { model.bpm },
         ..Default::default()
     };
-    let hands = extract(&doc, left, &mut clock, model.split)?;
+    let hands = if model.two_parts {
+        extract_two(&doc, &mut clock)?
+    } else {
+        extract(&doc, left, &mut clock, model.split)?
+    };
     let mut edits = Vec::new();
     for (hand, events) in hands.iter().enumerate() {
         let notes: Vec<_> = events.iter().map(|e| e.note).collect();
