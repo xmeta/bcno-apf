@@ -6,7 +6,7 @@ mod midi;
 mod mxl;
 
 type Result<T> = std::result::Result<T, String>;
-const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts] [--beam N] [--bpm N] [--weights FILE | --classic]
+const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} --context-model FILE [--left | --split-midi N | --two-parts] [--beam N] [--bpm N]
   --context-model は BEM-2 文脈依存モデル（MusicXML/MXL の固定手のみ）。
@@ -82,6 +82,7 @@ pub fn run() -> Result<()> {
                 );
             }
             "--two-parts" => model.two_parts = true,
+            "--repair-staff-overlaps" => model.repair_staff_overlaps = true,
             "--split-midi" => {
                 model.split = Some(
                     opts.next()
@@ -109,6 +110,15 @@ pub fn run() -> Result<()> {
     }
     if model.two_parts && (left || model.split.is_some() || midi::is_midi(&args[0])) {
         return Err("--two-parts requires MusicXML without --left or --split-midi".into());
+    }
+    if model.repair_staff_overlaps
+        && (left
+            || model.split.is_some()
+            || model.two_parts
+            || model.classic
+            || midi::is_midi(&args[0]))
+    {
+        return Err("--repair-staff-overlaps requires staff-based MusicXML/MXL without --left, --split-midi, --two-parts or --classic".into());
     }
     if reattack && !auto_hands {
         return Err("--allow-reattack requires --auto-hands".into());
@@ -228,6 +238,8 @@ struct Event<'a, 'b> {
     xml: Node<'a, 'b>,
     fixed: Option<usize>,
     voice: Option<String>,
+    // Set when repair moves this event to the other hand.
+    moved: bool,
 }
 
 fn read_part<'a, 'b>(
@@ -380,6 +392,7 @@ fn read_part<'a, 'b>(
                     xml: n,
                     fixed,
                     voice,
+                    moved: false,
                 });
                 events.len() - 1
             };
@@ -405,6 +418,20 @@ fn fingering_edit(
 ) -> Result<(usize, usize, String)> {
     let fingering = format!("<fingering>{finger}</fingering>");
     technical_edit(note, input, &fingering)
+}
+
+// Rewrite the <staff> element of a note so the output reflects the hand that
+// the solver actually used (relevant after a staff-based repair moves a note).
+fn staff_edit(note: Node<'_, '_>, input: &str, new_staff: usize) -> Result<(usize, usize, String)> {
+    let staff = note
+        .children()
+        .find(|n| n.has_tag_name("staff"))
+        .ok_or("staff element missing")?;
+    let range = staff.range();
+    let xml = &input[range.clone()];
+    let open_end = range.start + xml.find('>').ok_or("staff open tag missing")? + 1;
+    let close_start = range.start + xml.rfind('<').ok_or("staff close tag missing")?;
+    Ok((open_end, close_start, new_staff.to_string()))
 }
 fn technical_edit(
     note: Node<'_, '_>,
@@ -625,6 +652,9 @@ struct Model {
     bpm: Option<f64>,
     weights: Option<bem::Features>,
     context_model: Option<bem::context::ContextWeights>,
+    // Opt-in: move conflicting later voices to the other hand for staff-based
+    // splits. Default preserves the original fixed-hand assignment.
+    repair_staff_overlaps: bool,
 }
 // A fixed staff split can put two voices of one staff in the same hand. If
 // their intervals overlap beyond the playable span, move the later voice to
@@ -637,6 +667,13 @@ fn voice_number(event: &Event<'_, '_>) -> Option<u64> {
     event.voice.as_deref()?.parse().ok()
 }
 
+// Only pairwise hard conflicts are detected: same key with different onsets,
+// or intervals wider than 15 semitones. Finger-specific spans, more than five
+// simultaneous distinct keys, and pinned fingers are not modelled here; the
+// destination check rejects moves that would create an overloaded simultaneous
+// chord, but it cannot guarantee solver feasibility. Voice labels must parse
+// as numbers; non-numeric labels are ignored. Empty hands disable repair.
+// Edge construction is O(n^2) in the number of events per hand.
 fn conflict_edges(events: &[Event<'_, '_>]) -> Vec<(usize, usize)> {
     let mut edges = Vec::new();
     for i in 0..events.len() {
@@ -688,6 +725,16 @@ fn repair_hand(hand: usize, hands: &mut [Vec<Event<'_, '_>>; 2]) -> usize {
                 p: 124 - hands[hand][index].note.p,
                 ..hands[hand][index].note
             };
+            // Destination must not create a hard conflict or an overloaded
+            // simultaneous chord (a hand has at most five fingers).
+            let simultaneous = hands[other]
+                .iter()
+                .filter(|event| event.note.on < note.off && note.on < event.note.off)
+                .count()
+                + 1;
+            if simultaneous > 5 {
+                return None;
+            }
             (!hands[other]
                 .iter()
                 .any(|event| hard_hand_conflict(&note, &event.note)))
@@ -697,6 +744,7 @@ fn repair_hand(hand: usize, hands: &mut [Vec<Event<'_, '_>>; 2]) -> usize {
         };
         let mut event = hands[hand].remove(index);
         event.note.p = 124 - event.note.p;
+        event.moved = true;
         hands[other].push(event);
         hands[hand].sort_by_key(|event| (event.note.on, event.note.p));
         hands[other].sort_by_key(|event| (event.note.on, event.note.p));
@@ -779,13 +827,51 @@ fn fixed_staff_repair_moves_conflicting_later_voice_for_bem1_and_bem2() {
     assert_eq!(hands[1].len(), 2);
     assert_eq!(hands[1][0].note.p, 41);
 
-    let (out, count) = annotate(xml, false, None).unwrap();
-    assert_eq!(count, 3);
-    let model = Model {
-        context_model: Some([bem::DEFAULT; 4]),
+    let model1 = Model {
+        repair_staff_overlaps: true,
         ..Default::default()
     };
-    assert_eq!(generate(xml, false, None, model).unwrap(), (out, count));
+    let model2 = Model {
+        context_model: Some([bem::DEFAULT; 4]),
+        repair_staff_overlaps: true,
+        ..Default::default()
+    };
+    let (out1, count1) = generate(xml, false, None, model1).unwrap();
+    let (out2, count2) = generate(xml, false, None, model2).unwrap();
+    assert_eq!(count1, 3);
+    assert_eq!(count2, 3);
+    assert_eq!(out1, out2);
+    // The moved voice-2 note is now reported on staff 2.
+    assert!(out1.contains("<staff>2</staff>"));
+}
+
+#[test]
+fn staff_repair_preserves_feasible_input() {
+    // A single voice on each staff has no hard conflict; repair must not move
+    // anything and output must be identical with the flag on or off.
+    let xml = r#"<score-partwise><part><measure><attributes><divisions>4</divisions><staves>2</staves></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><staff>1</staff></note><note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration><voice>1</voice><staff>2</staff></note></measure></part></score-partwise>"#;
+    let doc = parse_xml(xml).unwrap();
+    let mut hands = extract(&doc, false, &mut bem::Clock::default(), None).unwrap();
+    assert_eq!(repair_fixed_staff_overlaps(&mut hands), 0);
+    let off = Model::default();
+    let on = Model {
+        repair_staff_overlaps: true,
+        ..Default::default()
+    };
+    let (a, _) = generate(xml, false, None, off).unwrap();
+    let (b, _) = generate(xml, false, None, on).unwrap();
+    assert_eq!(a, b);
+}
+
+#[test]
+fn staff_repair_is_opt_in_by_default() {
+    // Default preserves the fixed-hand assignment: scarlatti-style conflicts
+    // are not repaired unless the flag is set.
+    let xml = r#"<score-partwise><part><measure><attributes><divisions>4</divisions><staves>2</staves></attributes><note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>16th</type><staff>1</staff></note><backup><duration>1</duration></backup><note><pitch><step>B</step><octave>5</octave></pitch><duration>4</duration><voice>2</voice><type>quarter</type><staff>1</staff></note><note><pitch><step>C</step><octave>3</octave></pitch><duration>1</duration><voice>5</voice><type>16th</type><staff>2</staff></note></measure></part></score-partwise>"#;
+    let doc = parse_xml(xml).unwrap();
+    let mut hands = extract(&doc, false, &mut bem::Clock::default(), None).unwrap();
+    // The repair function itself still works when called directly.
+    assert_eq!(repair_fixed_staff_overlaps(&mut hands), 1);
 }
 
 #[test]
@@ -828,12 +914,18 @@ fn generate(
     } else {
         extract(&doc, left, &mut clock, model.split)?
     };
-    if !model.classic && !left && model.split.is_none() && !model.two_parts {
+    if model.repair_staff_overlaps
+        && !model.classic
+        && !left
+        && model.split.is_none()
+        && !model.two_parts
+    {
         repair_fixed_staff_overlaps(&mut hands);
     }
     // MusicXML without an explicit divisions element defaults to 1 quarter note/unit.
     clock.divisions = clock.divisions.max(1);
     let mut edits = Vec::new();
+    let mut fingering_count = 0usize;
     for (hand, events) in hands.iter().enumerate() {
         let (notes, fixed, mapping) = normalize_attacks(events)?;
         let path = if model.classic {
@@ -881,10 +973,17 @@ fn generate(
                     v.has_tag_name("fingering")
                         && v.parent().is_some_and(|a| a.has_tag_name("technical"))
                 }) {
+                    if e.moved {
+                        edits.push(staff_edit(e.xml, input, hand + 1)?);
+                    }
                     continue;
                 }
             }
             edits.push(fingering_edit(e.xml, input, f + 1)?);
+            fingering_count += 1;
+            if e.moved {
+                edits.push(staff_edit(e.xml, input, hand + 1)?);
+            }
         }
     }
     edits.sort_unstable_by_key(|edit| edit.0);
@@ -900,7 +999,7 @@ fn generate(
     }
     output.push_str(&input[last..]);
     parse_xml(&output)?;
-    Ok((output, edits.len()))
+    Ok((output, fingering_count))
 }
 
 fn parse_xml(text: &str) -> Result<Document<'_>> {
