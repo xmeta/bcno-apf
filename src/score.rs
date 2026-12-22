@@ -2,11 +2,13 @@ use super::Note;
 use crate::bem;
 use roxmltree::{Document, Node};
 use std::{collections::HashMap, fs, io::Write};
+mod midi;
 mod mxl;
 
 type Result<T> = std::result::Result<T, String>;
 const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N] [--beam N] [--bpm N] [--weights FILE | --classic]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
+bcno-apf INPUT.mid OUTPUT.json --split-midi N [--beam N]
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
@@ -71,6 +73,9 @@ pub fn run() -> Result<()> {
     }
     if left && model.split.is_some() {
         return Err("--left and --split-midi are mutually exclusive".into());
+    }
+    if midi::is_midi(&args[0]) {
+        return midi::run(&args[0], &args[1], left, width, model);
     }
     let input = mxl::read(&args[0])?;
     let (output, count) = generate(&input, left, width, model)?;
