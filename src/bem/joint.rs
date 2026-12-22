@@ -1422,3 +1422,26 @@ fn joint_beam_long_replay() {
         Err(Failure::Budget)
     );
 }
+
+#[test]
+fn wide_final_chord_intrinsic_infeasibility() {
+    let clock = Clock {
+        divisions: 8,
+        ..Clock::default()
+    };
+    let notes: Vec<_> = [38, 45, 54, 62, 66, 69, 74]
+        .into_iter()
+        .map(|p| Note { p, on: 0, off: 8 })
+        .collect();
+    let pins = vec![None; notes.len()];
+    let ids: Vec<_> = (0..notes.len()).collect();
+    assert_eq!(attack_lower_bound(&notes, &pins, &ids, DEFAULT), None);
+    assert_eq!(
+        oracle(&notes, &pins, &clock, DEFAULT, 128),
+        Err(Failure::Infeasible)
+    );
+    assert_eq!(
+        event_dp(&notes, &pins, &clock, DEFAULT, 1_000_000),
+        Err(Failure::Infeasible)
+    );
+}
