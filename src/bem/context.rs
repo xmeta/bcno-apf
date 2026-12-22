@@ -418,32 +418,77 @@ fn objective_limited(
     Ok((loss, grad))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Stop {
+    IterationLimit,
+    NoImprovement,
+    Budget,
+}
+#[derive(Debug)]
+struct TrainingResult {
+    weights: Parameters,
+    initial: f64,
+    objective: f64,
+    updates: usize,
+    stop: Stop,
+    projected_residual: f64,
+}
 fn train_context(data: &[Sample<'_>]) -> Option<(Parameters, f64, f64)> {
+    let r = train_limited(data, 20_000_000).ok()?;
+    Some((r.weights, r.initial, r.objective))
+}
+fn train_limited(
+    data: &[Sample<'_>],
+    mut remaining: usize,
+) -> Result<TrainingResult, ContextError> {
     let mut w = [DEFAULT.map(|v| v as f64 / 10.); 4];
-    let mut remaining = 20_000_000;
-    let mut current = objective_limited(data, w, &mut remaining).ok()?;
+    let mut current = objective_limited(data, w, &mut remaining)?;
     let initial = current.0;
-    for _ in 0..30 {
+    let mut updates = 0;
+    let mut stop = Stop::IterationLimit;
+    'outer: for _ in 0..30 {
         let mut step = 1.;
         let mut improved = false;
         for _ in 0..24 {
             let candidate = std::array::from_fn(|c| {
                 std::array::from_fn(|j| (w[c][j] - step * current.1[c][j]).clamp(0., 10.))
             });
-            let next = objective_limited(data, candidate, &mut remaining).ok()?;
+            let next = match objective_limited(data, candidate, &mut remaining) {
+                Ok(v) => v,
+                Err(ContextError::TransitionLimit) => {
+                    stop = Stop::Budget;
+                    break 'outer;
+                }
+                Err(e) => return Err(e),
+            };
             if next.0 < current.0 {
                 w = candidate;
                 current = next;
+                updates += 1;
                 improved = true;
                 break;
             }
             step *= 0.5;
         }
         if !improved {
+            stop = Stop::NoImprovement;
             break;
         }
     }
-    Some((w, initial, current.0))
+    let mut residual = 0f64;
+    for c in 0..4 {
+        for j in 0..9 {
+            residual = residual.max((w[c][j] - (w[c][j] - current.1[c][j]).clamp(0., 10.)).abs());
+        }
+    }
+    Ok(TrainingResult {
+        weights: w,
+        initial,
+        objective: current.0,
+        updates,
+        stop,
+        projected_residual: residual,
+    })
 }
 
 #[test]
@@ -609,4 +654,42 @@ fn contextual_invalid_inputs() {
         objective_limited(&data, w, &mut 5),
         Err(ContextError::TransitionLimit)
     );
+}
+
+#[test]
+fn contextual_training_budget_result() {
+    let notes = [Note {
+        p: 60,
+        on: 0,
+        off: 1,
+    }];
+    let clock = Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    let data = [(&notes[..], &[Some(0)][..], &clock)];
+    assert!(matches!(
+        train_limited(&data, 5),
+        Err(ContextError::TransitionLimit)
+    ));
+    let r = train_limited(&data, 6).unwrap();
+    assert_eq!(r.stop, Stop::Budget);
+    assert_eq!(r.updates, 0);
+    assert_eq!(r.initial.to_bits(), r.objective.to_bits());
+    assert_eq!(r.weights, [DEFAULT.map(|v| v as f64 / 10.); 4]);
+    assert!(r.projected_residual.is_finite());
+    let a = train_limited(&data, 20_000_000).unwrap();
+    let b = train_limited(&data, 20_000_000).unwrap();
+    assert_eq!(a.stop, b.stop);
+    assert_eq!(a.updates, b.updates);
+    assert_eq!(a.objective.to_bits(), b.objective.to_bits());
+    assert_eq!(
+        a.projected_residual.to_bits(),
+        b.projected_residual.to_bits()
+    );
+    for c in 0..4 {
+        for j in 0..9 {
+            assert_eq!(a.weights[c][j].to_bits(), b.weights[c][j].to_bits());
+        }
+    }
 }
