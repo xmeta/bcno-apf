@@ -21,11 +21,6 @@ struct Node {
     parent: usize,
     rank: usize,
 }
-#[derive(Clone, Copy)]
-struct Trace {
-    parent: usize,
-    f: usize,
-}
 #[derive(Debug)]
 struct Solution {
     cost: i64,
@@ -97,7 +92,8 @@ fn solve(ns: &[Note], width: Option<usize>) -> Option<Solution> {
 }
 fn search(ns: &[Note], width: Option<usize>, fixed: Option<&[Option<usize>]>) -> Option<Solution> {
     assert!(width != Some(0));
-    let mut arena: Vec<Trace> = Vec::new();
+    let mut parents = Vec::new();
+    let mut fingers = Vec::new();
     let mut layer = vec![Node {
         key: initial(),
         cost: 0,
@@ -153,8 +149,9 @@ fn search(ns: &[Note], width: Option<usize>, fixed: Option<&[Option<usize>]>) ->
             .into_iter()
             .enumerate()
             .map(|(rank, (key, (cost, _, f, parent)))| {
-                let id = arena.len();
-                arena.push(Trace { parent, f });
+                let id = parents.len();
+                parents.push(parent);
+                fingers.push(f as u8);
                 Node {
                     key,
                     cost,
@@ -169,9 +166,8 @@ fn search(ns: &[Note], width: Option<usize>, fixed: Option<&[Option<usize>]>) ->
     let mut path = Vec::with_capacity(ns.len());
     let mut id = best.parent;
     while id != usize::MAX {
-        let t = arena[id];
-        path.push(t.f);
-        id = t.parent;
+        path.push(usize::from(fingers[id]));
+        id = parents[id];
     }
     path.reverse();
     Some(Solution {
