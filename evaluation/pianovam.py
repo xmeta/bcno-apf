@@ -3,6 +3,7 @@ import argparse
 import csv
 import hashlib
 import io
+import urllib.request
 import json
 from collections import Counter
 from decimal import Decimal
@@ -60,6 +61,42 @@ def align(notes, labels, subset=False):
     if not subset and len(seen) != len(index):
         raise ValueError("incomplete alignment")
     return [(key, index[key]) for key, _ in notes]
+
+
+def verify_upstream(root, report):
+    """Compare audited files with the pinned HTTPS release API inventory."""
+    url = ("https://huggingface.co/api/datasets/PianoVAM/PianoVAM_v1/revision/"
+           + REVISION + "?blobs=true")
+    with urllib.request.urlopen(url, timeout=30) as response:
+        manifest = json.load(response)
+    verify_manifest(root, report, manifest)
+
+
+def verify_manifest(root, report, manifest):
+    if manifest["sha"] != REVISION:
+        raise ValueError("unexpected upstream revision")
+    entries = {}
+    for item in manifest["siblings"]:
+        name = item["rfilename"]
+        if name == "metadata.json" or name.startswith(("TSV/", "Fingering/", "Fingering_GT/")) and name.endswith(".tsv"):
+            if name in entries:
+                raise ValueError("duplicate upstream path")
+            entries[name] = item
+    if set(entries) != set(report["sha256"]):
+        raise ValueError("upstream inventory mismatch")
+    for name, item in entries.items():
+        data = (root/name).read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != report["sha256"][name] or len(data) != item["size"]:
+            raise ValueError("audit snapshot mismatch: "+name)
+        if item.get("lfs"):
+            expected = item["lfs"]["sha256"]
+            actual = digest
+        else:
+            expected = item["blobId"]
+            actual = hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()
+        if actual != expected:
+            raise ValueError("upstream content mismatch: "+name)
 
 
 def audit(root):
@@ -130,5 +167,11 @@ def audit(root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
+    parser.add_argument("--verify-upstream", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(audit(args.root), indent=2))
+    report = audit(args.root)
+    if args.verify_upstream:
+        verify_upstream(args.root, report)
+        report["inventory_verification"] = "pinned-upstream-api"
+        report["provenance_verified"] = True
+    print(json.dumps(report, indent=2))

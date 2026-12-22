@@ -80,3 +80,24 @@ class AuditTests(unittest.TestCase):
             (root/"Fingering"/"0.tsv").unlink()
             with self.assertRaises(ValueError):
                 audit(root)
+
+class ProvenanceTests(unittest.TestCase):
+    def test_manifest(self):
+        import hashlib
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from pianovam import verify_manifest, REVISION
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = b"abc"
+            (root/"metadata.json").write_bytes(data)
+            report = {"sha256":{"metadata.json":hashlib.sha256(data).hexdigest()}}
+            item = dict(rfilename="metadata.json",size=3,blobId=hashlib.sha1(b"blob 3\0"+data).hexdigest())
+            manifest = dict(sha=REVISION,siblings=[item])
+            verify_manifest(root,report,manifest)
+            item["blobId"] = "bad"
+            with self.assertRaises(ValueError):
+                verify_manifest(root,report,manifest)
+            manifest["siblings"] = []
+            with self.assertRaises(ValueError):
+                verify_manifest(root,report,manifest)
