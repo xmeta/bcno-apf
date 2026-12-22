@@ -62,6 +62,7 @@ fn contextual_exact_matches_enumeration() {
     for tuples in [
         [(60, 0, 1), (61, 1, 2), (63, 2, 3), (65, 3, 4)],
         [(60, 0, 3), (64, 0, 1), (67, 1, 2), (69, 3, 4)],
+        [(60, 0, 1), (62, 1, 2), (65, 1, 2), (67, 5, 6)],
     ] {
         let notes = tuples.map(|(p, on, off)| Note { p, on, off });
         for pin in [None, Some(0)] {
@@ -881,19 +882,26 @@ fn contextual_fast_dp_parity() {
     for tuples in [
         [(60, 0, 1), (62, 1, 2), (64, 2, 3), (65, 6, 7)],
         [(60, 0, 3), (64, 0, 1), (67, 1, 2), (69, 3, 4)],
+        [(60, 0, 1), (62, 1, 2), (65, 1, 2), (67, 5, 6)],
     ] {
         let notes = tuples.map(|(p, on, off)| Note { p, on, off });
         for pins in [[None; 4], [Some(0), None, None, None]] {
-            for w in [[DEFAULT; 4], [[0; 9], [1; 9], [3; 9], [7; 9]]] {
+            for w in [
+                [DEFAULT; 4],
+                [[0; 9], [1; 9], [3; 9], [7; 9]],
+                std::array::from_fn(|c| std::array::from_fn(|j| (c * 11 + j * 3) as i64)),
+            ] {
                 let expected = decode(&notes, &pins, &clock, w).unwrap();
                 let model = |a: &Attack, first| w[context(a, first)];
                 let plan = sparse(&notes, &pins, &clock, None, model, &mut None).unwrap();
+                assert_eq!(plan.total_cost, expected.0);
                 assert_eq!(plan.path, expected.1);
                 if notes
                     .windows(2)
                     .all(|v| v[0].on < v[1].on && v[0].off <= v[1].on)
                 {
-                    assert_eq!(mono(&notes, &pins, &clock, model).unwrap().path, expected.1);
+                    let plan = mono(&notes, &pins, &clock, model).unwrap();
+                    assert_eq!((plan.total_cost, plan.path), expected);
                 }
             }
         }
