@@ -148,3 +148,9 @@ Use only for two parts of the same piano performance with matching divisions
 and matching cumulative measure boundaries (including pickups). Conflicting tempo events and multi-staff parts are rejected; with --bpm or --classic score tempo events are ignored.
 The original part structure is preserved. Not automatic hand assignment; training
 and MIDI input do not support this option.
+
+Simultaneous same-pitch notes assigned to the same hand are treated as one
+physical attack during MusicXML/MXL generation, held until the latest release.
+The chosen finger is written to each original attack note; conflicting existing
+fingerings are rejected. Different-onset overlaps, cross-hand duplicates and
+training/MIDI normalization are not covered by this rule.
