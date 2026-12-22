@@ -284,6 +284,17 @@ fn event_dp(
     weights: Features,
     budget: usize,
 ) -> Result<(i64, Vec<(usize, usize)>), Failure> {
+    event_dp_impl(notes, pins, clock, weights, budget, false)
+}
+
+fn event_dp_impl(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+    budget: usize,
+    prune: bool,
+) -> Result<(i64, Vec<(usize, usize)>), Failure> {
     if notes.len() != pins.len()
         || notes
             .iter()
@@ -304,6 +315,14 @@ fn event_dp(
 
     if notes.len() > 128 || budget > 1_000_000 || budget == 0 {
         return Err(Failure::Budget);
+    }
+    let upper = if prune {
+        incumbent(notes, pins, clock, weights)
+    } else {
+        None
+    };
+    if let Some((0, path)) = &upper {
+        return Ok((0, path.clone()));
     }
     let mut order: Vec<_> = (0..notes.len()).collect();
     order.sort_by_key(|&i| (notes[i].on, notes[i].p, i));
@@ -379,6 +398,9 @@ fn event_dp(
                             }
                         }
                         if !feasible {
+                            continue;
+                        }
+                        if upper.as_ref().is_some_and(|(bound, _)| value > *bound) {
                             continue;
                         }
                         let mut candidate = [0u8; 10];
@@ -672,6 +694,125 @@ fn physical_key_collision_contract() {
         physical_event_dp(&[a], &[], &clock, DEFAULT, 100),
         Err(Failure::Invalid)
     );
+}
+
+// Fixed pitch partitions provide feasible upper bounds, never lower bounds.
+// The caller validates input before invoking this helper.
+fn incumbent(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+) -> Option<(i64, Vec<(usize, usize)>)> {
+    let mut best = None;
+    for threshold in [21, 48, 55, 60, 64, 72, 84, 109] {
+        let mut path = vec![(0, 0); notes.len()];
+        let mut total = 0;
+        let mut feasible = true;
+        for h in 0..2 {
+            let mut group: Vec<_> = notes
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|(_, n)| usize::from(n.p < threshold) == h)
+                .map(|(i, mut n)| {
+                    if h == 1 {
+                        n.p = 124 - n.p;
+                    }
+                    (i, n)
+                })
+                .collect();
+            group.sort_by_key(|(i, n)| (n.on, n.p, *i));
+            if group.is_empty() {
+                continue;
+            }
+            let ns: Vec<_> = group.iter().map(|(_, n)| *n).collect();
+            let ps: Vec<_> = group.iter().map(|(i, _)| pins[*i]).collect();
+            // Bounded beam for the incumbent only; it cannot certify optimality.
+            let Some(plan) = solve(&ns, &ps, clock, Some(32), weights) else {
+                feasible = false;
+                break;
+            };
+            total += cost(plan.features, weights);
+            for ((i, _), f) in group.into_iter().zip(plan.path) {
+                path[i] = (h, f);
+            }
+        }
+        if feasible
+            && best.as_ref().is_none_or(|(c, _)| total < *c)
+            && replay_joint(notes, pins, &path, clock, weights) == Some(total)
+        {
+            best = Some((total, path));
+        }
+    }
+    best
+}
+
+#[test]
+fn incumbent_pruning_matches_oracle() {
+    let clock = Clock {
+        divisions: 8,
+        ..Clock::default()
+    };
+    for seed in 0..24 {
+        let notes: Vec<_> = (0..4)
+            .map(|i| Note {
+                p: 48 + (seed * 7 + i * 11) % 37,
+                on: (i / 2) * 4,
+                off: (i / 2) * 4 + 1 + (seed + i) % 7,
+            })
+            .collect();
+        let pins = [None, Some((seed % 5) as usize), None, None];
+        let expected = oracle(&notes, &pins, &clock, DEFAULT, 16);
+        let actual = event_dp_impl(&notes, &pins, &clock, DEFAULT, 1_000_000, true);
+        assert_eq!(actual.as_ref().map(|v| v.0), expected.as_ref().map(|v| v.0));
+        if let Ok((c, path)) = actual {
+            assert_eq!(replay_joint(&notes, &pins, &path, &clock, DEFAULT), Some(c));
+        }
+    }
+}
+
+#[test]
+#[ignore = "manual release benchmark"]
+fn incumbent_benchmark() {
+    let clock = Clock {
+        divisions: 8,
+        ..Clock::default()
+    };
+    for n in [4, 6, 8, 12, 16, 32, 64, 128] {
+        let notes: Vec<_> = (0..n)
+            .map(|i| Note {
+                p: 48 + (i * 7) % 25,
+                on: i * 4,
+                off: i * 4 + 3,
+            })
+            .collect();
+        let pins = vec![None; notes.len()];
+        for prune in [false, true] {
+            let mut times = Vec::new();
+            let mut expected = None;
+            for rep in 0..6 {
+                let start = std::time::Instant::now();
+                let result = event_dp_impl(&notes, &pins, &clock, DEFAULT, 1_000_000, prune);
+                let elapsed = start.elapsed().as_micros();
+                if let Ok((c, ref path)) = result {
+                    assert_eq!(replay_joint(&notes, &pins, path, &clock, DEFAULT), Some(c));
+                }
+                let status = result.map(|v| v.0);
+                if rep == 0 {
+                    expected = Some(status);
+                } else {
+                    assert_eq!(expected.as_ref(), Some(&status));
+                    times.push(elapsed);
+                }
+            }
+            times.sort_unstable();
+            println!(
+                "n={n} prune={prune} result={expected:?} median_us={}",
+                times[2]
+            );
+        }
+    }
 }
 
 fn event_dp_full_path(
