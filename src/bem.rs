@@ -669,6 +669,57 @@ mod tests {
     }
 
     #[test]
+    fn diagnostic_mixed_and_empty_candidates() {
+        let notes = [n(60, 0, 8), n(84, 4, 8)];
+        let err = sparse_limited(
+            &notes,
+            &[Some(0), None],
+            &Clock::default(),
+            None,
+            |_, _| DEFAULT,
+            None,
+        )
+        .err()
+        .unwrap();
+        match err {
+            SearchFailure::NoFeasibleState {
+                previous_states,
+                choices,
+                occupied,
+                geometry,
+                ..
+            } => {
+                assert_eq!((previous_states, choices, occupied, geometry), (1, 5, 1, 4));
+                assert_eq!(occupied + geometry, previous_states * choices);
+            }
+            other => panic!("unexpected failure: {other:?}"),
+        }
+        let chord = [n(60, 0, 8), n(62, 0, 8)];
+        let err = sparse_limited(
+            &chord,
+            &[Some(0), Some(0)],
+            &Clock::default(),
+            None,
+            |_, _| DEFAULT,
+            None,
+        )
+        .err()
+        .unwrap();
+        match err {
+            SearchFailure::NoFeasibleState {
+                previous_states,
+                choices,
+                occupied,
+                geometry,
+                ..
+            } => {
+                assert_eq!((previous_states, choices, occupied, geometry), (1, 0, 0, 0));
+            }
+            other => panic!("unexpected failure: {other:?}"),
+        }
+    }
+
+    #[test]
     fn parncutt_positive_grip_table_parity() {
         // Independent positive-grip reference from Parncutt 1997 Table 1;
         // negative minima are clipped to 1 because BEM chord fingers and
