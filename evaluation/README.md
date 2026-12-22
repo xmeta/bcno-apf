@@ -222,3 +222,19 @@ The training graph is materialized; memory and runtime on real scores remain
 unverified. No PIG corpus or SOTA result is claimed.
 
 Weight files now require the BEM-1-semitone-v2 header. Retrain using the original training-only references (train or train-crf); do not relabel old weights. Use the original binary/commit for historical results.
+
+## PianoVAM v1.2 research corpus
+
+PIG acquisition is not a prerequisite for further development. Existing PIG
+format evaluators remain supported. PianoVAM is CC BY-NC 4.0; keep source
+files and derived weights outside the repository pending redistribution review.
+
+Run `python evaluation/pianovam.py LOCAL_ROOT` on the pinned release
+bf69587774aa67d034664eed8f27fde33d7943ac. The audit records per-record
+official split, conservative training eligibility, annotation coverage,
+and SHA-256 hashes. Only solo official train recordings with no normalized
+composer/title match to non-train or human-annotated recordings are eligible.
+This is not canonical composition deduplication or performer isolation.
+Inventory counts and local hashes do not establish source authenticity.
+Human agreement is conditional on automatic coverage; report both denominators.
+Missing hand/finger labels must not be silently removed from a full-score metric.
