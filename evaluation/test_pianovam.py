@@ -141,3 +141,16 @@ class SegmentTests(unittest.TestCase):
         self.assertEqual(window_metrics([a,b,c,d]),dict(notes=4,labelled=3,retained=1,windows=1,longest=1))
         self.assertEqual(list(labelled_segments([])),[])
         self.assertEqual(list(labelled_segments([a,b])),[[a,b]])
+
+    def test_segment_xml(self):
+        import xml.etree.ElementTree as ET
+        from pianovam import segment_xml
+        rows = [((Decimal("1.25"),Decimal("1.5"),Decimal("2"),61,80),-3),
+                ((Decimal("1.25"),Decimal("1.75"),Decimal("2"),72,80),1)]
+        notes = ET.fromstring(segment_xml(rows)).findall(".//note")
+        self.assertEqual([n.findtext("staff") for n in notes],["2","1"])
+        self.assertEqual([n.findtext("duration") for n in notes],["250000","500000"])
+        self.assertEqual([n.findtext("notations/technical/fingering") for n in notes],["3","1"])
+        self.assertEqual(notes[0].findtext("pitch/alter"),"1")
+        with self.assertRaises(ValueError):
+            segment_xml([(rows[0][0],None)])
