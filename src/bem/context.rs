@@ -693,3 +693,90 @@ fn contextual_training_budget_result() {
         }
     }
 }
+
+const QUANT_SCALE: f64 = 100.;
+fn quantize(w: Parameters) -> Result<ContextWeights, ContextError> {
+    if w.iter()
+        .flatten()
+        .any(|v| !v.is_finite() || !(0. ..=10.).contains(v))
+    {
+        return Err(ContextError::InvalidInput);
+    }
+    Ok(w.map(|row| row.map(|v| (v * QUANT_SCALE).round() as i64)))
+}
+fn quantized_objective(data: &[Sample<'_>], w: ContextWeights) -> Result<f64, ContextError> {
+    if w.iter().flatten().any(|v| !(0..=1000).contains(v)) {
+        return Err(ContextError::InvalidInput);
+    }
+    let dequantized = w.map(|row| row.map(|v| v as f64 / QUANT_SCALE));
+    Ok(objective_limited(data, dequantized, &mut 20_000_000)?.0)
+}
+#[test]
+fn contextual_quantization_contract() {
+    let w = std::array::from_fn(|c| std::array::from_fn(|j| (c * 9 + j) as f64 * 0.271));
+    let q = quantize(w).unwrap();
+    for c in 0..4 {
+        for j in 0..9 {
+            assert!((w[c][j] - q[c][j] as f64 / QUANT_SCALE).abs() <= 0.005000000001);
+        }
+    }
+    assert_eq!(quantize([[10.; 9]; 4]).unwrap(), [[1000; 9]; 4]);
+    assert_eq!(quantize([[0.; 9]; 4]).unwrap(), [[0; 9]; 4]);
+    for v in [f64::NAN, f64::INFINITY, -0.01, 10.01] {
+        assert_eq!(quantize([[v; 9]; 4]), Err(ContextError::InvalidInput));
+    }
+    let notes = [
+        Note {
+            p: 60,
+            on: 0,
+            off: 1,
+        },
+        Note {
+            p: 62,
+            on: 1,
+            off: 2,
+        },
+        Note {
+            p: 64,
+            on: 2,
+            off: 3,
+        },
+        Note {
+            p: 65,
+            on: 2,
+            off: 3,
+        },
+        Note {
+            p: 67,
+            on: 6,
+            off: 7,
+        },
+        Note {
+            p: 69,
+            on: 10,
+            off: 11,
+        },
+        Note {
+            p: 72,
+            on: 10,
+            off: 11,
+        },
+    ];
+    let pins = [Some(0), Some(1), Some(2), Some(3), None, None, None];
+    let clock = Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    let data = [(&notes[..], &pins[..], &clock)];
+    let r = train_limited(&data, 20_000_000).unwrap();
+    let q = quantize(r.weights).unwrap();
+    let loss = quantized_objective(&data, q).unwrap();
+    assert!(loss.is_finite());
+    assert!(loss < r.initial);
+    let (cost, path) = decode(&notes, &[None; 7], &clock, q).unwrap();
+    assert!(valid(&notes, &[None; 7], &path));
+    eprintln!(
+        "context quantization: initial={} trained={} quantized={} integer_cost={} path={:?}",
+        r.initial, r.objective, loss, cost, path
+    );
+}
