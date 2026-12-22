@@ -1,3 +1,4 @@
+mod bem;
 #[cfg(test)]
 mod legacy;
 mod score;

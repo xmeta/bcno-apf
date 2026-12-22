@@ -1,9 +1,12 @@
 use super::Note;
+use crate::bem;
 use roxmltree::{Document, Node};
 use std::{collections::HashMap, fs, io::Write};
 
 type Result<T> = std::result::Result<T, String>;
-const HELP: &str = "bcno-apf INPUT.musicxml OUTPUT.musicxml [--left] [--beam N]
+const HELP: &str = "bcno-apf INPUT.musicxml OUTPUT.musicxml [--left] [--beam N] [--bpm N] [--weights FILE | --classic]
+  BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
+bcno-apf train OUTPUT.weights SCORE.musicxml ...
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
   既定は厳密探索。--beam N で探索幅を制限。出力先は新規ファイル。
 bcno-apf bench    合成データのベンチマーク";
@@ -26,11 +29,18 @@ pub fn run() -> Result<()> {
         [_, _, ..] => {}
         _ => return Err(HELP.into()),
     }
+    if args[0] == "train" {
+        return train(&args[1..]);
+    }
+    let mut model = Model::default();
     let mut opts = args[2..].iter();
     let mut left = false;
     let mut width = None;
     while let Some(a) = opts.next() {
         match a.as_str() {
+            "--classic" => model.classic = true,
+            "--weights" => model.weights = Some(load_weights(opts.next().ok_or(HELP)?)?),
+            "--bpm" => model.bpm = Some(bpm(opts.next().ok_or(HELP)?)?),
             "--left" => left = true,
             "--beam" => {
                 width = Some(
@@ -43,8 +53,11 @@ pub fn run() -> Result<()> {
             _ => return Err(HELP.into()),
         }
     }
+    if model.classic && (model.weights.is_some() || model.bpm.is_some()) {
+        return Err("--classic は --weights や --bpm と併用できません".into());
+    }
     let input = fs::read_to_string(&args[0]).map_err(|e| format!("{}: {e}", args[0]))?;
-    let (output, count) = annotate(&input, left, width)?;
+    let (output, count) = generate(&input, left, width, model)?;
     let mut file = fs::File::create_new(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
     file.write_all(output.as_bytes())
         .map_err(|e| e.to_string())?;
@@ -103,7 +116,11 @@ struct Event<'a, 'b> {
     fixed: Option<usize>,
 }
 
-fn read_part<'a, 'b>(part: Node<'a, 'b>, left: bool) -> Result<[Vec<Event<'a, 'b>>; 2]> {
+fn read_part<'a, 'b>(
+    part: Node<'a, 'b>,
+    left: bool,
+    clock: &mut bem::Clock,
+) -> Result<[Vec<Event<'a, 'b>>; 2]> {
     let mut hands: [Vec<Event>; 2] = [vec![], vec![]];
     let mut ties = HashMap::<(usize, i32), usize>::new();
     let mut end: i32 = 0;
@@ -118,8 +135,33 @@ fn read_part<'a, 'b>(part: Node<'a, 'b>, left: bool) -> Result<[Vec<Event<'a, 'b
                 "attributes" => {
                     if child(n, "divisions").is_some() {
                         let d = positive(n, "divisions")?;
+                        clock.divisions = d;
                         if divisions.replace(d).is_some_and(|v| v != d) {
                             return Err("途中の divisions 変更には未対応です".into());
+                        }
+                    }
+                    continue;
+                }
+                "direction" | "sound" if clock.override_bpm.is_none() => {
+                    for snd in n.descendants().filter(|v| v.has_tag_name("sound")) {
+                        if let Some(value) = snd.attribute("tempo") {
+                            let offset = child(snd, "offset")
+                                .or_else(|| child(n, "offset"))
+                                .filter(|v| v.attribute("sound") != Some("no"))
+                                .map(|v| {
+                                    v.text()
+                                        .unwrap_or("")
+                                        .trim()
+                                        .parse::<i32>()
+                                        .map_err(|_| "テンポのoffsetが不正です")
+                                })
+                                .transpose()?
+                                .unwrap_or(0);
+                            let tick = cursor
+                                .checked_add(offset)
+                                .filter(|t| *t >= 0)
+                                .ok_or("テンポ位置が範囲外です")?;
+                            clock.changes.insert(tick, bpm(value)?);
                         }
                     }
                     continue;
@@ -224,8 +266,11 @@ fn read_part<'a, 'b>(part: Node<'a, 'b>, left: bool) -> Result<[Vec<Event<'a, 'b
     Ok(hands)
 }
 
-fn annotate(input: &str, left: bool, width: Option<usize>) -> Result<(String, usize)> {
-    let doc = parse_xml(input)?;
+fn extract<'a, 'b>(
+    doc: &'a Document<'b>,
+    left: bool,
+    clock: &mut bem::Clock,
+) -> Result<[Vec<Event<'a, 'b>>; 2]> {
     let root = doc.root_element();
     if !root.has_tag_name("score-partwise") {
         return Err("score-partwise 形式が必要です".into());
@@ -235,25 +280,64 @@ fn annotate(input: &str, left: bool, width: Option<usize>) -> Result<(String, us
     if parts.next().is_some() {
         return Err("ピアノ1パートのみを指定してください".into());
     }
-    let mut hands = read_part(part, left)?;
+    let mut hands = read_part(part, left, clock)?;
     if hands.iter().all(Vec::is_empty) {
         return Err("音符がありません".into());
     }
-    let mut edits = Vec::new();
-    for (hand, events) in hands.iter_mut().enumerate() {
+    for events in &mut hands {
         events.sort_by_key(|e| (e.note.on, e.note.p));
+    }
+    Ok(hands)
+}
+
+#[cfg(test)]
+fn annotate(input: &str, left: bool, width: Option<usize>) -> Result<(String, usize)> {
+    generate(input, left, width, Model::default())
+}
+
+#[derive(Default)]
+struct Model {
+    classic: bool,
+    bpm: Option<f64>,
+    weights: Option<bem::Features>,
+}
+fn generate(
+    input: &str,
+    left: bool,
+    width: Option<usize>,
+    model: Model,
+) -> Result<(String, usize)> {
+    let doc = parse_xml(input)?;
+    let mut clock = bem::Clock {
+        override_bpm: if model.classic { Some(120.) } else { model.bpm },
+        ..Default::default()
+    };
+    let hands = extract(&doc, left, &mut clock)?;
+    let mut edits = Vec::new();
+    for (hand, events) in hands.iter().enumerate() {
         let notes: Vec<_> = events.iter().map(|e| e.note).collect();
         let fixed: Vec<_> = events.iter().map(|e| e.fixed).collect();
-        let solution = super::search(&notes, width, Some(&fixed)).ok_or_else(|| {
+        let path = if model.classic {
+            super::search(&notes, width, Some(&fixed))
+                .filter(|s| super::check(&notes, &s.path, true) == Some(s.cost))
+                .map(|s| s.path)
+        } else {
+            bem::solve(
+                &notes,
+                &fixed,
+                &clock,
+                width,
+                model.weights.unwrap_or(bem::DEFAULT),
+            )
+            .map(|s| s.path)
+        }
+        .ok_or_else(|| {
             format!(
                 "{}の運指が見つかりません。音の重なり、指番号、探索幅を確認してください",
                 ["右手", "左手"][hand]
             )
         })?;
-        if super::check(&notes, &solution.path, true) != Some(solution.cost) {
-            return Err("運指の検証に失敗しました".into());
-        }
-        for (e, f) in events.iter().zip(solution.path) {
+        for (e, f) in events.iter().zip(path) {
             if let Some(pin) = e.fixed {
                 if pin != f {
                     return Err("指定された指番号と一致しません".into());
@@ -306,6 +390,87 @@ fn parse_xml(text: &str) -> Result<Document<'_>> {
     )
     .map_err(|e| e.to_string())
 }
+fn bpm(v: &str) -> Result<f64> {
+    v.trim()
+        .parse()
+        .ok()
+        .filter(|t| (1.0..=1000.).contains(t))
+        .ok_or_else(|| "テンポは1〜1000 BPMで指定してください".into())
+}
+fn load_weights(file: &str) -> Result<bem::Features> {
+    let text = fs::read_to_string(file).map_err(|e| e.to_string())?;
+    let mut fields = text.split_whitespace();
+    if fields.next() != Some("BEM-1") {
+        return Err("BEM-1 の重みファイルが必要です".into());
+    }
+    let mut w = [0; 9];
+    for v in &mut w {
+        *v = fields
+            .next()
+            .and_then(|s| s.parse().ok())
+            .filter(|x| (0..=1000).contains(x))
+            .ok_or("重みは0〜1000の整数9個です")?
+    }
+    if fields.next().is_some() || w == [0; 9] {
+        return Err("重みが不正です".into());
+    }
+    Ok(w)
+}
+
+// Projected structured perceptron. Gold paths must satisfy the same hard constraints.
+fn train(args: &[String]) -> Result<()> {
+    if args.len() < 2 {
+        return Err(HELP.into());
+    }
+    let mut data = Vec::new();
+    for file in &args[1..] {
+        let input = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+        let doc = parse_xml(&input)?;
+        let mut clock = bem::Clock::default();
+        let hands = extract(&doc, false, &mut clock)?;
+        let mut samples = vec![];
+        for events in hands.iter().filter(|e| !e.is_empty()) {
+            let ns: Vec<_> = events.iter().map(|e| e.note).collect();
+            let pins: Vec<_> = events.iter().map(|e| e.fixed).collect();
+            if pins.iter().any(Option::is_none) {
+                return Err(format!("{file}: 学習には全音の指番号が必要です"));
+            }
+            let gold = bem::solve(&ns, &pins, &clock, None, bem::DEFAULT)
+                .ok_or_else(|| format!("{file}: 教師運指が可動域制約に違反しています"))?;
+            samples.push((ns, gold.features));
+        }
+        data.push((clock, samples));
+    }
+    let mut weights = bem::DEFAULT.map(|v| v * 10);
+    let mut updates = 0;
+    for _ in 0..5 {
+        for (clock, samples) in &data {
+            for (ns, gold) in samples {
+                let pred = bem::solve(ns, &vec![None; ns.len()], clock, None, weights)
+                    .ok_or("学習時の探索に失敗しました")?;
+                if pred.features != *gold {
+                    let before = weights;
+                    for i in 0..9 {
+                        weights[i] = (weights[i] + (pred.features[i] - gold[i]).clamp(-10, 10))
+                            .clamp(0, 1000);
+                    }
+                    if weights == [0; 9] {
+                        weights = before
+                    }
+                    if weights != before {
+                        updates += 1
+                    }
+                }
+            }
+        }
+    }
+    let values = weights.map(|v| v.to_string()).join(" ");
+    let mut file = fs::File::create_new(&args[0]).map_err(|e| e.to_string())?;
+    writeln!(file, "BEM-1 {values}").map_err(|e| e.to_string())?;
+    println!("教師譜 {} 件、重み更新 {updates} 回", data.len());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -370,6 +535,41 @@ mod tests {
             simple(&note("C", r#"<tie type="start"/>"#)),
         ] {
             assert!(annotate(&xml, false, None).is_err());
+        }
+    }
+    #[test]
+    fn order_independent_chord() {
+        let root = note("C", "");
+        let third = note("E", "").replace("<note>", "<note><chord/>");
+        let fifth = note("G", "").replace("<note>", "<note><chord/>");
+        for (chord, expected) in [
+            (format!("{root}{third}{fifth}"), "135"),
+            (format!("{root}{fifth}{third}"), "153"),
+        ] {
+            let (xml, _) = annotate(&simple(&chord), false, Some(1)).unwrap();
+            assert_eq!(marks(&xml), expected);
+        }
+    }
+
+    #[test]
+    fn rapid_repetition_and_override() {
+        let xml = simple(&format!(
+            r#"<attributes><divisions>4</divisions></attributes><direction><sound tempo="120"/></direction>{}"#,
+            note("C", "").repeat(4)
+        ));
+        let fast = marks(&annotate(&xml, false, None).unwrap().0);
+        assert!(fast.as_bytes().windows(2).all(|w| w[0] != w[1]));
+        for m in [
+            Model {
+                classic: true,
+                ..Default::default()
+            },
+            Model {
+                bpm: Some(60.),
+                ..Default::default()
+            },
+        ] {
+            assert_eq!(marks(&generate(&xml, false, None, m).unwrap().0), "1111");
         }
     }
 }
