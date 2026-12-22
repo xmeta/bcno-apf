@@ -2,3 +2,6 @@
 name = "bcno-apf"
 version = "0.2.0"
 edition = "2021"
+
+[dependencies]
+roxmltree = "0.21"

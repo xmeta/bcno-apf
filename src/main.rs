@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod legacy;
+mod score;
 use std::{collections::HashMap, time::Instant};
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Note {
@@ -41,9 +42,9 @@ fn x(p: i32) -> i32 {
     let offsets = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12];
     14 * p.div_euclid(12) + offsets[p.rem_euclid(12) as usize]
 }
-fn step(mut k: Key, n: Note, f: usize) -> Option<(Key, i64)> {
+fn step(mut k: Key, n: Note, f: usize, music: bool) -> Option<(Key, i64)> {
     for h in &mut k.held {
-        if h.map_or(false, |v| v.off <= n.on) {
+        if h.is_some_and(|v| v.off <= n.on) {
             *h = None;
         }
     }
@@ -64,7 +65,7 @@ fn step(mut k: Key, n: Note, f: usize) -> Option<(Key, i64)> {
         let d = x(n.p) - x(v.p);
         let df = f as i32 - j as i32;
         let dt = n.on - v.on;
-        if dt > 0 && d.abs() > 4 + dt / 8 {
+        if !music && dt > 0 && d.abs() > 4 + dt / 8 {
             return None;
         }
         c = i64::from(
@@ -81,12 +82,19 @@ fn step(mut k: Key, n: Note, f: usize) -> Option<(Key, i64)> {
                 },
         );
     }
+    // Discourage thumb and little finger on black keys.
+    if music && matches!(f, 0 | 4) && matches!(n.p % 12, 1 | 3 | 6 | 8 | 10) {
+        c += 2;
+    }
     k.held[f] = Some(n);
     k.last = Some((n, f));
     Some((k, c))
 }
 // Canonicalize against the NEXT onset, so expired holds cannot distinguish states.
 fn solve(ns: &[Note], width: Option<usize>) -> Option<Solution> {
+    search(ns, width, None)
+}
+fn search(ns: &[Note], width: Option<usize>, fixed: Option<&[Option<usize>]>) -> Option<Solution> {
     assert!(width != Some(0));
     let mut arena: Vec<Trace> = Vec::new();
     let mut layer = vec![Node {
@@ -100,10 +108,13 @@ fn solve(ns: &[Note], width: Option<usize>) -> Option<Solution> {
         let mut map: HashMap<Key, (i64, usize, usize, usize)> = HashMap::new();
         for s in &layer {
             for f in 0..5 {
-                if let Some((mut k, c)) = step(s.key, n, f) {
+                if fixed.and_then(|pins| pins[i]).is_some_and(|pin| pin != f) {
+                    continue;
+                }
+                if let Some((mut k, c)) = step(s.key, n, f, fixed.is_some()) {
                     if let Some(next) = ns.get(i + 1) {
                         for h in &mut k.held {
-                            if h.map_or(false, |v| v.off <= next.on) {
+                            if h.is_some_and(|v| v.off <= next.on) {
                                 *h = None;
                             }
                         }
@@ -171,6 +182,9 @@ fn solve(ns: &[Note], width: Option<usize>) -> Option<Solution> {
 }
 // Independent pairwise checks over active intervals; also recompute the objective.
 fn verify_cost(ns: &[Note], p: &[usize]) -> Option<i64> {
+    check(ns, p, false)
+}
+fn check(ns: &[Note], p: &[usize], music: bool) -> Option<i64> {
     if ns.len() != p.len() || p.iter().any(|&f| f >= 5) {
         return None;
     }
@@ -189,7 +203,7 @@ fn verify_cost(ns: &[Note], p: &[usize]) -> Option<i64> {
             let dt = ns[i].on - ns[i - 1].on;
             let d = x(ns[i].p) - x(ns[i - 1].p);
             let df = p[i] as i32 - p[i - 1] as i32;
-            if dt > 0 && d.abs() > 4 + dt / 8 {
+            if !music && dt > 0 && d.abs() > 4 + dt / 8 {
                 return None;
             }
             cost += i64::from((d - 2 * df).abs());
@@ -199,6 +213,9 @@ fn verify_cost(ns: &[Note], p: &[usize]) -> Option<i64> {
             if d * df < 0 {
                 cost += if p[i] == 0 || p[i - 1] == 0 { 2 } else { 9 };
             }
+        }
+        if music && (p[i] == 0 || p[i] == 4) && [1, 3, 6, 8, 10].contains(&(ns[i].p % 12)) {
+            cost += 2;
         }
         active.push(i);
     }
@@ -233,6 +250,12 @@ fn synth(kind: usize, n: usize) -> Vec<Note> {
         .collect()
 }
 fn main() {
+    if let Err(e) = score::run() {
+        eprintln!("エラー: {e}");
+        std::process::exit(1);
+    }
+}
+fn benchmark() {
     println!("kind,n,width,cost,oracle_cost,valid,median_us,peak_states,merged");
     for kind in 0..6 {
         for n in [7, 100, 1000, 10000] {
@@ -254,7 +277,7 @@ fn main() {
                     exact.unwrap_or(-1),
                     result
                         .as_ref()
-                        .map_or(false, |s| verify_cost(&ns, &s.path) == Some(s.cost)),
+                        .is_some_and(|s| verify_cost(&ns, &s.path) == Some(s.cost)),
                     times[2],
                     result.as_ref().map_or(0, |s| s.peak),
                     result.as_ref().map_or(0, |s| s.merged)
