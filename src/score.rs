@@ -647,6 +647,35 @@ fn normalize_attacks(
     Ok((notes, pins, mapping))
 }
 
+// Used by bench/real_driver.rs, which is injected into temporary benchmark builds.
+#[allow(dead_code)]
+pub(crate) struct BenchmarkPiece {
+    pub clock: bem::Clock,
+    pub notes: [Vec<Note>; 2],
+    pub pins: [Vec<Option<usize>>; 2],
+}
+
+#[allow(dead_code)]
+pub(crate) fn benchmark_prepare(path: &str, two_parts: bool) -> Result<BenchmarkPiece> {
+    let input = mxl::read(path)?;
+    let doc = parse_xml(&input)?;
+    let mut clock = bem::Clock::default();
+    let hands = if two_parts {
+        extract_two(&doc, &mut clock)?
+    } else {
+        extract(&doc, false, &mut clock, None)?
+    };
+    clock.divisions = clock.divisions.max(1);
+    let mut notes = [Vec::new(), Vec::new()];
+    let mut pins = [Vec::new(), Vec::new()];
+    for hand in 0..2 {
+        let (hand_notes, hand_pins, _) = normalize_attacks(&hands[hand])?;
+        notes[hand] = hand_notes;
+        pins[hand] = hand_pins;
+    }
+    Ok(BenchmarkPiece { clock, notes, pins })
+}
+
 #[test]
 fn simultaneous_same_key_normalization() {
     let xml = r#"<score-partwise><part><measure><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><notations><technical><fingering>2</fingering></technical></notations></note><backup><duration>2</duration></backup><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure></part></score-partwise>"#;

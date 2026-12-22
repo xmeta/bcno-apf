@@ -384,6 +384,25 @@ pub fn solve_diagnostic(
     sparse_limited(notes, pins, clock, width, |_, _| weights, None).map_err(|e| e.to_string())
 }
 
+// Used by bench/real_driver.rs, which is injected into temporary benchmark builds.
+#[allow(dead_code)]
+pub(crate) fn solve_detailed(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    width: Option<usize>,
+    weights: Features,
+) -> Result<Plan, SearchFailure> {
+    if notes.len() != pins.len() {
+        return Err(SearchFailure::VerificationFailed);
+    }
+    if width.is_none() && monophonic(notes) {
+        mono_limited(notes, pins, clock, |_, _| weights, None)
+    } else {
+        sparse_limited(notes, pins, clock, width, |_, _| weights, None)
+    }
+}
+
 // Limits count attempted transitions, unique states per layer and retained trace rows.
 // Mono trace rows are one fixed-size parent row (25 bytes) per note.
 // Sparse trace rows are one row per retained state per layer, so the same numeric
