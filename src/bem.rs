@@ -224,11 +224,27 @@ fn mono(
     clock: &Clock,
     model: impl Fn(&Attack, bool) -> Features,
 ) -> Option<Plan> {
-    let mut parents = Vec::with_capacity(notes.len());
+    mono_limited(notes, pins, clock, model, None, &mut None)
+}
+
+fn mono_limited(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    model: impl Fn(&Attack, bool) -> Features,
+    mut limits: Option<SearchLimits>,
+    failure: &mut Option<String>,
+) -> Option<Plan> {
+    let capacity = limits.map_or(notes.len(), |l| notes.len().min(l.trace));
+    let mut parents = Vec::with_capacity(capacity);
     let mut costs = [0i64; 25];
     let mut order = vec![0usize];
     let mut states = [State::default(); 5];
     for (t, n) in notes.iter().enumerate() {
+        if limits.is_some_and(|l| parents.len() >= l.trace) {
+            *failure = Some(format!("mono trace limit at tick={}", n.on));
+            return None;
+        }
         let prev = if t == 0 { 0 } else { notes[t - 1].on };
         let attack = Attack {
             notes: std::slice::from_ref(n),
@@ -245,6 +261,13 @@ fn mono(
             for f in 0..5 {
                 if pins[t].is_some_and(|pin| pin != f) {
                     continue;
+                }
+                if let Some(l) = &mut limits {
+                    if l.transitions == 0 {
+                        *failure = Some(format!("mono transition limit at tick={}", n.on));
+                        return None;
+                    }
+                    l.transitions -= 1;
                 }
                 let edge = *edges[j][f].get_or_insert_with(|| {
                     let (mut state, a) = attack.advance(states[j], [f; 5]).unwrap();
@@ -273,6 +296,10 @@ fn mono(
                     children.push(k)
                 }
             }
+        }
+        if limits.is_some_and(|l| children.len() > l.states) {
+            *failure = Some(format!("mono state limit at tick={}", n.on));
+            return None;
         }
         order = children;
         costs = best;
@@ -779,5 +806,75 @@ fn sparse_resource_boundaries() {
         )
         .is_none());
         assert!(failure.as_deref().unwrap().starts_with(kind));
+    }
+}
+
+#[test]
+fn mono_resource_boundaries() {
+    let notes = [
+        Note {
+            p: 60,
+            on: 0,
+            off: 1,
+        },
+        Note {
+            p: 62,
+            on: 1,
+            off: 2,
+        },
+    ];
+    let clock = Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    let exact = SearchLimits {
+        transitions: 30,
+        states: 25,
+        trace: 2,
+    };
+    let mut failure = None;
+    let plan = mono_limited(
+        &notes,
+        &[None; 2],
+        &clock,
+        |_, _| DEFAULT,
+        Some(exact),
+        &mut failure,
+    )
+    .unwrap();
+    let expected = mono(&notes, &[None; 2], &clock, |_, _| DEFAULT).unwrap();
+    assert_eq!(
+        (plan.total_cost, plan.path),
+        (expected.total_cost, expected.path)
+    );
+    for (limits, kind) in [
+        (
+            SearchLimits {
+                transitions: 29,
+                ..exact
+            },
+            "mono transition",
+        ),
+        (
+            SearchLimits {
+                states: 24,
+                ..exact
+            },
+            "mono state",
+        ),
+        (SearchLimits { trace: 1, ..exact }, "mono trace"),
+    ] {
+        failure = None;
+        assert!(mono_limited(
+            &notes,
+            &[None; 2],
+            &clock,
+            |_, _| DEFAULT,
+            Some(limits),
+            &mut failure
+        )
+        .is_none());
+        assert!(failure.as_deref().unwrap().starts_with(kind));
+        assert!(failure.unwrap().ends_with("tick=1"));
     }
 }
