@@ -224,6 +224,54 @@ fn read_part<'a, 'b>(part: Node<'a, 'b>, left: bool) -> Result<[Vec<Event<'a, 'b
     Ok(hands)
 }
 
+
+// Prefer adding fingering to an existing MusicXML <technical> / <notations>
+ // element. Creating another <notations> element is not valid for a note.
+fn fingering_edit(note: Node<'_, '_>, input: &str, finger: usize) -> Result<(usize, usize, String)> {
+    let fingering = format!("<fingering>{finger}</fingering>");
+    if let Some(notations) = child(note, "notations") {
+        if let Some(technical) = child(notations, "technical") {
+            return insert_into(technical, input, &fingering);
+        }
+        return insert_into(
+            notations,
+            input,
+            &format!("<technical>{fingering}</technical>"),
+        );
+    }
+    let range = note.range();
+    let pos = note
+        .children()
+        .find(|v| matches!(v.tag_name().name(), "lyric" | "play" | "listen"))
+        .map(|v| v.range().start)
+        .unwrap_or_else(|| range.start + input[range].rfind("</").unwrap());
+    Ok((
+        pos,
+        pos,
+        format!("<notations><technical>{fingering}</technical></notations>"),
+    ))
+}
+
+fn insert_into(element: Node<'_, '_>, input: &str, content: &str) -> Result<(usize, usize, String)> {
+    let range = element.range();
+    let xml = &input[range.clone()];
+    if let Some(open) = xml.strip_suffix("/>") {
+        // Expand self-closing elements, retaining attributes and namespace prefixes.
+        let qualified_name = open
+            .strip_prefix('<')
+            .and_then(|s| s.split(|c: char| c.is_whitespace() || c == '/' || c == '>').next())
+            .filter(|s| !s.is_empty())
+            .ok_or("不正な空要素タグです")?;
+        return Ok((
+            range.start,
+            range.end,
+            format!("{open}>{content}</{qualified_name}>"),
+        ));
+    }
+    let pos = range.start + xml.rfind("</").ok_or("終了タグがありません")?;
+    Ok((pos, pos, content.to_string()))
+}
+
 fn annotate(input: &str, left: bool, width: Option<usize>) -> Result<(String, usize)> {
     let doc = parse_xml(input)?;
     let root = doc.root_element();
@@ -265,28 +313,19 @@ fn annotate(input: &str, left: bool, width: Option<usize>) -> Result<(String, us
                     continue;
                 }
             }
-            let pos = e
-                .xml
-                .children()
-                .find(|v| matches!(v.tag_name().name(), "lyric" | "play" | "listen"))
-                .map(|v| v.range().start)
-                .unwrap_or_else(|| e.xml.range().start + input[e.xml.range()].rfind("</").unwrap());
-            edits.push((
-                pos,
-                format!(
-                    "<notations><technical><fingering>{}</fingering></technical></notations>",
-                    f + 1
-                ),
-            ));
+            edits.push(fingering_edit(e.xml, input, f + 1)?);
         }
     }
-    edits.sort_unstable();
+    edits.sort_unstable_by_key(|edit| edit.0);
     let mut output = String::new();
     let mut last = 0;
-    for (pos, mark) in &edits {
-        output.push_str(&input[last..*pos]);
-        output.push_str(mark);
-        last = *pos;
+    for (start, end, replacement) in &edits {
+        if *start < last || *start > *end {
+            return Err("XML 編集範囲が重複しています".into());
+        }
+        output.push_str(&input[last..*start]);
+        output.push_str(replacement);
+        last = *end;
     }
     output.push_str(&input[last..]);
     parse_xml(&output)?;
@@ -357,6 +396,36 @@ mod tests {
         assert_eq!(count, 2);
         assert_eq!(marks(&out), "13");
         assert!(annotate(&xml.replace("<step>E", "<step>C"), false, None).is_err());
+    }
+    #[test]
+    fn reuses_existing_notations_and_technical() {
+        let xml = simple(
+            &(note("C", "<notations><articulations><staccato/></articulations></notations>")
+                + &note("D", "<notations><technical><other-technical>mark</other-technical></technical></notations>")
+                + &note("E", "<notations/>")
+                + &note("F", "<notations><technical/></notations>")),
+        );
+        let (out, added) = annotate(&xml, false, None).unwrap();
+        assert_eq!(added, 4);
+        let doc = parse_xml(&out).unwrap();
+        let notes: Vec<_> = doc.descendants().filter(|v| v.has_tag_name("note")).collect();
+        assert_eq!(notes.len(), 4);
+        for note in notes {
+            let notations: Vec<_> = note.children().filter(|v| v.has_tag_name("notations")).collect();
+            assert_eq!(notations.len(), 1);
+            let technical: Vec<_> = notations[0]
+                .children()
+                .filter(|v| v.has_tag_name("technical"))
+                .collect();
+            assert_eq!(technical.len(), 1);
+            assert_eq!(
+                technical[0].children().filter(|v| v.has_tag_name("fingering")).count(),
+                1
+            );
+        }
+        assert!(out.contains("<staccato/>"));
+        assert!(out.contains("<other-technical>mark</other-technical>"));
+        assert_eq!(annotate(&out, false, None).unwrap(), (out, 0));
     }
     #[test]
     fn invalid_inputs() {
