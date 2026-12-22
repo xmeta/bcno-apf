@@ -187,3 +187,5 @@ not tie continuations. Byte offsets refer to the decoded UTF-8 MusicXML string
 The JSON includes divisions, score tempo changes, default/override BPM, weights,
 physical attack count, and per-row original and physical end ticks.
 No inter-hand geometric collision or human accuracy guarantee is provided.
+
+Joint assignment also accepts MusicXML/MXL output. It preserves staff and voice, adds fingering and a custom other-technical marker (bcno-apf:hand=left/right). Viewer rendering of the marker is not guaranteed. Use the original score for reruns; existing BCNO hand markers are rejected for joint XML export.
