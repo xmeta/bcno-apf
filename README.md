@@ -145,6 +145,6 @@ Input limit 16 MiB; this is not a bound on solver memory or runtime.
 
 Explicitly assigns the first part to the right hand and the second to the left.
 Use only for two parts of the same piano performance with matching divisions
-and aligned timelines. Conflicting tempo events and multi-staff parts are rejected.
+and matching cumulative measure boundaries (including pickups). Conflicting tempo events and multi-staff parts are rejected; with --bpm or --classic score tempo events are ignored.
 The original part structure is preserved. Not automatic hand assignment; training
 and MIDI input do not support this option.
