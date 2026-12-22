@@ -1,6 +1,7 @@
 //! BEM-1: event-level dynamic programming. All finger indices are zero based.
-#[cfg(test)]
-mod context;
+// Production API is wired into the CLI in the next change.
+#[allow(dead_code)]
+pub mod context;
 pub mod crf;
 #[allow(dead_code)]
 pub(crate) mod joint;
@@ -216,15 +217,22 @@ fn turn(before: i32, p: i32, pitch: i32, i: usize, j: usize, f: usize) -> i64 {
     )
 }
 
+fn monophonic(notes: &[Note]) -> bool {
+    notes
+        .windows(2)
+        .all(|w| w[0].on < w[1].on && w[0].off <= w[1].on)
+}
+
 // Single attacks with no overlapping holds. Wrist and last pitch are determined
 // by the current note and finger. Only the turn feature reads one finger further back.
+#[cfg(test)]
 fn mono(
     notes: &[Note],
     pins: &[Option<usize>],
     clock: &Clock,
     model: impl Fn(&Attack, bool) -> Features,
 ) -> Option<Plan> {
-    mono_limited(notes, pins, clock, model, None, &mut None)
+    mono_limited(notes, pins, clock, model, None).ok()
 }
 
 fn mono_limited(
@@ -233,8 +241,7 @@ fn mono_limited(
     clock: &Clock,
     model: impl Fn(&Attack, bool) -> Features,
     mut limits: Option<SearchLimits>,
-    failure: &mut Option<String>,
-) -> Option<Plan> {
+) -> Result<Plan, SearchFailure> {
     let capacity = limits.map_or(notes.len(), |l| notes.len().min(l.trace));
     let mut parents = Vec::with_capacity(capacity);
     let mut costs = [0i64; 25];
@@ -242,8 +249,10 @@ fn mono_limited(
     let mut states = [State::default(); 5];
     for (t, n) in notes.iter().enumerate() {
         if limits.is_some_and(|l| parents.len() >= l.trace) {
-            *failure = Some(format!("mono trace limit at tick={}", n.on));
-            return None;
+            return Err(SearchFailure::TraceLimit {
+                tick: n.on,
+                mono: true,
+            });
         }
         let prev = if t == 0 { 0 } else { notes[t - 1].on };
         let attack = Attack {
@@ -264,8 +273,10 @@ fn mono_limited(
                 }
                 if let Some(l) = &mut limits {
                     if l.transitions == 0 {
-                        *failure = Some(format!("mono transition limit at tick={}", n.on));
-                        return None;
+                        return Err(SearchFailure::TransitionLimit {
+                            tick: n.on,
+                            mono: true,
+                        });
                     }
                     l.transitions -= 1;
                 }
@@ -298,15 +309,20 @@ fn mono_limited(
             }
         }
         if limits.is_some_and(|l| children.len() > l.states) {
-            *failure = Some(format!("mono state limit at tick={}", n.on));
-            return None;
+            return Err(SearchFailure::StateLimit {
+                tick: n.on,
+                mono: true,
+            });
         }
         order = children;
         costs = best;
         parents.push(back);
         states = next;
     }
-    let mut id = *order.iter().min_by_key(|&&k| costs[k])?;
+    let mut id = *order
+        .iter()
+        .min_by_key(|&&k| costs[k])
+        .ok_or(SearchFailure::VerificationFailed)?;
     let total = costs[id];
     let mut path = vec![0; notes.len()];
     for (f, row) in path.iter_mut().zip(parents).rev() {
@@ -323,7 +339,9 @@ fn mono_limited(
             ms: clock.ms(prev, n.on),
             next: i32::MAX,
         };
-        let (new, a) = attack.advance(state, [f; 5])?;
+        let (new, a) = attack
+            .advance(state, [f; 5])
+            .ok_or(SearchFailure::VerificationFailed)?;
         replay += cost(a, model(&attack, t == 0));
         state = new;
         prev = n.on;
@@ -331,7 +349,10 @@ fn mono_limited(
             *x += y;
         }
     }
-    (replay == total && valid(notes, pins, &path)).then_some(Plan {
+    if replay != total || !valid(notes, pins, &path) {
+        return Err(SearchFailure::VerificationFailed);
+    }
+    Ok(Plan {
         path,
         features,
         total_cost: total,
@@ -358,20 +379,17 @@ pub fn solve_diagnostic(
     if notes.len() != pins.len() {
         return Err("note/pin length mismatch".into());
     }
-    if width.is_none()
-        && notes
-            .windows(2)
-            .all(|w| w[0].on < w[1].on && w[0].off <= w[1].on)
-    {
-        return mono(notes, pins, clock, |_, _| weights)
-            .ok_or_else(|| "monophonic search or path validation failed".into());
+    if width.is_none() && monophonic(notes) {
+        return mono_limited(notes, pins, clock, |_, _| weights, None)
+            .map_err(|_| "monophonic search or path validation failed".to_string());
     }
-    let mut failure = None;
-    sparse(notes, pins, clock, width, |_, _| weights, &mut failure)
-        .ok_or_else(|| failure.unwrap_or_else(|| "search or path validation failed".into()))
+    sparse_limited(notes, pins, clock, width, |_, _| weights, None).map_err(|e| e.to_string())
 }
 
 // Limits count attempted transitions, unique states per layer and retained trace rows.
+// Mono trace rows are one fixed-size parent row (25 bytes) per note.
+// Sparse trace rows are one row per retained state per layer, so the same numeric
+// trace cap does not bound memory equally in both modes.
 #[derive(Clone, Copy)]
 struct SearchLimits {
     transitions: usize,
@@ -379,15 +397,74 @@ struct SearchLimits {
     trace: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SearchFailure {
+    TransitionLimit {
+        tick: i32,
+        mono: bool,
+    },
+    StateLimit {
+        tick: i32,
+        mono: bool,
+    },
+    TraceLimit {
+        tick: i32,
+        mono: bool,
+    },
+    NoFeasibleState {
+        tick: i32,
+        pitches: Vec<i32>,
+        pins: Vec<Option<usize>>,
+        previous_states: usize,
+        choices: usize,
+        beam: Option<usize>,
+    },
+    VerificationFailed,
+}
+
+impl std::fmt::Display for SearchFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TransitionLimit { tick, mono } => write!(
+                f,
+                "{}transition limit at tick={tick}",
+                if *mono { "mono " } else { "" }
+            ),
+            Self::StateLimit { tick, mono } => write!(
+                f,
+                "{}state limit at tick={tick}",
+                if *mono { "mono " } else { "" }
+            ),
+            Self::TraceLimit { tick, mono } => write!(
+                f,
+                "{}trace limit at tick={tick}",
+                if *mono { "mono " } else { "" }
+            ),
+            Self::NoFeasibleState {
+                tick,
+                pitches,
+                pins,
+                previous_states,
+                choices,
+                beam,
+            } => write!(
+                f,
+                "tick={tick}, model pitches={pitches:?}, pins={pins:?}, previous states={previous_states}, finger combinations={choices}, beam={beam:?}"
+            ),
+            Self::VerificationFailed => f.write_str("search or path validation failed"),
+        }
+    }
+}
+
+#[cfg(test)]
 fn sparse(
     notes: &[Note],
     pins: &[Option<usize>],
     clock: &Clock,
     width: Option<usize>,
     model: impl Fn(&Attack, bool) -> Features,
-    failure: &mut Option<String>,
 ) -> Option<Plan> {
-    sparse_limited(notes, pins, clock, width, model, failure, None)
+    sparse_limited(notes, pins, clock, width, model, None).ok()
 }
 
 fn sparse_limited(
@@ -396,9 +473,8 @@ fn sparse_limited(
     clock: &Clock,
     width: Option<usize>,
     model: impl Fn(&Attack, bool) -> Features,
-    failure: &mut Option<String>,
     mut limits: Option<SearchLimits>,
-) -> Option<Plan> {
+) -> Result<Plan, SearchFailure> {
     let mut layer = vec![(State::default(), 0i64, usize::MAX)];
     let mut trace = Vec::new();
     let mut attacks = vec![];
@@ -420,16 +496,20 @@ fn sparse_limited(
             for &fs in &candidates {
                 if let Some(l) = &mut limits {
                     if l.transitions == 0 {
-                        *failure = Some(format!("transition limit at tick={on}"));
-                        return None;
+                        return Err(SearchFailure::TransitionLimit {
+                            tick: on,
+                            mono: false,
+                        });
                     }
                     l.transitions -= 1;
                 }
                 if let Some((s, a)) = attack.advance(old, fs) {
                     let item = (total + cost(a, weights), rank, fs, parent);
                     if limits.is_some_and(|l| best.len() >= l.states) && !best.contains_key(&s) {
-                        *failure = Some(format!("state limit at tick={on}"));
-                        return None;
+                        return Err(SearchFailure::StateLimit {
+                            tick: on,
+                            mono: false,
+                        });
                     }
                     let entry = best.entry(s).or_insert(item);
                     *entry = (*entry).min(item);
@@ -437,8 +517,14 @@ fn sparse_limited(
             }
         }
         if best.is_empty() {
-            *failure = Some(format!("tick={on}, model pitches={:?}, pins={:?}, previous states={}, finger combinations={}, beam={width:?}", attack.notes.iter().map(|n| n.p).collect::<Vec<_>>(), &pins[start..end], layer.len(), candidates.len()));
-            return None;
+            return Err(SearchFailure::NoFeasibleState {
+                tick: on,
+                pitches: attack.notes.iter().map(|n| n.p).collect(),
+                pins: pins[start..end].to_vec(),
+                previous_states: layer.len(),
+                choices: candidates.len(),
+                beam: width,
+            });
         }
         rows.extend(best.drain());
         if let Some(w) = width {
@@ -446,8 +532,10 @@ fn sparse_limited(
             rows.truncate(w);
         }
         if limits.is_some_and(|l| rows.len() > l.trace.saturating_sub(trace.len())) {
-            *failure = Some(format!("trace limit at tick={on}"));
-            return None;
+            return Err(SearchFailure::TraceLimit {
+                tick: on,
+                mono: false,
+            });
         }
         // Layer index is the lexicographic rank of the complete prefix.
         rows.sort_unstable_by_key(|(_, (_, rank, fs, _))| (*rank, *fs));
@@ -460,7 +548,10 @@ fn sparse_limited(
         prev = on;
         start = end;
     }
-    let (_, total, mut id) = *layer.iter().min_by_key(|r| r.1)?;
+    let (_, total, mut id) = *layer
+        .iter()
+        .min_by_key(|r| r.1)
+        .ok_or(SearchFailure::VerificationFailed)?;
     let mut seq = vec![];
     while id != usize::MAX {
         let (parent, fs) = trace[id];
@@ -472,7 +563,9 @@ fn sparse_limited(
     let mut state = State::default();
     let mut replay = 0;
     for (t, (attack, fs)) in attacks.iter().zip(seq.into_iter().rev()).enumerate() {
-        let (next, a) = attack.advance(state, fs)?;
+        let (next, a) = attack
+            .advance(state, fs)
+            .ok_or(SearchFailure::VerificationFailed)?;
         replay += cost(a, model(attack, t == 0));
         state = next;
         for (v, t) in features.iter_mut().zip(a) {
@@ -481,9 +574,9 @@ fn sparse_limited(
         path.extend_from_slice(&fs[..attack.notes.len()]);
     }
     if replay != total || !valid(notes, pins, &path) {
-        return None;
+        return Err(SearchFailure::VerificationFailed);
     }
-    Some(Plan {
+    Ok(Plan {
         path,
         features,
         total_cost: total,
@@ -743,7 +836,7 @@ mod differential {
             );
             for plan in [
                 solve(&notes, &pins, &clock, None, weights),
-                sparse(&notes, &pins, &clock, None, |_, _| weights, &mut None),
+                sparse(&notes, &pins, &clock, None, |_, _| weights),
             ] {
                 assert_eq!(
                     best,
@@ -766,46 +859,47 @@ fn sparse_resource_boundaries() {
         divisions: 4,
         ..Default::default()
     };
-    let mut failure = None;
     let exact = SearchLimits {
         transitions: 5,
         states: 5,
         trace: 5,
     };
-    let plan = sparse_limited(
-        &notes,
-        &[None],
-        &clock,
-        None,
-        |_, _| DEFAULT,
-        &mut failure,
-        Some(exact),
-    )
-    .unwrap();
+    let plan = sparse_limited(&notes, &[None], &clock, None, |_, _| DEFAULT, Some(exact)).unwrap();
     assert_eq!(plan.total_cost, cost(plan.features, DEFAULT));
-    for (limits, kind) in [
+    for (limits, kind, expected) in [
         (
             SearchLimits {
                 transitions: 4,
                 ..exact
             },
             "transition",
+            SearchFailure::TransitionLimit {
+                tick: 0,
+                mono: false,
+            },
         ),
-        (SearchLimits { states: 4, ..exact }, "state"),
-        (SearchLimits { trace: 4, ..exact }, "trace"),
+        (
+            SearchLimits { states: 4, ..exact },
+            "state",
+            SearchFailure::StateLimit {
+                tick: 0,
+                mono: false,
+            },
+        ),
+        (
+            SearchLimits { trace: 4, ..exact },
+            "trace",
+            SearchFailure::TraceLimit {
+                tick: 0,
+                mono: false,
+            },
+        ),
     ] {
-        failure = None;
-        assert!(sparse_limited(
-            &notes,
-            &[None],
-            &clock,
-            None,
-            |_, _| DEFAULT,
-            &mut failure,
-            Some(limits)
-        )
-        .is_none());
-        assert!(failure.as_deref().unwrap().starts_with(kind));
+        let err = sparse_limited(&notes, &[None], &clock, None, |_, _| DEFAULT, Some(limits))
+            .err()
+            .unwrap();
+        assert_eq!(err, expected);
+        assert!(err.to_string().starts_with(kind));
     }
 }
 
@@ -832,28 +926,23 @@ fn mono_resource_boundaries() {
         states: 25,
         trace: 2,
     };
-    let mut failure = None;
-    let plan = mono_limited(
-        &notes,
-        &[None; 2],
-        &clock,
-        |_, _| DEFAULT,
-        Some(exact),
-        &mut failure,
-    )
-    .unwrap();
+    let plan = mono_limited(&notes, &[None; 2], &clock, |_, _| DEFAULT, Some(exact)).unwrap();
     let expected = mono(&notes, &[None; 2], &clock, |_, _| DEFAULT).unwrap();
     assert_eq!(
         (plan.total_cost, plan.path),
         (expected.total_cost, expected.path)
     );
-    for (limits, kind) in [
+    for (limits, kind, expected) in [
         (
             SearchLimits {
                 transitions: 29,
                 ..exact
             },
             "mono transition",
+            SearchFailure::TransitionLimit {
+                tick: 1,
+                mono: true,
+            },
         ),
         (
             SearchLimits {
@@ -861,20 +950,26 @@ fn mono_resource_boundaries() {
                 ..exact
             },
             "mono state",
+            SearchFailure::StateLimit {
+                tick: 1,
+                mono: true,
+            },
         ),
-        (SearchLimits { trace: 1, ..exact }, "mono trace"),
+        (
+            SearchLimits { trace: 1, ..exact },
+            "mono trace",
+            SearchFailure::TraceLimit {
+                tick: 1,
+                mono: true,
+            },
+        ),
     ] {
-        failure = None;
-        assert!(mono_limited(
-            &notes,
-            &[None; 2],
-            &clock,
-            |_, _| DEFAULT,
-            Some(limits),
-            &mut failure
-        )
-        .is_none());
-        assert!(failure.as_deref().unwrap().starts_with(kind));
-        assert!(failure.unwrap().ends_with("tick=1"));
+        let err = mono_limited(&notes, &[None; 2], &clock, |_, _| DEFAULT, Some(limits))
+            .err()
+            .unwrap();
+        assert_eq!(err, expected);
+        let text = err.to_string();
+        assert!(text.starts_with(kind));
+        assert!(text.ends_with("tick=1"));
     }
 }
