@@ -204,3 +204,19 @@ Product metrics report peak frontier states and exact/infeasible/resource_limit
 status separately. The default cap is 100000 states per hand; audit callers
 can override max_states. This cap does not cover overlap preprocessing or
 the legacy General solver. Runtime and RSS profiling remain follow-up work.
+
+## Exact CRF training (Issue #13)
+
+    bcno-apf train-crf model.weights ref1.xml ref2.xml --next other.xml
+    python evaluation/develop.py dev.json --binary target/release/bcno-apf --model perceptron.weights --crf-model crf.weights
+
+Each group denotes one score; complete alternatives are deduplicated and
+combined as whole-piece paths, not independent hand alternatives. A single
+partially annotated reference uses a constrained partition. Multiple partial
+references and infeasible annotations are rejected. Forward-backward retains
+parallel edges after state merging. Training uses mean negative log likelihood
+with L2 coefficient 0.01, projected weights in [0,10], and at most 30 descent
+iterations. Export rounds weights multiplied by 100 to legacy BEM-1 integers;
+this preserves the intended MAP scale approximately, not calibrated probabilities.
+The training graph is materialized; memory and runtime on real scores remain
+unverified. No PIG corpus or SOTA result is claimed.

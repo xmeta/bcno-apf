@@ -12,7 +12,10 @@ import psutil
 def build(root, sha):
     src = root / "src"
     src.mkdir(parents=True)
-    for name in ["Cargo.toml", "Cargo.lock", "src/main.rs", "src/bem.rs", "src/score.rs"]:
+    sources = sp.check_output(["git", "ls-tree", "-r", "--name-only", sha, "src"],
+                              text=True).splitlines()
+    for name in ["Cargo.toml", "Cargo.lock", *sources]:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_bytes(sp.check_output(["git", "show", f"{sha}:{name}"]))
     main = src / "main.rs"
     main.write_text(main.read_text(encoding="utf8").replace("fn main()", "fn cli()")

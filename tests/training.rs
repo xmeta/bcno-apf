@@ -35,7 +35,31 @@ fn train_and_apply_on_synthetic_repetitions() {
     let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
     assert_ne!(read("default.xml"), read("teacher.xml"));
     assert_eq!(read("teacher.xml"), read("result.xml"));
+    assert!(!run(&["train-crf", "missing", "input.xml"]));
+    assert!(!root.join("missing").exists());
+    assert!(run(&["train-crf", "multi", "default.xml", "teacher.xml"]));
+    assert!(run(&[
+        "train-crf",
+        "dedup",
+        "teacher.xml",
+        "default.xml",
+        "teacher.xml"
+    ]));
+    assert_eq!(read("multi"), read("dedup"));
+    assert!(run(&["input.xml", "crf.xml", "--weights", "multi"]));
+    assert!(!run(&["train-crf", "multi", "teacher.xml"]));
+    assert!(run(&[
+        "train-crf",
+        "separate",
+        "teacher.xml",
+        "--next",
+        "default.xml"
+    ]));
     for name in [
+        "multi",
+        "dedup",
+        "crf.xml",
+        "separate",
         "input.xml",
         "default.xml",
         "teacher.xml",
