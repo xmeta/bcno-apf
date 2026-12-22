@@ -15,6 +15,7 @@ bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-par
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
 bcno-apf train-context OUTPUT.model REF.xml [REF2.xml ...] [--next REF.xml ...]
+bcno-apf train-context OUTPUT.model --score-list FILE
   文脈依存CRF学習。単一REFは未指定指を自由ラベル、複数REFは同曲の完全な代替。
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
   既定は厳密探索。--beam N で探索幅を制限。出力先は新規ファイル。
@@ -1226,6 +1227,34 @@ fn train_context(args: &[String]) -> Result<()> {
     if inputs.is_empty() {
         return Err(HELP.into());
     }
+    // One independent score per line; avoid OS command-line length limits.
+    let expanded;
+    let inputs = if inputs.first().map(String::as_str) == Some("--score-list") {
+        if inputs.len() != 2 {
+            return Err("--score-list requires exactly one file".into());
+        }
+        let list = std::path::Path::new(&inputs[1]);
+        let base = list.parent().ok_or("invalid score list path")?;
+        let text = fs::read_to_string(list).map_err(|e| e.to_string())?;
+        let mut files = Vec::new();
+        for line in text.lines() {
+            if line.is_empty() || line.trim() != line {
+                return Err("empty or padded score-list entry".into());
+            }
+            let path = base.join(line);
+            if !files.is_empty() {
+                files.push("--next".to_string());
+            }
+            files.push(path.to_str().ok_or("non-UTF8 score path")?.to_string());
+        }
+        if files.is_empty() {
+            return Err("empty score list".into());
+        }
+        expanded = files;
+        expanded.as_slice()
+    } else {
+        inputs
+    };
     let mut data = Vec::new();
     for group in inputs.split(|s| s == "--next") {
         let first = group.first().ok_or(HELP)?;

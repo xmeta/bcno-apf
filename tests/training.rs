@@ -629,6 +629,24 @@ fn context_training_cli_contract() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    fs::write(root.join("scores.txt"), "partial.xml\nscore2.xml\n").unwrap();
+    let listed = run(&["train-context", "listed.bem2", "--score-list", "scores.txt"]);
+    assert!(
+        listed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    assert_eq!(
+        fs::read(root.join("listed.bem2")).unwrap(),
+        fs::read(root.join("two.bem2")).unwrap()
+    );
+    assert_eq!(data_id(&diag(&listed)), data_id(&diag(&out)));
+    fs::write(root.join("empty.txt"), "").unwrap();
+    assert!(
+        !run(&["train-context", "empty.bem2", "--score-list", "empty.txt"])
+            .status
+            .success()
+    );
     let two_line = diag(&out);
     assert!(two_line.contains("\"scores\":2"));
     let two_data_id = two_line
