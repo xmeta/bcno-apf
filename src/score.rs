@@ -9,6 +9,7 @@ type Result<T> = std::result::Result<T, String>;
 const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts] [--beam N] [--bpm N] [--weights FILE | --classic]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
 bcno-apf INPUT.mid OUTPUT.json --split-midi N [--beam N]
+bcno-apf INPUT.{musicxml,mxl} OUTPUT.json --auto-hands [--two-parts] [--allow-reattack] [--beam 1..128] [--bpm N] [--weights FILE]
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
@@ -1108,10 +1109,22 @@ fn joint_json(input: &str, model: Model, width: usize, reattack: bool) -> Result
     }
     rows.sort_by_key(|r| r.0);
     Ok(format!(
-        r#"{{"schema":"joint-attack-v1","status":"feasible","beam":{},"reattack":{},"cost":{},"notes":[{}]}}"#,
+        r#"{{"schema":"joint-attack-v1","status":"feasible","beam":{},"reattack":{},"cost":{},"divisions":{},"default_bpm":120,"override_bpm":{},"tempo_changes":[{}],"weights":{:?},"physical_attacks":{},"notes":[{}]}}"#,
         width,
         reattack,
         cost,
+        clock.divisions,
+        clock
+            .override_bpm
+            .map_or("null".to_string(), |b| b.to_string()),
+        clock
+            .changes
+            .iter()
+            .map(|(t, b)| format!("[{t},{b}]"))
+            .collect::<Vec<_>>()
+            .join(","),
+        model.weights.unwrap_or(bem::DEFAULT),
+        physical.len(),
         rows.into_iter().map(|r| r.1).collect::<Vec<_>>().join(",")
     ))
 }
