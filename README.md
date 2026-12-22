@@ -14,7 +14,7 @@ cargo run --release -- examples/scale.musicxml scale-fingered.musicxml
 
 ## 自分の楽譜を使う
 
-楽譜ソフトからピアノ1パートを非圧縮MusicXML（UTF-8、score-partwise）で書き出します。Windowsではビルド後に次のように実行できます。
+楽譜ソフトからピアノ1パートを非圧縮MusicXML（UTF-8、名前空間なしのscore-partwise）で書き出します。Windowsではビルド後に次のように実行できます。
 
 ```powershell
 cargo build --release
@@ -71,3 +71,33 @@ cargo run --release -- bench > results-v020.csv
 ```
 
 従来の右手用合成データと評価関数は `bench` で実行できます。引数なしではヘルプを表示します。ベンチマーク専用の時間差による跳躍制限はMusicXML処理には適用せず、黒鍵の追加コストはベンチマークには適用しません。CSVは条件ごとに5回計測した中央値（マイクロ秒、検証と参照解計算を除く）、厳密解との比較、最大保持状態数、統合候補数を含みます。bench は BEM-1 の速度を測定しません。ビーム幅を広げても結果が単調に改善する保証はありません。
+
+## 競合実装との比較（2026-12-22）
+
+公開文書に基づく機能比較です。競合の実行・同一条件での速度測定は未実施です。公開ソースとOSI承認ライセンスは区別し、未確認のライセンスは断定しません。
+
+| 実装 | 方式 | 入出力・特徴 | ライセンス |
+|---|---|---|---|
+| BCNO-APF | Rust・BEM-1イベントDP / Beam、classic | 非圧縮MusicXML、固定指、保持音、テンポ、重み学習 | リポジトリのライセンスを参照 |
+| [PianoPlayer](https://github.com/marcomusy/pianoplayer) | 身体移動コスト・先読み探索 | MusicXML/MXL/MIDI/PIG、GUI、手サイズ、固定指 | 要確認 |
+| [autofingering](https://github.com/thegreatkwanghyeon/autofingering) | HMM | MusicXML、PIG学習、CLI | MIT |
+| [ArGNN / ArLSTM](https://github.com/PRamoneda/Automatic-Piano-Fingering) | 自己回帰GNN/LSTM | PIG/ThumbSet、学習済みモデル、研究用コード | 要確認 |
+| [Chirality](https://pypi.org/project/chirality/) | DP、VNS、HMM、PPO | 複数ソルバー、身体コスト、PIG学習 | 要確認 |
+| [piano_fingering](https://github.com/Kanma/piano_fingering) | 運指コスト探索 | MIDI音高列のPython API | MIT |
+| [PianoFingering.jl](https://github.com/JuliaMusic/PianoFingering.jl) | モデルベースRL | MusicXML/PIG、実験的、2024年にアーカイブ | 要確認 |
+
+身体モデルのコード比較、外部報告値、旧試作の実測記録と改善計画は [詳細技術資料](docs/competitive-analysis.md) を参照してください。
+
+### 定量比較（未測定）
+
+| 実装 | PIG General / Highest / Soft / Recombination | CPU p50/p95 | Peak RSS | 成功率 |
+|---|---|---|---|---|
+| BCNO-APF | 未測定 | 未測定 | 未測定 | 未測定 |
+| PianoPlayer | 未測定 | 未測定 | 未測定 | 未測定 |
+| autofingering | 未測定 | 未測定 | 未測定 | 未測定 |
+| ArGNNThumb-s | 再現待ち | 未測定 | 未測定 | 未測定 |
+| Chirality | 未測定 | 未測定 | 未測定 | 未測定 |
+| piano_fingering | 未測定 | 未測定 | 未測定 | 未測定 |
+| PianoFingering.jl | 未測定 | 未測定 | 未測定 | 未測定 |
+
+比較は [#3](https://github.com/xmeta/bcno-apf/issues/3) の研究目標および [#2](https://github.com/xmeta/bcno-apf/issues/2) の高速化と連動させます。各実装のコミット・依存関係・ライセンス・モデル/データ利用条件を固定し、同一PIG分割、[APF_eval](https://github.com/PRamoneda/APF_eval)、同一CPU/スレッド数で比較します。ソルバー単体と読み込み・推論・書き出しを含む時間は分離し、失敗・タイムアウト・非対応入力を除外せず報告します。共通対応範囲と全入力でのカバレッジを別集計します。合成楽譜の最適化コストは異なる目的関数間で直接比較しません。生データ、再現手順、信頼区間を公開可能な範囲で添付し、実証前にSOTAを主張しません。
