@@ -99,6 +99,36 @@ def verify_manifest(root, report, manifest):
             raise ValueError("upstream content mismatch: "+name)
 
 
+def labelled_segments(aligned):
+    """Conservative complete-label windows; never bridge unknown notes.
+
+    Reject an entire onset group if any note lacks a label. A segment
+    boundary also discards overlapping notes to avoid truncated occupancy.
+    """
+    from itertools import groupby
+    ordered = sorted(aligned, key=lambda row: row[0])
+    segment = []
+    blocked_until = Decimal("-Infinity")
+    for onset, group in groupby(ordered, key=lambda row: row[0][0]):
+        rows = list(group)
+        if any(label is None for _, label in rows):
+            blocked_until = max(blocked_until, *(key[1] for key, _ in rows))
+            while segment and any(key[1] > onset for key, _ in segment):
+                last_onset = segment[-1][0][0]
+                removed = [row for row in segment if row[0][0] == last_onset]
+                segment = [row for row in segment if row[0][0] != last_onset]
+                blocked_until = max(blocked_until, *(key[1] for key, _ in removed))
+            if segment:
+                yield segment
+            segment = []
+        elif onset < blocked_until:
+            blocked_until = max(blocked_until, *(key[1] for key, _ in rows))
+        else:
+            segment.extend(rows)
+    if segment:
+        yield segment
+
+
 def performer_overlap(records, splits):
     """Aggregate metadata identity overlap without exporting performer names."""
     def identities(r):
