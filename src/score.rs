@@ -5,7 +5,7 @@ use std::{collections::HashMap, fs, io::Write};
 mod mxl;
 
 type Result<T> = std::result::Result<T, String>;
-const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left] [--beam N] [--bpm N] [--weights FILE | --classic]
+const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N] [--beam N] [--bpm N] [--weights FILE | --classic]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
@@ -47,6 +47,14 @@ pub fn run() -> Result<()> {
             "--weights" => model.weights = Some(load_weights(opts.next().ok_or(HELP)?)?),
             "--bpm" => model.bpm = Some(bpm(opts.next().ok_or(HELP)?)?),
             "--left" => left = true,
+            "--split-midi" => {
+                model.split = Some(
+                    opts.next()
+                        .and_then(|v| v.parse::<i32>().ok())
+                        .filter(|v| (22..=108).contains(v))
+                        .ok_or("--split-midi requires MIDI 22..108")?,
+                );
+            }
             "--beam" => {
                 width = Some(
                     opts.next()
@@ -60,6 +68,9 @@ pub fn run() -> Result<()> {
     }
     if model.classic && (model.weights.is_some() || model.bpm.is_some()) {
         return Err("--classic は --weights や --bpm と併用できません".into());
+    }
+    if left && model.split.is_some() {
+        return Err("--left and --split-midi are mutually exclusive".into());
     }
     let input = mxl::read(&args[0])?;
     let (output, count) = generate(&input, left, width, model)?;
@@ -123,6 +134,7 @@ fn read_part<'a, 'b>(
     part: Node<'a, 'b>,
     left: bool,
     clock: &mut bem::Clock,
+    split: Option<i32>,
 ) -> Result<[Vec<Event<'a, 'b>>; 2]> {
     let mut hands: [Vec<Event>; 2] = [vec![], vec![]];
     let mut ties = HashMap::<(usize, i32), usize>::new();
@@ -212,6 +224,7 @@ fn read_part<'a, 'b>(
                 _ => return Err("譜表番号と手の設定を確認してください".into()),
             };
             let key = pitch(n)?;
+            let hand = split.map_or(hand, |threshold| usize::from(key < threshold));
             // Reflect around D (the black-key pattern is symmetric about D).
             let p = if hand == 1 { 124 - key } else { key };
             let mut marks = n.descendants().filter(|v| {
@@ -330,6 +343,7 @@ fn extract<'a, 'b>(
     doc: &'a Document<'b>,
     left: bool,
     clock: &mut bem::Clock,
+    split: Option<i32>,
 ) -> Result<[Vec<Event<'a, 'b>>; 2]> {
     if doc
         .descendants()
@@ -346,7 +360,7 @@ fn extract<'a, 'b>(
     if parts.next().is_some() {
         return Err("ピアノ1パートのみを指定してください".into());
     }
-    let mut hands = read_part(part, left, clock)?;
+    let mut hands = read_part(part, left, clock, split)?;
     if hands.iter().all(Vec::is_empty) {
         return Err("音符がありません".into());
     }
@@ -364,6 +378,7 @@ fn annotate(input: &str, left: bool, width: Option<usize>) -> Result<(String, us
 #[derive(Default)]
 struct Model {
     classic: bool,
+    split: Option<i32>,
     bpm: Option<f64>,
     weights: Option<bem::Features>,
 }
@@ -378,7 +393,7 @@ fn generate(
         override_bpm: if model.classic { Some(120.) } else { model.bpm },
         ..Default::default()
     };
-    let hands = extract(&doc, left, &mut clock)?;
+    let hands = extract(&doc, left, &mut clock, model.split)?;
     let mut edits = Vec::new();
     for (hand, events) in hands.iter().enumerate() {
         let notes: Vec<_> = events.iter().map(|e| e.note).collect();
@@ -486,7 +501,7 @@ fn train_crf(args: &[String]) -> Result<()> {
             let input = mxl::read(file)?;
             let doc = parse_xml(&input)?;
             let mut clock = bem::Clock::default();
-            let events = extract(&doc, false, &mut clock)?;
+            let events = extract(&doc, false, &mut clock, None)?;
             let notes = events
                 .each_ref()
                 .map(|hand| hand.iter().map(|e| e.note).collect::<Vec<_>>());
@@ -526,7 +541,7 @@ fn train(args: &[String]) -> Result<()> {
         let input = mxl::read(file)?;
         let doc = parse_xml(&input)?;
         let mut clock = bem::Clock::default();
-        let hands = extract(&doc, false, &mut clock)?;
+        let hands = extract(&doc, false, &mut clock, None)?;
         let mut samples = vec![];
         for events in hands.iter().filter(|e| !e.is_empty()) {
             let ns: Vec<_> = events.iter().map(|e| e.note).collect();
@@ -594,6 +609,25 @@ mod tests {
     }
     fn note(step: &str, extra: &str) -> String {
         format!("<note><pitch><step>{step}</step><octave>4</octave></pitch><duration>1</duration>{extra}</note>")
+    }
+    #[test]
+    fn explicit_pitch_split() {
+        let xml = simple(
+            &(note("C", "").replace("<octave>4", "<octave>1")
+                + &note("D", "<chord/>").replace("<octave>4", "<octave>5")),
+        );
+        assert!(annotate(&xml, false, None).is_err());
+        let model = Model {
+            split: Some(60),
+            ..Default::default()
+        };
+        let (out, count) = generate(&xml, false, None, model).unwrap();
+        assert_eq!(count, 2);
+        let doc = parse_xml(&out).unwrap();
+        let hands = extract(&doc, false, &mut bem::Clock::default(), Some(60)).unwrap();
+        assert_eq!(hands[0][0].note.p, 74);
+        assert_eq!(hands[1][0].note.p, 100);
+        assert!(hands.iter().all(|h| h.len() == 1 && h[0].fixed.is_some()));
     }
     #[test]
     fn left_and_fixed() {

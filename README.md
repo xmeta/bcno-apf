@@ -116,3 +116,14 @@ other rootfiles and embedded assets are not preserved. UTF-8 score XML is
 required, as for uncompressed input. Container XML is limited to 1 MiB and
 score XML to 64 MiB when decompressed; these are not total process memory caps.
 Existing output files are never overwritten.
+
+### Explicit pitch-based hand assignment (experimental)
+
+    bcno-apf input.mxl output.mxl --split-midi 60
+
+Notes below the threshold use the left hand; notes at or above it use the
+right hand, regardless of staff 1/2. The threshold is MIDI 22..108.
+This is a fixed partition, not joint hand optimization. It preserves the
+original staff layout and does not encode hand assignments in the output;
+reuse the same option when processing that output. Training still uses staff
+assignment. Do not combine with --left. Physical constraints remain unchanged.
