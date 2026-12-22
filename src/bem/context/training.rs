@@ -741,40 +741,203 @@ mod tests {
         );
     }
 
-    fn brute_path(
+    // Independent test oracle: it deliberately does not call Attack::advance,
+    // context(), span(), turn() or valid(). These formulas duplicate the
+    // documented BEM feature semantics so errors in the production feature
+    // paths cannot be hidden by sharing their implementation.
+    const ORACLE_SPANS: [[i32; 6]; 10] = [
+        [1, 1, 1, 5, 8, 10],
+        [1, 1, 3, 7, 10, 12],
+        [1, 1, 5, 9, 12, 14],
+        [1, 1, 7, 10, 13, 15],
+        [1, 1, 1, 2, 3, 5],
+        [1, 1, 3, 4, 5, 7],
+        [2, 2, 5, 6, 8, 10],
+        [1, 1, 1, 2, 2, 4],
+        [1, 1, 3, 4, 5, 7],
+        [1, 1, 1, 2, 3, 5],
+    ];
+    const ORACLE_FINGER_OFFSETS: [i32; 5] = [0, 2, 4, 6, 8];
+    const ORACLE_KEY_OFFSETS: [i32; 12] = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12];
+
+    fn oracle_x(pitch: i32) -> i32 {
+        14 * pitch.div_euclid(12) + ORACLE_KEY_OFFSETS[pitch.rem_euclid(12) as usize]
+    }
+
+    fn oracle_span(low: usize, high: usize, distance: i32) -> Option<i64> {
+        let [min, comfortable_min, relaxed_min, relaxed_max, comfortable_max, max] =
+            ORACLE_SPANS[[0, 4, 7, 9][low] + high - low - 1];
+        if !(min..=max).contains(&distance) {
+            return None;
+        }
+        let strain = (distance - distance.clamp(relaxed_min, relaxed_max)).pow(2)
+            + 3 * (distance - distance.clamp(comfortable_min, comfortable_max)).pow(2);
+        Some(strain.into())
+    }
+
+    #[derive(Clone, Copy, Default)]
+    struct OracleState {
+        held: [Option<Note>; 5],
+        wrist: Option<i32>,
+        last: Option<(i32, usize)>,
+        prior: Option<(i32, usize)>,
+    }
+
+    fn oracle_turn(
+        before: i32,
+        previous: i32,
+        pitch: i32,
+        before_finger: usize,
+        previous_finger: usize,
+        finger: usize,
+    ) -> i64 {
+        i64::from(
+            (before_finger == 0
+                && finger == 0
+                && previous_finger != 0
+                && (previous - before) * (pitch - previous) > 0)
+                || matches!(
+                    (before_finger, previous_finger, finger),
+                    (2, 4, 3) | (3, 4, 2)
+                ),
+        )
+    }
+
+    fn oracle_advance(
         notes: &[Note],
+        fingers: &[usize; 5],
+        ms: i64,
+        next_onset: i32,
+        old: OracleState,
+    ) -> Option<(OracleState, [i64; 9])> {
+        let mut state = old;
+        let mut features = [0i64; 9];
+        for (&note, &finger) in notes.iter().zip(fingers) {
+            if state.held[finger].is_some() {
+                return None;
+            }
+            for (held_finger, held) in state.held.iter().enumerate() {
+                if let Some(held_note) = held {
+                    let distance = note.p - held_note.p;
+                    features[0] += if held_finger < finger {
+                        oracle_span(held_finger, finger, distance)?
+                    } else {
+                        oracle_span(finger, held_finger, -distance)?
+                    };
+                }
+            }
+            if matches!(finger, 0 | 4) && matches!(note.p.rem_euclid(12), 1 | 3 | 6 | 8 | 10) {
+                features[4] += 1;
+            }
+            state.held[finger] = Some(note);
+        }
+        let mut sum = 0;
+        let mut count = 0;
+        for (finger, held) in state.held.iter().enumerate() {
+            if let Some(note) = held {
+                sum += oracle_x(note.p) - ORACLE_FINGER_OFFSETS[finger];
+                count += 1;
+            }
+        }
+        let wrist = (sum + count / 2) / count;
+        for (finger, held) in state.held.iter().enumerate() {
+            if let Some(note) = held {
+                features[0] +=
+                    i64::from((oracle_x(note.p) - ORACLE_FINGER_OFFSETS[finger] - wrist).abs());
+            }
+        }
+        state.wrist = Some(wrist);
+        if let Some(old_wrist) = old.wrist {
+            let shift = i64::from((wrist - old_wrist).abs());
+            features[1] = shift;
+            features[7] = (shift * 20 - ms).max(0) / 20;
+        }
+        state.last = None;
+        state.prior = None;
+        if let [note] = notes {
+            let finger = fingers[0];
+            state.last = Some((note.p, finger));
+            if let Some((previous_pitch, previous_finger)) = old.last {
+                state.prior = old.last;
+                if note.p == previous_pitch {
+                    if ms < 150 && previous_finger == finger {
+                        features[5] = 1;
+                    }
+                } else if previous_finger == finger {
+                    features[8] = 1;
+                } else if (note.p > previous_pitch) != (finger > previous_finger) {
+                    if finger.min(previous_finger) == 0 {
+                        features[3] = 1 + i64::from(finger.max(previous_finger) == 4) * 3;
+                    } else {
+                        features[2] = 1;
+                    }
+                }
+                if let Some((before, before_finger)) = old.prior {
+                    features[6] = oracle_turn(
+                        before,
+                        previous_pitch,
+                        note.p,
+                        before_finger,
+                        previous_finger,
+                        finger,
+                    );
+                }
+            }
+        }
+        for held in &mut state.held {
+            if held.is_some_and(|note| note.off <= next_onset) {
+                *held = None;
+            }
+        }
+        Some((state, features))
+    }
+
+    fn oracle_context(chord: bool, first: bool, ms: i64) -> usize {
+        usize::from(chord) + 2 * usize::from(!first && ms <= 150)
+    }
+
+    fn oracle_path(
+        notes: &[Note],
+        pins: &[Option<usize>],
         path: &[usize],
         clock: &Clock,
         w: [[f64; 9]; 4],
-    ) -> (f64, [[f64; 9]; 4]) {
-        let mut state = State::default();
+    ) -> Option<(f64, [[f64; 9]; 4])> {
+        if notes.len() != path.len() || notes.len() != pins.len() {
+            return None;
+        }
+        let mut state = OracleState::default();
         let mut energy = 0.;
         let mut features = [[0.; 9]; 4];
-        let (mut start, mut prev) = (0, 0);
+        let mut start = 0;
+        let mut previous_onset = 0;
         while start < notes.len() {
             let on = notes[start].on;
             let end = start + notes[start..].partition_point(|n| n.on == on);
-            let attack = Attack {
-                notes: &notes[start..end],
-                ms: clock.ms(prev, on),
-                next: notes.get(end).map_or(i32::MAX, |n| n.on),
-            };
-            let c = context(&attack, start == 0);
-            let mut fs = [0; 5];
-            fs[..end - start].copy_from_slice(&path[start..end]);
-            let (next, phi) = attack.advance(state, fs).unwrap();
-            state = next;
-            for j in 0..9 {
-                features[c][j] += phi[j] as f64;
-                energy += phi[j] as f64 * w[c][j];
+            let mut fingers = [0usize; 5];
+            for i in start..end {
+                if pins[i].is_some_and(|pin| pin != path[i]) || path[i] >= 5 {
+                    return None;
+                }
+                fingers[i - start] = path[i];
             }
-            prev = on;
+            let ms = clock.ms(previous_onset, on);
+            let context = oracle_context(end - start > 1, start == 0, ms);
+            let next_onset = notes.get(end).map_or(i32::MAX, |note| note.on);
+            let (next_state, phi) =
+                oracle_advance(&notes[start..end], &fingers, ms, next_onset, state)?;
+            state = next_state;
+            for j in 0..9 {
+                features[context][j] += phi[j] as f64;
+                energy += phi[j] as f64 * w[context][j];
+            }
+            previous_onset = on;
             start = end;
         }
-        (energy, features)
+        Some((energy, features))
     }
 
-    fn brute_partition(
+    fn oracle_partition(
         notes: &[Note],
         pins: &[Option<usize>],
         clock: &Clock,
@@ -788,10 +951,9 @@ mod tests {
                 *slot = code % 5;
                 code /= 5;
             }
-            if !crate::bem::valid(notes, pins, &path) {
-                continue;
+            if let Some(result) = oracle_path(notes, pins, &path, clock, w) {
+                paths.push(result);
             }
-            paths.push(brute_path(notes, &path, clock, w));
         }
         assert!(!paths.is_empty());
         let peak = paths.iter().map(|p| -p.0).fold(f64::NEG_INFINITY, f64::max);
@@ -810,7 +972,7 @@ mod tests {
     }
 
     #[test]
-    fn joint_reference_objective_matches_bruteforce_oracle() {
+    fn joint_reference_objective_matches_independent_oracle() {
         let clock = Clock {
             divisions: 4,
             ..Default::default()
@@ -819,22 +981,50 @@ mod tests {
             Note {
                 p: 60,
                 on: 0,
-                off: 1,
+                off: 2,
             },
             Note {
-                p: 62,
+                p: 64,
+                on: 0,
+                off: 2,
+            },
+            Note {
+                p: 67,
+                on: 0,
+                off: 2,
+            },
+            Note {
+                p: 69,
+                on: 1,
+                off: 2,
+            },
+            Note {
+                p: 72,
                 on: 1,
                 off: 2,
             },
         ];
-        let left = vec![Note {
-            p: 52,
-            on: 0,
-            off: 2,
-        }];
+        let left = vec![
+            Note {
+                p: 48,
+                on: 0,
+                off: 2,
+            },
+            Note {
+                p: 52,
+                on: 0,
+                off: 2,
+            },
+        ];
         let references = vec![
-            [vec![Some(0), Some(1)], vec![Some(4)]],
-            [vec![Some(1), Some(2)], vec![Some(3)]],
+            [
+                vec![Some(0), Some(1), Some(2), Some(3), Some(4)],
+                vec![Some(0), Some(2)],
+            ],
+            [
+                vec![Some(0), Some(1), Some(2), Some(3), Some(4)],
+                vec![Some(1), Some(2)],
+            ],
         ];
         let data = vec![score(
             [right.clone(), left.clone()],
@@ -847,8 +1037,8 @@ mod tests {
                 0.11 * (c as f64 + 1.) + 0.07 * (j as f64 + 1.) + 0.03 * ((c * 9 + j) % 5) as f64
             })
         });
-        let (zr, mr) = brute_partition(&right, &vec![None; 2], &clock, w);
-        let (zl, ml) = brute_partition(&left, &vec![None; 1], &clock, w);
+        let (zr, mr) = oracle_partition(&right, &[None; 5], &clock, w);
+        let (zl, ml) = oracle_partition(&left, &[None; 2], &clock, w);
         let free_z = zr + zl;
         let mut free_mean = [[0.; 9]; 4];
         for c in 0..4 {
@@ -862,8 +1052,9 @@ mod tests {
             let mut phi = [[0.; 9]; 4];
             for (hand, notes) in [&right, &left].into_iter().enumerate() {
                 let path: Vec<usize> = reference[hand].iter().map(|p| p.unwrap()).collect();
-                assert!(crate::bem::valid(notes, &reference[hand], &path));
-                let (hand_energy, hand_phi) = brute_path(notes, &path, &clock, w);
+                let (hand_energy, hand_phi) =
+                    oracle_path(notes, &reference[hand], &path, &clock, w)
+                        .expect("reference path must be valid in the independent oracle");
                 energy += hand_energy;
                 for c in 0..4 {
                     for j in 0..9 {
