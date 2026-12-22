@@ -859,6 +859,28 @@ fn train_crf(args: &[String]) -> Result<()> {
     writeln!(file, "BEM-1-semitone-v2 {values}").map_err(|e| e.to_string())
 }
 
+fn publish_with_cleanup(
+    temporary: &std::path::Path,
+    path: &std::path::Path,
+    output: &str,
+    cleanup: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+) -> Result<()> {
+    // Publication commits when the hard link succeeds: the final path now
+    // references the complete, synced file. Removing the temporary name is
+    // best effort and must not turn a successful publication into an error.
+    if let Err(error) = fs::hard_link(temporary, path) {
+        let _ = cleanup(temporary);
+        return Err(error.to_string());
+    }
+    if let Err(error) = cleanup(temporary) {
+        eprintln!(
+            "warning: published {output}, but could not remove temporary file {}: {error}",
+            temporary.display()
+        );
+    }
+    Ok(())
+}
+
 fn write_new_atomic(output: &str, bytes: &[u8]) -> Result<()> {
     use std::ffi::OsString;
     use std::path::Path;
@@ -895,10 +917,7 @@ fn write_new_atomic(output: &str, bytes: &[u8]) -> Result<()> {
         let _ = fs::remove_file(&temporary);
         return Err(e.to_string());
     }
-    let linked = fs::hard_link(&temporary, path);
-    let cleaned = fs::remove_file(&temporary);
-    linked.map_err(|e| e.to_string())?;
-    cleaned.map_err(|e| e.to_string())
+    publish_with_cleanup(&temporary, path, output, |path| fs::remove_file(path))
 }
 
 fn train_context(args: &[String]) -> Result<()> {
@@ -1216,6 +1235,15 @@ mod tests {
         fs::create_dir(&target_dir).unwrap();
         assert!(write_new_atomic(target_dir.to_str().unwrap(), b"x").is_err());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        let temporary = dir.join("leftover.tmp");
+        let published = dir.join("published.bem2");
+        fs::write(&temporary, b"published").unwrap();
+        publish_with_cleanup(&temporary, &published, published.to_str().unwrap(), |_| {
+            Err(std::io::Error::other("cleanup failed"))
+        })
+        .unwrap();
+        assert_eq!(fs::read(&published).unwrap(), b"published");
+        assert!(temporary.exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 

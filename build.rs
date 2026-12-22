@@ -87,16 +87,15 @@ fn main() {
     {
         sanitize(&raw)
     } else if let Some(commit) = git(&manifest, &["rev-parse", "HEAD"]) {
-        let dirty = git(
+        let suffix = match git(
             &manifest,
             &["status", "--porcelain", "--untracked-files=no"],
-        )
-        .is_some_and(|status| !status.is_empty());
-        if dirty {
-            sanitize(&format!("{commit}-dirty"))
-        } else {
-            sanitize(&commit)
-        }
+        ) {
+            Some(status) if !status.is_empty() => "-dirty",
+            Some(_) => "",
+            None => "-dirty-unknown",
+        };
+        sanitize(&format!("{commit}{suffix}"))
     } else {
         "unknown".into()
     };
