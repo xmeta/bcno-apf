@@ -295,6 +295,18 @@ fn event_dp_impl(
     budget: usize,
     prune: bool,
 ) -> Result<(i64, Vec<(usize, usize)>), Failure> {
+    event_dp_bounds(notes, pins, clock, weights, budget, prune, false)
+}
+
+fn event_dp_bounds(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+    budget: usize,
+    prune: bool,
+    lower: bool,
+) -> Result<(i64, Vec<(usize, usize)>), Failure> {
     if notes.len() != pins.len()
         || notes
             .iter()
@@ -326,6 +338,18 @@ fn event_dp_impl(
     }
     let mut order: Vec<_> = (0..notes.len()).collect();
     order.sort_by_key(|&i| (notes[i].on, notes[i].p, i));
+    let mut suffix = vec![0i64; order.len() + 1];
+    if lower {
+        let mut end = order.len();
+        while end > 0 {
+            let on = notes[order[end - 1]].on;
+            let start = order[..end].partition_point(|&i| notes[i].on < on);
+            let bound = attack_lower_bound(notes, pins, &order[start..end], weights)
+                .ok_or(Failure::Infeasible)?;
+            suffix[start] = suffix[end] + bound;
+            end = start;
+        }
+    }
     // Stable traversal retains the first equal-cost predecessor.
     // Tie order is deterministic, not the old global lexicographic path order.
     let mut layer = vec![(JointState::default(), 0i64, usize::MAX)];
@@ -400,7 +424,10 @@ fn event_dp_impl(
                         if !feasible {
                             continue;
                         }
-                        if upper.as_ref().is_some_and(|(bound, _)| value > *bound) {
+                        if upper
+                            .as_ref()
+                            .is_some_and(|(bound, _)| value + suffix[end] > *bound)
+                        {
                             continue;
                         }
                         let mut candidate = [0u8; 10];
@@ -994,5 +1021,152 @@ fn joint_benchmark() {
             "notes={n} full_us={:?} backpointer_us={:?}",
             times[0], times[1]
         );
+    }
+}
+
+// Only costs intrinsic to newly attacked notes: held notes can change wrist
+// posture, so no wrist term is included in this relaxation.
+fn attack_lower_bound(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    ids: &[usize],
+    weights: Features,
+) -> Option<i64> {
+    if ids.len() > 10 {
+        return None;
+    }
+    let mut best = None;
+    for mask in 0..(1usize << ids.len()) {
+        let mut groups = [vec![], vec![]];
+        for (j, &i) in ids.iter().enumerate() {
+            let h = (mask >> j) & 1;
+            let p = if h == 1 { 124 - notes[i].p } else { notes[i].p };
+            groups[h].push((p, i));
+        }
+        let mut total = 0;
+        let mut feasible = true;
+        for g in &mut groups {
+            if g.is_empty() {
+                continue;
+            }
+            if g.len() > 5 {
+                feasible = false;
+                break;
+            }
+            g.sort_unstable();
+            let mut minimum = None;
+            for fs in choices(&g.iter().map(|&(_, i)| pins[i]).collect::<Vec<_>>()) {
+                let mut c = 0;
+                let mut valid = true;
+                for (j, &(p, _)) in g.iter().enumerate() {
+                    if matches!(fs[j], 0 | 4) && matches!(p % 12, 1 | 3 | 6 | 8 | 10) {
+                        c += weights[4];
+                    }
+                    for k in 0..j {
+                        if let Some(v) = span(fs[k], fs[j], p - g[k].0) {
+                            c += v * weights[0];
+                        } else {
+                            valid = false;
+                            break;
+                        }
+                    }
+                }
+                if valid {
+                    minimum = Some(minimum.map_or(c, |m: i64| m.min(c)));
+                }
+            }
+            if let Some(c) = minimum {
+                total += c;
+            } else {
+                feasible = false;
+                break;
+            }
+        }
+        if feasible {
+            best = Some(best.map_or(total, |m: i64| m.min(total)));
+        }
+    }
+    best
+}
+
+#[test]
+fn intrinsic_bound_is_admissible() {
+    let clock = Clock {
+        divisions: 8,
+        ..Clock::default()
+    };
+    for seed in 0..32 {
+        let notes: Vec<_> = (0..4)
+            .map(|i| Note {
+                p: 48 + (seed * 7 + i * 9) % 37,
+                on: (i / 2) * 4,
+                off: (i / 2) * 4 + 1 + (seed + i) % 7,
+            })
+            .collect();
+        let pins = [Some(0), None, Some(4), None];
+        for weights in [DEFAULT, [0; 9], [1, 3, 2, 7, 9, 4, 8, 2, 9]] {
+            let expected = oracle(&notes, &pins, &clock, weights, 16);
+            let actual = event_dp_bounds(&notes, &pins, &clock, weights, 1_000_000, true, true);
+            assert_eq!(actual.as_ref().map(|v| v.0), expected.as_ref().map(|v| v.0));
+            if let Ok((c, path)) = actual {
+                let lb = attack_lower_bound(&notes, &pins, &[0, 1], weights).unwrap()
+                    + attack_lower_bound(&notes, &pins, &[2, 3], weights).unwrap();
+                assert!(lb <= c);
+                assert_eq!(replay_joint(&notes, &pins, &path, &clock, weights), Some(c));
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "manual release benchmark"]
+fn suffix_benchmark() {
+    let clock = Clock {
+        divisions: 8,
+        ..Clock::default()
+    };
+    for chord in [false, true] {
+        for n in [8, 16, 32, 64] {
+            let notes: Vec<_> = (0..n)
+                .map(|i| Note {
+                    p: 48 + (i * 7) % 25,
+                    on: if chord { (i / 2) * 4 } else { i * 4 },
+                    off: if chord { (i / 2) * 4 + 3 } else { i * 4 + 3 },
+                })
+                .collect();
+            let pins: Vec<_> = (0..n)
+                .map(|i| if chord && i % 3 == 0 { Some(0) } else { None })
+                .collect();
+            let mut times = [vec![], vec![]];
+            let mut results = [None, None];
+            for rep in 0..6 {
+                for k in [rep % 2, 1 - rep % 2] {
+                    let start = std::time::Instant::now();
+                    let result =
+                        event_dp_bounds(&notes, &pins, &clock, DEFAULT, 1_000_000, true, k == 1);
+                    let us = start.elapsed().as_micros();
+                    if let Ok((c, ref path)) = result {
+                        assert_eq!(replay_joint(&notes, &pins, path, &clock, DEFAULT), Some(c));
+                    }
+                    let status = result.map(|v| v.0);
+                    if rep == 0 {
+                        results[k] = Some(status);
+                    } else {
+                        assert_eq!(results[k].as_ref(), Some(&status));
+                        times[k].push(us);
+                    }
+                }
+            }
+            if let [Some(Ok(a)), Some(Ok(b))] = &results {
+                assert_eq!(a, b);
+            }
+            for t in &mut times {
+                t.sort_unstable();
+            }
+            println!(
+                "chord={chord} n={n} results={results:?} median_us={:?}",
+                [times[0][2], times[1][2]]
+            );
+        }
     }
 }
