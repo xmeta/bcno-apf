@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from pianovam import audit, verify_upstream, read, align, labelled_segments, segment_xml, REVISION
 
@@ -36,6 +37,42 @@ def verify_windows(root, directory, report, manifest):
     if {p.name for p in directory.glob("*.xml")} != {r["file"] for r in rows}:
         raise ValueError("XML inventory mismatch")
     return index
+
+
+def verify_partial_xml(original, partial):
+    """Check deletion-only fingering transformation; not minimality."""
+    a, b = ET.fromstring(original), ET.fromstring(partial)
+    an, bn = a.findall(".//note"), b.findall(".//note")
+    if not an or len(an) != len(bn):
+        raise ValueError("partial note count mismatch")
+    def location(note, target):
+        for i, notation in enumerate(note):
+            for j, technical in enumerate(notation):
+                for k, child in enumerate(technical):
+                    if child is target:
+                        return i, j, k
+        raise ValueError("invalid fingering location")
+
+    retained = 0
+    for x, y in zip(an, bn):
+        xf = x.findall("notations/technical/fingering")
+        yf = y.findall("notations/technical/fingering")
+        if len(xf) != 1 or len(yf) > 1:
+            raise ValueError("invalid fingering count")
+        if yf:
+            if (ET.tostring(xf[0]) != ET.tostring(yf[0])
+                    or location(x, xf[0]) != location(y, yf[0])):
+                raise ValueError("retained fingering changed")
+            retained += 1
+        for note in (x, y):
+            for technical in note.findall("notations/technical"):
+                for finger in technical.findall("fingering"):
+                    technical.remove(finger)
+    if ET.tostring(a) != ET.tostring(b):
+        raise ValueError("non-fingering content changed")
+    if not retained:
+        raise ValueError("no retained labels")
+    return len(an), retained
 
 
 def main():
