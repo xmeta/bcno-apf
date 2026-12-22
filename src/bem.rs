@@ -448,6 +448,8 @@ pub(crate) enum SearchFailure {
         pins: Vec<Option<usize>>,
         previous_states: usize,
         choices: usize,
+        occupied: usize,
+        geometry: usize,
         beam: Option<usize>,
     },
     VerificationFailed,
@@ -477,10 +479,12 @@ impl std::fmt::Display for SearchFailure {
                 pins,
                 previous_states,
                 choices,
+                occupied,
+                geometry,
                 beam,
             } => write!(
                 f,
-                "tick={tick}, model pitches={pitches:?}, pins={pins:?}, previous states={previous_states}, finger combinations={choices}, beam={beam:?}"
+                "tick={tick}, model pitches={pitches:?}, pins={pins:?}, previous states={previous_states}, finger combinations={choices}, beam={beam:?}, occupied={occupied}, geometry={geometry}"
             ),
             Self::VerificationFailed => f.write_str("search or path validation failed"),
         }
@@ -523,6 +527,8 @@ fn sparse_limited(
         };
         let weights = model(&attack, start == 0);
         let candidates = choices(&pins[start..end]);
+        let mut occupied = 0;
+        let mut geometry = 0;
         for (rank, &(old, total, parent)) in layer.iter().enumerate() {
             for &fs in &candidates {
                 if let Some(l) = &mut limits {
@@ -534,7 +540,18 @@ fn sparse_limited(
                     }
                     l.transitions -= 1;
                 }
-                if let Some((s, a)) = attack.advance(old, fs) {
+                let (s, a) = match attack.advance_checked(old, fs) {
+                    Ok(value) => value,
+                    Err(AttackRejection::OccupiedFinger) => {
+                        occupied += 1;
+                        continue;
+                    }
+                    Err(AttackRejection::PairGeometry) => {
+                        geometry += 1;
+                        continue;
+                    }
+                };
+                {
                     let item = (total + cost(a, weights), rank, fs, parent);
                     if limits.is_some_and(|l| best.len() >= l.states) && !best.contains_key(&s) {
                         return Err(SearchFailure::StateLimit {
@@ -554,6 +571,8 @@ fn sparse_limited(
                 pins: pins[start..end].to_vec(),
                 previous_states: layer.len(),
                 choices: candidates.len(),
+                occupied,
+                geometry,
                 beam: width,
             });
         }
@@ -629,6 +648,24 @@ mod tests {
         assert!(err.contains("tick=4"));
         assert!(err.contains("[60, 76]"));
         assert!(err.contains("beam=None"));
+        assert!(err.contains("occupied=0"));
+        assert!(err.contains("geometry=50"));
+    }
+
+    #[test]
+    fn diagnostic_occupied_finger() {
+        let notes = [n(60, 0, 8), n(62, 4, 8)];
+        let err = solve_diagnostic(
+            &notes,
+            &[Some(0), Some(0)],
+            &Clock::default(),
+            None,
+            DEFAULT,
+        )
+        .err()
+        .unwrap();
+        assert!(err.contains("occupied=1"));
+        assert!(err.contains("geometry=0"));
     }
 
     #[test]
