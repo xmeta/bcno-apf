@@ -4,5 +4,6 @@ version = "0.2.0"
 edition = "2021"
 
 [dependencies]
+midly = { version = "0.5.3", default-features = false, features = ["std"] }
 roxmltree = "0.21"
 zip = { version = "2", default-features = false, features = ["deflate"] }

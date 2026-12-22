@@ -127,3 +127,14 @@ This is a fixed partition, not joint hand optimization. It preserves the
 original staff layout and does not encode hand assignments in the output;
 reuse the same option when processing that output. Training still uses staff
 assignment. Do not combine with --left. Physical constraints remain unchanged.
+
+### Experimental MIDI input
+
+    bcno-apf input.mid output.json --split-midi 60
+
+SMF type 0/1 with PPQN timing, explicit fixed pitch split or --left.
+JSON contains tick intervals, PPQN, source track/channel, velocity, hand and
+finger. Tempo changes affect BEM costs; pedal and program changes are ignored.
+All non-percussion tracks are treated as piano; use a piano-only MIDI file.
+No automatic hand assignment, MIDI training, or MIDI output yet.
+Input limit 16 MiB; this is not a bound on solver memory or runtime.
