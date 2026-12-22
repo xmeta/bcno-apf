@@ -11,8 +11,8 @@ struct Note {
 }
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Key {
-    held: [Option<Note>; 5],
-    last: Option<(Note, usize)>,
+    held: [Option<(i32, i32)>; 5],
+    last: Option<(i32, i32, usize)>,
 }
 #[derive(Clone, Copy)]
 struct Node {
@@ -45,7 +45,7 @@ fn x(p: i32) -> i32 {
 }
 fn step(mut k: Key, n: Note, f: usize, music: bool) -> Option<(Key, i64)> {
     for h in &mut k.held {
-        if h.is_some_and(|v| v.off <= n.on) {
+        if h.is_some_and(|v| v.1 <= n.on) {
             *h = None;
         }
     }
@@ -54,7 +54,7 @@ fn step(mut k: Key, n: Note, f: usize, music: bool) -> Option<(Key, i64)> {
     }
     for (j, h) in k.held.iter().enumerate() {
         if let Some(v) = h {
-            let d = x(n.p) - x(v.p);
+            let d = x(n.p) - x(v.0);
             let df = f as i32 - j as i32;
             if d == 0 || d.signum() != df.signum() || d.abs() > 4 + 3 * df.abs() {
                 return None;
@@ -62,10 +62,10 @@ fn step(mut k: Key, n: Note, f: usize, music: bool) -> Option<(Key, i64)> {
         }
     }
     let mut c = 0;
-    if let Some((v, j)) = k.last {
-        let d = x(n.p) - x(v.p);
+    if let Some((pitch, on, j)) = k.last {
+        let d = x(n.p) - x(pitch);
         let df = f as i32 - j as i32;
-        let dt = n.on - v.on;
+        let dt = n.on - on;
         if !music && dt > 0 && d.abs() > 4 + dt / 8 {
             return None;
         }
@@ -87,8 +87,8 @@ fn step(mut k: Key, n: Note, f: usize, music: bool) -> Option<(Key, i64)> {
     if music && matches!(f, 0 | 4) && matches!(n.p % 12, 1 | 3 | 6 | 8 | 10) {
         c += 2;
     }
-    k.held[f] = Some(n);
-    k.last = Some((n, f));
+    k.held[f] = Some((n.p, n.off));
+    k.last = Some((n.p, n.on, f));
     Some((k, c))
 }
 // Canonicalize against the NEXT onset, so expired holds cannot distinguish states.
@@ -115,7 +115,7 @@ fn search(ns: &[Note], width: Option<usize>, fixed: Option<&[Option<usize>]>) ->
                 if let Some((mut k, c)) = step(s.key, n, f, fixed.is_some()) {
                     if let Some(next) = ns.get(i + 1) {
                         for h in &mut k.held {
-                            if h.is_some_and(|v| v.off <= next.on) {
+                            if h.is_some_and(|v| v.1 <= next.on) {
                                 *h = None;
                             }
                         }

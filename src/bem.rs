@@ -145,12 +145,7 @@ impl Attack<'_> {
                     }
                 }
                 if let Some((before, i)) = old.prior {
-                    // Penalize an immediate reversal of thumb passage and an awkward 3-5-4 turn.
-                    if (i == 0 && f == 0 && j != 0 && (p - before) * (n.p - p) > 0)
-                        || matches!((i, j, f), (2, 4, 3) | (3, 4, 2))
-                    {
-                        a[6] = 1
-                    }
+                    a[6] = turn(before, p, n.p, i, j, f);
                 }
             }
         }
@@ -206,7 +201,118 @@ pub struct Plan {
     pub path: Vec<usize>,
     pub features: Features,
 }
+fn turn(before: i32, p: i32, pitch: i32, i: usize, j: usize, f: usize) -> i64 {
+    i64::from(
+        (i == 0 && f == 0 && j != 0 && (p - before) * (pitch - p) > 0)
+            || matches!((i, j, f), (2, 4, 3) | (3, 4, 2)),
+    )
+}
+
+// Single attacks with no overlapping holds. Wrist and last pitch are determined
+// by the current note and finger. Only the turn feature reads one finger further back.
+fn mono(notes: &[Note], pins: &[Option<usize>], clock: &Clock, weights: Features) -> Option<Plan> {
+    let mut parents = Vec::with_capacity(notes.len());
+    let mut costs = [0i64; 25];
+    let mut order = vec![0usize];
+    let mut states = [State::default(); 5];
+    for (t, n) in notes.iter().enumerate() {
+        let prev = if t == 0 { 0 } else { notes[t - 1].on };
+        let attack = Attack {
+            notes: std::slice::from_ref(n),
+            ms: clock.ms(prev, n.on),
+            next: i32::MAX,
+        };
+        let mut next = [State::default(); 5];
+        let mut edges = [[None; 5]; 5];
+        let mut back = [u8::MAX; 25];
+        let mut best = [i64::MAX; 25];
+        for &id in &order {
+            let j = id % 5;
+            for f in 0..5 {
+                if pins[t].is_some_and(|pin| pin != f) {
+                    continue;
+                }
+                let edge = *edges[j][f].get_or_insert_with(|| {
+                    let (mut state, a) = attack.advance(states[j], [f; 5]).unwrap();
+                    state.prior = None;
+                    next[f] = state;
+                    cost(a, weights)
+                });
+                let extra = if t < 2 {
+                    0
+                } else {
+                    turn(notes[t - 2].p, notes[t - 1].p, n.p, id / 5, j, f) * weights[6]
+                };
+                let v = costs[id] + edge + extra;
+                let k = j * 5 + f;
+                if v < best[k] || back[k] == u8::MAX {
+                    best[k] = v;
+                    back[k] = id as u8;
+                }
+            }
+        }
+        // Visit winning children in prefix order. Equal costs keep the first parent.
+        let mut children = Vec::with_capacity(25);
+        for &id in &order {
+            for k in id % 5 * 5..id % 5 * 5 + 5 {
+                if back[k] == id as u8 {
+                    children.push(k)
+                }
+            }
+        }
+        order = children;
+        costs = best;
+        parents.push(back);
+        states = next;
+    }
+    let mut id = *order.iter().min_by_key(|&&k| costs[k])?;
+    let total = costs[id];
+    let mut path = vec![0; notes.len()];
+    for (f, row) in path.iter_mut().zip(parents).rev() {
+        *f = id % 5;
+        id = row[id] as usize;
+    }
+    let mut features = [0; 9];
+    let mut state = State::default();
+    let mut prev = 0;
+    for (n, &f) in notes.iter().zip(&path) {
+        let attack = Attack {
+            notes: std::slice::from_ref(n),
+            ms: clock.ms(prev, n.on),
+            next: i32::MAX,
+        };
+        let (new, a) = attack.advance(state, [f; 5])?;
+        state = new;
+        prev = n.on;
+        for (x, y) in features.iter_mut().zip(a) {
+            *x += y;
+        }
+    }
+    (cost(features, weights) == total && valid(notes, pins, &path))
+        .then_some(Plan { path, features })
+}
+
 pub fn solve(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    width: Option<usize>,
+    weights: Features,
+) -> Option<Plan> {
+    if notes.len() != pins.len() {
+        return None;
+    }
+    if width.is_none()
+        && notes
+            .windows(2)
+            .all(|w| w[0].on < w[1].on && w[0].off <= w[1].on)
+    {
+        return mono(notes, pins, clock, weights);
+    }
+    sparse(notes, pins, clock, width, weights)
+}
+
+fn sparse(
     notes: &[Note],
     pins: &[Option<usize>],
     clock: &Clock,
@@ -250,7 +356,7 @@ pub fn solve(
         layer.clear();
         for (s, (total, _, fs, parent)) in rows {
             layer.push((s, total, trace.len()));
-            trace.push((parent, fs));
+            trace.push((parent, fs.map(|f| f as u8)));
         }
         attacks.push(attack);
         prev = on;
@@ -260,7 +366,7 @@ pub fn solve(
     let mut seq = vec![];
     while id != usize::MAX {
         let (parent, fs) = trace[id];
-        seq.push(fs);
+        seq.push(fs.map(usize::from));
         id = parent
     }
     let mut path = Vec::new();
