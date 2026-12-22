@@ -674,6 +674,16 @@ fn context_training_cli_contract() {
             );
         }
     }
+    for hand in 1..=2 {
+        for (step, octave) in [("C", 8), ("A", 0)] {
+            let xml = format!(
+                r#"<score-partwise><part><measure><attributes><divisions>4</divisions></attributes><note><pitch><step>{step}</step><octave>{octave}</octave></pitch><duration>1</duration><staff>{hand}</staff><notations><technical><fingering>1</fingering></technical></notations></note></measure></part></score-partwise>"#
+            );
+            fs::write(root.join("endpoint.xml"), xml).unwrap();
+            let result = run(&["check-context", "endpoint.xml"]);
+            assert!(result.status.success(), "{:?}", result);
+        }
+    }
     let two_line = diag(&out);
     assert!(two_line.contains("\"scores\":2"));
     let two_data_id = two_line
