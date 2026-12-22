@@ -14,7 +14,7 @@ cargo run --release -- examples/scale.musicxml scale-fingered.musicxml
 
 ## 自分の楽譜を使う
 
-楽譜ソフトからピアノ1パートを非圧縮MusicXML（UTF-8、score-partwise）で書き出します。Windowsではビルド後に次のように実行できます。
+楽譜ソフトからピアノ1パートを非圧縮MusicXML（UTF-8、名前空間なしのscore-partwise）で書き出します。Windowsではビルド後に次のように実行できます。
 
 ```powershell
 cargo build --release
