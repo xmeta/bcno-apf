@@ -116,3 +116,17 @@ class PerformerTests(unittest.TestCase):
         self.assertEqual(result["unknown_recordings"],1)
         self.assertEqual(result["shared_identities"],1)
         self.assertEqual(result["overlap_labelled"],3)
+
+class SegmentTests(unittest.TestCase):
+    def test_no_bridge_or_partial_chord(self):
+        from pianovam import labelled_segments
+        def row(a,b,n,label):
+            return ((Decimal(a),Decimal(b),Decimal(b),n,80),label)
+        a = row(0,1,60,1)
+        b = row(1,4,62,2)
+        c = row(2,3,64,None)
+        d = row(2,3,65,3)
+        e = row(3,5,67,4)
+        f = row(5,6,69,5)
+        self.assertEqual(list(labelled_segments([f,d,a,c,b,e])),[[a],[f]])
+        self.assertEqual(list(labelled_segments([c,d])),[])
