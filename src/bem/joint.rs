@@ -307,7 +307,10 @@ fn event_dp(
     }
     let mut order: Vec<_> = (0..notes.len()).collect();
     order.sort_by_key(|&i| (notes[i].on, notes[i].p, i));
-    let mut layer = vec![(JointState::default(), 0i64, vec![(0, 0); notes.len()])];
+    // Stable traversal retains the first equal-cost predecessor.
+    // Tie order is deterministic, not the old global lexicographic path order.
+    let mut layer = vec![(JointState::default(), 0i64, usize::MAX)];
+    let mut trace: Vec<(usize, usize, [u8; 10])> = Vec::new();
     let mut remaining = budget;
     let mut start = 0;
     while start < order.len() {
@@ -318,7 +321,7 @@ fn event_dp(
             return Err(Failure::Infeasible);
         }
         let next = order.get(end).map_or(i32::MAX, |&i| notes[i].on);
-        let mut dest = Vec::<(JointState, i64, Vec<(usize, usize)>)>::new();
+        let mut dest = Vec::<(JointState, i64, usize, [u8; 10])>::new();
         let mut index = HashMap::<JointState, usize>::new();
         for mask in 0..(1usize << ids.len()) {
             let mut groups = [Vec::new(), Vec::new()];
@@ -346,7 +349,7 @@ fn event_dp(
                     choices(&g.iter().map(|(i, _)| pins[*i]).collect::<Vec<_>>())
                 }
             });
-            for (old, score, path) in &layer {
+            for (old, score, parent) in &layer {
                 for &r in &cs[0] {
                     for &l in &cs[1] {
                         remaining = remaining.checked_sub(1).ok_or(Failure::Budget)?;
@@ -378,22 +381,23 @@ fn event_dp(
                         if !feasible {
                             continue;
                         }
-                        let mut candidate = path.clone();
+                        let mut candidate = [0u8; 10];
                         for (h, fs) in [r, l].into_iter().enumerate() {
                             for ((i, _), f) in groups[h].iter().zip(fs) {
-                                candidate[*i] = (h, f);
+                                candidate[ids.iter().position(|j| j == i).unwrap()] =
+                                    (h * 5 + f) as u8;
                             }
                         }
                         if let Some(&k) = index.get(&state) {
-                            if (value, &candidate) < (dest[k].1, &dest[k].2) {
-                                dest[k] = (state, value, candidate);
+                            if value < dest[k].1 {
+                                dest[k] = (state, value, *parent, candidate);
                             }
                         } else {
                             if dest.len() >= 10_000 {
                                 return Err(Failure::Budget);
                             }
                             index.insert(state, dest.len());
-                            dest.push((state, value, candidate));
+                            dest.push((state, value, *parent, candidate));
                         }
                     }
                 }
@@ -402,14 +406,31 @@ fn event_dp(
         if dest.is_empty() {
             return Err(Failure::Infeasible);
         }
-        layer = dest;
+        layer.clear();
+        for (state, value, parent, assignment) in dest {
+            if trace.len() >= 1_000_000 {
+                return Err(Failure::Budget);
+            }
+            layer.push((state, value, trace.len()));
+            trace.push((parent, start, assignment));
+        }
         start = end;
     }
-    layer
+    let (_, total, mut id) = layer
         .into_iter()
-        .map(|(_, c, p)| (c, p))
-        .min()
-        .ok_or(Failure::Infeasible)
+        .min_by_key(|v| v.1)
+        .ok_or(Failure::Infeasible)?;
+    let mut path = vec![(0, 0); notes.len()];
+    let mut end = order.len();
+    while id != usize::MAX {
+        let (parent, start, assignment) = trace[id];
+        for (&i, &f) in order[start..end].iter().zip(&assignment) {
+            path[i] = (usize::from(f / 5), usize::from(f % 5));
+        }
+        end = start;
+        id = parent;
+    }
+    Ok((total, path))
 }
 
 #[test]
@@ -434,6 +455,9 @@ fn event_dp_matches_oracle() {
             expected.as_ref().map(|v| v.0),
             "seed={seed}"
         );
+        if let Ok((c, ref path)) = actual {
+            assert_eq!(replay_joint(&notes, &pins, path, &clock, DEFAULT), Some(c));
+        }
         assert_eq!(actual, event_dp(&notes, &pins, &clock, DEFAULT, 1_000_000));
     }
     let notes = [
@@ -454,4 +478,102 @@ fn event_dp_matches_oracle() {
     );
     let (_, path) = event_dp(&notes, &[None; 2], &clock, DEFAULT, 1000).unwrap();
     assert_ne!(path[0].0, path[1].0);
+}
+
+// Replay each hand independently, without joint-state merging or traceback.
+fn replay_joint(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    path: &[(usize, usize)],
+    clock: &Clock,
+    weights: Features,
+) -> Option<i64> {
+    if notes.len() != path.len()
+        || pins.len() != path.len()
+        || path.iter().any(|&(h, f)| h > 1 || f > 4)
+    {
+        return None;
+    }
+    let mut total = 0;
+    for hand in 0..2 {
+        let mut group: Vec<_> = notes
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(i, _)| path[*i].0 == hand)
+            .map(|(i, mut n)| {
+                if hand == 1 {
+                    n.p = 124 - n.p;
+                }
+                (i, n)
+            })
+            .collect();
+        group.sort_by_key(|(i, n)| (n.on, n.p, *i));
+        let ns: Vec<_> = group.iter().map(|(_, n)| *n).collect();
+        let ps: Vec<_> = group.iter().map(|(i, _)| pins[*i]).collect();
+        let fs: Vec<_> = group.iter().map(|(i, _)| path[*i].1).collect();
+        if !valid(&ns, &ps, &fs) {
+            return None;
+        }
+        let mut state = State::default();
+        let mut start = 0;
+        let mut prev = 0;
+        while start < ns.len() {
+            let on = ns[start].on;
+            let end = start + ns[start..].partition_point(|n| n.on == on);
+            let mut fingers = [0; 5];
+            if end - start > 5 {
+                return None;
+            }
+            fingers[..end - start].copy_from_slice(&fs[start..end]);
+            let attack = Attack {
+                notes: &ns[start..end],
+                ms: clock.ms(prev, on),
+                next: ns.get(end).map_or(i32::MAX, |n| n.on),
+            };
+            let (next, phi) = attack.advance(state, fingers)?;
+            total += cost(phi, weights);
+            state = next;
+            prev = on;
+            start = end;
+        }
+    }
+    Some(total)
+}
+
+#[test]
+fn joint_trace_replay_tempos_and_idle() {
+    let mut clock = Clock {
+        divisions: 8,
+        ..Clock::default()
+    };
+    clock.changes.insert(5, 80.);
+    clock.changes.insert(13, 160.);
+    for seed in 0..16 {
+        let mut notes: Vec<_> = (0..5)
+            .map(|i| Note {
+                p: 36 + (seed * 7 + i * 19) % 55,
+                on: i * 4,
+                off: i * 4 + 1 + (seed + i) % 8,
+            })
+            .collect();
+        notes.swap(0, 4);
+        let pins = [None, Some(2), None, None, None];
+        let weights = if seed % 2 == 0 {
+            DEFAULT
+        } else {
+            [1, 3, 2, 7, 0, 4, 8, 2, 9]
+        };
+        let actual = event_dp(&notes, &pins, &clock, weights, 1_000_000);
+        let expected = oracle(&notes, &pins, &clock, weights, 32);
+        assert_eq!(
+            actual.as_ref().map(|v| v.0),
+            expected.as_ref().map(|v| v.0),
+            "seed={seed}"
+        );
+        if let Ok((c, path)) = actual {
+            assert_eq!(replay_joint(&notes, &pins, &path, &clock, weights), Some(c));
+        }
+    }
+    assert_eq!(event_dp(&[], &[], &clock, DEFAULT, 1), Ok((0, vec![])));
 }
