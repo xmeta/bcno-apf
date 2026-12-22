@@ -14,9 +14,7 @@ fn decode(
     clock: &Clock,
     weights: ContextWeights,
 ) -> Option<(i64, Vec<usize>)> {
-    if notes.len() != pins.len()
-        || notes.len() > 128
-        || weights.iter().flatten().any(|w| !(0..=1000).contains(w))
+    if !valid_input(notes, pins, clock) || weights.iter().flatten().any(|w| !(0..=1000).contains(w))
     {
         return None;
     }
@@ -123,6 +121,25 @@ enum ContextError {
     TransitionLimit,
     StateLimit,
     Infeasible,
+    NumericalError,
+}
+
+fn valid_input(notes: &[Note], pins: &[Option<usize>], clock: &Clock) -> bool {
+    notes.len() == pins.len()
+        && notes.len() <= 128
+        && notes
+            .iter()
+            .all(|n| (21..=108).contains(&n.p) && n.on >= 0 && n.off > n.on)
+        && notes
+            .windows(2)
+            .all(|v| (v[0].on, v[0].p) < (v[1].on, v[1].p))
+        && pins.iter().flatten().all(|&f| f < 5)
+        && clock.divisions > 0
+        && clock
+            .changes
+            .iter()
+            .all(|(&t, &b)| t >= 0 && b.is_finite() && b > 0.)
+        && clock.override_bpm.is_none_or(|b| b.is_finite() && b > 0.)
 }
 
 fn partition(
@@ -141,8 +158,7 @@ fn partition_limited(
     weights: [[f64; 9]; 4],
     remaining: &mut usize,
 ) -> Result<(f64, [[f64; 9]; 4]), ContextError> {
-    if notes.len() != pins.len()
-        || notes.len() > 128
+    if !valid_input(notes, pins, clock)
         || weights
             .iter()
             .flatten()
@@ -150,6 +166,7 @@ fn partition_limited(
     {
         return Err(ContextError::InvalidInput);
     }
+    let mut local = 1_000_000usize;
     let mut layer = vec![(State::default(), (0., [[0.; 9]; 4]))];
     let (mut start, mut prev) = (0, 0);
     fn merge(a: &mut (f64, [[f64; 9]; 4]), b: (f64, [[f64; 9]; 4])) {
@@ -177,10 +194,11 @@ fn partition_limited(
         let mut next: Vec<(State, (f64, [[f64; 9]; 4]))> = Vec::new();
         for (old, (z, mean)) in layer {
             for &fs in &candidates {
-                if *remaining == 0 {
+                if *remaining == 0 || local == 0 {
                     return Err(ContextError::TransitionLimit);
                 }
                 *remaining -= 1;
+                local -= 1;
                 if let Some((state, phi)) = attack.advance(old, fs) {
                     let mut m = mean;
                     for j in 0..9 {
@@ -362,26 +380,25 @@ type Sample<'a> = (&'a [Note], &'a [Option<usize>], &'a Clock);
 type Parameters = [[f64; 9]; 4];
 
 fn objective(data: &[Sample<'_>], w: Parameters) -> Option<(f64, Parameters)> {
-    objective_limited(data, w, &mut 20_000_000)
+    objective_limited(data, w, &mut 20_000_000).ok()
 }
 
 fn objective_limited(
     data: &[Sample<'_>],
     w: Parameters,
     remaining: &mut usize,
-) -> Option<(f64, Parameters)> {
+) -> Result<(f64, Parameters), ContextError> {
     if data.is_empty() {
-        return None;
+        return Err(ContextError::InvalidInput);
     }
     let mut loss = 0.;
     let mut grad = [[0.; 9]; 4];
     for &(notes, pins, clock) in data {
-        if !pins.iter().any(Option::is_some) {
-            return None;
+        if !valid_input(notes, pins, clock) || !pins.iter().any(Option::is_some) {
+            return Err(ContextError::InvalidInput);
         }
-        let (z, a) =
-            partition_limited(notes, &vec![None; notes.len()], clock, w, remaining).ok()?;
-        let (q, b) = partition_limited(notes, pins, clock, w, remaining).ok()?;
+        let (z, a) = partition_limited(notes, &vec![None; notes.len()], clock, w, remaining)?;
+        let (q, b) = partition_limited(notes, pins, clock, w, remaining)?;
         loss += (z - q) / data.len() as f64;
         for c in 0..4 {
             for j in 0..9 {
@@ -396,15 +413,15 @@ fn objective_limited(
         }
     }
     if !loss.is_finite() || grad.iter().flatten().any(|v| !v.is_finite()) {
-        return None;
+        return Err(ContextError::NumericalError);
     }
-    Some((loss, grad))
+    Ok((loss, grad))
 }
 
 fn train_context(data: &[Sample<'_>]) -> Option<(Parameters, f64, f64)> {
     let mut w = [DEFAULT.map(|v| v as f64 / 10.); 4];
     let mut remaining = 20_000_000;
-    let mut current = objective_limited(data, w, &mut remaining)?;
+    let mut current = objective_limited(data, w, &mut remaining).ok()?;
     let initial = current.0;
     for _ in 0..30 {
         let mut step = 1.;
@@ -413,7 +430,7 @@ fn train_context(data: &[Sample<'_>]) -> Option<(Parameters, f64, f64)> {
             let candidate = std::array::from_fn(|c| {
                 std::array::from_fn(|j| (w[c][j] - step * current.1[c][j]).clamp(0., 10.))
             });
-            let next = objective_limited(data, candidate, &mut remaining)?;
+            let next = objective_limited(data, candidate, &mut remaining).ok()?;
             if next.0 < current.0 {
                 w = candidate;
                 current = next;
@@ -561,6 +578,35 @@ fn contextual_shared_budget() {
         Err(ContextError::InvalidInput)
     );
     let data = [(&notes[..], &[Some(0)][..], &clock)];
-    assert!(objective_limited(&data, w, &mut 5).is_none());
-    assert!(objective_limited(&data, w, &mut 6).is_some());
+    assert!(objective_limited(&data, w, &mut 5).is_err());
+    assert!(objective_limited(&data, w, &mut 6).is_ok());
+}
+
+#[test]
+fn contextual_invalid_inputs() {
+    let clock = Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    let notes = [Note {
+        p: 60,
+        on: 0,
+        off: 1,
+    }];
+    let w = [[0.1; 9]; 4];
+    let mut budget = 100;
+    assert_eq!(
+        partition_limited(&notes, &[Some(5)], &clock, w, &mut budget),
+        Err(ContextError::InvalidInput)
+    );
+    assert_eq!(
+        partition_limited(&notes, &[None], &Clock::default(), w, &mut budget),
+        Err(ContextError::InvalidInput)
+    );
+    assert_eq!(budget, 100);
+    let data = [(&notes[..], &[Some(0)][..], &clock)];
+    assert_eq!(
+        objective_limited(&data, w, &mut 5),
+        Err(ContextError::TransitionLimit)
+    );
 }
