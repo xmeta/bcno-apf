@@ -33,3 +33,37 @@ class ParserTests(unittest.TestCase):
             p.write_text("wrong\n",encoding="utf-8")
             with self.assertRaises(ValueError):
                 read(p, True)
+
+
+class AuditTests(unittest.TestCase):
+    def test_inventory_and_held_composition(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from pianovam import audit
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for folder in ("TSV","Fingering","Fingering_GT"):
+                (root/folder).mkdir()
+            records = {}
+            header = "onset\tkey_offset\tframe_offset\tnote\tvelocity"
+            note = "0\t1\t1\t60\t80"
+            for i in range(107):
+                k = str(i)
+                records[k] = dict(record_time=k, split="train", composer="C", piece="held" if i in (0,11) else k, performance_method="Solo")
+                (root/"TSV"/(k+".tsv")).write_text(header+"\n"+note+"\n")
+                if i < 106:
+                    (root/"Fingering"/(k+".tsv")).write_text(header+"\thand\tfinger\n"+note+"\tR\t1\n")
+                if i < 11:
+                    (root/"Fingering_GT"/(k+".tsv")).write_text(header+"\thand\tfinger\n"+note+"\tR\t1\n")
+            (root/"metadata.json").write_text(json.dumps(records))
+            result = audit(root)
+            self.assertEqual(result["counts"]["train_recordings"],94)
+            self.assertEqual(result["counts"]["human_auto_correct"],11)
+            self.assertEqual(result["counts"]["excluded_recordings"],12)
+            self.assertEqual(result["inventory_verification"],"count-only")
+            self.assertFalse(result["provenance_verified"])
+            self.assertIn("TSV/106.tsv",result["sha256"])
+            (root/"Fingering"/"0.tsv").unlink()
+            with self.assertRaises(ValueError):
+                audit(root)
