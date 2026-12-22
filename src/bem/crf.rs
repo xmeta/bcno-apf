@@ -29,6 +29,19 @@ struct Graph {
 
 impl Graph {
     fn build(hands: &[Vec<Note>; 2], clock: &Clock, pins: &Pins) -> Result<Self, String> {
+        Self::build_limited(hands, clock, pins, 1_000_000, 5_000_000)
+    }
+
+    fn build_limited(
+        hands: &[Vec<Note>; 2],
+        clock: &Clock,
+        pins: &Pins,
+        max_nodes: usize,
+        max_edges: usize,
+    ) -> Result<Self, String> {
+        if max_nodes == 0 {
+            return Err("CRF node resource limit".into());
+        }
         let mut g = Graph {
             nodes: 1,
             edges: vec![],
@@ -57,6 +70,12 @@ impl Graph {
                         if let Some((mut s, phi)) = attack.advance(state, fs) {
                             if end == notes.len() {
                                 s = State::default();
+                            }
+                            if !index.contains_key(&s) && g.nodes >= max_nodes {
+                                return Err(format!("CRF node resource limit at tick {on}"));
+                            }
+                            if g.edges.len() >= max_edges {
+                                return Err(format!("CRF edge resource limit at tick {on}"));
                             }
                             let to = *index.entry(s).or_insert_with(|| {
                                 let id = g.nodes;
@@ -177,6 +196,8 @@ pub fn train(data: &[Example]) -> Result<Features, String> {
     }
     let mut w = DEFAULT.map(|v| v as f64 / 10.);
     let mut current = objective(data, w);
+    let mut iterations = 0;
+    let mut reason = "iteration_limit";
     for _ in 0..30 {
         let mut step = 1.;
         let mut improved = false;
@@ -186,12 +207,14 @@ pub fn train(data: &[Example]) -> Result<Features, String> {
             if next.0 < current.0 {
                 w = candidate;
                 current = next;
+                iterations += 1;
                 improved = true;
                 break;
             }
             step *= 0.5;
         }
         if !improved {
+            reason = "no_improving_step";
             break;
         }
     }
@@ -199,6 +222,11 @@ pub fn train(data: &[Example]) -> Result<Features, String> {
     if !current.0.is_finite() || export == [0; 9] {
         return Err("invalid or zero CRF export".into());
     }
+    let quantized = objective(data, export.map(|v| v as f64 / 100.)).0;
+    eprintln!(
+        "CRF iterations={iterations} stop={reason} objective={} quantized_objective={quantized}",
+        current.0
+    );
     Ok(export)
 }
 
@@ -368,6 +396,30 @@ mod tests {
             objective(&data, fitted.map(|x| x as f64 / 100.)).0
                 < objective(&data, DEFAULT.map(|x| x as f64 / 10.)).0
         );
+    }
+
+    #[test]
+    fn graph_resource_limits() {
+        let hands = [
+            vec![Note {
+                p: 60,
+                on: 0,
+                off: 1,
+            }],
+            vec![],
+        ];
+        let pins = [vec![None], vec![]];
+        let clock = Clock::default();
+        assert!(Graph::build_limited(&hands, &clock, &pins, 1, 5)
+            .err()
+            .unwrap()
+            .contains("node resource limit"));
+        assert!(Graph::build_limited(&hands, &clock, &pins, 2, 4)
+            .err()
+            .unwrap()
+            .contains("edge resource limit"));
+        let g = Graph::build_limited(&hands, &clock, &pins, 2, 5).unwrap();
+        close(g.partition([0.; 9]).0, 5f64.ln());
     }
 
     #[test]
