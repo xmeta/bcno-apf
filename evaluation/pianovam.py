@@ -248,11 +248,44 @@ def audit(root):
     return dict(training_windows=dict(windows), performer_overlap=performer_overlap(records, splits), splits=splits, expected_revision=REVISION, provenance_verified=False, inventory_verification="count-only", missing_auto=sorted(source_ids-auto_ids), license="CC-BY-NC-4.0", counts=dict(counts), sha256=files)
 
 
+def export_training(root, dest):
+    """Export verified training windows only to a new private directory."""
+    report = audit(root)
+    verify_upstream(root, report)
+    if not report["training_windows"]["retained"]:
+        raise ValueError("no retained training notes")
+    dest.mkdir(parents=False, exist_ok=False)
+    exported = []
+    for k, entry in sorted(report["splits"].items()):
+        if entry["role"] != "train":
+            continue
+        hashes = {}
+        notes = read(root/"TSV"/(k+".tsv"), False, hashes, root)
+        labels = read(root/"Fingering"/(k+".tsv"), True, hashes, root)
+        if any(report["sha256"][name] != digest for name,digest in hashes.items()):
+            raise ValueError("source changed after audit")
+        for segment in labelled_segments(align(notes, labels)):
+            name = f"window-{len(exported):06d}.xml"
+            data = segment_xml(segment)
+            (dest/name).write_bytes(data)
+            exported.append(dict(file=name, recording=k, notes=len(segment),
+                                 sha256=hashlib.sha256(data).hexdigest()))
+    if sum(x["notes"] for x in exported) != report["training_windows"]["retained"]:
+        raise ValueError("export retention mismatch")
+    result = dict(revision=REVISION, windows=exported, counts=report["training_windows"])
+    (dest/"manifest.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    return result
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--verify-upstream", action="store_true")
+    parser.add_argument("--export-training", type=Path)
     args = parser.parse_args()
+    if args.export_training is not None:
+        print(json.dumps(export_training(args.root, args.export_training)["counts"], indent=2))
+        raise SystemExit(0)
     report = audit(args.root)
     if args.verify_upstream:
         verify_upstream(args.root, report)
