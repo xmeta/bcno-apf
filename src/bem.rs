@@ -304,17 +304,30 @@ pub fn solve(
     width: Option<usize>,
     weights: Features,
 ) -> Option<Plan> {
+    solve_diagnostic(notes, pins, clock, width, weights).ok()
+}
+
+pub fn solve_diagnostic(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    width: Option<usize>,
+    weights: Features,
+) -> Result<Plan, String> {
     if notes.len() != pins.len() {
-        return None;
+        return Err("note/pin length mismatch".into());
     }
     if width.is_none()
         && notes
             .windows(2)
             .all(|w| w[0].on < w[1].on && w[0].off <= w[1].on)
     {
-        return mono(notes, pins, clock, weights);
+        return mono(notes, pins, clock, weights)
+            .ok_or_else(|| "monophonic search or path validation failed".into());
     }
-    sparse(notes, pins, clock, width, weights)
+    let mut failure = None;
+    sparse(notes, pins, clock, width, weights, &mut failure)
+        .ok_or_else(|| failure.unwrap_or_else(|| "search or path validation failed".into()))
 }
 
 fn sparse(
@@ -323,6 +336,7 @@ fn sparse(
     clock: &Clock,
     width: Option<usize>,
     weights: Features,
+    failure: &mut Option<String>,
 ) -> Option<Plan> {
     let mut layer = vec![(State::default(), 0i64, usize::MAX)];
     let mut trace = Vec::new();
@@ -350,6 +364,7 @@ fn sparse(
             }
         }
         if best.is_empty() {
+            *failure = Some(format!("tick={on}, model pitches={:?}, pins={:?}, previous states={}, finger combinations={}, beam={width:?}", attack.notes.iter().map(|n| n.p).collect::<Vec<_>>(), &pins[start..end], layer.len(), candidates.len()));
             return None;
         }
         rows.extend(best.drain());
@@ -398,6 +413,17 @@ mod tests {
     fn n(p: i32, on: i32, off: i32) -> Note {
         Note { p, on, off }
     }
+    #[test]
+    fn diagnostic_first_failed_attack() {
+        let notes = [n(60, 0, 2), n(60, 4, 8), n(76, 4, 8)];
+        let err = solve_diagnostic(&notes, &[None; 3], &Clock::default(), None, DEFAULT)
+            .err()
+            .unwrap();
+        assert!(err.contains("tick=4"));
+        assert!(err.contains("[60, 76]"));
+        assert!(err.contains("beam=None"));
+    }
+
     #[test]
     fn parncutt_positive_grip_table_parity() {
         // Independent positive-grip reference from Parncutt 1997 Table 1;
@@ -634,7 +660,7 @@ mod differential {
             );
             for plan in [
                 solve(&notes, &pins, &clock, None, weights),
-                sparse(&notes, &pins, &clock, None, weights),
+                sparse(&notes, &pins, &clock, None, weights, &mut None),
             ] {
                 assert_eq!(
                     best,
