@@ -145,12 +145,7 @@ impl Attack<'_> {
                     }
                 }
                 if let Some((before, i)) = old.prior {
-                    // Penalize an immediate reversal of thumb passage and an awkward 3-5-4 turn.
-                    if (i == 0 && f == 0 && j != 0 && (p - before) * (n.p - p) > 0)
-                        || matches!((i, j, f), (2, 4, 3) | (3, 4, 2))
-                    {
-                        a[6] = 1
-                    }
+                    a[6] = turn(before, p, n.p, i, j, f);
                 }
             }
         }
@@ -206,7 +201,118 @@ pub struct Plan {
     pub path: Vec<usize>,
     pub features: Features,
 }
+fn turn(before: i32, p: i32, pitch: i32, i: usize, j: usize, f: usize) -> i64 {
+    i64::from(
+        (i == 0 && f == 0 && j != 0 && (p - before) * (pitch - p) > 0)
+            || matches!((i, j, f), (2, 4, 3) | (3, 4, 2)),
+    )
+}
+
+// Single attacks with no overlapping holds. Wrist and last pitch are determined
+// by the current note and finger. Only the turn feature reads one finger further back.
+fn mono(notes: &[Note], pins: &[Option<usize>], clock: &Clock, weights: Features) -> Option<Plan> {
+    let mut parents = Vec::with_capacity(notes.len());
+    let mut costs = [0i64; 25];
+    let mut order = vec![0usize];
+    let mut states = [State::default(); 5];
+    for (t, n) in notes.iter().enumerate() {
+        let prev = if t == 0 { 0 } else { notes[t - 1].on };
+        let attack = Attack {
+            notes: std::slice::from_ref(n),
+            ms: clock.ms(prev, n.on),
+            next: i32::MAX,
+        };
+        let mut next = [State::default(); 5];
+        let mut edges = [[None; 5]; 5];
+        let mut back = [u8::MAX; 25];
+        let mut best = [i64::MAX; 25];
+        for &id in &order {
+            let j = id % 5;
+            for f in 0..5 {
+                if pins[t].is_some_and(|pin| pin != f) {
+                    continue;
+                }
+                let edge = *edges[j][f].get_or_insert_with(|| {
+                    let (mut state, a) = attack.advance(states[j], [f; 5]).unwrap();
+                    state.prior = None;
+                    next[f] = state;
+                    cost(a, weights)
+                });
+                let extra = if t < 2 {
+                    0
+                } else {
+                    turn(notes[t - 2].p, notes[t - 1].p, n.p, id / 5, j, f) * weights[6]
+                };
+                let v = costs[id] + edge + extra;
+                let k = j * 5 + f;
+                if v < best[k] || back[k] == u8::MAX {
+                    best[k] = v;
+                    back[k] = id as u8;
+                }
+            }
+        }
+        // Visit winning children in prefix order. Equal costs keep the first parent.
+        let mut children = Vec::with_capacity(25);
+        for &id in &order {
+            for k in id % 5 * 5..id % 5 * 5 + 5 {
+                if back[k] == id as u8 {
+                    children.push(k)
+                }
+            }
+        }
+        order = children;
+        costs = best;
+        parents.push(back);
+        states = next;
+    }
+    let mut id = *order.iter().min_by_key(|&&k| costs[k])?;
+    let total = costs[id];
+    let mut path = vec![0; notes.len()];
+    for (f, row) in path.iter_mut().zip(parents).rev() {
+        *f = id % 5;
+        id = row[id] as usize;
+    }
+    let mut features = [0; 9];
+    let mut state = State::default();
+    let mut prev = 0;
+    for (n, &f) in notes.iter().zip(&path) {
+        let attack = Attack {
+            notes: std::slice::from_ref(n),
+            ms: clock.ms(prev, n.on),
+            next: i32::MAX,
+        };
+        let (new, a) = attack.advance(state, [f; 5])?;
+        state = new;
+        prev = n.on;
+        for (x, y) in features.iter_mut().zip(a) {
+            *x += y;
+        }
+    }
+    (cost(features, weights) == total && valid(notes, pins, &path))
+        .then_some(Plan { path, features })
+}
+
 pub fn solve(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    width: Option<usize>,
+    weights: Features,
+) -> Option<Plan> {
+    if notes.len() != pins.len() {
+        return None;
+    }
+    if width.is_none()
+        && notes
+            .windows(2)
+            .all(|w| w[0].on < w[1].on && w[0].off <= w[1].on)
+    {
+        return mono(notes, pins, clock, weights);
+    }
+    sparse(notes, pins, clock, width, weights)
+}
+
+fn sparse(
     notes: &[Note],
     pins: &[Option<usize>],
     clock: &Clock,
@@ -218,6 +324,8 @@ pub fn solve(
     let mut attacks = vec![];
     let mut start = 0;
     let mut prev = 0;
+    let mut best = HashMap::new();
+    let mut rows = Vec::new();
     while start < notes.len() {
         let on = notes[start].on;
         let end = start + notes[start..].partition_point(|n| n.on == on);
@@ -227,7 +335,6 @@ pub fn solve(
             next: notes.get(end).map_or(i32::MAX, |n| n.on),
         };
         let candidates = choices(&pins[start..end]);
-        let mut best = HashMap::new();
         for (rank, &(old, total, parent)) in layer.iter().enumerate() {
             for &fs in &candidates {
                 if let Some((s, a)) = attack.advance(old, fs) {
@@ -240,7 +347,7 @@ pub fn solve(
         if best.is_empty() {
             return None;
         }
-        let mut rows: Vec<_> = best.into_iter().collect();
+        rows.extend(best.drain());
         if let Some(w) = width {
             rows.sort_unstable_by_key(|r| r.1);
             rows.truncate(w);
@@ -248,9 +355,9 @@ pub fn solve(
         // Layer index is the lexicographic rank of the complete prefix.
         rows.sort_unstable_by_key(|(_, (_, rank, fs, _))| (*rank, *fs));
         layer.clear();
-        for (s, (total, _, fs, parent)) in rows {
+        for (s, (total, _, fs, parent)) in rows.drain(..) {
             layer.push((s, total, trace.len()));
-            trace.push((parent, fs));
+            trace.push((parent, fs.map(|f| f as u8)));
         }
         attacks.push(attack);
         prev = on;
@@ -260,7 +367,7 @@ pub fn solve(
     let mut seq = vec![];
     while id != usize::MAX {
         let (parent, fs) = trace[id];
-        seq.push(fs);
+        seq.push(fs.map(usize::from));
         id = parent
     }
     let mut path = Vec::new();
@@ -371,5 +478,109 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p.features[6], 1);
+    }
+}
+
+#[cfg(test)]
+mod differential {
+    use super::*;
+    #[test]
+    fn seeded_exact_oracles() {
+        let mut seed = 42u32;
+        let mut draw = |n| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 12) % n
+        };
+        let clock = Clock {
+            divisions: 4,
+            ..Default::default()
+        };
+        for case in 0..160 {
+            let mut notes: Vec<_> = (0..4)
+                .map(|i| {
+                    let on = if case % 3 == 0 { i / 2 } else { i };
+                    Note {
+                        p: 60 + draw(10) as i32,
+                        on,
+                        off: on + if case % 3 == 1 { 1 } else { 1 + draw(3) as i32 },
+                    }
+                })
+                .collect();
+            notes.sort_by_key(|n| (n.on, n.p));
+            let pins: Vec<_> = (0..4)
+                .map(|_| (draw(4) == 0).then(|| draw(5) as usize))
+                .collect();
+            let weights = match case % 4 {
+                0 => [0; 9],
+                1 => [1, 0, 2, 0, 0, 3, 13, 0, 1],
+                _ => DEFAULT,
+            };
+            let mut classic = None;
+            let mut best = None;
+            for mut code in 0..625 {
+                let path: Vec<usize> = (0..4)
+                    .map(|_| {
+                        let f = code % 5;
+                        code /= 5;
+                        f
+                    })
+                    .collect();
+                if pins
+                    .iter()
+                    .zip(&path)
+                    .any(|(p, &f)| p.is_some_and(|v| v != f))
+                {
+                    continue;
+                }
+                if let Some(v) = crate::check(&notes, &path, true) {
+                    let row = (v, path.clone());
+                    if classic.as_ref().is_none_or(|old| &row < old) {
+                        classic = Some(row)
+                    }
+                }
+                if !valid(&notes, &pins, &path) {
+                    continue;
+                }
+                // Enumerate whole paths without state merging or pruning.
+                let mut state = State::default();
+                let mut total = 0;
+                let mut start = 0;
+                let mut prev = 0;
+                while start < 4 {
+                    let on = notes[start].on;
+                    let end = notes.partition_point(|n| n.on <= on);
+                    let attack = Attack {
+                        notes: &notes[start..end],
+                        ms: clock.ms(prev, on),
+                        next: notes.get(end).map_or(i32::MAX, |n| n.on),
+                    };
+                    let mut fs = [0; 5];
+                    fs[..end - start].copy_from_slice(&path[start..end]);
+                    let (new, a) = attack.advance(state, fs).unwrap();
+                    state = new;
+                    total += cost(a, weights);
+                    start = end;
+                    prev = on;
+                }
+                let row = (total, path);
+                if best.as_ref().is_none_or(|old| &row < old) {
+                    best = Some(row)
+                }
+            }
+            assert_eq!(
+                classic,
+                crate::search(&notes, None, Some(&pins)).map(|s| (s.cost, s.path))
+            );
+            for plan in [
+                solve(&notes, &pins, &clock, None, weights),
+                sparse(&notes, &pins, &clock, None, weights),
+            ] {
+                assert_eq!(
+                    best,
+                    plan.map(|p| (cost(p.features, weights), p.path)),
+                    "case {case}"
+                );
+            }
+        }
     }
 }

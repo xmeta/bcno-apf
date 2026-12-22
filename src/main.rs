@@ -11,8 +11,8 @@ struct Note {
 }
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Key {
-    held: [Option<Note>; 5],
-    last: Option<(Note, usize)>,
+    held: [Option<(i32, i32)>; 5],
+    last: Option<(i32, i32, usize)>,
 }
 #[derive(Clone, Copy)]
 struct Node {
@@ -20,11 +20,6 @@ struct Node {
     cost: i64,
     parent: usize,
     rank: usize,
-}
-#[derive(Clone, Copy)]
-struct Trace {
-    parent: usize,
-    f: usize,
 }
 #[derive(Debug)]
 struct Solution {
@@ -45,7 +40,7 @@ fn x(p: i32) -> i32 {
 }
 fn step(mut k: Key, n: Note, f: usize, music: bool) -> Option<(Key, i64)> {
     for h in &mut k.held {
-        if h.is_some_and(|v| v.off <= n.on) {
+        if h.is_some_and(|v| v.1 <= n.on) {
             *h = None;
         }
     }
@@ -54,7 +49,7 @@ fn step(mut k: Key, n: Note, f: usize, music: bool) -> Option<(Key, i64)> {
     }
     for (j, h) in k.held.iter().enumerate() {
         if let Some(v) = h {
-            let d = x(n.p) - x(v.p);
+            let d = x(n.p) - x(v.0);
             let df = f as i32 - j as i32;
             if d == 0 || d.signum() != df.signum() || d.abs() > 4 + 3 * df.abs() {
                 return None;
@@ -62,10 +57,10 @@ fn step(mut k: Key, n: Note, f: usize, music: bool) -> Option<(Key, i64)> {
         }
     }
     let mut c = 0;
-    if let Some((v, j)) = k.last {
-        let d = x(n.p) - x(v.p);
+    if let Some((pitch, on, j)) = k.last {
+        let d = x(n.p) - x(pitch);
         let df = f as i32 - j as i32;
-        let dt = n.on - v.on;
+        let dt = n.on - on;
         if !music && dt > 0 && d.abs() > 4 + dt / 8 {
             return None;
         }
@@ -87,8 +82,8 @@ fn step(mut k: Key, n: Note, f: usize, music: bool) -> Option<(Key, i64)> {
     if music && matches!(f, 0 | 4) && matches!(n.p % 12, 1 | 3 | 6 | 8 | 10) {
         c += 2;
     }
-    k.held[f] = Some(n);
-    k.last = Some((n, f));
+    k.held[f] = Some((n.p, n.off));
+    k.last = Some((n.p, n.on, f));
     Some((k, c))
 }
 // Canonicalize against the NEXT onset, so expired holds cannot distinguish states.
@@ -97,7 +92,8 @@ fn solve(ns: &[Note], width: Option<usize>) -> Option<Solution> {
 }
 fn search(ns: &[Note], width: Option<usize>, fixed: Option<&[Option<usize>]>) -> Option<Solution> {
     assert!(width != Some(0));
-    let mut arena: Vec<Trace> = Vec::new();
+    let mut parents = Vec::new();
+    let mut fingers = Vec::new();
     let mut layer = vec![Node {
         key: initial(),
         cost: 0,
@@ -105,8 +101,9 @@ fn search(ns: &[Note], width: Option<usize>, fixed: Option<&[Option<usize>]>) ->
         rank: 0,
     }];
     let (mut peak, mut merged) = (1, 0);
+    let mut map: HashMap<Key, (i64, usize, usize, usize)> = HashMap::new();
+    let mut next = Vec::new();
     for (i, &n) in ns.iter().enumerate() {
-        let mut map: HashMap<Key, (i64, usize, usize, usize)> = HashMap::new();
         for s in &layer {
             for f in 0..5 {
                 if fixed.and_then(|pins| pins[i]).is_some_and(|pin| pin != f) {
@@ -115,7 +112,7 @@ fn search(ns: &[Note], width: Option<usize>, fixed: Option<&[Option<usize>]>) ->
                 if let Some((mut k, c)) = step(s.key, n, f, fixed.is_some()) {
                     if let Some(next) = ns.get(i + 1) {
                         for h in &mut k.held {
-                            if h.is_some_and(|v| v.off <= next.on) {
+                            if h.is_some_and(|v| v.1 <= next.on) {
                                 *h = None;
                             }
                         }
@@ -137,7 +134,7 @@ fn search(ns: &[Note], width: Option<usize>, fixed: Option<&[Option<usize>]>) ->
                 }
             }
         }
-        let mut next: Vec<_> = map.into_iter().collect();
+        next.extend(map.drain());
         if next.is_empty() {
             return None;
         }
@@ -149,29 +146,30 @@ fn search(ns: &[Note], width: Option<usize>, fixed: Option<&[Option<usize>]>) ->
             }
         }
         next.sort_unstable_by_key(|(_, v)| (v.1, v.2));
-        layer = next
-            .into_iter()
-            .enumerate()
-            .map(|(rank, (key, (cost, _, f, parent)))| {
-                let id = arena.len();
-                arena.push(Trace { parent, f });
-                Node {
-                    key,
-                    cost,
-                    parent: id,
-                    rank,
-                }
-            })
-            .collect();
+        layer.clear();
+        layer.extend(
+            next.drain(..)
+                .enumerate()
+                .map(|(rank, (key, (cost, _, f, parent)))| {
+                    let id = parents.len();
+                    parents.push(parent);
+                    fingers.push(f as u8);
+                    Node {
+                        key,
+                        cost,
+                        parent: id,
+                        rank,
+                    }
+                }),
+        );
         peak = peak.max(layer.len());
     }
     let best = layer.iter().min_by_key(|s| (s.cost, s.rank))?;
     let mut path = Vec::with_capacity(ns.len());
     let mut id = best.parent;
     while id != usize::MAX {
-        let t = arena[id];
-        path.push(t.f);
-        id = t.parent;
+        path.push(usize::from(fingers[id]));
+        id = parents[id];
     }
     path.reverse();
     Some(Solution {
