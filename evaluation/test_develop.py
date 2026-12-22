@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from compare import load_manifest
-from develop import develop
+from develop import develop, parse_crf_diagnostics
 
 
 def fixture(root):
@@ -28,6 +28,19 @@ def fixture(root):
 
 
 class Development(unittest.TestCase):
+    def test_diagnostic_schema(self):
+        row = dict(iterations=1, nodes=5, edges=12, stop="no_improving_step",
+                   initial_objective=2., objective=1., quantized_objective=1.1)
+        encode = lambda x: "CRF " + json.dumps(x)
+        self.assertEqual(parse_crf_diagnostics(encode(row)), row)
+        for bad in ({}, dict(row, nodes=True), dict(row, objective=float("nan")),
+                    dict(row, objective=3.), dict(row, stop="unknown")):
+            with self.assertRaises(ValueError):
+                parse_crf_diagnostics(encode(bad))
+        for bad in ("", encode(row) + "\n" + encode(row)):
+            with self.assertRaises(ValueError):
+                parse_crf_diagnostics(bad)
+
     def test_no_test_access(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = fixture(Path(tmp))
@@ -45,6 +58,7 @@ class Development(unittest.TestCase):
             manifest = fixture(root)
             result = develop(manifest, Path(os.environ["BCNO_BIN"]),
                              root/"perceptron", root/"crf")
+            self.assertIn("crf_training", result)
             self.assertEqual(set(result["model_hashes"]), {"perceptron", "crf"})
             self.assertEqual(result["common"]["count"], 2)
             self.assertIn("crf_minus_perceptron", result["common"]["comparisons"])
