@@ -61,7 +61,7 @@ def audit(root):
     records = {}
     for r in metadata.values():
         k = r["record_time"]
-        if k in records or r["split"] not in ("train", "valid", "test"):
+        if k in records or r["split"] not in ("train", "valid", "test", "ext-train", "special(blurry)", "special(4hands)"):
             raise ValueError("duplicate recording or invalid split")
         if not all(isinstance(r[x], str) and r[x].strip() for x in ("record_time", "composer", "piece", "performance_method")):
             raise ValueError("invalid metadata")
