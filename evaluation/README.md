@@ -122,3 +122,36 @@ inference and output, excluding scoring. These populations can differ.
 The run records binary, manifest and optional weight hashes. Keep the inputs
 immutable. This is a single-pass diagnostic without warmup, peak RSS or
 matched-quality controls. It cannot establish a speed ranking.
+
+## Development protocol v1 (Issue #11)
+
+    python evaluation/develop.py dev.json --binary target/release/bcno-apf --model fresh.weights > dev-results.json
+
+Use a separate manifest with only train and validation entries. The loader
+rejects test entries before opening any referenced file. Do not use batch.py
+for tuning. Audit aliases and overlaps before creating manifests. Never add
+private data, predictions or derived weights to the repository.
+
+Training uses every aligned training annotation in piece ID then manifest
+reference order, five deterministic passes with the existing BEM-1 trainer.
+A substitution or infeasible training reference aborts training. The model
+path must be new. The runner compares Classic, default BEM-1 and that model
+on validation only. General is primary. Report the three other metrics too.
+Common scores use only pieces all three solved. Sensitivity assigns all four
+scores zero for any failed model-piece pair, retaining other models' scores.
+Each comparison reports candidate minus default BEM, equally weighted pieces,
+10000 paired resamples, seed 42. Timing limitations from batch.py apply.
+A complete report with any prediction failure exits 1.
+
+Synthetic regression: run test_develop.py via unittest discovery with BCNO_BIN
+set. One training piece and three validation pieces include a deliberately
+unplayable A0/C8 chord. All three models solve two pieces and reject that
+chord. The sensitivity means equal two thirds of the common means. Changing
+validation labels leaves the training weight digest unchanged.
+
+Access status, 2026-12-22: [PIG 1.12](https://beam.kisarazu.ac.jp/saito/research/PianoFingeringDataset/)
+permits only nonprofit academic use. Eligibility is unconfirmed. No corpus
+was obtained, split frozen or test results produced. The
+[ArGNN repository](https://github.com/PRamoneda/Automatic-Piano-Fingering/tree/d0d2f433c926be5e89540cbafe38bf43820ad2d2)
+lists MIT for code. Weight and data permissions and ThumbSet overlap still
+need verification. Real-data baselines, solver timing and RSS remain open.

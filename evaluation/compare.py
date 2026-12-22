@@ -9,11 +9,14 @@ from statistics import mean
 from pig import evaluate, read
 
 
-def load_manifest(manifest):
+def load_manifest(manifest, *, development=False):
     raw = manifest.read_bytes()
     data = json.loads(raw)
     if data["version"] != 1 or not data["dataset"]:
         raise ValueError("unknown manifest")
+    if development and any(p["split"] not in ("train", "validation") for p in data["pieces"]):
+        raise ValueError("development manifest must exclude test pieces")
+    train = {}
     seen, hashes, rows = set(), set(), {}
     scores = {}
     for entry in data["pieces"]:
@@ -38,8 +41,14 @@ def load_manifest(manifest):
             refs.append(path)
         if not refs:
             raise ValueError("empty reference set")
-        if split == "test":
+        if development:
+            (train if split == "train" else rows)[piece] = refs
+        elif split == "test":
             rows[piece] = refs
+    if development:
+        if not train or not rows:
+            raise ValueError("need train and validation pieces")
+        return data["dataset"], hashlib.sha256(raw).hexdigest(), train, rows
     if not rows:
         raise ValueError("no test pieces")
     return data["dataset"], hashlib.sha256(raw).hexdigest(), rows

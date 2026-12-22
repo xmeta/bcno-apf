@@ -16,10 +16,18 @@ from predict import predict
 
 def run(manifest, binary, weights=None):
     dataset, digest, tests = load_manifest(manifest)
+    result = measure(tests, binary, {"classic": None, "bem": weights})
+    if load_manifest(manifest)[:2] != (dataset, digest):
+        raise ValueError("evaluation inputs changed during run")
+    return dict(dataset=dataset, manifest_sha256=digest, **result)
+
+
+def measure(tests, binary, configurations):
     binary = binary.resolve(strict=True)
     binary_hash = hashlib.sha256(binary.read_bytes()).hexdigest()
+    weights = next((w for w in configurations.values() if w is not None), None)
     weight_hash = hashlib.sha256(weights.read_bytes()).hexdigest() if weights else None
-    models = ("classic", "bem")
+    models = tuple(configurations)
     rows, paired = {}, {}
     timings = {m: [] for m in models}
     for i, (piece, refs) in enumerate(sorted(tests.items())):
@@ -33,7 +41,7 @@ def run(manifest, binary, weights=None):
                 start = time.perf_counter_ns()
                 try:
                     predict(refs[0], out, binary, model == "classic",
-                            weights if model == "bem" else None)
+                            configurations[model])
                 except (ValueError, subprocess.CalledProcessError) as exc:
                     row[model] = {"failure": str(exc) if isinstance(exc, ValueError)
                                   else f"CLI exit {exc.returncode}"}
@@ -52,16 +60,14 @@ def run(manifest, binary, weights=None):
         if values:
             for q in (50, 95):
                 stats[f"p{q}_ms"] = values[math.ceil(len(values)*q/100)-1]
-    if (load_manifest(manifest)[:2] != (dataset, digest)
-            or hashlib.sha256(binary.read_bytes()).hexdigest() != binary_hash
+    if (hashlib.sha256(binary.read_bytes()).hexdigest() != binary_hash
             or (weights and hashlib.sha256(weights.read_bytes()).hexdigest() != weight_hash)):
         raise ValueError("evaluation inputs changed during run")
-    return dict(dataset=dataset, manifest_sha256=digest,
-                binary_sha256=binary_hash,
+    return dict(binary_sha256=binary_hash,
                 weights_sha256=weight_hash,
                 system=platform.platform(), processor=platform.processor(),
                 total=len(tests), paired_count=len(paired), models=summary, pieces=rows,
-                paired=bootstrap(paired) if len(paired) >= 2 else None)
+                paired=bootstrap(paired) if len(models) == 2 and len(paired) >= 2 else None)
 
 
 if __name__ == "__main__":
