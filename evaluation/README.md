@@ -92,3 +92,33 @@ Unsupported timing, infeasible fingerings or invalid output fail the command.
 Record these failures in the denominator and keep prediction files separate
 per run. Output creation is exclusive. The bridge includes file conversion
 and process startup, so its runtime is distinct from solver-only timing.
+
+## Batch inference and failure accounting
+
+Build the release binary and prepare the frozen manifest described above.
+Run from the repository root, adding .exe to the binary path on Windows.
+
+    python evaluation/batch.py split.json --binary target/release/bcno-apf > results.json
+    python evaluation/batch.py split.json --binary target/release/bcno-apf --weights model.txt > trained.json
+
+The second command supplies a BEM-1 weight file to the candidate only.
+The single-piece predict.py command also accepts --weights instead of --classic.
+Record the training split and seed separately. Never train on test pieces.
+
+The runner checks all splits, then uses the first reference per test piece as
+fixed-hand input. All references must align including hands. Invalid manifests,
+misaligned references and file access errors abort the run. A rejected score,
+invalid prediction or nonzero solver exit counts as a failure for that model.
+The JSON includes each failure and the full test denominator. Exit status 1
+after a complete report signals at least one failed prediction. Inspect stderr
+for CLI diagnostics. Do not interpret a missing report as a completed run.
+
+Only successes common to both models enter the paired bootstrap (classic,
+BEM order). Fewer than two pairs yield null. Report coverage alongside the
+conditional intervals. Each model's p50 and p95 are nearest-rank wall times
+over its own successful pieces, one process per piece, alternating model
+order. Timing includes parsing, conversion, process startup, weight loading,
+inference and output, excluding scoring. These populations can differ.
+The run records binary, manifest and optional weight hashes. Keep the inputs
+immutable. This is a single-pass diagnostic without warmup, peak RSS or
+matched-quality controls. It cannot establish a speed ranking.
