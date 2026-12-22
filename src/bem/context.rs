@@ -108,12 +108,14 @@ pub struct ContextPlan {
     pub total_cost: i64,
 }
 
+// Internal coordinates include left-hand reflection p = 124 - MIDI.
+// Physical MIDI is validated at the score/MIDI boundary.
 fn valid_schedule(notes: &[Note], pins: &[Option<usize>], clock: &Clock, max_notes: usize) -> bool {
     notes.len() == pins.len()
         && notes.len() <= max_notes
         && notes
             .iter()
-            .all(|n| (21..=108).contains(&n.p) && n.on >= 0 && n.off > n.on)
+            .all(|n| (16..=108).contains(&n.p) && n.on >= 0 && n.off > n.on)
         && notes
             .windows(2)
             .all(|v| (v[0].on, v[0].p) < (v[1].on, v[1].p))
@@ -687,6 +689,24 @@ fn contextual_shared_budget() {
 }
 
 #[test]
+fn contextual_reflected_keyboard_range() {
+    let clock = Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    for pitch in 15..=109 {
+        let notes = [Note {
+            p: pitch,
+            on: 0,
+            off: 1,
+        }];
+        let mut budget = 100;
+        let result = partition_limited(&notes, &[Some(0)], &clock, [[0.1; 9]; 4], &mut budget);
+        assert_eq!(result.is_ok(), (16..=108).contains(&pitch), "pitch {pitch}");
+    }
+}
+
+#[test]
 fn contextual_invalid_inputs() {
     let clock = Clock {
         divisions: 4,
@@ -1094,7 +1114,7 @@ fn contextual_api_validation_and_fixed_fingers() {
         Err(ContextError::InvalidInput)
     );
     for bad in [
-        Note { p: 20, ..note },
+        Note { p: 15, ..note },
         Note { p: 109, ..note },
         Note {
             on: -1,
