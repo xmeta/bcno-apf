@@ -79,9 +79,17 @@ def solve(notes, votes, rule):
     return -cost, path
 
 
-def press_oracle(notes, labels, rule, soft, hard):
+class ResourceLimit(RuntimeError):
+    pass
+
+
+def press_oracle(notes, labels, rule, soft, hard, *, max_states=100000, stats=None):
     """Exact product DP in evaluator order, including out-of-order attacks."""
     notes = sorted(notes, key=lambda note: note[3])
+    if stats is not None:
+        stats['peak_states'] = max(stats.get('peak_states', 0), len(labels))
+    if len(labels) > max_states:
+        raise ResourceLimit('initial state limit')
     if not notes:
         return 0
     # Keep a past assignment until its last overlapping future note.
@@ -113,6 +121,12 @@ def press_oracle(notes, labels, rule, soft, hard):
                     value = cost + penalty + (f != ref[i])
                     if value < nxt.get(key, float("inf")):
                         nxt[key] = value
+                        if len(nxt) > max_states:
+                            if stats is not None:
+                                stats["peak_states"] = len(nxt)
+                            raise ResourceLimit('frontier state limit')
+        if stats is not None:
+            stats['peak_states'] = max(stats['peak_states'], len(nxt))
         if not nxt:
             return None
         layer = nxt
@@ -120,7 +134,7 @@ def press_oracle(notes, labels, rule, soft, hard):
     return min(layer.values())
 
 
-def audit(refs):
+def audit(refs, *, max_states=100000):
     keys = read(refs[0])[0]
     labels = []
     for ref in refs:
@@ -156,11 +170,19 @@ def audit(refs):
             presses = [abs(int(f.split("_")[0])) for f in row]
             violations.append(sum((diagnose(hand, presses, rule) for hand in hands), Counter()))
         metrics = {}
+        resources = {}
         for name, soft, hard in (("highest", 10000, 10000),
                                  ("soft", 0, 0), ("recombination", 1, 10000)):
-            costs = [press_oracle(hand, labels, rule, soft, hard) for hand in hands]
-            metrics[name] = None if None in costs else 1 - sum(costs) / n
-        result[rule] = dict(**metrics, general=maximum(labels),
+            stats = {}
+            try:
+                costs = [press_oracle(hand, labels, rule, soft, hard, max_states=max_states, stats=stats) for hand in hands]
+                metrics[name] = None if None in costs else 1 - sum(costs) / n
+                stats['status'] = 'infeasible' if None in costs else 'exact'
+            except ResourceLimit:
+                metrics[name] = None
+                stats['status'] = 'resource_limit'
+            resources[name] = stats
+        result[rule] = dict(**metrics, resources=resources, general=maximum(labels),
                             individual=[maximum([r]) for r in labels],
                             press_conflicts=violations)
     return result

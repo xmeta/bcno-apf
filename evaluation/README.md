@@ -199,3 +199,8 @@ Reproduce the synthetic case with a new destination directory:
 The last command exits 1 after reporting the intentional wide-chord failure.
 The committed synthetic example records the bounds only. Do not commit
 results derived from restricted files.
+
+Product metrics report peak frontier states and exact/infeasible/resource_limit
+status separately. The default cap is 100000 states per hand; audit callers
+can override max_states. This cap does not cover overlap preprocessing or
+the legacy General solver. Runtime and RSS profiling remain follow-up work.

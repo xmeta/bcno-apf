@@ -9,8 +9,8 @@ from collections import Counter
 from pathlib import Path
 
 from predict import score
-from pig import read, errors
-from oracle import audit, position, report, solve, press_oracle
+from pig import read, errors, evaluate
+from oracle import audit, position, report, solve, press_oracle, ResourceLimit
 from test_develop import fixture
 
 
@@ -83,6 +83,38 @@ class Oracle(unittest.TestCase):
                     expected = min((errors(path, refs, soft, hard) for path in paths),
                                    default=None)
                     self.assertEqual(press_oracle(notes, labels, rule, soft, hard), expected)
+
+    def test_finite_switch_and_limit(self):
+        notes = [(i, i+1, 0, i) for i in range(6)]
+        # Force a fixed path by testing the evaluator's finite switch boundary.
+        self.assertEqual(errors([1,1,1,2,2,2], [[1]*6,[2]*6], 1, 1), 1)
+        self.assertEqual(errors([1,1,1,2,2,2], [[1]*6,[2]*6], 10000, 10000), 3)
+        self.assertEqual(errors([1]*10001+[2]*10001,
+                                [[1]*20002,[2]*20002], 10000, 10000), 10000)
+        with self.assertRaises(ResourceLimit):
+            press_oracle(notes, [["1"]*6, ["2"]*6], "bem", 1, 1, max_states=1)
+
+    def test_mixed_hand_integration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = ["1 1 2 C4 80 64 0 ", "2 0 2 C3 80 64 1 ",
+                    "3 0 2 E4 80 64 0 ", "4 1 2 E3 80 64 1 "]
+            refs = [root/"a", root/"b"]
+            for p, labels in zip(refs, [("1_2","-5","3","-3"), ("2","-4","4","-2")]):
+                p.write_text("".join(r+f+"\n" for r,f in zip(rows,labels)))
+            bounds = audit(refs)["bem"]
+            best = dict.fromkeys(("general","highest","soft","recombination"), 0)
+            pred = root/"pred"
+            for a,b,c,d in itertools.product(range(1,6), repeat=4):
+                # E4 below C4 in finger order is forbidden; left hand reflected.
+                if not a < c or not b > d:
+                    continue
+                # C/E distance is four half-white-key units.
+                pred.write_text("".join(r+str(f)+"\n" for r,f in zip(rows,(a,-b,c,-d))))
+                for name,value in evaluate(pred,refs).items():
+                    best[name] = max(best[name],value)
+            for name,value in best.items():
+                self.assertEqual(bounds[name],value)
 
     def test_bounds_and_hand(self):
         self.assertEqual(position("C4", "0"), 70)
