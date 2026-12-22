@@ -235,3 +235,7 @@ Experimental --adaptive-beam (requires --auto-hands, incompatible with --beam) r
 Joint preflight rejects an intrinsically infeasible simultaneous attack before beam search, reporting tick and MIDI pitches. Passing preflight is necessary, not sufficient: held notes and transitions are ignored. Adaptive attempts have a smaller per-attempt cap than fixed width; success and quality need not be monotonic in width. The transition cap is not a CPU or RSS cap.
 
 Staff repair is opt-in and is not used by fixed-hand training or solver-only benchmarks. Tied notes, pinned notes, and notes without an explicit staff are not moved. It cannot be combined with `--auto-hands`. The heuristic is not a guarantee of feasibility.
+
+### Staff overlap repair limitations
+
+The opt-in repair considers numeric voice labels only and is disabled when either hand is empty. Pinned notes, tied notes and notes without explicit staff are not moved. MIDI and auto-hands modes are incompatible. Conflict-edge construction is worst-case O(n^2) per rebuild, and edges are rebuilt after each move. This heuristic does not guarantee solver feasibility. Training and solver-only benchmarks retain unrepaired fixed-hand assignments.
