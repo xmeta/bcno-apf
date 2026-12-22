@@ -87,15 +87,20 @@ pub fn run() -> Result<()> {
         return Err("--allow-reattack requires --auto-hands".into());
     }
     if auto_hands {
-        if left
-            || model.split.is_some()
-            || model.classic
-            || midi::is_midi(&args[0])
-            || !args[1].to_ascii_lowercase().ends_with(".json")
-        {
-            return Err("--auto-hands requires MusicXML/MXL input and JSON output, without --left, --split-midi or --classic".into());
+        if left || model.split.is_some() || model.classic || midi::is_midi(&args[0]) {
+            return Err("--auto-hands requires MusicXML/MXL input, without --left, --split-midi or --classic".into());
         }
         let input = mxl::read(&args[0])?;
+        if !args[1].to_ascii_lowercase().ends_with(".json") {
+            if ![".xml", ".musicxml", ".mxl"]
+                .iter()
+                .any(|ext| args[1].to_ascii_lowercase().ends_with(ext))
+            {
+                return Err("joint output requires JSON, MusicXML or MXL".into());
+            }
+            let output = joint_output(&input, model, width.unwrap_or(16), reattack, true)?;
+            return mxl::write(&args[1], &output);
+        }
         let output = joint_json(&input, model, width.unwrap_or(16), reattack)?;
         let mut file = fs::File::create_new(&args[1]).map_err(|e| e.to_string())?;
         return file.write_all(output.as_bytes()).map_err(|e| e.to_string());
@@ -330,9 +335,16 @@ fn fingering_edit(
     finger: usize,
 ) -> Result<(usize, usize, String)> {
     let fingering = format!("<fingering>{finger}</fingering>");
+    technical_edit(note, input, &fingering)
+}
+fn technical_edit(
+    note: Node<'_, '_>,
+    input: &str,
+    fingering: &str,
+) -> Result<(usize, usize, String)> {
     if let Some(notations) = child(note, "notations") {
         if let Some(technical) = child(notations, "technical") {
-            return insert_into(technical, input, &fingering);
+            return insert_into(technical, input, fingering);
         }
         return insert_into(
             notations,
@@ -1067,6 +1079,15 @@ fn joint_normalization_contract() {
 }
 
 fn joint_json(input: &str, model: Model, width: usize, reattack: bool) -> Result<String> {
+    joint_output(input, model, width, reattack, false)
+}
+fn joint_output(
+    input: &str,
+    model: Model,
+    width: usize,
+    reattack: bool,
+    xml_output: bool,
+) -> Result<String> {
     let doc = parse_xml(input)?;
     let mut clock = bem::Clock {
         override_bpm: model.bpm,
@@ -1080,6 +1101,7 @@ fn joint_json(input: &str, model: Model, width: usize, reattack: bool) -> Result
     let mut notes = vec![];
     let mut pins = vec![];
     let mut offsets = vec![];
+    let mut nodes = vec![];
     for (h, events) in hands.iter().enumerate() {
         for e in events {
             let mut n = e.note;
@@ -1089,6 +1111,7 @@ fn joint_json(input: &str, model: Model, width: usize, reattack: bool) -> Result
             notes.push(n);
             pins.push(e.fixed);
             offsets.push(e.xml.range().start);
+            nodes.push(e.xml);
         }
     }
     let (physical, fixed, map) = normalize_joint(&notes, &pins, reattack)?;
@@ -1101,6 +1124,47 @@ fn joint_json(input: &str, model: Model, width: usize, reattack: bool) -> Result
         20_000_000,
     )
     .map_err(|e| format!("joint search: {e:?}"))?;
+    if xml_output {
+        let mut edits = vec![];
+        for (i, &j) in map.iter().enumerate() {
+            let (h, f) = path[j];
+            let node = nodes[i];
+            if node.descendants().any(|v| {
+                v.has_tag_name("other-technical")
+                    && v.text().is_some_and(|t| t.starts_with("bcno-apf:hand="))
+            }) {
+                return Err("existing BCNO hand metadata: use original score".into());
+            }
+            let has_finger = node.descendants().any(|v| {
+                v.has_tag_name("fingering")
+                    && v.parent().is_some_and(|a| a.has_tag_name("technical"))
+            });
+            let finger = if has_finger {
+                String::new()
+            } else {
+                format!("<fingering>{}</fingering>", f + 1)
+            };
+            let content = format!(
+                "{finger}<other-technical>bcno-apf:hand={}</other-technical>",
+                ["right", "left"][h]
+            );
+            edits.push(technical_edit(node, input, &content)?);
+        }
+        edits.sort_unstable_by_key(|e| e.0);
+        let mut out = String::new();
+        let mut last = 0;
+        for (start, end, replacement) in edits {
+            if start < last || end < start {
+                return Err("overlapping XML edits".into());
+            }
+            out.push_str(&input[last..start]);
+            out.push_str(&replacement);
+            last = end;
+        }
+        out.push_str(&input[last..]);
+        parse_xml(&out)?;
+        return Ok(out);
+    }
     let mut rows = vec![];
     for (i, &j) in map.iter().enumerate() {
         let (h, f) = path[j];
@@ -1135,4 +1199,8 @@ fn joint_json_wide_chord() {
     assert!(out.contains(r#""hand":"left""#));
     assert!(out.contains(r#""hand":"right""#));
     assert_eq!(out.matches("xml_byte_offset").count(), 2);
+    let marked = joint_output(xml, Model::default(), 16, false, true).unwrap();
+    assert!(marked.contains("bcno-apf:hand=left") && marked.contains("bcno-apf:hand=right"));
+    assert_eq!(marked.matches("<fingering>").count(), 2);
+    assert!(joint_output(&marked, Model::default(), 16, false, true).is_err());
 }
