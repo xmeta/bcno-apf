@@ -9,7 +9,7 @@ from statistics import mean
 from pig import evaluate, read
 
 
-def compare(manifest, base, candidate, seed=42, trials=10000):
+def load_manifest(manifest):
     raw = manifest.read_bytes()
     data = json.loads(raw)
     if data["version"] != 1 or not data["dataset"]:
@@ -39,8 +39,21 @@ def compare(manifest, base, candidate, seed=42, trials=10000):
         if not refs:
             raise ValueError("empty reference set")
         if split == "test":
-            rows[piece] = [evaluate(folder / (piece + ".txt"), refs)
-                           for folder in (base, candidate)]
+            rows[piece] = refs
+    if not rows:
+        raise ValueError("no test pieces")
+    return data["dataset"], hashlib.sha256(raw).hexdigest(), rows
+
+
+def compare(manifest, base, candidate, seed=42, trials=10000):
+    dataset, digest, tests = load_manifest(manifest)
+    rows = {piece: [evaluate(folder / (piece + ".txt"), refs)
+                    for folder in (base, candidate)]
+            for piece, refs in tests.items()}
+    return dict(dataset=dataset, manifest_sha256=digest, **bootstrap(rows, seed, trials))
+
+
+def bootstrap(rows, seed=42, trials=10000):
     if len(rows) < 2:
         raise ValueError("need at least two test pieces")
     keys = sorted(rows)
@@ -57,8 +70,7 @@ def compare(manifest, base, candidate, seed=42, trials=10000):
         values.sort()
         summary[k] = dict(delta=mean(deltas[k]),
                           ci95=[values[int((trials-1)*q)] for q in (.025, .975)])
-    return dict(dataset=data["dataset"], manifest_sha256=hashlib.sha256(raw).hexdigest(),
-                seed=seed, trials=trials, pieces=rows, summary=summary)
+    return dict(seed=seed, trials=trials, pieces=rows, summary=summary)
 
 
 if __name__ == "__main__":

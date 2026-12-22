@@ -44,7 +44,9 @@ def score(keys):
     return ET.tostring(root, encoding="utf-8")
 
 
-def predict(source, dest, binary, classic=False):
+def predict(source, dest, binary, classic=False, weights=None):
+    if classic and weights is not None:
+        raise ValueError("classic cannot use weights")
     keys, _ = read(source)
     with tempfile.TemporaryDirectory() as tmp:
         src, out = Path(tmp)/"input.xml", Path(tmp)/"output.xml"
@@ -52,6 +54,8 @@ def predict(source, dest, binary, classic=False):
         cmd = [binary, src, out]
         if classic:
             cmd.append("--classic")
+        if weights is not None:
+            cmd.extend(["--weights", weights])
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
         notes = ET.parse(out).findall(".//note")
     if len(notes) != len(keys):
@@ -74,6 +78,8 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("dest", type=Path)
     parser.add_argument("--binary", default="bcno-apf")
-    parser.add_argument("--classic", action="store_true")
+    model = parser.add_mutually_exclusive_group()
+    model.add_argument("--classic", action="store_true")
+    model.add_argument("--weights", type=Path)
     args = parser.parse_args()
-    predict(args.source, args.dest, args.binary, args.classic)
+    predict(args.source, args.dest, args.binary, args.classic, args.weights)
