@@ -658,6 +658,22 @@ fn context_training_cli_contract() {
         "CONTEXT_CHECK feasible"
     );
     assert!(!run(&["check-context", "missing.xml"]).status.success());
+    for hand in 1..=2 {
+        for (octave, stage) in [(4, "reference 1"), (6, "free")] {
+            let xml = format!(
+                r#"<score-partwise><part><measure><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><staff>{hand}</staff><notations><technical><fingering>1</fingering></technical></notations></note><note><chord/><pitch><step>E</step><octave>{octave}</octave></pitch><duration>1</duration><staff>{hand}</staff><notations><technical><fingering>1</fingering></technical></notations></note></measure></part></score-partwise>"#
+            );
+            fs::write(root.join("bad-check.xml"), xml).unwrap();
+            let result = run(&["check-context", "bad-check.xml"]);
+            assert!(!result.status.success());
+            assert!(
+                String::from_utf8_lossy(&result.stderr)
+                    .contains(&format!("{stage} hand {hand}: no feasible training path")),
+                "{:?}",
+                result
+            );
+        }
+    }
     let two_line = diag(&out);
     assert!(two_line.contains("\"scores\":2"));
     let two_data_id = two_line

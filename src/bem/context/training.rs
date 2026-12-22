@@ -415,11 +415,15 @@ pub fn quantize(w: [[f64; 9]; 4]) -> Result<ContextWeights, TrainingError> {
 
 /// Check free and annotated partitions separately, without optimization.
 pub fn check_score(score: &TrainingScore) -> Result<(), String> {
+    check_score_with_budget(score, DEFAULT_TRAINING_BUDGET)
+}
+
+fn check_score_with_budget(score: &TrainingScore, limit: usize) -> Result<(), String> {
     let prepared = prepare_scores(std::slice::from_ref(score)).map_err(|e| e.to_string())?;
     let score = &prepared[0];
     let w = [DEFAULT.map(|v| v as f64 / 10.); 4];
     let mut budget = Budget {
-        remaining: DEFAULT_TRAINING_BUDGET,
+        remaining: limit,
         ..Default::default()
     };
     for hand in 0..2 {
@@ -607,6 +611,42 @@ mod tests {
             notes,
             clock: clock.clone(),
             references,
+        }
+    }
+
+    #[test]
+    fn feasibility_stage_and_budget() {
+        let clock = Clock {
+            divisions: 4,
+            ..Default::default()
+        };
+        for hand in 0..2 {
+            for (pitch, stage) in [(64, "reference 1"), (84, "free")] {
+                let mut notes = [vec![], vec![]];
+                let mut pins = [vec![], vec![]];
+                notes[hand] = vec![
+                    Note {
+                        p: 60,
+                        on: 0,
+                        off: 1,
+                    },
+                    Note {
+                        p: pitch,
+                        on: 0,
+                        off: 1,
+                    },
+                ];
+                pins[hand] = vec![Some(0), Some(0)];
+                let data = score(notes, &clock, vec![pins]);
+                assert_eq!(
+                    check_score(&data).unwrap_err(),
+                    format!("{stage} hand {}: no feasible training path", hand + 1)
+                );
+                assert_eq!(
+                    check_score_with_budget(&data, 0).unwrap_err(),
+                    format!("free hand {}: training transition limit reached", hand + 1)
+                );
+            }
         }
     }
 
