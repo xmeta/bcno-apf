@@ -780,3 +780,94 @@ fn contextual_quantization_contract() {
         r.initial, r.objective, loss, cost, path
     );
 }
+
+const MODEL_HEADER: &str = "BEM-2-context-v1 BEM-1-semitone-v2 scale=100 ioi_ms=150";
+const MODEL_FEATURES: &str = "span displacement non_thumb_crossing thumb_pass short_black rapid_repetition three_note speed_excess same_finger_pitch";
+const MODEL_CONTEXTS: [&str; 4] = [
+    "single_normal",
+    "chord_normal",
+    "single_short",
+    "chord_short",
+];
+
+fn encode_model(weights: ContextWeights) -> Result<String, ContextError> {
+    if weights.iter().flatten().any(|v| !(0..=1000).contains(v)) {
+        return Err(ContextError::InvalidInput);
+    }
+    let mut out = format!("{MODEL_HEADER}\n{MODEL_FEATURES}\n");
+    for (name, row) in MODEL_CONTEXTS.iter().zip(weights) {
+        out.push_str(name);
+        for v in row {
+            out.push_str(&format!(" {v}"));
+        }
+        out.push('\n');
+    }
+    Ok(out)
+}
+fn decode_model(input: &str) -> Result<ContextWeights, ContextError> {
+    if input.len() > 4096 {
+        return Err(ContextError::InvalidInput);
+    }
+    let mut lines = input.lines();
+    if lines.next() != Some(MODEL_HEADER) || lines.next() != Some(MODEL_FEATURES) {
+        return Err(ContextError::InvalidInput);
+    }
+    let mut weights = [[0; 9]; 4];
+    for (name, row) in MODEL_CONTEXTS.iter().zip(&mut weights) {
+        let mut fields = lines
+            .next()
+            .ok_or(ContextError::InvalidInput)?
+            .split_ascii_whitespace();
+        if fields.next() != Some(*name) {
+            return Err(ContextError::InvalidInput);
+        }
+        for v in row {
+            *v = fields
+                .next()
+                .ok_or(ContextError::InvalidInput)?
+                .parse::<i64>()
+                .map_err(|_| ContextError::InvalidInput)?;
+            if !(0..=1000).contains(v) {
+                return Err(ContextError::InvalidInput);
+            }
+        }
+        if fields.next().is_some() {
+            return Err(ContextError::InvalidInput);
+        }
+    }
+    if lines.next().is_some() {
+        return Err(ContextError::InvalidInput);
+    }
+    Ok(weights)
+}
+#[test]
+fn contextual_model_format_contract() {
+    let w = std::array::from_fn(|c| std::array::from_fn(|j| ((c * 9 + j) * 29 % 1001) as i64));
+    let encoded = encode_model(w).unwrap();
+    assert_eq!(decode_model(&encoded), Ok(w));
+    assert_eq!(
+        encode_model(decode_model(&encoded).unwrap()).unwrap(),
+        encoded
+    );
+    assert_eq!(decode_model(&encoded.replace("\n", "\r\n")), Ok(w));
+    for bad in [
+        encoded.replace("context-v1", "context-v2"),
+        encoded.replace("scale=100", "scale=10"),
+        encoded.replace("ioi_ms=150", "ioi_ms=151"),
+        encoded.replace("span displacement", "displacement span"),
+        encoded.replace("single_normal", "chord_normal"),
+        encoded.replace(" 29 ", " -1 "),
+        encoded.replace(" 29 ", " 1001 "),
+        encoded.replace(" 29 ", " NaN "),
+        encoded.replace(" 29 ", " "),
+        encoded.replace(" 29 ", " 29 29 "),
+        format!("{encoded}extra\n"),
+        " ".repeat(4097),
+    ] {
+        assert_eq!(decode_model(&bad), Err(ContextError::InvalidInput));
+    }
+    assert_eq!(
+        encode_model([[1001; 9]; 4]),
+        Err(ContextError::InvalidInput)
+    );
+}
