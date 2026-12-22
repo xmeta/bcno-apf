@@ -43,8 +43,11 @@ def measure(tests, binary, configurations):
                 out = Path(tmp) / "prediction.txt"
                 start = time.perf_counter_ns()
                 try:
-                    predict(refs[0], out, binary, model == "classic",
-                            configurations[model])
+                    if model == "context":
+                        predict(refs[0], out, binary, context_model=configurations[model])
+                    else:
+                        predict(refs[0], out, binary, model == "classic",
+                                configurations[model])
                 except (ValueError, subprocess.CalledProcessError) as exc:
                     row[model] = {"failure": str(exc) if isinstance(exc, ValueError)
                                   else f"CLI exit {exc.returncode}"}
