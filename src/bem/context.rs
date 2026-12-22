@@ -1,57 +1,537 @@
-//! Experimental score-only contextual factors, fixed-hand exact decoding.
+//! BEM-2 score-only contextual model.
+//!
+//! Production MAP inference API plus research-only exact enumeration and training.
+//! Finger indices are zero based. Weights are quantized integers in `0..=1000`.
 use super::*;
-type ContextWeights = [Features; 4];
+
+/// Four context rows: single/chord x normal/short, in model file order.
+pub type ContextWeights = [Features; 4];
+
+pub const MODEL_MAX_BYTES: usize = 4096;
+/// Production input length cap. Research-only training keeps its own 128-note cap.
+pub const MAX_NOTES: usize = 4096;
+/// Default attempted-transition budget per call.
+pub const MAX_TRANSITIONS: usize = 10_000_000;
+/// Default unique-state cap per attack layer.
+pub const MAX_STATES: usize = 10_000;
+/// Default retained trace cap. Mono counts one 25-byte row per note; sparse counts
+/// one row per retained state per layer, so the same cap does not bound memory equally.
+pub const MAX_TRACE: usize = 1_000_000;
+/// Short inter-onset interval threshold in milliseconds (inclusive).
+pub const IOI_SHORT_MS: i64 = 150;
+#[cfg(test)]
+const RESEARCH_MAX_NOTES: usize = 128;
 
 // Two binary score-only attributes: chord and short inter-onset interval.
 // First attack has no preceding interval.
 fn context(attack: &Attack, first: bool) -> usize {
-    usize::from(attack.notes.len() > 1) + 2 * usize::from(!first && attack.ms <= 150)
+    usize::from(attack.notes.len() > 1) + 2 * usize::from(!first && attack.ms <= IOI_SHORT_MS)
 }
 
-fn decode(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextError {
+    InvalidInput,
+    Infeasible,
+    TransitionLimit,
+    StateLimit,
+    TraceLimit,
+    NumericalError,
+    /// Only returned when a beam width is set and no state survives an attack.
+    BeamExhausted,
+}
+
+impl std::fmt::Display for ContextError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidInput => "invalid contextual input",
+            Self::Infeasible => "no feasible fingering",
+            Self::TransitionLimit => "transition limit reached",
+            Self::StateLimit => "state limit reached",
+            Self::TraceLimit => "trace limit reached",
+            Self::NumericalError => "numerical or verification error",
+            Self::BeamExhausted => "beam search exhausted",
+        })
+    }
+}
+impl std::error::Error for ContextError {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InferenceLimits {
+    pub transitions: usize,
+    pub states: usize,
+    pub trace: usize,
+}
+
+impl Default for InferenceLimits {
+    fn default() -> Self {
+        Self {
+            transitions: MAX_TRANSITIONS,
+            states: MAX_STATES,
+            trace: MAX_TRACE,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContextPlan {
+    pub path: Vec<usize>,
+    /// Sum of per-feature vectors over all attacks. Do not recompute the contextual
+    /// objective from this field: rows use different context weights.
+    pub features: Features,
+    /// Verified contextual objective. For uniform rows this equals `cost(features, row)`.
+    pub total_cost: i64,
+}
+
+fn valid_schedule(notes: &[Note], pins: &[Option<usize>], clock: &Clock, max_notes: usize) -> bool {
+    notes.len() == pins.len()
+        && notes.len() <= max_notes
+        && notes
+            .iter()
+            .all(|n| (21..=108).contains(&n.p) && n.on >= 0 && n.off > n.on)
+        && notes
+            .windows(2)
+            .all(|v| (v[0].on, v[0].p) < (v[1].on, v[1].p))
+        && pins.iter().flatten().all(|&f| f < 5)
+        && clock.divisions > 0
+        && clock
+            .changes
+            .iter()
+            .all(|(&t, &b)| t >= 0 && b.is_finite() && b > 0.)
+        && clock.override_bpm.is_none_or(|b| b.is_finite() && b > 0.)
+}
+
+fn valid_weights(weights: ContextWeights) -> bool {
+    weights.iter().flatten().all(|w| (0..=1000).contains(w))
+}
+
+#[cfg(test)]
+fn valid_input(notes: &[Note], pins: &[Option<usize>], clock: &Clock) -> bool {
+    valid_schedule(notes, pins, clock, RESEARCH_MAX_NOTES)
+}
+
+fn map_failure(failure: SearchFailure, width: Option<usize>) -> ContextError {
+    match failure {
+        SearchFailure::TransitionLimit { .. } => ContextError::TransitionLimit,
+        SearchFailure::StateLimit { .. } => ContextError::StateLimit,
+        SearchFailure::TraceLimit { .. } => ContextError::TraceLimit,
+        SearchFailure::NoFeasibleState { .. } => {
+            if width.is_some() {
+                ContextError::BeamExhausted
+            } else {
+                ContextError::Infeasible
+            }
+        }
+        SearchFailure::VerificationFailed => ContextError::NumericalError,
+    }
+}
+
+/// Exact MAP inference when `width` is `None`; beam approximation when set.
+/// Empty input (with empty pins) returns an empty path and zero cost.
+/// Inputs are validated before any search. With validated bounds the i64 objective
+/// cannot overflow: at most 5 simultaneous notes, 4096 attacks and weights <= 1000.
+pub fn solve(
     notes: &[Note],
     pins: &[Option<usize>],
     clock: &Clock,
+    width: Option<usize>,
     weights: ContextWeights,
-) -> Option<(i64, Vec<usize>)> {
-    if !valid_input(notes, pins, clock) || weights.iter().flatten().any(|w| !(0..=1000).contains(w))
+) -> Result<ContextPlan, ContextError> {
+    solve_limited(
+        notes,
+        pins,
+        clock,
+        width,
+        weights,
+        InferenceLimits::default(),
+    )
+}
+
+pub fn solve_limited(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    width: Option<usize>,
+    weights: ContextWeights,
+    limits: InferenceLimits,
+) -> Result<ContextPlan, ContextError> {
+    if !valid_schedule(notes, pins, clock, MAX_NOTES) || !valid_weights(weights) || width == Some(0)
     {
-        return None;
+        return Err(ContextError::InvalidInput);
     }
-    let mut layer = HashMap::from([(State::default(), (0i64, Vec::<usize>::new()))]);
-    let (mut start, mut prev) = (0, 0);
-    while start < notes.len() {
-        let on = notes[start].on;
-        let end = start + notes[start..].partition_point(|n| n.on == on);
-        let attack = Attack {
-            notes: &notes[start..end],
-            ms: clock.ms(prev, on),
-            next: notes.get(end).map_or(i32::MAX, |n| n.on),
-        };
-        let w = weights[context(&attack, start == 0)];
-        let mut next = HashMap::new();
-        for (old, (total, path)) in layer {
-            for fs in choices(&pins[start..end]) {
-                if let Some((state, phi)) = attack.advance(old, fs) {
-                    let mut path = path.clone();
-                    path.extend_from_slice(&fs[..end - start]);
-                    let item = (total + cost(phi, w), path);
-                    let entry = next.entry(state).or_insert_with(|| item.clone());
-                    if item < *entry {
-                        *entry = item;
+    if notes.is_empty() {
+        return Ok(ContextPlan {
+            path: Vec::new(),
+            features: [0; 9],
+            total_cost: 0,
+        });
+    }
+    let model = |attack: &Attack, first: bool| weights[context(attack, first)];
+    let limits = Some(SearchLimits {
+        transitions: limits.transitions,
+        states: limits.states,
+        trace: limits.trace,
+    });
+    let result = if width.is_none() && monophonic(notes) {
+        mono_limited(notes, pins, clock, model, limits)
+    } else {
+        sparse_limited(notes, pins, clock, width, model, limits)
+    };
+    result
+        .map(|plan| ContextPlan {
+            path: plan.path,
+            features: plan.features,
+            total_cost: plan.total_cost,
+        })
+        .map_err(|failure| map_failure(failure, width))
+}
+
+const MODEL_HEADER: &str = "BEM-2-context-v1 BEM-1-semitone-v2 scale=100 ioi_ms=150";
+const MODEL_FEATURES: &str = "span displacement non_thumb_crossing thumb_pass short_black rapid_repetition three_note speed_excess same_finger_pitch";
+const MODEL_CONTEXTS: [&str; 4] = [
+    "single_normal",
+    "chord_normal",
+    "single_short",
+    "chord_short",
+];
+
+pub fn encode_model(weights: ContextWeights) -> Result<String, ContextError> {
+    if !valid_weights(weights) {
+        return Err(ContextError::InvalidInput);
+    }
+    let mut out = format!("{MODEL_HEADER}\n{MODEL_FEATURES}\n");
+    for (name, row) in MODEL_CONTEXTS.iter().zip(weights) {
+        out.push_str(name);
+        for v in row {
+            out.push_str(&format!(" {v}"));
+        }
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+pub fn decode_model(input: &str) -> Result<ContextWeights, ContextError> {
+    if input.len() > MODEL_MAX_BYTES {
+        return Err(ContextError::InvalidInput);
+    }
+    let mut lines = input.lines();
+    if lines.next() != Some(MODEL_HEADER) || lines.next() != Some(MODEL_FEATURES) {
+        return Err(ContextError::InvalidInput);
+    }
+    let mut weights = [[0; 9]; 4];
+    for (name, row) in MODEL_CONTEXTS.iter().zip(&mut weights) {
+        let mut fields = lines
+            .next()
+            .ok_or(ContextError::InvalidInput)?
+            .split_ascii_whitespace();
+        if fields.next() != Some(*name) {
+            return Err(ContextError::InvalidInput);
+        }
+        for v in row {
+            *v = fields
+                .next()
+                .ok_or(ContextError::InvalidInput)?
+                .parse::<i64>()
+                .map_err(|_| ContextError::InvalidInput)?;
+            if !(0..=1000).contains(v) {
+                return Err(ContextError::InvalidInput);
+            }
+        }
+        if fields.next().is_some() {
+            return Err(ContextError::InvalidInput);
+        }
+    }
+    if lines.next().is_some() {
+        return Err(ContextError::InvalidInput);
+    }
+    Ok(weights)
+}
+
+#[cfg(test)]
+mod research {
+    use super::*;
+
+    // Research reference MAP: keeps complete paths and performs no resource limits.
+    pub(super) fn decode(
+        notes: &[Note],
+        pins: &[Option<usize>],
+        clock: &Clock,
+        weights: ContextWeights,
+    ) -> Option<(i64, Vec<usize>)> {
+        if !valid_input(notes, pins, clock) || !valid_weights(weights) {
+            return None;
+        }
+        let mut layer = HashMap::from([(State::default(), (0i64, Vec::<usize>::new()))]);
+        let (mut start, mut prev) = (0, 0);
+        while start < notes.len() {
+            let on = notes[start].on;
+            let end = start + notes[start..].partition_point(|n| n.on == on);
+            let attack = Attack {
+                notes: &notes[start..end],
+                ms: clock.ms(prev, on),
+                next: notes.get(end).map_or(i32::MAX, |n| n.on),
+            };
+            let w = weights[context(&attack, start == 0)];
+            let mut next = HashMap::new();
+            for (old, (total, path)) in layer {
+                for fs in choices(&pins[start..end]) {
+                    if let Some((state, phi)) = attack.advance(old, fs) {
+                        let mut path = path.clone();
+                        path.extend_from_slice(&fs[..end - start]);
+                        let item = (total + cost(phi, w), path);
+                        let entry = next.entry(state).or_insert_with(|| item.clone());
+                        if item < *entry {
+                            *entry = item;
+                        }
                     }
                 }
             }
+            if next.is_empty() {
+                return None;
+            }
+            layer = next;
+            prev = on;
+            start = end;
         }
-        if next.is_empty() {
-            return None;
-        }
-        layer = next;
-        prev = on;
-        start = end;
+        layer.into_values().min()
     }
-    layer.into_values().min()
+
+    pub(super) fn partition(
+        notes: &[Note],
+        pins: &[Option<usize>],
+        clock: &Clock,
+        weights: [[f64; 9]; 4],
+    ) -> Option<(f64, [[f64; 9]; 4])> {
+        partition_limited(notes, pins, clock, weights, &mut 1_000_000).ok()
+    }
+
+    pub(super) fn partition_limited(
+        notes: &[Note],
+        pins: &[Option<usize>],
+        clock: &Clock,
+        weights: [[f64; 9]; 4],
+        remaining: &mut usize,
+    ) -> Result<(f64, [[f64; 9]; 4]), ContextError> {
+        if !valid_input(notes, pins, clock)
+            || weights
+                .iter()
+                .flatten()
+                .any(|w| !w.is_finite() || w.abs() > 1000.)
+        {
+            return Err(ContextError::InvalidInput);
+        }
+        let mut local = 1_000_000usize;
+        let mut layer = vec![(State::default(), (0., [[0.; 9]; 4]))];
+        let (mut start, mut prev) = (0, 0);
+        fn merge(a: &mut (f64, [[f64; 9]; 4]), b: (f64, [[f64; 9]; 4])) {
+            let peak = a.0.max(b.0);
+            let x = (a.0 - peak).exp();
+            let y = (b.0 - peak).exp();
+            for c in 0..4 {
+                for j in 0..9 {
+                    a.1[c][j] = (x * a.1[c][j] + y * b.1[c][j]) / (x + y);
+                }
+            }
+            a.0 = peak + (x + y).ln();
+        }
+        while start < notes.len() {
+            let on = notes[start].on;
+            let end = start + notes[start..].partition_point(|n| n.on == on);
+            let attack = Attack {
+                notes: &notes[start..end],
+                ms: clock.ms(prev, on),
+                next: notes.get(end).map_or(i32::MAX, |n| n.on),
+            };
+            let c = context(&attack, start == 0);
+            let candidates = choices(&pins[start..end]);
+            let mut indices = HashMap::new();
+            let mut next: Vec<(State, (f64, [[f64; 9]; 4]))> = Vec::new();
+            for (old, (z, mean)) in layer {
+                for &fs in &candidates {
+                    if *remaining == 0 || local == 0 {
+                        return Err(ContextError::TransitionLimit);
+                    }
+                    *remaining -= 1;
+                    local -= 1;
+                    if let Some((state, phi)) = attack.advance(old, fs) {
+                        let mut m = mean;
+                        for j in 0..9 {
+                            m[c][j] += phi[j] as f64;
+                        }
+                        let item = (
+                            z - phi
+                                .iter()
+                                .zip(weights[c])
+                                .map(|(&v, w)| v as f64 * w)
+                                .sum::<f64>(),
+                            m,
+                        );
+                        if let Some(&i) = indices.get(&state) {
+                            let i: usize = i;
+                            merge(&mut next[i].1, item);
+                        } else {
+                            if next.len() >= 10000 {
+                                return Err(ContextError::StateLimit);
+                            }
+                            indices.insert(state, next.len());
+                            next.push((state, item));
+                        }
+                    }
+                }
+            }
+            if next.is_empty() {
+                return Err(ContextError::Infeasible);
+            }
+            layer = next;
+            prev = on;
+            start = end;
+        }
+        let mut values = layer.into_iter().map(|(_, v)| v);
+        let mut result = values.next().ok_or(ContextError::Infeasible)?;
+        for v in values {
+            merge(&mut result, v);
+        }
+        Ok(result)
+    }
+
+    pub(super) type Sample<'a> = (&'a [Note], &'a [Option<usize>], &'a Clock);
+    pub(super) type Parameters = [[f64; 9]; 4];
+
+    pub(super) fn objective(data: &[Sample<'_>], w: Parameters) -> Option<(f64, Parameters)> {
+        objective_limited(data, w, &mut 20_000_000).ok()
+    }
+
+    pub(super) fn objective_limited(
+        data: &[Sample<'_>],
+        w: Parameters,
+        remaining: &mut usize,
+    ) -> Result<(f64, Parameters), ContextError> {
+        if data.is_empty() {
+            return Err(ContextError::InvalidInput);
+        }
+        let mut loss = 0.;
+        let mut grad = [[0.; 9]; 4];
+        for &(notes, pins, clock) in data {
+            if !valid_input(notes, pins, clock) || !pins.iter().any(Option::is_some) {
+                return Err(ContextError::InvalidInput);
+            }
+            let (z, a) = partition_limited(notes, &vec![None; notes.len()], clock, w, remaining)?;
+            let (q, b) = partition_limited(notes, pins, clock, w, remaining)?;
+            loss += (z - q) / data.len() as f64;
+            for c in 0..4 {
+                for j in 0..9 {
+                    grad[c][j] += (b[c][j] - a[c][j]) / data.len() as f64;
+                }
+            }
+        }
+        for c in 0..4 {
+            for j in 0..9 {
+                loss += 0.005 * w[c][j] * w[c][j];
+                grad[c][j] += 0.01 * w[c][j];
+            }
+        }
+        if !loss.is_finite() || grad.iter().flatten().any(|v| !v.is_finite()) {
+            return Err(ContextError::NumericalError);
+        }
+        Ok((loss, grad))
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) enum Stop {
+        IterationLimit,
+        NoImprovement,
+        Budget,
+    }
+    #[derive(Debug)]
+    pub(super) struct TrainingResult {
+        pub(super) weights: Parameters,
+        pub(super) initial: f64,
+        pub(super) objective: f64,
+        pub(super) updates: usize,
+        pub(super) stop: Stop,
+        pub(super) projected_residual: f64,
+    }
+    pub(super) fn train_context(data: &[Sample<'_>]) -> Option<(Parameters, f64, f64)> {
+        let r = train_limited(data, 20_000_000).ok()?;
+        Some((r.weights, r.initial, r.objective))
+    }
+    pub(super) fn train_limited(
+        data: &[Sample<'_>],
+        mut remaining: usize,
+    ) -> Result<TrainingResult, ContextError> {
+        let mut w = [DEFAULT.map(|v| v as f64 / 10.); 4];
+        let mut current = objective_limited(data, w, &mut remaining)?;
+        let initial = current.0;
+        let mut updates = 0;
+        let mut stop = Stop::IterationLimit;
+        'outer: for _ in 0..30 {
+            let mut step = 1.;
+            let mut improved = false;
+            for _ in 0..24 {
+                let candidate = std::array::from_fn(|c| {
+                    std::array::from_fn(|j| (w[c][j] - step * current.1[c][j]).clamp(0., 10.))
+                });
+                let next = match objective_limited(data, candidate, &mut remaining) {
+                    Ok(v) => v,
+                    Err(ContextError::TransitionLimit) => {
+                        stop = Stop::Budget;
+                        break 'outer;
+                    }
+                    Err(e) => return Err(e),
+                };
+                if next.0 < current.0 {
+                    w = candidate;
+                    current = next;
+                    updates += 1;
+                    improved = true;
+                    break;
+                }
+                step *= 0.5;
+            }
+            if !improved {
+                stop = Stop::NoImprovement;
+                break;
+            }
+        }
+        let mut residual = 0f64;
+        for c in 0..4 {
+            for j in 0..9 {
+                residual =
+                    residual.max((w[c][j] - (w[c][j] - current.1[c][j]).clamp(0., 10.)).abs());
+            }
+        }
+        Ok(TrainingResult {
+            weights: w,
+            initial,
+            objective: current.0,
+            updates,
+            stop,
+            projected_residual: residual,
+        })
+    }
+
+    pub(super) const QUANT_SCALE: f64 = 100.;
+    pub(super) fn quantize(w: Parameters) -> Result<ContextWeights, ContextError> {
+        if w.iter()
+            .flatten()
+            .any(|v| !v.is_finite() || !(0. ..=10.).contains(v))
+        {
+            return Err(ContextError::InvalidInput);
+        }
+        Ok(w.map(|row| row.map(|v| (v * QUANT_SCALE).round() as i64)))
+    }
+    pub(super) fn quantized_objective(
+        data: &[Sample<'_>],
+        w: ContextWeights,
+    ) -> Result<f64, ContextError> {
+        if !valid_weights(w) {
+            return Err(ContextError::InvalidInput);
+        }
+        let dequantized = w.map(|row| row.map(|v| v as f64 / QUANT_SCALE));
+        Ok(objective_limited(data, dequantized, &mut 20_000_000)?.0)
+    }
 }
+#[cfg(test)]
+use research::*;
 
 #[test]
 fn contextual_exact_matches_enumeration() {
@@ -106,139 +586,22 @@ fn contextual_exact_matches_enumeration() {
                     }
                 }
                 assert_eq!(decode(&notes, &pins, &clock, weights), best);
+                assert_eq!(
+                    solve(&notes, &pins, &clock, None, weights)
+                        .map(|p| (p.total_cost, p.path))
+                        .ok(),
+                    best
+                );
                 if weights == [DEFAULT; 4] {
-                    let plan = solve(&notes, &pins, &clock, None, DEFAULT).unwrap();
-                    assert_eq!(best, Some((cost(plan.features, DEFAULT), plan.path)));
-                }
-            }
-        }
-    }
-}
-
-// Research lattice: retain parallel transitions for exact path multiplicity.
-#[derive(Debug, PartialEq, Eq)]
-enum ContextError {
-    InvalidInput,
-    TransitionLimit,
-    StateLimit,
-    Infeasible,
-    NumericalError,
-}
-
-fn valid_input(notes: &[Note], pins: &[Option<usize>], clock: &Clock) -> bool {
-    notes.len() == pins.len()
-        && notes.len() <= 128
-        && notes
-            .iter()
-            .all(|n| (21..=108).contains(&n.p) && n.on >= 0 && n.off > n.on)
-        && notes
-            .windows(2)
-            .all(|v| (v[0].on, v[0].p) < (v[1].on, v[1].p))
-        && pins.iter().flatten().all(|&f| f < 5)
-        && clock.divisions > 0
-        && clock
-            .changes
-            .iter()
-            .all(|(&t, &b)| t >= 0 && b.is_finite() && b > 0.)
-        && clock.override_bpm.is_none_or(|b| b.is_finite() && b > 0.)
-}
-
-fn partition(
-    notes: &[Note],
-    pins: &[Option<usize>],
-    clock: &Clock,
-    weights: [[f64; 9]; 4],
-) -> Option<(f64, [[f64; 9]; 4])> {
-    partition_limited(notes, pins, clock, weights, &mut 1_000_000).ok()
-}
-
-fn partition_limited(
-    notes: &[Note],
-    pins: &[Option<usize>],
-    clock: &Clock,
-    weights: [[f64; 9]; 4],
-    remaining: &mut usize,
-) -> Result<(f64, [[f64; 9]; 4]), ContextError> {
-    if !valid_input(notes, pins, clock)
-        || weights
-            .iter()
-            .flatten()
-            .any(|w| !w.is_finite() || w.abs() > 1000.)
-    {
-        return Err(ContextError::InvalidInput);
-    }
-    let mut local = 1_000_000usize;
-    let mut layer = vec![(State::default(), (0., [[0.; 9]; 4]))];
-    let (mut start, mut prev) = (0, 0);
-    fn merge(a: &mut (f64, [[f64; 9]; 4]), b: (f64, [[f64; 9]; 4])) {
-        let peak = a.0.max(b.0);
-        let x = (a.0 - peak).exp();
-        let y = (b.0 - peak).exp();
-        for c in 0..4 {
-            for j in 0..9 {
-                a.1[c][j] = (x * a.1[c][j] + y * b.1[c][j]) / (x + y);
-            }
-        }
-        a.0 = peak + (x + y).ln();
-    }
-    while start < notes.len() {
-        let on = notes[start].on;
-        let end = start + notes[start..].partition_point(|n| n.on == on);
-        let attack = Attack {
-            notes: &notes[start..end],
-            ms: clock.ms(prev, on),
-            next: notes.get(end).map_or(i32::MAX, |n| n.on),
-        };
-        let c = context(&attack, start == 0);
-        let candidates = choices(&pins[start..end]);
-        let mut indices = HashMap::new();
-        let mut next: Vec<(State, (f64, [[f64; 9]; 4]))> = Vec::new();
-        for (old, (z, mean)) in layer {
-            for &fs in &candidates {
-                if *remaining == 0 || local == 0 {
-                    return Err(ContextError::TransitionLimit);
-                }
-                *remaining -= 1;
-                local -= 1;
-                if let Some((state, phi)) = attack.advance(old, fs) {
-                    let mut m = mean;
-                    for j in 0..9 {
-                        m[c][j] += phi[j] as f64;
-                    }
-                    let item = (
-                        z - phi
-                            .iter()
-                            .zip(weights[c])
-                            .map(|(&v, w)| v as f64 * w)
-                            .sum::<f64>(),
-                        m,
+                    let plan = solve(&notes, &pins, &clock, None, weights).unwrap();
+                    assert_eq!(
+                        Some((cost(plan.features, DEFAULT), plan.path)),
+                        best.map(|(c, p)| (c, p))
                     );
-                    if let Some(&i) = indices.get(&state) {
-                        let i: usize = i;
-                        merge(&mut next[i].1, item);
-                    } else {
-                        if next.len() >= 10000 {
-                            return Err(ContextError::StateLimit);
-                        }
-                        indices.insert(state, next.len());
-                        next.push((state, item));
-                    }
                 }
             }
         }
-        if next.is_empty() {
-            return Err(ContextError::Infeasible);
-        }
-        layer = next;
-        prev = on;
-        start = end;
     }
-    let mut values = layer.into_iter().map(|(_, v)| v);
-    let mut result = values.next().ok_or(ContextError::Infeasible)?;
-    for v in values {
-        merge(&mut result, v);
-    }
-    Ok(result)
 }
 
 #[test]
@@ -375,121 +738,6 @@ fn contextual_partition_exhaustive() {
             }
         }
     }
-}
-
-type Sample<'a> = (&'a [Note], &'a [Option<usize>], &'a Clock);
-type Parameters = [[f64; 9]; 4];
-
-fn objective(data: &[Sample<'_>], w: Parameters) -> Option<(f64, Parameters)> {
-    objective_limited(data, w, &mut 20_000_000).ok()
-}
-
-fn objective_limited(
-    data: &[Sample<'_>],
-    w: Parameters,
-    remaining: &mut usize,
-) -> Result<(f64, Parameters), ContextError> {
-    if data.is_empty() {
-        return Err(ContextError::InvalidInput);
-    }
-    let mut loss = 0.;
-    let mut grad = [[0.; 9]; 4];
-    for &(notes, pins, clock) in data {
-        if !valid_input(notes, pins, clock) || !pins.iter().any(Option::is_some) {
-            return Err(ContextError::InvalidInput);
-        }
-        let (z, a) = partition_limited(notes, &vec![None; notes.len()], clock, w, remaining)?;
-        let (q, b) = partition_limited(notes, pins, clock, w, remaining)?;
-        loss += (z - q) / data.len() as f64;
-        for c in 0..4 {
-            for j in 0..9 {
-                grad[c][j] += (b[c][j] - a[c][j]) / data.len() as f64;
-            }
-        }
-    }
-    for c in 0..4 {
-        for j in 0..9 {
-            loss += 0.005 * w[c][j] * w[c][j];
-            grad[c][j] += 0.01 * w[c][j];
-        }
-    }
-    if !loss.is_finite() || grad.iter().flatten().any(|v| !v.is_finite()) {
-        return Err(ContextError::NumericalError);
-    }
-    Ok((loss, grad))
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Stop {
-    IterationLimit,
-    NoImprovement,
-    Budget,
-}
-#[derive(Debug)]
-struct TrainingResult {
-    weights: Parameters,
-    initial: f64,
-    objective: f64,
-    updates: usize,
-    stop: Stop,
-    projected_residual: f64,
-}
-fn train_context(data: &[Sample<'_>]) -> Option<(Parameters, f64, f64)> {
-    let r = train_limited(data, 20_000_000).ok()?;
-    Some((r.weights, r.initial, r.objective))
-}
-fn train_limited(
-    data: &[Sample<'_>],
-    mut remaining: usize,
-) -> Result<TrainingResult, ContextError> {
-    let mut w = [DEFAULT.map(|v| v as f64 / 10.); 4];
-    let mut current = objective_limited(data, w, &mut remaining)?;
-    let initial = current.0;
-    let mut updates = 0;
-    let mut stop = Stop::IterationLimit;
-    'outer: for _ in 0..30 {
-        let mut step = 1.;
-        let mut improved = false;
-        for _ in 0..24 {
-            let candidate = std::array::from_fn(|c| {
-                std::array::from_fn(|j| (w[c][j] - step * current.1[c][j]).clamp(0., 10.))
-            });
-            let next = match objective_limited(data, candidate, &mut remaining) {
-                Ok(v) => v,
-                Err(ContextError::TransitionLimit) => {
-                    stop = Stop::Budget;
-                    break 'outer;
-                }
-                Err(e) => return Err(e),
-            };
-            if next.0 < current.0 {
-                w = candidate;
-                current = next;
-                updates += 1;
-                improved = true;
-                break;
-            }
-            step *= 0.5;
-        }
-        if !improved {
-            stop = Stop::NoImprovement;
-            break;
-        }
-    }
-    let mut residual = 0f64;
-    for c in 0..4 {
-        for j in 0..9 {
-            residual = residual.max((w[c][j] - (w[c][j] - current.1[c][j]).clamp(0., 10.)).abs());
-        }
-    }
-    Ok(TrainingResult {
-        weights: w,
-        initial,
-        objective: current.0,
-        updates,
-        stop,
-        projected_residual: residual,
-    })
 }
 
 #[test]
@@ -695,23 +943,6 @@ fn contextual_training_budget_result() {
     }
 }
 
-const QUANT_SCALE: f64 = 100.;
-fn quantize(w: Parameters) -> Result<ContextWeights, ContextError> {
-    if w.iter()
-        .flatten()
-        .any(|v| !v.is_finite() || !(0. ..=10.).contains(v))
-    {
-        return Err(ContextError::InvalidInput);
-    }
-    Ok(w.map(|row| row.map(|v| (v * QUANT_SCALE).round() as i64)))
-}
-fn quantized_objective(data: &[Sample<'_>], w: ContextWeights) -> Result<f64, ContextError> {
-    if w.iter().flatten().any(|v| !(0..=1000).contains(v)) {
-        return Err(ContextError::InvalidInput);
-    }
-    let dequantized = w.map(|row| row.map(|v| v as f64 / QUANT_SCALE));
-    Ok(objective_limited(data, dequantized, &mut 20_000_000)?.0)
-}
 #[test]
 fn contextual_quantization_contract() {
     let w = std::array::from_fn(|c| std::array::from_fn(|j| (c * 9 + j) as f64 * 0.271));
@@ -776,71 +1007,93 @@ fn contextual_quantization_contract() {
     assert!(loss < r.initial);
     let (cost, path) = decode(&notes, &[None; 7], &clock, q).unwrap();
     assert!(valid(&notes, &[None; 7], &path));
+    assert_eq!(
+        solve(&notes, &[None; 7], &clock, None, q)
+            .map(|p| (p.total_cost, p.path))
+            .unwrap(),
+        (cost, path.clone())
+    );
+    // Float reference MAP on exactly representable weights matches quantized MAP.
+    let small = [
+        Note {
+            p: 60,
+            on: 0,
+            off: 1,
+        },
+        Note {
+            p: 62,
+            on: 1,
+            off: 2,
+        },
+        Note {
+            p: 65,
+            on: 1,
+            off: 2,
+        },
+        Note {
+            p: 67,
+            on: 4,
+            off: 5,
+        },
+    ];
+    let pins = [None; 4];
+    let clock = Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    let q = [[0; 9], [1; 9], [3; 9], [7; 9]];
+    let float_weights = q.map(|row| row.map(|v| v as f64 / QUANT_SCALE));
+    let (integer_cost, integer_path) = decode(&small, &pins, &clock, q).unwrap();
+    let mut best: Option<(f64, Vec<usize>)> = None;
+    for mut code in 0..625u32 {
+        let path: Vec<usize> = (0..4)
+            .map(|_| {
+                let f = (code % 5) as usize;
+                code /= 5;
+                f
+            })
+            .collect();
+        if !valid(&small, &pins, &path) {
+            continue;
+        }
+        let mut state = State::default();
+        let (mut start, mut prev) = (0, 0);
+        let mut total = 0.;
+        while start < 4 {
+            let on = small[start].on;
+            let end = start + small[start..].partition_point(|n| n.on == on);
+            let attack = Attack {
+                notes: &small[start..end],
+                ms: clock.ms(prev, on),
+                next: small.get(end).map_or(i32::MAX, |n| n.on),
+            };
+            let mut fs = [0; 5];
+            fs[..end - start].copy_from_slice(&path[start..end]);
+            let (next, phi) = attack.advance(state, fs).unwrap();
+            state = next;
+            let c = context(&attack, start == 0);
+            total += phi
+                .iter()
+                .zip(float_weights[c])
+                .map(|(&v, w)| v as f64 * w)
+                .sum::<f64>();
+            prev = on;
+            start = end;
+        }
+        let item = (total, path);
+        if best.as_ref().is_none_or(|b| item < *b) {
+            best = Some(item);
+        }
+    }
+    let (float_cost, float_path) = best.unwrap();
+    assert_eq!(float_path, integer_path);
+    assert!((float_cost * QUANT_SCALE - integer_cost as f64).abs() < 1e-6);
     eprintln!(
         "context quantization: initial={} trained={} quantized={} integer_cost={} path={:?}",
         r.initial, r.objective, loss, cost, path
     );
 }
 
-const MODEL_HEADER: &str = "BEM-2-context-v1 BEM-1-semitone-v2 scale=100 ioi_ms=150";
-const MODEL_FEATURES: &str = "span displacement non_thumb_crossing thumb_pass short_black rapid_repetition three_note speed_excess same_finger_pitch";
-const MODEL_CONTEXTS: [&str; 4] = [
-    "single_normal",
-    "chord_normal",
-    "single_short",
-    "chord_short",
-];
-
-fn encode_model(weights: ContextWeights) -> Result<String, ContextError> {
-    if weights.iter().flatten().any(|v| !(0..=1000).contains(v)) {
-        return Err(ContextError::InvalidInput);
-    }
-    let mut out = format!("{MODEL_HEADER}\n{MODEL_FEATURES}\n");
-    for (name, row) in MODEL_CONTEXTS.iter().zip(weights) {
-        out.push_str(name);
-        for v in row {
-            out.push_str(&format!(" {v}"));
-        }
-        out.push('\n');
-    }
-    Ok(out)
-}
-fn decode_model(input: &str) -> Result<ContextWeights, ContextError> {
-    if input.len() > 4096 {
-        return Err(ContextError::InvalidInput);
-    }
-    let mut lines = input.lines();
-    if lines.next() != Some(MODEL_HEADER) || lines.next() != Some(MODEL_FEATURES) {
-        return Err(ContextError::InvalidInput);
-    }
-    let mut weights = [[0; 9]; 4];
-    for (name, row) in MODEL_CONTEXTS.iter().zip(&mut weights) {
-        let mut fields = lines
-            .next()
-            .ok_or(ContextError::InvalidInput)?
-            .split_ascii_whitespace();
-        if fields.next() != Some(*name) {
-            return Err(ContextError::InvalidInput);
-        }
-        for v in row {
-            *v = fields
-                .next()
-                .ok_or(ContextError::InvalidInput)?
-                .parse::<i64>()
-                .map_err(|_| ContextError::InvalidInput)?;
-            if !(0..=1000).contains(v) {
-                return Err(ContextError::InvalidInput);
-            }
-        }
-        if fields.next().is_some() {
-            return Err(ContextError::InvalidInput);
-        }
-    }
-    if lines.next().is_some() {
-        return Err(ContextError::InvalidInput);
-    }
-    Ok(weights)
-}
 #[test]
 fn contextual_model_format_contract() {
     let w = std::array::from_fn(|c| std::array::from_fn(|j| ((c * 9 + j) * 29 % 1001) as i64));
@@ -893,17 +1146,637 @@ fn contextual_fast_dp_parity() {
             ] {
                 let expected = decode(&notes, &pins, &clock, w).unwrap();
                 let model = |a: &Attack, first| w[context(a, first)];
-                let plan = sparse(&notes, &pins, &clock, None, model, &mut None).unwrap();
+                let plan = sparse(&notes, &pins, &clock, None, model).unwrap();
                 assert_eq!(plan.total_cost, expected.0);
                 assert_eq!(plan.path, expected.1);
-                if notes
-                    .windows(2)
-                    .all(|v| v[0].on < v[1].on && v[0].off <= v[1].on)
-                {
+                if monophonic(&notes) {
                     let plan = mono(&notes, &pins, &clock, model).unwrap();
                     assert_eq!((plan.total_cost, plan.path), expected);
                 }
             }
         }
     }
+}
+
+#[test]
+fn contextual_classification_and_tempo_boundaries() {
+    let single = [Note {
+        p: 60,
+        on: 0,
+        off: 1,
+    }];
+    let chord = [
+        Note {
+            p: 60,
+            on: 0,
+            off: 1,
+        },
+        Note {
+            p: 64,
+            on: 0,
+            off: 1,
+        },
+    ];
+    fn attack(notes: &[Note], ms: i64) -> Attack<'_> {
+        Attack {
+            notes,
+            ms,
+            next: i32::MAX,
+        }
+    }
+    assert_eq!(context(&attack(&single, 1), true), 0);
+    assert_eq!(context(&attack(&chord, 1), true), 1);
+    assert_eq!(context(&attack(&single, 149), false), 2);
+    assert_eq!(context(&attack(&single, 150), false), 2);
+    assert_eq!(context(&attack(&single, 151), false), 0);
+    assert_eq!(context(&attack(&chord, 150), false), 3);
+    assert_eq!(context(&attack(&chord, 151), false), 1);
+
+    // divisions=4, 100 BPM => exactly 150 ms per tick.
+    let clock = Clock {
+        divisions: 4,
+        override_bpm: Some(100.),
+        ..Default::default()
+    };
+    assert_eq!(clock.ms(0, 1), 150);
+    assert_eq!(clock.ms(0, 2), 300);
+    let notes = [
+        Note {
+            p: 60,
+            on: 0,
+            off: 1,
+        },
+        Note {
+            p: 62,
+            on: 1,
+            off: 2,
+        },
+        Note {
+            p: 64,
+            on: 3,
+            off: 4,
+        },
+    ];
+    let path = solve(&notes, &[None; 3], &clock, None, [DEFAULT; 4]).unwrap();
+    assert_eq!(path.total_cost, cost(path.features, DEFAULT));
+    assert_eq!(
+        Some((path.total_cost, path.path.clone())),
+        decode(&notes, &[None; 3], &clock, [DEFAULT; 4])
+    );
+
+    // Tempo change: 120 BPM (125 ms/tick) -> 200 BPM (75 ms/tick).
+    let mut clock = Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    clock.changes.insert(1, 200.);
+    assert_eq!(clock.ms(0, 1), 125);
+    assert_eq!(clock.ms(1, 2), 75);
+    assert_eq!(clock.ms(0, 2), 200);
+    let weights =
+        std::array::from_fn(|c| std::array::from_fn(|j| ((c * 7 + j * 5) % 13) as i64 * 11));
+    let expected = decode(&notes, &[None; 3], &clock, weights).unwrap();
+    let plan = solve(&notes, &[None; 3], &clock, None, weights).unwrap();
+    assert_eq!((plan.total_cost, plan.path), expected);
+}
+
+#[test]
+fn contextual_api_validation_and_fixed_fingers() {
+    let clock = Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    let w = [DEFAULT; 4];
+    let note = Note {
+        p: 60,
+        on: 0,
+        off: 1,
+    };
+    assert_eq!(
+        solve(&[], &[], &clock, None, w),
+        Ok(ContextPlan {
+            path: vec![],
+            features: [0; 9],
+            total_cost: 0
+        })
+    );
+    assert_eq!(
+        solve(&[], &[None], &clock, None, w),
+        Err(ContextError::InvalidInput)
+    );
+    assert_eq!(
+        solve(&[note], &[], &clock, None, w),
+        Err(ContextError::InvalidInput)
+    );
+    assert_eq!(
+        solve(&[note], &[Some(5)], &clock, None, w),
+        Err(ContextError::InvalidInput)
+    );
+    assert_eq!(
+        solve(&[note], &[None], &clock, Some(0), w),
+        Err(ContextError::InvalidInput)
+    );
+    for bad in [
+        Note { p: 20, ..note },
+        Note { p: 109, ..note },
+        Note {
+            on: -1,
+            off: 1,
+            ..note
+        },
+        Note {
+            p: 60,
+            on: 1,
+            off: 1,
+        },
+        Note {
+            p: 60,
+            on: 1,
+            off: 0,
+        },
+    ] {
+        assert_eq!(
+            solve(&[bad], &[None], &clock, None, w),
+            Err(ContextError::InvalidInput)
+        );
+    }
+    for bad_notes in [
+        vec![
+            Note {
+                p: 64,
+                on: 0,
+                off: 1,
+            },
+            Note {
+                p: 60,
+                on: 0,
+                off: 1,
+            },
+        ],
+        vec![
+            Note {
+                p: 60,
+                on: 1,
+                off: 2,
+            },
+            Note {
+                p: 60,
+                on: 0,
+                off: 1,
+            },
+        ],
+        vec![
+            Note {
+                p: 60,
+                on: 0,
+                off: 2,
+            },
+            Note {
+                p: 60,
+                on: 0,
+                off: 1,
+            },
+        ],
+    ] {
+        let pins = vec![None; bad_notes.len()];
+        assert_eq!(
+            solve(&bad_notes, &pins, &clock, None, w),
+            Err(ContextError::InvalidInput)
+        );
+    }
+    for bad_clock in [
+        Clock::default(),
+        Clock {
+            divisions: -4,
+            ..Default::default()
+        },
+        Clock {
+            divisions: 4,
+            override_bpm: Some(0.),
+            ..Default::default()
+        },
+        Clock {
+            divisions: 4,
+            override_bpm: Some(f64::NAN),
+            ..Default::default()
+        },
+        Clock {
+            divisions: 4,
+            override_bpm: Some(f64::INFINITY),
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(
+            solve(&[note], &[None], &bad_clock, None, w),
+            Err(ContextError::InvalidInput)
+        );
+    }
+    for (tick, bpm) in [
+        (-1, 120.),
+        (0, 0.),
+        (0, -1.),
+        (0, f64::NAN),
+        (0, f64::INFINITY),
+    ] {
+        let mut clock = Clock {
+            divisions: 4,
+            ..Default::default()
+        };
+        clock.changes.insert(tick, bpm);
+        assert_eq!(
+            solve(&[note], &[None], &clock, None, w),
+            Err(ContextError::InvalidInput)
+        );
+    }
+    for bad_weights in [
+        [[-1; 9], [0; 9], [0; 9], [0; 9]],
+        [[1001; 9], [0; 9], [0; 9], [0; 9]],
+        [[0; 9], [0; 9], [1001; 9], [0; 9]],
+    ] {
+        assert_eq!(
+            solve(&[note], &[None], &clock, None, bad_weights),
+            Err(ContextError::InvalidInput)
+        );
+        assert_eq!(encode_model(bad_weights), Err(ContextError::InvalidInput));
+    }
+    let pinned = [
+        Note {
+            p: 60,
+            on: 0,
+            off: 1,
+        },
+        Note {
+            p: 62,
+            on: 1,
+            off: 2,
+        },
+    ];
+    let plan = solve(
+        &pinned,
+        &[Some(2), None],
+        &Clock {
+            divisions: 4,
+            ..Default::default()
+        },
+        None,
+        w,
+    )
+    .unwrap();
+    assert_eq!(plan.path[0], 2);
+    assert!(valid(&pinned, &[Some(2), None], &plan.path));
+    let wide = [
+        Note {
+            p: 60,
+            on: 0,
+            off: 4,
+        },
+        Note {
+            p: 76,
+            on: 0,
+            off: 4,
+        },
+    ];
+    assert_eq!(
+        solve(&wide, &[None; 2], &clock, None, w),
+        Err(ContextError::Infeasible)
+    );
+    assert_eq!(
+        solve(&wide, &[None; 2], &clock, Some(1), w),
+        Err(ContextError::BeamExhausted)
+    );
+}
+
+#[test]
+fn contextual_limits_and_beam_contract() {
+    let clock = Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    let w = std::array::from_fn(|c| std::array::from_fn(|j| ((c * 13 + j * 7) % 17) as i64 * 9));
+    let mono_notes = [
+        Note {
+            p: 60,
+            on: 0,
+            off: 1,
+        },
+        Note {
+            p: 62,
+            on: 1,
+            off: 2,
+        },
+    ];
+    let exact = InferenceLimits {
+        transitions: 1000,
+        states: 1000,
+        trace: 1000,
+    };
+    let expected = solve(&mono_notes, &[None; 2], &clock, None, w).unwrap();
+    assert_eq!(
+        solve_limited(&mono_notes, &[None; 2], &clock, None, w, exact).unwrap(),
+        expected
+    );
+    for (limits, error) in [
+        (
+            InferenceLimits {
+                transitions: 0,
+                ..exact
+            },
+            ContextError::TransitionLimit,
+        ),
+        (
+            InferenceLimits { states: 0, ..exact },
+            ContextError::StateLimit,
+        ),
+        (
+            InferenceLimits { trace: 0, ..exact },
+            ContextError::TraceLimit,
+        ),
+    ] {
+        assert_eq!(
+            solve_limited(&mono_notes, &[None; 2], &clock, None, w, limits),
+            Err(error)
+        );
+    }
+    // 2 monophonic notes: 5 transitions on the first attack and 25 on the second.
+    let tight = InferenceLimits {
+        transitions: 30,
+        states: 25,
+        trace: 2,
+    };
+    assert_eq!(
+        solve_limited(&mono_notes, &[None; 2], &clock, None, w, tight).unwrap(),
+        expected
+    );
+    assert_eq!(
+        solve_limited(
+            &mono_notes,
+            &[None; 2],
+            &clock,
+            None,
+            w,
+            InferenceLimits {
+                transitions: 29,
+                ..tight
+            }
+        ),
+        Err(ContextError::TransitionLimit)
+    );
+    let sparse_notes = [
+        Note {
+            p: 60,
+            on: 0,
+            off: 2,
+        },
+        Note {
+            p: 64,
+            on: 0,
+            off: 2,
+        },
+    ];
+    let sparse_expected = solve(&sparse_notes, &[None; 2], &clock, None, w).unwrap();
+    assert_eq!(
+        solve_limited(&sparse_notes, &[None; 2], &clock, None, w, exact).unwrap(),
+        sparse_expected
+    );
+    for (limits, error) in [
+        (
+            InferenceLimits {
+                transitions: 0,
+                ..exact
+            },
+            ContextError::TransitionLimit,
+        ),
+        (
+            InferenceLimits { states: 0, ..exact },
+            ContextError::StateLimit,
+        ),
+        (
+            InferenceLimits { trace: 0, ..exact },
+            ContextError::TraceLimit,
+        ),
+    ] {
+        assert_eq!(
+            solve_limited(&sparse_notes, &[None; 2], &clock, None, w, limits),
+            Err(error)
+        );
+    }
+    // The state cap applies before beam pruning; the trace cap applies to retained rows.
+    let tapped = [
+        Note {
+            p: 60,
+            on: 0,
+            off: 1,
+        },
+        Note {
+            p: 62,
+            on: 1,
+            off: 2,
+        },
+        Note {
+            p: 64,
+            on: 2,
+            off: 3,
+        },
+    ];
+    let beam_exact = solve(&tapped, &[None; 3], &clock, Some(1), [DEFAULT; 4]).unwrap();
+    assert_eq!(
+        solve_limited(
+            &tapped,
+            &[None; 3],
+            &clock,
+            Some(1),
+            [DEFAULT; 4],
+            InferenceLimits {
+                transitions: 1000,
+                states: 1,
+                trace: 1000,
+            }
+        ),
+        Err(ContextError::StateLimit)
+    );
+    assert_eq!(
+        solve_limited(
+            &tapped,
+            &[None; 3],
+            &clock,
+            Some(1),
+            [DEFAULT; 4],
+            InferenceLimits {
+                transitions: 1000,
+                states: 1000,
+                trace: 3,
+            }
+        )
+        .unwrap(),
+        beam_exact
+    );
+    assert_eq!(
+        solve_limited(
+            &tapped,
+            &[None; 3],
+            &clock,
+            Some(1),
+            [DEFAULT; 4],
+            InferenceLimits {
+                transitions: 1000,
+                states: 1000,
+                trace: 2,
+            }
+        ),
+        Err(ContextError::TraceLimit)
+    );
+    // Merging into an existing state is allowed at the exact state cap.
+    let sparse_exact = solve(&tapped, &[None; 3], &clock, Some(64), [DEFAULT; 4]).unwrap();
+    let mut cap = 1;
+    loop {
+        let limits = InferenceLimits {
+            transitions: 1000,
+            states: cap,
+            trace: 1000,
+        };
+        match solve_limited(&tapped, &[None; 3], &clock, Some(64), [DEFAULT; 4], limits) {
+            Ok(plan) => {
+                assert_eq!(plan, sparse_exact);
+                break;
+            }
+            Err(ContextError::StateLimit) => cap += 1,
+            Err(e) => panic!("unexpected error: {e}"),
+        }
+    }
+    assert!(cap > 1);
+    assert_eq!(
+        solve_limited(
+            &tapped,
+            &[None; 3],
+            &clock,
+            Some(64),
+            [DEFAULT; 4],
+            InferenceLimits {
+                transitions: 1000,
+                states: cap - 1,
+                trace: 1000,
+            }
+        ),
+        Err(ContextError::StateLimit)
+    );
+    // Beam width 1 keeps a zero-cost finger for the held black-key note, but the
+    // pinned second note can only follow finger 0. Exact search succeeds.
+    let beam_notes = [
+        Note {
+            p: 61,
+            on: 0,
+            off: 4,
+        },
+        Note {
+            p: 62,
+            on: 1,
+            off: 2,
+        },
+    ];
+    let pins = [None, Some(1)];
+    let exact_plan = solve(&beam_notes, &pins, &clock, None, [DEFAULT; 4]).unwrap();
+    assert_eq!(exact_plan.path, vec![0, 1]);
+    assert_eq!(exact_plan.total_cost, cost(exact_plan.features, DEFAULT));
+    assert_eq!(
+        solve(&beam_notes, &pins, &clock, Some(1), [DEFAULT; 4]),
+        Err(ContextError::BeamExhausted)
+    );
+}
+
+#[test]
+fn contextual_model_roundtrip_and_inference() {
+    let weights =
+        std::array::from_fn(|c| std::array::from_fn(|j| ((c * 31 + j * 17) % 1001) as i64));
+    let encoded = encode_model(weights).unwrap();
+    let decoded = decode_model(&encoded).unwrap();
+    assert_eq!(decoded, weights);
+    assert_eq!(
+        decode_model(&(encoded.replace('\n', "\r\n"))).unwrap(),
+        weights
+    );
+    assert_eq!(
+        decode_model(&encode_model([[0; 9]; 4]).unwrap()).unwrap(),
+        [[0; 9]; 4]
+    );
+    let notes = [
+        Note {
+            p: 60,
+            on: 0,
+            off: 1,
+        },
+        Note {
+            p: 62,
+            on: 1,
+            off: 2,
+        },
+        Note {
+            p: 65,
+            on: 1,
+            off: 2,
+        },
+        Note {
+            p: 67,
+            on: 4,
+            off: 5,
+        },
+        Note {
+            p: 69,
+            on: 4,
+            off: 5,
+        },
+    ];
+    let pins = [None; 5];
+    let clock = Clock {
+        divisions: 4,
+        override_bpm: Some(100.),
+        ..Default::default()
+    };
+    let first = solve(&notes, &pins, &clock, None, decoded).unwrap();
+    let second = solve(&notes, &pins, &clock, None, weights).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(
+        (first.total_cost, first.path.clone()),
+        decode(&notes, &pins, &clock, weights).unwrap()
+    );
+    let sparse = solve(&notes, &pins, &clock, Some(1000), weights).unwrap();
+    assert_eq!(
+        (sparse.total_cost, sparse.path),
+        (first.total_cost, first.path)
+    );
+}
+
+#[test]
+fn contextual_long_mono_and_input_cap() {
+    let clock = Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    let weights = [DEFAULT; 4];
+    let make = |len: usize| -> Vec<Note> {
+        (0..len)
+            .map(|i| {
+                let pattern = [60, 62, 64, 65, 67, 65, 64, 62];
+                Note {
+                    p: pattern[i % pattern.len()],
+                    on: i as i32,
+                    off: i as i32 + 1,
+                }
+            })
+            .collect()
+    };
+    let notes = make(MAX_NOTES);
+    assert!(monophonic(&notes));
+    let pins = vec![None; notes.len()];
+    let plan = solve(&notes, &pins, &clock, None, weights).unwrap();
+    assert_eq!(plan.path.len(), notes.len());
+    assert!(valid(&notes, &pins, &plan.path));
+    assert_eq!(plan.total_cost, cost(plan.features, DEFAULT));
+    assert_eq!(solve(&notes, &pins, &clock, None, weights).unwrap(), plan);
+
+    let too_long = make(MAX_NOTES + 1);
+    let pins = vec![None; too_long.len()];
+    assert_eq!(
+        solve(&too_long, &pins, &clock, None, weights),
+        Err(ContextError::InvalidInput)
+    );
 }
