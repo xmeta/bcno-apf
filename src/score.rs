@@ -16,6 +16,7 @@ bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
 bcno-apf train-context OUTPUT.model REF.xml [REF2.xml ...] [--next REF.xml ...]
 bcno-apf train-context OUTPUT.model --score-list FILE
+bcno-apf check-context REF.xml
   文脈依存CRF学習。単一REFは未指定指を自由ラベル、複数REFは同曲の完全な代替。
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
   既定は厳密探索。--beam N で探索幅を制限。出力先は新規ファイル。
@@ -41,6 +42,15 @@ pub fn run() -> Result<()> {
     }
     if args[0] == "train-crf" {
         return train_crf(&args[1..]);
+    }
+    if args[0] == "check-context" {
+        if args.len() != 2 || args[1] == "--next" {
+            return Err(HELP.into());
+        }
+        let score = read_context_scores(&args[1..])?;
+        bem::context::check_score(&score[0])?;
+        println!("CONTEXT_CHECK feasible");
+        return Ok(());
     }
     if args[0] == "train-context" {
         return train_context(&args[1..]);
@@ -1222,39 +1232,7 @@ fn write_new_atomic(output: &str, bytes: &[u8]) -> Result<()> {
     publish_with_cleanup(&temporary, path, output, |path| fs::remove_file(path))
 }
 
-fn train_context(args: &[String]) -> Result<()> {
-    let (output, inputs) = args.split_first().ok_or(HELP)?;
-    if inputs.is_empty() {
-        return Err(HELP.into());
-    }
-    // One independent score per line; avoid OS command-line length limits.
-    let expanded;
-    let inputs = if inputs.first().map(String::as_str) == Some("--score-list") {
-        if inputs.len() != 2 {
-            return Err("--score-list requires exactly one file".into());
-        }
-        let list = std::path::Path::new(&inputs[1]);
-        let base = list.parent().ok_or("invalid score list path")?;
-        let text = fs::read_to_string(list).map_err(|e| e.to_string())?;
-        let mut files = Vec::new();
-        for line in text.lines() {
-            if line.is_empty() || line.trim() != line {
-                return Err("empty or padded score-list entry".into());
-            }
-            let path = base.join(line);
-            if !files.is_empty() {
-                files.push("--next".to_string());
-            }
-            files.push(path.to_str().ok_or("non-UTF8 score path")?.to_string());
-        }
-        if files.is_empty() {
-            return Err("empty score list".into());
-        }
-        expanded = files;
-        expanded.as_slice()
-    } else {
-        inputs
-    };
+fn read_context_scores(inputs: &[String]) -> Result<Vec<bem::context::TrainingScore>> {
     let mut data = Vec::new();
     for group in inputs.split(|s| s == "--next") {
         let first = group.first().ok_or(HELP)?;
@@ -1290,6 +1268,43 @@ fn train_context(args: &[String]) -> Result<()> {
             references: refs,
         });
     }
+    Ok(data)
+}
+
+fn train_context(args: &[String]) -> Result<()> {
+    let (output, inputs) = args.split_first().ok_or(HELP)?;
+    if inputs.is_empty() {
+        return Err(HELP.into());
+    }
+    // One independent score per line; avoid OS command-line length limits.
+    let expanded;
+    let inputs = if inputs.first().map(String::as_str) == Some("--score-list") {
+        if inputs.len() != 2 {
+            return Err("--score-list requires exactly one file".into());
+        }
+        let list = std::path::Path::new(&inputs[1]);
+        let base = list.parent().ok_or("invalid score list path")?;
+        let text = fs::read_to_string(list).map_err(|e| e.to_string())?;
+        let mut files = Vec::new();
+        for line in text.lines() {
+            if line.is_empty() || line.trim() != line {
+                return Err("empty or padded score-list entry".into());
+            }
+            let path = base.join(line);
+            if !files.is_empty() {
+                files.push("--next".to_string());
+            }
+            files.push(path.to_str().ok_or("non-UTF8 score path")?.to_string());
+        }
+        if files.is_empty() {
+            return Err("empty score list".into());
+        }
+        expanded = files;
+        expanded.as_slice()
+    } else {
+        inputs
+    };
+    let data = read_context_scores(inputs)?;
     let outcome = bem::context::train(&data).map_err(|e| format!("train-context: {e}"))?;
     let model =
         bem::context::encode_model(outcome.weights).map_err(|e| format!("train-context: {e}"))?;

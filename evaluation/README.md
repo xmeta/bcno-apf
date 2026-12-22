@@ -247,3 +247,5 @@ A separate performer-group holdout protocol is needed for that claim;
 do not tune or select groups using held-out fingering outcomes.
 
 Use `pianovam.py ROOT --export-training DEST` with a new destination outside Git. On Windows, secure the parent ACL before exporting; POSIX output directories use mode 0700. Only a completed manifest marks a usable export. Do not redistribute corpus-derived files.
+
+`bcno-apf check-context REF.xml` checks the free partitions first, then the annotated partitions (unlabelled fingers remain free). It reports the first failure only, with hand 1 right and hand 2 left, under the shared default transition budget and per-partition limits. Resource exhaustion is distinct from infeasibility. Passing this check does not guarantee full optimization will succeed.
