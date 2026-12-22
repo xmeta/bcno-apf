@@ -249,3 +249,5 @@ do not tune or select groups using held-out fingering outcomes.
 Use `pianovam.py ROOT --export-training DEST` with a new destination outside Git. On Windows, secure the parent ACL before exporting; POSIX output directories use mode 0700. Only a completed manifest marks a usable export. Do not redistribute corpus-derived files.
 
 `bcno-apf check-context REF.xml` checks the free partitions first, then the annotated partitions (unlabelled fingers remain free). It reports the first failure only, with hand 1 right and hand 2 left, under the shared default transition budget and per-partition limits. Resource exhaustion is distinct from infeasibility. Passing this check does not guarantee full optimization will succeed.
+
+For the exported PianoVAM training cohort, run `python evaluation/pianovam_pilot.py PRIVATE_EXPORT BINARY --check-only --count 11551 --timeout 10` (adjust count to manifest size). Default count is 32. The report includes all selected windows and notes by status and recording; no failure is silently excluded. Keep reports private.
