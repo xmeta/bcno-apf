@@ -342,6 +342,7 @@ fn event_dp_bounds(
         upper.as_ref(),
         lower,
         None,
+        0,
     )
 }
 
@@ -354,6 +355,7 @@ fn search_with_incumbent(
     upper: Option<&(i64, Vec<(usize, usize)>)>,
     lower: bool,
     beam: Option<usize>,
+    cross_weight: i64,
 ) -> Result<(i64, Vec<(usize, usize)>), Failure> {
     if let Some((0, path)) = upper {
         return Ok((0, path.clone()));
@@ -445,6 +447,9 @@ fn search_with_incumbent(
                         }
                         if !feasible {
                             continue;
+                        }
+                        if cross_weight != 0 {
+                            value += cross_weight * new_inversions(old, &ns);
                         }
                         if upper
                             .as_ref()
@@ -1105,6 +1110,7 @@ fn physical_anytime(
         upper.as_ref(),
         false,
         None,
+        0,
     ) {
         Ok((c, path)) => Ok(JointOutcome::Exact(c, path)),
         Err(Failure::Budget) => upper
@@ -1374,6 +1380,20 @@ pub(crate) fn joint_beam(
     width: usize,
     budget: usize,
 ) -> Result<(i64, Vec<(usize, usize)>), Failure> {
+    joint_beam_cross(notes, pins, clock, weights, width, budget, 0)
+}
+pub(crate) fn joint_beam_cross(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+    width: usize,
+    budget: usize,
+    cross_weight: i64,
+) -> Result<(i64, Vec<(usize, usize)>), Failure> {
+    if !(0..=1000).contains(&cross_weight) {
+        return Err(Failure::Invalid);
+    }
     validate_joint_input(notes, pins, clock, weights)?;
     if notes.len() > 4096 || !(1..=128).contains(&width) || !(1..=20_000_000).contains(&budget) {
         return Err(Failure::Budget);
@@ -1388,8 +1408,13 @@ pub(crate) fn joint_beam(
         None,
         false,
         Some(width),
+        cross_weight,
     )?;
-    if replay_joint(notes, pins, &path, clock, weights) != Some(c) {
+    if replay_joint(notes, pins, &path, clock, weights)
+        .zip(inverted_pairs(notes, &path))
+        .map(|(base, n)| base + cross_weight * n as i64)
+        != Some(c)
+    {
         return Err(Failure::Invalid);
     }
     Ok((c, path))
@@ -1497,4 +1522,45 @@ fn inverted_pairs_contract() {
     assert_eq!(inverted_pairs(&notes, &[(1, 0), (0, 0), (0, 1)]), Some(1));
     assert_eq!(inverted_pairs(&notes, &[(0, 0), (1, 0), (1, 1)]), Some(0));
     assert_eq!(inverted_pairs(&notes, &[(0, 0)]), None);
+}
+
+fn new_inversions(old: &JointState, ns: &[Vec<Note>; 2]) -> i64 {
+    let mut n = 0;
+    for r in &ns[0] {
+        for l in &ns[1] {
+            n += i64::from(r.p < 124 - l.p);
+        }
+        for l in old.hands[1].held.iter().flatten() {
+            n += i64::from(r.p < 124 - l.p);
+        }
+    }
+    for l in &ns[1] {
+        for r in old.hands[0].held.iter().flatten() {
+            n += i64::from(r.p < 124 - l.p);
+        }
+    }
+    n
+}
+#[test]
+fn crossing_penalty_replay() {
+    let notes: Vec<_> = (0..24)
+        .map(|i| Note {
+            p: 48 + (i * 11) % 36,
+            on: i * 2,
+            off: i * 2 + 3,
+        })
+        .collect();
+    let pins = vec![None; notes.len()];
+    let clock = Clock {
+        divisions: 8,
+        ..Default::default()
+    };
+    for w in [0, 1, 10, 100] {
+        let (c, path) = joint_beam_cross(&notes, &pins, &clock, DEFAULT, 16, 2_000_000, w).unwrap();
+        assert_eq!(
+            c,
+            replay_joint(&notes, &pins, &path, &clock, DEFAULT).unwrap()
+                + w * inverted_pairs(&notes, &path).unwrap() as i64
+        );
+    }
 }

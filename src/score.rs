@@ -1115,13 +1115,14 @@ fn joint_output(
         }
     }
     let (physical, fixed, map) = normalize_joint(&notes, &pins, reattack)?;
-    let (cost, path) = bem::joint::joint_beam(
+    let (cost, path) = bem::joint::joint_beam_cross(
         &physical,
         &fixed,
         &clock,
         model.weights.unwrap_or(bem::DEFAULT),
         width,
         20_000_000,
+        0,
     )
     .map_err(|e| format!("joint search: {e:?}"))?;
     if xml_output {
