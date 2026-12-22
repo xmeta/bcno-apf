@@ -155,3 +155,43 @@ was obtained, split frozen or test results produced. The
 [ArGNN repository](https://github.com/PRamoneda/Automatic-Piano-Fingering/tree/d0d2f433c926be5e89540cbafe38bf43820ad2d2)
 lists MIT for code. Weight and data permissions and ThumbSet overlap still
 need verification. Real-data baselines, solver timing and RSS remain open.
+
+## Constraint audit v1 (Issue #12)
+
+    python evaluation/oracle.py dev.json > bounds.json
+
+Use only a development manifest. This label-aware diagnostic maximizes
+exact signed string agreement over feasible one-finger assignments. Each
+attack earns one vote per matching annotation. A substitution cannot match
+a single label. Its press alone participates in the conflict diagnostic.
+The solver orders attacks by onset and reflected key position within each
+hand, with ties broken by original index. States retain the occupied
+fingers, positions and release times. Once released, no history contributes
+to feasibility or future votes. Equal optima prefer the lexicographically
+first finger sequence in attack order.
+
+Each individual bound may use a different path. General requires one path
+for all references. For two conflicting labels on one note the individual
+bounds are both 1 and General is 0.5. No bound on Highest, Soft or
+Recombination is implied. Null denotes an empty feasible set. Check timing
+and keyboard exclusions before interpreting coverage. Bad labels and hand
+misalignment reject the input. Press conflicts count overlapping pairs,
+with occupancy checked before order and span. Counts can overlap across
+pairs. They do not measure human comfort.
+
+The diagnostic mirrors the MusicXML classic span rule and BEM-1 practical
+maxima at 1a5611e. Relaxed adds two half-white-key units to each BEM maximum,
+preserving occupancy, order and the positive minimum. This sensitivity
+check never changes inference. A C4/D5 chord with fingers 1/5 has distance
+16 and exceeds the BEM limit 15. Classic and relaxed allow it. A0/C8 is
+infeasible under all three. Inspect wide chords before tuning weights.
+
+Reproduce the synthetic case with a new destination directory:
+
+    python evaluation/test_develop.py toy
+    python evaluation/oracle.py toy/dev.json > bounds.json
+    python evaluation/develop.py toy/dev.json --binary target/release/bcno-apf --model toy.weights > baselines.json
+
+The last command exits 1 after reporting the intentional wide-chord failure.
+The committed synthetic example records the bounds only. Do not commit
+results derived from restricted files.

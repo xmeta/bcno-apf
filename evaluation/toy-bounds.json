@@ -1,0 +1,187 @@
+{
+  "protocol": "constraint-v1",
+  "dataset": "toy-v1",
+  "manifest_sha256": "4704f1cb12c48a50f0c5aae63e7496f01a4eb7cf839cf071ba61d069ee6af768",
+  "train": {
+    "pieces": {
+      "train": {
+        "notes": 2,
+        "references": 1,
+        "substitutions": [
+          0
+        ],
+        "bem": {
+          "general": 1.0,
+          "individual": [
+            1.0
+          ],
+          "press_conflicts": [
+            {}
+          ]
+        },
+        "classic": {
+          "general": 1.0,
+          "individual": [
+            1.0
+          ],
+          "press_conflicts": [
+            {}
+          ]
+        },
+        "relaxed": {
+          "general": 1.0,
+          "individual": [
+            1.0
+          ],
+          "press_conflicts": [
+            {}
+          ]
+        }
+      }
+    },
+    "total": 1,
+    "notes": 2,
+    "coverage": {
+      "bem": {
+        "feasible_pieces": 1,
+        "feasible_notes": 2
+      },
+      "classic": {
+        "feasible_pieces": 1,
+        "feasible_notes": 2
+      },
+      "relaxed": {
+        "feasible_pieces": 1,
+        "feasible_notes": 2
+      }
+    }
+  },
+  "validation": {
+    "pieces": {
+      "right": {
+        "notes": 2,
+        "references": 1,
+        "substitutions": [
+          0
+        ],
+        "bem": {
+          "general": 1.0,
+          "individual": [
+            1.0
+          ],
+          "press_conflicts": [
+            {}
+          ]
+        },
+        "classic": {
+          "general": 1.0,
+          "individual": [
+            1.0
+          ],
+          "press_conflicts": [
+            {}
+          ]
+        },
+        "relaxed": {
+          "general": 1.0,
+          "individual": [
+            1.0
+          ],
+          "press_conflicts": [
+            {}
+          ]
+        }
+      },
+      "left": {
+        "notes": 2,
+        "references": 1,
+        "substitutions": [
+          0
+        ],
+        "bem": {
+          "general": 1.0,
+          "individual": [
+            1.0
+          ],
+          "press_conflicts": [
+            {}
+          ]
+        },
+        "classic": {
+          "general": 1.0,
+          "individual": [
+            1.0
+          ],
+          "press_conflicts": [
+            {}
+          ]
+        },
+        "relaxed": {
+          "general": 1.0,
+          "individual": [
+            1.0
+          ],
+          "press_conflicts": [
+            {}
+          ]
+        }
+      },
+      "wide": {
+        "notes": 2,
+        "references": 1,
+        "substitutions": [
+          0
+        ],
+        "bem": {
+          "general": null,
+          "individual": [
+            null
+          ],
+          "press_conflicts": [
+            {
+              "span": 1
+            }
+          ]
+        },
+        "classic": {
+          "general": null,
+          "individual": [
+            null
+          ],
+          "press_conflicts": [
+            {
+              "span": 1
+            }
+          ]
+        },
+        "relaxed": {
+          "general": null,
+          "individual": [
+            null
+          ],
+          "press_conflicts": [
+            {
+              "span": 1
+            }
+          ]
+        }
+      }
+    },
+    "total": 3,
+    "notes": 6,
+    "coverage": {
+      "bem": {
+        "feasible_pieces": 2,
+        "feasible_notes": 4
+      },
+      "classic": {
+        "feasible_pieces": 2,
+        "feasible_notes": 4
+      },
+      "relaxed": {
+        "feasible_pieces": 2,
+        "feasible_notes": 4
+      }
+    }
+  }
+}
