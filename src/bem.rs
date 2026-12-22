@@ -344,6 +344,14 @@ pub fn solve_diagnostic(
         .ok_or_else(|| failure.unwrap_or_else(|| "search or path validation failed".into()))
 }
 
+// Limits count attempted transitions, unique states per layer and retained trace rows.
+#[derive(Clone, Copy)]
+struct SearchLimits {
+    transitions: usize,
+    states: usize,
+    trace: usize,
+}
+
 fn sparse(
     notes: &[Note],
     pins: &[Option<usize>],
@@ -351,6 +359,18 @@ fn sparse(
     width: Option<usize>,
     model: impl Fn(&Attack, bool) -> Features,
     failure: &mut Option<String>,
+) -> Option<Plan> {
+    sparse_limited(notes, pins, clock, width, model, failure, None)
+}
+
+fn sparse_limited(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    width: Option<usize>,
+    model: impl Fn(&Attack, bool) -> Features,
+    failure: &mut Option<String>,
+    mut limits: Option<SearchLimits>,
 ) -> Option<Plan> {
     let mut layer = vec![(State::default(), 0i64, usize::MAX)];
     let mut trace = Vec::new();
@@ -371,8 +391,19 @@ fn sparse(
         let candidates = choices(&pins[start..end]);
         for (rank, &(old, total, parent)) in layer.iter().enumerate() {
             for &fs in &candidates {
+                if let Some(l) = &mut limits {
+                    if l.transitions == 0 {
+                        *failure = Some(format!("transition limit at tick={on}"));
+                        return None;
+                    }
+                    l.transitions -= 1;
+                }
                 if let Some((s, a)) = attack.advance(old, fs) {
                     let item = (total + cost(a, weights), rank, fs, parent);
+                    if limits.is_some_and(|l| best.len() >= l.states) && !best.contains_key(&s) {
+                        *failure = Some(format!("state limit at tick={on}"));
+                        return None;
+                    }
                     let entry = best.entry(s).or_insert(item);
                     *entry = (*entry).min(item);
                 }
@@ -386,6 +417,10 @@ fn sparse(
         if let Some(w) = width {
             rows.sort_unstable_by_key(|r| r.1);
             rows.truncate(w);
+        }
+        if limits.is_some_and(|l| rows.len() > l.trace.saturating_sub(trace.len())) {
+            *failure = Some(format!("trace limit at tick={on}"));
+            return None;
         }
         // Layer index is the lexicographic rank of the complete prefix.
         rows.sort_unstable_by_key(|(_, (_, rank, fs, _))| (*rank, *fs));
@@ -690,5 +725,59 @@ mod differential {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn sparse_resource_boundaries() {
+    let notes = [Note {
+        p: 60,
+        on: 0,
+        off: 1,
+    }];
+    let clock = Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    let mut failure = None;
+    let exact = SearchLimits {
+        transitions: 5,
+        states: 5,
+        trace: 5,
+    };
+    let plan = sparse_limited(
+        &notes,
+        &[None],
+        &clock,
+        None,
+        |_, _| DEFAULT,
+        &mut failure,
+        Some(exact),
+    )
+    .unwrap();
+    assert_eq!(plan.total_cost, cost(plan.features, DEFAULT));
+    for (limits, kind) in [
+        (
+            SearchLimits {
+                transitions: 4,
+                ..exact
+            },
+            "transition",
+        ),
+        (SearchLimits { states: 4, ..exact }, "state"),
+        (SearchLimits { trace: 4, ..exact }, "trace"),
+    ] {
+        failure = None;
+        assert!(sparse_limited(
+            &notes,
+            &[None],
+            &clock,
+            None,
+            |_, _| DEFAULT,
+            &mut failure,
+            Some(limits)
+        )
+        .is_none());
+        assert!(failure.as_deref().unwrap().starts_with(kind));
     }
 }
