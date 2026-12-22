@@ -964,3 +964,83 @@ mod tests {
         }
     }
 }
+
+// Physical attacks for opt-in joint hand assignment. Mapping follows input order.
+// Reattack shortening is explicit; original notation is never edited here.
+#[cfg(test)]
+fn normalize_joint(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    reattack: bool,
+) -> Result<(Vec<Note>, Vec<Option<usize>>, Vec<usize>)> {
+    if notes.len() != pins.len()
+        || notes
+            .iter()
+            .any(|n| n.on < 0 || n.off <= n.on || !(21..=108).contains(&n.p))
+        || pins.iter().flatten().any(|&f| f >= 5)
+    {
+        return Err("invalid joint attacks".into());
+    }
+    let mut ids: Vec<_> = (0..notes.len()).collect();
+    ids.sort_by_key(|&i| (notes[i].p, notes[i].on, notes[i].off, i));
+    let mut merged: Vec<Note> = vec![];
+    let mut fixed: Vec<Option<usize>> = vec![];
+    let mut mapping = vec![0; notes.len()];
+    for i in ids {
+        let n = notes[i];
+        if let Some(last) = merged.last_mut().filter(|v| v.p == n.p && v.on == n.on) {
+            let f = fixed.last_mut().unwrap();
+            if f.is_some() && pins[i].is_some() && *f != pins[i] {
+                return Err("conflicting joint fingering pins".into());
+            }
+            *f = f.or(pins[i]);
+            last.off = last.off.max(n.off);
+        } else {
+            if let Some(last) = merged.last_mut().filter(|v| v.p == n.p && v.off > n.on) {
+                if !reattack {
+                    return Err(format!("overlapping key {} at tick {}", n.p, n.on).into());
+                }
+                last.off = n.on;
+            }
+            merged.push(n);
+            fixed.push(pins[i]);
+        }
+        mapping[i] = merged.len() - 1;
+    }
+    Ok((merged, fixed, mapping))
+}
+#[test]
+fn joint_normalization_contract() {
+    let notes = [
+        Note {
+            p: 62,
+            on: 3,
+            off: 5,
+        },
+        Note {
+            p: 62,
+            on: 0,
+            off: 4,
+        },
+        Note {
+            p: 62,
+            on: 0,
+            off: 6,
+        },
+        Note {
+            p: 65,
+            on: 0,
+            off: 4,
+        },
+    ];
+    let pins = [None, Some(1), None, None];
+    assert!(normalize_joint(&notes, &pins, false).is_err());
+    let (n, f, m) = normalize_joint(&notes, &pins, true).unwrap();
+    assert_eq!(m, vec![1, 0, 0, 2]);
+    assert_eq!(f, vec![Some(1), None, None]);
+    assert_eq!(n[0].off, 3);
+    assert_eq!(n[1].off, 5);
+    assert_eq!(n[2].off, 4);
+    assert!(normalize_joint(&notes, &[None, Some(1), Some(2), None], true).is_err());
+    assert_eq!(notes[2].off, 6);
+}
