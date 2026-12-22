@@ -99,6 +99,31 @@ def verify_manifest(root, report, manifest):
             raise ValueError("upstream content mismatch: "+name)
 
 
+def performer_overlap(records, splits):
+    """Aggregate metadata identity overlap without exporting performer names."""
+    def identities(r):
+        return {r[k].strip().casefold() for k in ("P1_name", "P2_name")
+                if isinstance(r.get(k), str) and r[k].strip()
+                and r[k].strip().casefold() not in ("none", "nan", "n/a", "-")}
+    held = set()
+    train = set()
+    for k, r in records.items():
+        if r["split"] in ("valid", "test") or splits[k]["human"]:
+            held.update(identities(r))
+        if splits[k]["role"] == "train":
+            train.update(identities(r))
+    counts = Counter()
+    for k, r in records.items():
+        if splits[k]["role"] != "train":
+            continue
+        ids = identities(r)
+        role = "unknown" if not ids else "overlap" if ids & held else "disjoint"
+        counts[role+"_recordings"] += 1
+        counts[role+"_labelled"] += splits[k]["labelled"]
+    return dict(counts, train_identities=len(train), held_identities=len(held),
+                shared_identities=len(train & held))
+
+
 def audit(root):
     files = {}
     data = (root/"metadata.json").read_bytes()
@@ -161,7 +186,7 @@ def audit(root):
             counts["human_auto_correct"] += sum(v is not None and auto[k] == v for k,v in human)
     if not counts["train_labelled"]:
         raise ValueError("empty labelled training cohort")
-    return dict(splits=splits, expected_revision=REVISION, provenance_verified=False, inventory_verification="count-only", missing_auto=sorted(source_ids-auto_ids), license="CC-BY-NC-4.0", counts=dict(counts), sha256=files)
+    return dict(performer_overlap=performer_overlap(records, splits), splits=splits, expected_revision=REVISION, provenance_verified=False, inventory_verification="count-only", missing_auto=sorted(source_ids-auto_ids), license="CC-BY-NC-4.0", counts=dict(counts), sha256=files)
 
 
 if __name__ == "__main__":

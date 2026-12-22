@@ -238,3 +238,10 @@ This is not canonical composition deduplication or performer isolation.
 Inventory counts and local hashes do not establish source authenticity.
 Human agreement is conditional on automatic coverage; report both denominators.
 Missing hand/finger labels must not be silently removed from a full-score metric.
+
+The performer overlap audit reports aggregate metadata-name overlap between
+eligible training recordings and official validation/test or human-labelled
+recordings. It does not export names or establish canonical identities.
+The official composition-filtered protocol is not performer-independent.
+A separate performer-group holdout protocol is needed for that claim;
+do not tune or select groups using held-out fingering outcomes.
