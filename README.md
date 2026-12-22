@@ -24,9 +24,10 @@ cargo build --release
 ```
 
 - 第1譜表を右手、第2譜表を左手として独立に解きます。譜表番号のない音は第1譜表です。左手単独の1段譜には `--left` を使います。
+- 同じ譜表の複数声部が同じ手で重ねられない場合（15半音を超える重なり、または同じ鍵盤の重なり）は、`--repair-staff-overlaps` を指定すると後の番号の声部の音を反対の手へ移します。既定では移しません（固定手割り当てを保持します）。`--split-midi`、`--two-parts`、`--left`、`--classic` では使えません。移動した音は出力の `<staff>` に実際の手を反映します。移動先に5音を超える同時打鍵やハード競合が生じる場合は移動しません。
 - 既存の technical/fingering（1音につき整数1個）は固定します。一部だけ指定したい場合は、再計算する音の指番号を楽譜ソフトで消してから入力します。
 - 和音、休符、backup/forwardによる複声部、タイに対応します。タイは同じ手と音高でつなぎ、開始音にだけ指番号を追加します。
-- 88鍵、整数の音価と変化記号、曲中で一定のdivisionsが前提です。圧縮MXL、MIDI、装飾音、指替え、譜表をまたぐ手の割り当て、ペダルや反復の演奏展開には対応していません。
+- 88鍵、整数の音価と変化記号、曲中で一定のdivisionsが前提です。圧縮MXL、MIDI、装飾音、指替え、任意の譜表をまたぐ手の割り当て、ペダルや反復の演奏展開には対応していません。
 
 ## BEM-1 の使い方
 
@@ -232,3 +233,5 @@ Joint beam failures distinguish BeamExhausted (tick and original MIDI pitches), 
 Experimental --adaptive-beam (requires --auto-hands, incompatible with --beam) retries widths 16,32,64,128 only on BeamExhausted. Each attempt is capped at 5 million transitions, at most 20 million total; resource errors stop immediately. JSON records attempted_beams and successful beam. This is not an exact solver.
 
 Joint preflight rejects an intrinsically infeasible simultaneous attack before beam search, reporting tick and MIDI pitches. Passing preflight is necessary, not sufficient: held notes and transitions are ignored. Adaptive attempts have a smaller per-attempt cap than fixed width; success and quality need not be monotonic in width. The transition cap is not a CPU or RSS cap.
+
+Staff repair is opt-in and is not used by fixed-hand training or solver-only benchmarks. Tied notes, pinned notes, and notes without an explicit staff are not moved. It cannot be combined with `--auto-hands`. The heuristic is not a guarantee of feasibility.
