@@ -1,7 +1,7 @@
 use super::Note;
 use crate::bem;
 use roxmltree::{Document, Node};
-use std::{collections::HashMap, fs, io::Write};
+use std::{cmp::Reverse, collections::HashMap, fs, io::Write};
 mod midi;
 mod mxl;
 
@@ -227,6 +227,7 @@ struct Event<'a, 'b> {
     note: Note,
     xml: Node<'a, 'b>,
     fixed: Option<usize>,
+    voice: Option<String>,
 }
 
 fn read_part<'a, 'b>(
@@ -331,6 +332,10 @@ fn read_part<'a, 'b>(
             };
             let key = pitch(n)?;
             let hand = split.map_or(hand, |threshold| usize::from(key < threshold));
+            let voice = child(n, "voice")
+                .and_then(|v| v.text())
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty());
             // Reflect around D (the black-key pattern is symmetric about D).
             let p = if hand == 1 { 124 - key } else { key };
             let mut marks = n.descendants().filter(|v| {
@@ -374,6 +379,7 @@ fn read_part<'a, 'b>(
                     note: Note { p, on, off },
                     xml: n,
                     fixed,
+                    voice,
                 });
                 events.len() - 1
             };
@@ -620,6 +626,91 @@ struct Model {
     weights: Option<bem::Features>,
     context_model: Option<bem::context::ContextWeights>,
 }
+// A fixed staff split can put two voices of one staff in the same hand. If
+// their intervals overlap beyond the playable span, move the later voice to
+// the other hand. This is deliberately limited to staff-based splits.
+fn hard_hand_conflict(a: &Note, b: &Note) -> bool {
+    a.on < b.off && b.on < a.off && ((a.p == b.p && a.on != b.on) || (a.p - b.p).abs() > 15)
+}
+
+fn voice_number(event: &Event<'_, '_>) -> Option<u64> {
+    event.voice.as_deref()?.parse().ok()
+}
+
+fn conflict_edges(events: &[Event<'_, '_>]) -> Vec<(usize, usize)> {
+    let mut edges = Vec::new();
+    for i in 0..events.len() {
+        for j in i + 1..events.len() {
+            if events[j].note.on >= events[i].note.off {
+                break;
+            }
+            if hard_hand_conflict(&events[i].note, &events[j].note) {
+                edges.push((i, j));
+            }
+        }
+    }
+    edges
+}
+
+fn repair_hand(hand: usize, hands: &mut [Vec<Event<'_, '_>>; 2]) -> usize {
+    let other = 1 - hand;
+    let Some(primary) = hands[hand].iter().filter_map(voice_number).min() else {
+        return 0;
+    };
+    let mut moved = 0;
+    loop {
+        let edges = conflict_edges(&hands[hand]);
+        if edges.is_empty() {
+            return moved;
+        }
+        let mut degrees = HashMap::new();
+        for &(i, j) in &edges {
+            *degrees.entry(i).or_insert(0) += 1;
+            *degrees.entry(j).or_insert(0) += 1;
+        }
+        let mut candidates: Vec<_> = degrees
+            .into_iter()
+            .filter_map(|(index, degree)| {
+                let voice = voice_number(&hands[hand][index])?;
+                (voice > primary).then_some((index, degree, voice))
+            })
+            .collect();
+        candidates.sort_by_key(|&(index, degree, voice)| {
+            (
+                Reverse(degree),
+                Reverse(voice),
+                hands[hand][index].note.on,
+                index,
+            )
+        });
+        let Some(index) = candidates.into_iter().find_map(|(index, _, _)| {
+            let note = Note {
+                p: 124 - hands[hand][index].note.p,
+                ..hands[hand][index].note
+            };
+            (!hands[other]
+                .iter()
+                .any(|event| hard_hand_conflict(&note, &event.note)))
+            .then_some(index)
+        }) else {
+            return moved;
+        };
+        let mut event = hands[hand].remove(index);
+        event.note.p = 124 - event.note.p;
+        hands[other].push(event);
+        hands[hand].sort_by_key(|event| (event.note.on, event.note.p));
+        hands[other].sort_by_key(|event| (event.note.on, event.note.p));
+        moved += 1;
+    }
+}
+
+fn repair_fixed_staff_overlaps(hands: &mut [Vec<Event<'_, '_>>; 2]) -> usize {
+    if hands[0].is_empty() || hands[1].is_empty() {
+        return 0;
+    }
+    repair_hand(0, hands) + repair_hand(1, hands)
+}
+
 // Collapse only simultaneous attacks on the same key within one assigned hand.
 fn normalize_attacks(
     events: &[Event<'_, '_>],
@@ -677,6 +768,27 @@ pub(crate) fn benchmark_prepare(path: &str, two_parts: bool) -> Result<Benchmark
 }
 
 #[test]
+fn fixed_staff_repair_moves_conflicting_later_voice_for_bem1_and_bem2() {
+    let xml = r#"<score-partwise><part><measure><attributes><divisions>4</divisions><staves>2</staves></attributes><note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>16th</type><staff>1</staff></note><backup><duration>1</duration></backup><note><pitch><step>B</step><octave>5</octave></pitch><duration>4</duration><voice>2</voice><type>quarter</type><staff>1</staff></note><note><pitch><step>C</step><octave>3</octave></pitch><duration>1</duration><voice>5</voice><type>16th</type><staff>2</staff></note></measure></part></score-partwise>"#;
+    let doc = parse_xml(xml).unwrap();
+    let mut hands = extract(&doc, false, &mut bem::Clock::default(), None).unwrap();
+    assert_eq!(hands[0].len(), 2);
+    assert_eq!(hands[1].len(), 1);
+    assert_eq!(repair_fixed_staff_overlaps(&mut hands), 1);
+    assert_eq!(hands[0].len(), 1);
+    assert_eq!(hands[1].len(), 2);
+    assert_eq!(hands[1][0].note.p, 41);
+
+    let (out, count) = annotate(xml, false, None).unwrap();
+    assert_eq!(count, 3);
+    let model = Model {
+        context_model: Some([bem::DEFAULT; 4]),
+        ..Default::default()
+    };
+    assert_eq!(generate(xml, false, None, model).unwrap(), (out, count));
+}
+
+#[test]
 fn simultaneous_same_key_normalization() {
     let xml = r#"<score-partwise><part><measure><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><notations><technical><fingering>2</fingering></technical></notations></note><backup><duration>2</duration></backup><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure></part></score-partwise>"#;
     let doc = parse_xml(xml).unwrap();
@@ -711,11 +823,14 @@ fn generate(
         override_bpm: if model.classic { Some(120.) } else { model.bpm },
         ..Default::default()
     };
-    let hands = if model.two_parts {
+    let mut hands = if model.two_parts {
         extract_two(&doc, &mut clock)?
     } else {
         extract(&doc, left, &mut clock, model.split)?
     };
+    if !model.classic && !left && model.split.is_none() && !model.two_parts {
+        repair_fixed_staff_overlaps(&mut hands);
+    }
     // MusicXML without an explicit divisions element defaults to 1 quarter note/unit.
     clock.divisions = clock.divisions.max(1);
     let mut edits = Vec::new();
