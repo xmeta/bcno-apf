@@ -42,6 +42,8 @@ pub fn run() -> Result<()> {
     let mut model = Model::default();
     let mut opts = args[2..].iter();
     let mut left = false;
+    let mut auto_hands = false;
+    let mut reattack = false;
     let mut width = None;
     while let Some(a) = opts.next() {
         match a.as_str() {
@@ -49,6 +51,8 @@ pub fn run() -> Result<()> {
             "--weights" => model.weights = Some(load_weights(opts.next().ok_or(HELP)?)?),
             "--bpm" => model.bpm = Some(bpm(opts.next().ok_or(HELP)?)?),
             "--left" => left = true,
+            "--auto-hands" => auto_hands = true,
+            "--allow-reattack" => reattack = true,
             "--two-parts" => model.two_parts = true,
             "--split-midi" => {
                 model.split = Some(
@@ -77,6 +81,23 @@ pub fn run() -> Result<()> {
     }
     if model.two_parts && (left || model.split.is_some() || midi::is_midi(&args[0])) {
         return Err("--two-parts requires MusicXML without --left or --split-midi".into());
+    }
+    if reattack && !auto_hands {
+        return Err("--allow-reattack requires --auto-hands".into());
+    }
+    if auto_hands {
+        if left
+            || model.split.is_some()
+            || model.classic
+            || midi::is_midi(&args[0])
+            || !args[1].to_ascii_lowercase().ends_with(".json")
+        {
+            return Err("--auto-hands requires MusicXML/MXL input and JSON output, without --left, --split-midi or --classic".into());
+        }
+        let input = mxl::read(&args[0])?;
+        let output = joint_json(&input, model, width.unwrap_or(16), reattack)?;
+        let mut file = fs::File::create_new(&args[1]).map_err(|e| e.to_string())?;
+        return file.write_all(output.as_bytes()).map_err(|e| e.to_string());
     }
     if midi::is_midi(&args[0]) {
         return midi::run(&args[0], &args[1], left, width, model);
@@ -967,7 +988,6 @@ mod tests {
 
 // Physical attacks for opt-in joint hand assignment. Mapping follows input order.
 // Reattack shortening is explicit; original notation is never edited here.
-#[cfg(test)]
 fn normalize_joint(
     notes: &[Note],
     pins: &[Option<usize>],
@@ -1043,4 +1063,63 @@ fn joint_normalization_contract() {
     assert_eq!(n[2].off, 4);
     assert!(normalize_joint(&notes, &[None, Some(1), Some(2), None], true).is_err());
     assert_eq!(notes[2].off, 6);
+}
+
+fn joint_json(input: &str, model: Model, width: usize, reattack: bool) -> Result<String> {
+    let doc = parse_xml(input)?;
+    let mut clock = bem::Clock {
+        override_bpm: model.bpm,
+        ..Default::default()
+    };
+    let hands = if model.two_parts {
+        extract_two(&doc, &mut clock)?
+    } else {
+        extract(&doc, false, &mut clock, None)?
+    };
+    let mut notes = vec![];
+    let mut pins = vec![];
+    let mut offsets = vec![];
+    for (h, events) in hands.iter().enumerate() {
+        for e in events {
+            let mut n = e.note;
+            if h == 1 {
+                n.p = 124 - n.p;
+            }
+            notes.push(n);
+            pins.push(e.fixed);
+            offsets.push(e.xml.range().start);
+        }
+    }
+    let (physical, fixed, map) = normalize_joint(&notes, &pins, reattack)?;
+    let (cost, path) = bem::joint::joint_beam(
+        &physical,
+        &fixed,
+        &clock,
+        model.weights.unwrap_or(bem::DEFAULT),
+        width,
+        20_000_000,
+    )
+    .map_err(|e| format!("joint search: {e:?}"))?;
+    let mut rows = vec![];
+    for (i, &j) in map.iter().enumerate() {
+        let (h, f) = path[j];
+        let n = notes[i];
+        rows.push((offsets[i],format!(r#"{{"xml_byte_offset":{},"pitch":{},"onset_tick":{},"end_tick":{},"physical_end_tick":{},"hand":"{}","finger":{}}}"#,offsets[i],n.p,n.on,n.off,physical[j].off,["right","left"][h],f+1)));
+    }
+    rows.sort_by_key(|r| r.0);
+    Ok(format!(
+        r#"{{"schema":"joint-attack-v1","status":"feasible","beam":{},"reattack":{},"cost":{},"notes":[{}]}}"#,
+        width,
+        reattack,
+        cost,
+        rows.into_iter().map(|r| r.1).collect::<Vec<_>>().join(",")
+    ))
+}
+#[test]
+fn joint_json_wide_chord() {
+    let xml = r#"<score-partwise><part><measure><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>1</octave></pitch><duration>4</duration></note><note><chord/><pitch><step>D</step><octave>5</octave></pitch><duration>4</duration></note></measure></part></score-partwise>"#;
+    let out = joint_json(xml, Model::default(), 16, false).unwrap();
+    assert!(out.contains(r#""hand":"left""#));
+    assert!(out.contains(r#""hand":"right""#));
+    assert_eq!(out.matches("xml_byte_offset").count(), 2);
 }

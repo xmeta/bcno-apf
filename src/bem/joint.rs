@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(Debug, PartialEq, Eq)]
-enum Failure {
+pub(crate) enum Failure {
     Budget,
     Infeasible,
     Invalid,
@@ -1366,7 +1366,7 @@ fn suffix_benchmark() {
     }
 }
 
-fn joint_beam(
+pub(crate) fn joint_beam(
     notes: &[Note],
     pins: &[Option<usize>],
     clock: &Clock,
