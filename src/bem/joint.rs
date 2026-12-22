@@ -554,8 +554,15 @@ fn search_with_incumbent(
             });
         }
         if let Some(width) = beam {
-            dest.sort_by_key(|v| v.1);
-            dest.truncate(width);
+            // Select using the original insertion index as a unique tie-break.
+            let mut ranked: Vec<_> = (0..dest.len()).collect();
+            let key = |&i: &usize| (dest[i].1, i);
+            if ranked.len() > width {
+                ranked.select_nth_unstable_by_key(width, key);
+                ranked.truncate(width);
+            }
+            ranked.sort_unstable_by_key(key);
+            dest = ranked.into_iter().map(|i| dest[i]).collect();
         }
         layer.clear();
         for (state, value, parent, assignment) in dest {
