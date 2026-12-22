@@ -13,3 +13,5 @@ debug/
 
 # rustc の ICE スタックトレース
 rustc-ice-*.txt
+__pycache__/
+*.pyc

@@ -9,8 +9,8 @@ from collections import Counter
 from pathlib import Path
 
 from predict import score
-from pig import read
-from oracle import audit, position, report, solve
+from pig import read, errors, evaluate
+from oracle import audit, position, report, solve, press_oracle, ResourceLimit
 from test_develop import fixture
 
 
@@ -52,6 +52,99 @@ class Oracle(unittest.TestCase):
             for rule in ("bem", "classic", "relaxed"):
                 self.assertEqual(solve(notes, votes, rule), exhaustive(notes, votes, rule))
 
+    def test_product_oracle(self):
+        rng = random.Random(73)
+        for _ in range(40):
+            notes = []
+            for i in range(4):
+                on = rng.randrange(4)
+                notes.append((on, on + rng.randint(1, 3), rng.randrange(12), i))
+            labels = [[str(rng.randint(1, 5)) for _ in notes] for _ in range(3)]
+            refs = [[int(f) for f in row] for row in labels]
+            for rule in ("bem", "classic", "relaxed"):
+                paths = []
+                for path in itertools.product(range(1, 6), repeat=4):
+                    maxima = ((0,10,12,14,15), (0,0,5,7,9), (0,0,0,4,7),
+                              (0,0,0,0,5), (0,0,0,0,0))
+                    for j, k in itertools.combinations(range(4), 2):
+                        a, b, x, _ = notes[j]
+                        c, d, y, _ = notes[k]
+                        if a >= d or c >= b:
+                            continue
+                        f, g = path[j], path[k]
+                        lo, hi = sorted((f, g))
+                        limit = (4 + 3*(hi-lo) if rule == "classic" else
+                                 maxima[lo-1][hi-1] + 2*(rule == "relaxed"))
+                        if (x-y)*(f-g) <= 0 or abs(x-y) > limit:
+                            break
+                    else:
+                        paths.append(path)
+                for soft, hard in ((10000, 10000), (0, 0), (1, 10000)):
+                    expected = min((errors(path, refs, soft, hard) for path in paths),
+                                   default=None)
+                    self.assertEqual(press_oracle(notes, labels, rule, soft, hard), expected)
+
+    def test_finite_switch_and_limit(self):
+        notes = [(i, i+1, 0, i) for i in range(6)]
+        # Force a fixed path by testing the evaluator's finite switch boundary.
+        self.assertEqual(errors([1,1,1,2,2,2], [[1]*6,[2]*6], 1, 1), 1)
+        self.assertEqual(errors([1,1,1,2,2,2], [[1]*6,[2]*6], 10000, 10000), 3)
+        self.assertEqual(errors([1]*10001+[2]*10001,
+                                [[1]*20002,[2]*20002], 10000, 10000), 10000)
+        with self.assertRaises(ResourceLimit):
+            press_oracle(notes, [["1"]*6, ["2"]*6], "bem", 1, 1, max_states=1)
+
+    def test_oracle_optimal_switch(self):
+        notes = [(i//2, i//2+1, 4*(i%2), i) for i in range(8)]
+        refs = [[1,3]*2+[3,1]*2, [3,1]*2+[1,3]*2]
+        labels = [[str(f) for f in row] for row in refs]
+        paths = itertools.product([(a,b) for a in range(1,6)
+                                   for b in range(a+1,6)], repeat=4)
+        paths = [tuple(f for pair in path for f in pair) for path in paths]
+        for penalty, expected in ((1,1),(10000,2)):
+            self.assertEqual(min(errors(path, refs, penalty, penalty)
+                                 for path in paths), expected)
+            self.assertEqual(press_oracle(notes, labels, "bem", penalty, penalty),
+                             expected)
+
+    def test_frontier_limit_propagates(self):
+        notes = [(0,1,0,0),(0,1,4,1)]
+        stats = {}
+        with self.assertRaises(ResourceLimit):
+            press_oracle(notes, [["1","3"]], "bem", 1, 10000,
+                         max_states=2, stats=stats)
+        self.assertEqual(stats["peak_states"], 3)
+        with tempfile.TemporaryDirectory() as tmp:
+            ref = Path(tmp)/"ref"
+            ref.write_text("1 0 1 C4 80 64 0 1\n2 0 1 E4 80 64 0 3\n")
+            row = audit([ref], max_states=2)["bem"]
+            self.assertEqual(row["general"], 1)
+            for name in ("highest","soft","recombination"):
+                self.assertIsNone(row[name])
+                self.assertEqual(row["resources"][name]["status"], "resource_limit")
+
+    def test_mixed_hand_integration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = ["1 1 2 C4 80 64 0 ", "2 0 2 C3 80 64 1 ",
+                    "3 0 2 E4 80 64 0 ", "4 1 2 E3 80 64 1 "]
+            refs = [root/"a", root/"b"]
+            for p, labels in zip(refs, [("1_2","-5","3","-3"), ("2","-4","4","-2")]):
+                p.write_text("".join(r+f+"\n" for r,f in zip(rows,labels)))
+            bounds = audit(refs)["bem"]
+            best = dict.fromkeys(("general","highest","soft","recombination"), 0)
+            pred = root/"pred"
+            for a,b,c,d in itertools.product(range(1,6), repeat=4):
+                # E4 below C4 in finger order is forbidden; left hand reflected.
+                if not a < c or not b > d:
+                    continue
+                # C/E distance is four half-white-key units.
+                pred.write_text("".join(r+str(f)+"\n" for r,f in zip(rows,(a,-b,c,-d))))
+                for name,value in evaluate(pred,refs).items():
+                    best[name] = max(best[name],value)
+            for name,value in best.items():
+                self.assertEqual(bounds[name],value)
+
     def test_bounds_and_hand(self):
         self.assertEqual(position("C4", "0"), 70)
         self.assertGreater(position("C3", "1"), position("E3", "1"))
@@ -64,6 +157,7 @@ class Oracle(unittest.TestCase):
             self.assertEqual(row["general"], .5)
             b.write_text("1 0 1 C3 80 64 1 -4_-3\n")
             self.assertEqual(audit([b])["bem"]["general"], 0)
+            self.assertEqual(audit([b])["bem"]["highest"], 1)
             a.write_text("1 0 1 C4 80 64 0 1\n2 0 1 D5 80 64 0 5\n")
             row = audit([a])
             self.assertIsNone(row["bem"]["general"])
