@@ -707,3 +707,62 @@ fn context_training_cli_contract() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn release_context_cli_contract() {
+    let root = std::env::temp_dir().join(format!(
+        "apf-release-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let xml = |octave: u8| {
+        format!(
+            r#"<score-partwise version="3.1"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1"><measure number="1"><attributes><divisions>4</divisions><staves>2</staves></attributes>
+<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><staff>1</staff><notations><technical><fingering>1</fingering></technical></notations></note>
+<note><chord/><pitch><step>E</step><octave>{octave}</octave></pitch><duration>4</duration><staff>1</staff><notations><technical><fingering>1</fingering></technical></notations></note>
+<backup><duration>4</duration></backup>
+<note><pitch><step>A</step><octave>0</octave></pitch><duration>4</duration><staff>2</staff><notations><technical><fingering>5</fingering></technical></notations></note>
+</measure></part></score-partwise>"#
+        )
+    };
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_bcno-apf"))
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let input = xml(4);
+    fs::write(root.join("ref.xml"), &input).unwrap();
+    let out = run(&["release-context", "ref.xml"]);
+    assert!(out.status.success(), "{:?}", out);
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim(),
+        r#"CONTEXT_RELEASE {"version":1,"hands":[{"hand":1,"notes":2,"labelled":2,"released":1,"indices":[1]},{"hand":2,"notes":1,"labelled":1,"released":0,"indices":[]}]}"#
+    );
+    assert_eq!(fs::read_to_string(root.join("ref.xml")).unwrap(), input);
+    let impossible = xml(7);
+    fs::write(root.join("bad.xml"), &impossible).unwrap();
+    let out = run(&["release-context", "bad.xml"]);
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no feasible training path"));
+    assert_eq!(
+        fs::read_to_string(root.join("bad.xml")).unwrap(),
+        impossible
+    );
+    for args in [
+        &["release-context"][..],
+        &["release-context", "missing.xml"],
+        &["release-context", "ref.xml", "extra"],
+    ] {
+        let out = run(args);
+        assert!(!out.status.success());
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("CONTEXT_RELEASE"));
+    }
+    fs::remove_dir_all(root).unwrap();
+}

@@ -842,6 +842,45 @@ mod tests {
     }
 
     #[test]
+    fn multi_event_release_witness_oracle() {
+        let clock = Clock {
+            divisions: 4,
+            ..Default::default()
+        };
+        let notes = [
+            Note {
+                p: 60,
+                on: 0,
+                off: 4,
+            },
+            Note {
+                p: 64,
+                on: 1,
+                off: 3,
+            },
+            Note {
+                p: 67,
+                on: 2,
+                off: 5,
+            },
+        ];
+        for a in 0..5 {
+            for b in 0..5 {
+                for c in 0..5 {
+                    let pins = [Some(a), Some(b), Some(c)];
+                    let (cost, path) =
+                        minimum_label_release_witness(&notes, &pins, &clock, 10000).unwrap();
+                    assert_eq!(
+                        minimum_label_release(&notes, &pins, &clock, 10000),
+                        Ok(cost)
+                    );
+                    assert!(super::super::super::valid(&notes, &[None; 3], &path));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn minimum_release_matches_exhaustive_paths() {
         let clock = Clock {
             divisions: 4,
