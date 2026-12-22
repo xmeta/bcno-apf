@@ -284,7 +284,7 @@ mod training;
 use training::test_support::*;
 #[allow(unused_imports)]
 pub use training::{
-    quantize, train, train_with_budget, StopReason, TrainingError, TrainingOutcome,
+    check_score, quantize, train, train_with_budget, StopReason, TrainingError, TrainingOutcome,
     TrainingResources, TrainingScore, DEFAULT_TRAINING_BUDGET,
 };
 

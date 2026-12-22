@@ -413,6 +413,35 @@ pub fn quantize(w: [[f64; 9]; 4]) -> Result<ContextWeights, TrainingError> {
     Ok(w.map(|row| row.map(|v| (v * scale).round() as i64)))
 }
 
+/// Check free and annotated partitions separately, without optimization.
+pub fn check_score(score: &TrainingScore) -> Result<(), String> {
+    let prepared = prepare_scores(std::slice::from_ref(score)).map_err(|e| e.to_string())?;
+    let score = &prepared[0];
+    let w = [DEFAULT.map(|v| v as f64 / 10.); 4];
+    let mut budget = Budget {
+        remaining: DEFAULT_TRAINING_BUDGET,
+        ..Default::default()
+    };
+    for hand in 0..2 {
+        let free = vec![None; score.notes[hand].len()];
+        partition_limited_impl(&score.notes[hand], &free, &score.clock, w, &mut budget)
+            .map_err(|e| format!("free hand {}: {e}", hand + 1))?;
+    }
+    for (index, reference) in score.references.iter().enumerate() {
+        for hand in 0..2 {
+            partition_limited_impl(
+                &score.notes[hand],
+                &reference[hand],
+                &score.clock,
+                w,
+                &mut budget,
+            )
+            .map_err(|e| format!("reference {} hand {}: {e}", index + 1, hand + 1))?;
+        }
+    }
+    Ok(())
+}
+
 pub fn train(scores: &[TrainingScore]) -> Result<TrainingOutcome, TrainingError> {
     train_with_budget(scores, DEFAULT_TRAINING_BUDGET)
 }

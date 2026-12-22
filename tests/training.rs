@@ -647,6 +647,17 @@ fn context_training_cli_contract() {
             .status
             .success()
     );
+    let check = run(&["check-context", "partial.xml"]);
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&check.stdout).trim(),
+        "CONTEXT_CHECK feasible"
+    );
+    assert!(!run(&["check-context", "missing.xml"]).status.success());
     let two_line = diag(&out);
     assert!(two_line.contains("\"scores\":2"));
     let two_data_id = two_line
