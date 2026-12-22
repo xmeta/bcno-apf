@@ -286,8 +286,9 @@ mod training;
 use training::test_support::*;
 #[allow(unused_imports)]
 pub use training::{
-    check_score, minimum_label_release, quantize, train, train_with_budget, StopReason,
-    TrainingError, TrainingOutcome, TrainingResources, TrainingScore, DEFAULT_TRAINING_BUDGET,
+    check_score, minimum_label_release, minimum_label_release_witness, quantize, train,
+    train_with_budget, StopReason, TrainingError, TrainingOutcome, TrainingResources,
+    TrainingScore, DEFAULT_TRAINING_BUDGET,
 };
 
 #[cfg(test)]
