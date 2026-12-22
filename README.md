@@ -233,3 +233,5 @@ Joint beam failures distinguish BeamExhausted (tick and original MIDI pitches), 
 Experimental --adaptive-beam (requires --auto-hands, incompatible with --beam) retries widths 16,32,64,128 only on BeamExhausted. Each attempt is capped at 5 million transitions, at most 20 million total; resource errors stop immediately. JSON records attempted_beams and successful beam. This is not an exact solver.
 
 Joint preflight rejects an intrinsically infeasible simultaneous attack before beam search, reporting tick and MIDI pitches. Passing preflight is necessary, not sufficient: held notes and transitions are ignored. Adaptive attempts have a smaller per-attempt cap than fixed width; success and quality need not be monotonic in width. The transition cap is not a CPU or RSS cap.
+
+Staff repair is opt-in and is not used by fixed-hand training or solver-only benchmarks. Tied notes, pinned notes, and notes without an explicit staff are not moved. It cannot be combined with `--auto-hands`. The heuristic is not a guarantee of feasibility.

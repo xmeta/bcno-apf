@@ -116,9 +116,10 @@ pub fn run() -> Result<()> {
             || model.split.is_some()
             || model.two_parts
             || model.classic
+            || auto_hands
             || midi::is_midi(&args[0]))
     {
-        return Err("--repair-staff-overlaps requires staff-based MusicXML/MXL without --left, --split-midi, --two-parts or --classic".into());
+        return Err("--repair-staff-overlaps requires staff-based MusicXML/MXL without --left, --split-midi, --two-parts, --auto-hands or --classic".into());
     }
     if reattack && !auto_hands {
         return Err("--allow-reattack requires --auto-hands".into());
@@ -708,7 +709,19 @@ fn repair_hand(hand: usize, hands: &mut [Vec<Event<'_, '_>>; 2]) -> usize {
         let mut candidates: Vec<_> = degrees
             .into_iter()
             .filter_map(|(index, degree)| {
-                let voice = voice_number(&hands[hand][index])?;
+                let event = &hands[hand][index];
+                // Never reinterpret a pinned finger or move only one segment of a tie.
+                if event.fixed.is_some()
+                    || event.moved
+                    || child(event.xml, "staff").is_none()
+                    || event
+                        .xml
+                        .descendants()
+                        .any(|n| n.has_tag_name("tie") || n.has_tag_name("tied"))
+                {
+                    return None;
+                }
+                let voice = voice_number(event)?;
                 (voice > primary).then_some((index, degree, voice))
             })
             .collect();
@@ -727,13 +740,23 @@ fn repair_hand(hand: usize, hands: &mut [Vec<Event<'_, '_>>; 2]) -> usize {
             };
             // Destination must not create a hard conflict or an overloaded
             // simultaneous chord (a hand has at most five fingers).
-            let simultaneous = hands[other]
+            // Maximum simultaneous distinct keys, not total intersecting events.
+            let overlaps: Vec<_> = hands[other]
                 .iter()
-                .filter(|event| event.note.on < note.off && note.on < event.note.off)
-                .count()
-                + 1;
-            if simultaneous > 5 {
-                return None;
+                .filter(|e| e.note.on < note.off && note.on < e.note.off)
+                .collect();
+            for tick in
+                std::iter::once(note.on).chain(overlaps.iter().map(|e| e.note.on.max(note.on)))
+            {
+                let mut keys = std::collections::BTreeSet::from([note.p]);
+                for e in &overlaps {
+                    if e.note.on <= tick && tick < e.note.off {
+                        keys.insert(e.note.p);
+                    }
+                }
+                if keys.len() > 5 {
+                    return None;
+                }
             }
             (!hands[other]
                 .iter()
@@ -842,7 +865,42 @@ fn fixed_staff_repair_moves_conflicting_later_voice_for_bem1_and_bem2() {
     assert_eq!(count2, 3);
     assert_eq!(out1, out2);
     // The moved voice-2 note is now reported on staff 2.
-    assert!(out1.contains("<staff>2</staff>"));
+    let parsed = parse_xml(&out1).unwrap();
+    let moved = parsed
+        .descendants()
+        .find(|n| n.has_tag_name("note") && child(*n, "voice").and_then(|v| v.text()) == Some("2"))
+        .unwrap();
+    assert_eq!(child(moved, "staff").and_then(|v| v.text()), Some("2"));
+    assert!(generate(&out1, false, None, Model::default()).is_ok());
+    assert!(generate(xml, false, None, Model::default()).is_err());
+    let pinned = xml.replace(
+        "<voice>2</voice>",
+        "<voice>2</voice><notations><technical><fingering>2</fingering></technical></notations>",
+    );
+    assert!(generate(
+        &pinned,
+        false,
+        None,
+        Model {
+            repair_staff_overlaps: true,
+            ..Default::default()
+        }
+    )
+    .is_err());
+    let tied = xml.replace("<voice>2</voice>", "<tie type=\"start\"/><voice>2</voice>").replace("</measure>", "<backup><duration>1</duration></backup><note><pitch><step>B</step><octave>5</octave></pitch><duration>1</duration><tie type=\"stop\"/><voice>2</voice><staff>1</staff></note></measure>");
+    let doc = parse_xml(&tied).unwrap();
+    let mut hands = extract(&doc, false, &mut bem::Clock::default(), None).unwrap();
+    assert_eq!(repair_fixed_staff_overlaps(&mut hands), 0);
+    assert!(generate(
+        &tied,
+        false,
+        None,
+        Model {
+            repair_staff_overlaps: true,
+            ..Default::default()
+        }
+    )
+    .is_err());
 }
 
 #[test]
