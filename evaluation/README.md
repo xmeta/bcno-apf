@@ -251,3 +251,29 @@ Use `pianovam.py ROOT --export-training DEST` with a new destination outside Git
 `bcno-apf check-context REF.xml` checks the free partitions first, then the annotated partitions (unlabelled fingers remain free). It reports the first failure only, with hand 1 right and hand 2 left, under the shared default transition budget and per-partition limits. Resource exhaustion is distinct from infeasibility. Passing this check does not guarantee full optimization will succeed.
 
 For the exported PianoVAM training cohort, run `python evaluation/pianovam_pilot.py PRIVATE_EXPORT BINARY --check-only --count 11551 --timeout 10` (adjust count to manifest size). Default count is 32. The report includes all selected windows and notes by status and recording; no failure is silently excluded. Keep reports private.
+
+### Full training-window feasibility audit (2026-12-23 JST)
+
+Noncommercial research, pinned PianoVAM revision `bf69587774aa67d034664eed8f27fde33d7943ac`.
+Rust source base `a778ae3870a2d1cd43aaf1635a912486148680ff`;
+audit script commit `9d5d46a8034378f177cfc613ac348934b87e42e7`.
+Manifest SHA256: `51685f7b8314d4cf39c59b400afe36da7a4b2284f50310d7aea692f684867ed5`.
+Binary SHA256: `8c723948db0bdfca30df708042c6778e23b05ccd9ac6fa3ffb25c9ee89a5f664`.
+All 11,551 windows checked with 10-second per-window timeout, elapsed 259.47 s.
+Manifest and report reconciled by unique filename and note count.
+
+| Status | Windows | Notes |
+|---|---:|---:|
+| Feasible | 9992 | 64519 |
+| Reference infeasible | 1018 | 15104 |
+| Free infeasible | 540 | 9503 |
+| Invalid training input | 1 | 4 |
+| Total | 11551 | 89130 |
+
+First failure hand counts: reference right 653, left 365; free right 358, left 182.
+No timeouts or resource limits reported. These are model-relative checks,
+not evidence of physical impossibility or annotation error. The feasible
+subset is 72.39% of exported notes, not a representative sample or a
+final filtering policy. Raw corpus, per-record reports and weights remain private.
+Next: diagnose free failures and test partial-label recovery on training only;
+freeze validation before tuning. No accuracy or SOTA claim.
