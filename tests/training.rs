@@ -858,6 +858,63 @@ fn release_context_cli_contract() {
         assert!(!run(args).status.success());
         assert!(!root.join("bad-budget.model").exists());
     }
+    fs::write(root.join("list.txt"), "zero.xml\n").unwrap();
+    let out = run(&[
+        "train-context",
+        "one.model",
+        "--iterations",
+        "1",
+        "--budget",
+        "20000000",
+        "--score-list",
+        "list.txt",
+    ]);
+    assert!(out.status.success(), "{:?}", out);
+    let diagnostic = String::from_utf8_lossy(&out.stderr);
+    assert!(diagnostic.contains(r#""iteration_limit":1"#));
+    assert!(diagnostic.contains(r#""updates":1,"stop":"iteration_limit""#));
+    for args in [
+        &[
+            "train-context",
+            "bad-iterations.model",
+            "--iterations",
+            "0",
+            "zero.xml",
+        ][..],
+        &[
+            "train-context",
+            "bad-iterations.model",
+            "--iterations",
+            "1.5",
+            "zero.xml",
+        ],
+        &[
+            "train-context",
+            "bad-iterations.model",
+            "--iterations",
+            "999999999999999999999999999999",
+            "zero.xml",
+        ],
+        &[
+            "train-context",
+            "bad-iterations.model",
+            "--iterations",
+            "1",
+            "--iterations",
+            "2",
+            "zero.xml",
+        ],
+        &[
+            "train-context",
+            "bad-iterations.model",
+            "zero.xml",
+            "--iterations",
+            "1",
+        ],
+    ] {
+        assert!(!run(args).status.success());
+        assert!(!root.join("bad-iterations.model").exists());
+    }
     let impossible = xml(7);
     fs::write(root.join("bad.xml"), &impossible).unwrap();
     assert!(!run(&["export-partial-context", "bad.xml", "bad-out.xml"])

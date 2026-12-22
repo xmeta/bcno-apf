@@ -7,6 +7,7 @@ use crate::Note;
 use std::collections::HashMap;
 
 pub const DEFAULT_TRAINING_BUDGET: usize = 20_000_000;
+pub const DEFAULT_TRAINING_ITERATIONS: usize = 30;
 const LOCAL_TRANSITION_BUDGET: usize = 1_000_000;
 const PARTITION_STATE_CAP: usize = 10_000;
 
@@ -633,6 +634,17 @@ pub fn train_with_budget(
     scores: &[TrainingScore],
     transition_budget: usize,
 ) -> Result<TrainingOutcome, TrainingError> {
+    train_with_limits(scores, transition_budget, DEFAULT_TRAINING_ITERATIONS)
+}
+
+pub fn train_with_limits(
+    scores: &[TrainingScore],
+    transition_budget: usize,
+    iteration_limit: usize,
+) -> Result<TrainingOutcome, TrainingError> {
+    if iteration_limit == 0 {
+        return Err(TrainingError::InvalidInput);
+    }
     let prepared = prepare_scores(scores)?;
     let data_id = data_id_prepared(&prepared);
     let mut budget = Budget {
@@ -644,7 +656,7 @@ pub fn train_with_budget(
     let initial = current.0;
     let mut updates = 0;
     let mut stop = StopReason::IterationLimit;
-    'outer: for _ in 0..30 {
+    'outer: for _ in 0..iteration_limit {
         let mut step = 1.;
         let mut improved = false;
         for _ in 0..24 {

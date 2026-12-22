@@ -14,8 +14,8 @@ bcno-apf INPUT.mid OUTPUT.json --split-midi N [--beam N]
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam] [--beam 1..128] [--bpm N] [--weights FILE]
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
-bcno-apf train-context OUTPUT.model [--budget TRANSITIONS] REF.xml [REF2.xml ...] [--next REF.xml ...]
-bcno-apf train-context OUTPUT.model [--budget TRANSITIONS] --score-list FILE
+bcno-apf train-context OUTPUT.model [--budget TRANSITIONS] [--iterations COUNT] REF.xml [REF2.xml ...] [--next REF.xml ...]
+bcno-apf train-context OUTPUT.model [--budget TRANSITIONS] [--iterations COUNT] --score-list FILE
 bcno-apf check-context REF.xml
 bcno-apf release-context REF.xml
 bcno-apf export-partial-context REF.xml OUTPUT.xml
@@ -1392,21 +1392,38 @@ fn train_context(args: &[String]) -> Result<()> {
     if inputs.is_empty() {
         return Err(HELP.into());
     }
-    let (budget, inputs) = if inputs.first().map(String::as_str) == Some("--budget") {
+    let mut budget = None;
+    let mut iterations = None;
+    let mut inputs = inputs;
+    while let Some(option) = inputs.first().map(String::as_str) {
+        let slot = match option {
+            "--budget" => &mut budget,
+            "--iterations" => &mut iterations,
+            _ => break,
+        };
+        if slot.is_some() {
+            return Err(format!("duplicate {option}"));
+        }
         let value = inputs
             .get(1)
-            .ok_or("--budget requires a positive integer")?;
-        let budget = value
-            .parse::<usize>()
-            .ok()
-            .filter(|v| *v > 0)
-            .ok_or("--budget requires a positive integer")?;
-        (budget, &inputs[2..])
-    } else {
-        (bem::context::DEFAULT_TRAINING_BUDGET, inputs)
-    };
-    if inputs.is_empty() || inputs.iter().any(|v| v == "--budget") {
-        return Err("missing scores or misplaced --budget".into());
+            .ok_or_else(|| format!("{option} requires a positive integer"))?;
+        *slot = Some(
+            value
+                .parse::<usize>()
+                .ok()
+                .filter(|v| *v > 0)
+                .ok_or_else(|| format!("{option} requires a positive integer"))?,
+        );
+        inputs = &inputs[2..];
+    }
+    let budget = budget.unwrap_or(bem::context::DEFAULT_TRAINING_BUDGET);
+    let iterations = iterations.unwrap_or(bem::context::DEFAULT_TRAINING_ITERATIONS);
+    if inputs.is_empty()
+        || inputs
+            .iter()
+            .any(|v| v == "--budget" || v == "--iterations")
+    {
+        return Err("missing scores or misplaced training option".into());
     }
     // One independent score per line; avoid OS command-line length limits.
     let expanded;
@@ -1437,7 +1454,7 @@ fn train_context(args: &[String]) -> Result<()> {
         inputs
     };
     let data = read_context_scores(inputs)?;
-    let outcome = bem::context::train_with_budget(&data, budget)
+    let outcome = bem::context::train_with_limits(&data, budget, iterations)
         .map_err(|e| format!("train-context: {e}"))?;
     let model =
         bem::context::encode_model(outcome.weights).map_err(|e| format!("train-context: {e}"))?;
@@ -1454,13 +1471,14 @@ fn train_context(args: &[String]) -> Result<()> {
         .collect::<Vec<_>>()
         .join(",");
     eprintln!(
-        "CONTEXT {{\"model_version\":\"{}\",\"binary\":\"bcno-apf\",\"binary_version\":\"{}\",\"binary_commit\":\"{}\",\"data_id\":\"{}\",\"scores\":{},\"training_budget\":{},\"initial_objective\":{},\"final_objective\":{},\"quantized_objective\":{},\"updates\":{},\"stop\":\"{}\",\"projected_residual\":{},\"resources\":{{\"transitions\":{},\"states\":{},\"peak_states\":{}}},\"quantized_resources\":{{\"transitions\":{},\"states\":{},\"peak_states\":{}}},\"weights\":[{}]}}",
+        "CONTEXT {{\"model_version\":\"{}\",\"binary\":\"bcno-apf\",\"binary_version\":\"{}\",\"binary_commit\":\"{}\",\"data_id\":\"{}\",\"scores\":{},\"training_budget\":{},\"iteration_limit\":{},\"initial_objective\":{},\"final_objective\":{},\"quantized_objective\":{},\"updates\":{},\"stop\":\"{}\",\"projected_residual\":{},\"resources\":{{\"transitions\":{},\"states\":{},\"peak_states\":{}}},\"quantized_resources\":{{\"transitions\":{},\"states\":{},\"peak_states\":{}}},\"weights\":[{}]}}",
         bem::context::MODEL_FORMAT,
         env!("CARGO_PKG_VERSION"),
         env!("BCNO_GIT_COMMIT"),
         outcome.data_id,
         outcome.scores,
         budget,
+        iterations,
         outcome.initial_objective,
         outcome.final_objective,
         outcome.quantized_objective,
