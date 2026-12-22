@@ -5,6 +5,7 @@ use super::*;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Failure {
     Budget,
+    IntrinsicAttack { tick: i32, pitches: Vec<i32> },
     BeamExhausted { tick: i32, pitches: Vec<i32> },
     TransitionLimit { tick: i32 },
     StateLimit { tick: i32 },
@@ -1622,5 +1623,71 @@ fn beam_exhaustion_diagnostic() {
             tick: 4,
             pitches: vec![21, 60, 108]
         })
+    );
+}
+
+/// Necessary condition only: ignore held notes and transitions.
+pub(crate) fn preflight_attacks(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+) -> Result<(), Failure> {
+    validate_joint_input(notes, pins, clock, weights)?;
+    if notes.len() > 4096 {
+        return Err(Failure::Budget);
+    }
+    validate_shared_keys(notes)?;
+    let mut order: Vec<_> = (0..notes.len()).collect();
+    order.sort_by_key(|&i| (notes[i].on, notes[i].p, i));
+    let mut start = 0;
+    while start < order.len() {
+        let tick = notes[order[start]].on;
+        let end = start + order[start..].partition_point(|&i| notes[i].on == tick);
+        let ids = &order[start..end];
+        // Single notes always admit a valid finger under validated inputs.
+        if ids.len() > 1 && attack_lower_bound(notes, pins, ids, [0; 9]).is_none() {
+            return Err(Failure::IntrinsicAttack {
+                tick,
+                pitches: ids.iter().map(|&i| notes[i].p).collect(),
+            });
+        }
+        start = end;
+    }
+    Ok(())
+}
+#[test]
+fn preflight_attack_contract() {
+    let clock = Clock {
+        divisions: 4,
+        ..Clock::default()
+    };
+    let notes = [
+        Note {
+            p: 21,
+            on: 4,
+            off: 8,
+        },
+        Note {
+            p: 60,
+            on: 4,
+            off: 8,
+        },
+        Note {
+            p: 108,
+            on: 4,
+            off: 8,
+        },
+    ];
+    assert_eq!(
+        preflight_attacks(&notes, &[None; 3], &clock, DEFAULT),
+        Err(Failure::IntrinsicAttack {
+            tick: 4,
+            pitches: vec![21, 60, 108]
+        })
+    );
+    assert_eq!(
+        preflight_attacks(&notes[..2], &[None; 2], &clock, DEFAULT),
+        Ok(())
     );
 }
