@@ -210,6 +210,27 @@ fn partition_limited_impl(
     weights: [[f64; 9]; 4],
     budget: &mut Budget,
 ) -> Result<(f64, [[f64; 9]; 4]), TrainingError> {
+    partition_diagnostic(notes, pins, clock, weights, budget, &mut None)
+}
+
+#[derive(Debug)]
+struct FailureEvent {
+    start: usize,
+    end: usize,
+    onset: i32,
+    prior_states: usize,
+    candidates: usize,
+}
+
+fn partition_diagnostic(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: [[f64; 9]; 4],
+    budget: &mut Budget,
+    failure: &mut Option<FailureEvent>,
+) -> Result<(f64, [[f64; 9]; 4]), TrainingError> {
+    *failure = None;
     if !valid_schedule(notes, pins, clock, MAX_NOTES)
         || weights
             .iter()
@@ -244,6 +265,7 @@ fn partition_limited_impl(
         let candidates = choices(&pins[start..end]);
         let mut indices = HashMap::new();
         let mut next: Vec<(State, (f64, [[f64; 9]; 4]))> = Vec::new();
+        let prior_states = layer.len();
         for (old, (z, mean)) in layer {
             for &fs in &candidates {
                 if budget.remaining == 0 || local == 0 {
@@ -281,6 +303,13 @@ fn partition_limited_impl(
             }
         }
         if next.is_empty() {
+            *failure = Some(FailureEvent {
+                start,
+                end,
+                onset: on,
+                prior_states,
+                candidates: candidates.len(),
+            });
             return Err(TrainingError::Infeasible);
         }
         layer = next;
@@ -426,21 +455,34 @@ fn check_score_with_budget(score: &TrainingScore, limit: usize) -> Result<(), St
         remaining: limit,
         ..Default::default()
     };
+    let mut check = |hand: usize, pins: &[Option<usize>], stage: &str| {
+        let mut failure = None;
+        partition_diagnostic(
+            &score.notes[hand],
+            pins,
+            &score.clock,
+            w,
+            &mut budget,
+            &mut failure,
+        )
+        .map_err(|e| {
+            let prefix = format!("{stage} hand {}: {e}", hand + 1);
+            match failure {
+                Some(f) => format!(
+                    "{prefix}; start={} end={} onset={} prior_states={} candidates={}",
+                    f.start, f.end, f.onset, f.prior_states, f.candidates
+                ),
+                None => prefix,
+            }
+        })
+    };
     for hand in 0..2 {
         let free = vec![None; score.notes[hand].len()];
-        partition_limited_impl(&score.notes[hand], &free, &score.clock, w, &mut budget)
-            .map_err(|e| format!("free hand {}: {e}", hand + 1))?;
+        check(hand, &free, "free")?;
     }
     for (index, reference) in score.references.iter().enumerate() {
         for hand in 0..2 {
-            partition_limited_impl(
-                &score.notes[hand],
-                &reference[hand],
-                &score.clock,
-                w,
-                &mut budget,
-            )
-            .map_err(|e| format!("reference {} hand {}: {e}", index + 1, hand + 1))?;
+            check(hand, &reference[hand], &format!("reference {}", index + 1))?;
         }
     }
     Ok(())
@@ -640,7 +682,7 @@ mod tests {
                 let data = score(notes, &clock, vec![pins]);
                 assert_eq!(
                     check_score(&data).unwrap_err(),
-                    format!("{stage} hand {}: no feasible training path", hand + 1)
+                    format!("{stage} hand {}: no feasible training path; start=0 end=2 onset=0 prior_states=1 candidates={}", hand + 1, if stage == "free" {10} else {0})
                 );
                 assert_eq!(
                     check_score_with_budget(&data, 0).unwrap_err(),
