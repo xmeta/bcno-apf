@@ -333,7 +333,16 @@ fn event_dp_bounds(
     } else {
         None
     };
-    search_with_incumbent(notes, pins, clock, weights, budget, upper.as_ref(), lower)
+    search_with_incumbent(
+        notes,
+        pins,
+        clock,
+        weights,
+        budget,
+        upper.as_ref(),
+        lower,
+        None,
+    )
 }
 
 fn search_with_incumbent(
@@ -344,6 +353,7 @@ fn search_with_incumbent(
     budget: usize,
     upper: Option<&(i64, Vec<(usize, usize)>)>,
     lower: bool,
+    beam: Option<usize>,
 ) -> Result<(i64, Vec<(usize, usize)>), Failure> {
     if let Some((0, path)) = upper {
         return Ok((0, path.clone()));
@@ -465,7 +475,15 @@ fn search_with_incumbent(
             }
         }
         if dest.is_empty() {
-            return Err(Failure::Infeasible);
+            return Err(if beam.is_some() {
+                Failure::Budget
+            } else {
+                Failure::Infeasible
+            });
+        }
+        if let Some(width) = beam {
+            dest.sort_by_key(|v| v.1);
+            dest.truncate(width);
         }
         layer.clear();
         for (state, value, parent, assignment) in dest {
@@ -1078,7 +1096,16 @@ fn physical_anytime(
 ) -> Result<JointOutcome, Failure> {
     validate_physical(notes, pins, clock, weights, budget)?;
     let upper = incumbent(notes, pins, clock, weights);
-    match search_with_incumbent(notes, pins, clock, weights, budget, upper.as_ref(), false) {
+    match search_with_incumbent(
+        notes,
+        pins,
+        clock,
+        weights,
+        budget,
+        upper.as_ref(),
+        false,
+        None,
+    ) {
         Ok((c, path)) => Ok(JointOutcome::Exact(c, path)),
         Err(Failure::Budget) => upper
             .map(|(c, path)| JointOutcome::FeasibleBudget(c, path))
@@ -1337,4 +1364,61 @@ fn suffix_benchmark() {
             );
         }
     }
+}
+
+fn joint_beam(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+    width: usize,
+    budget: usize,
+) -> Result<(i64, Vec<(usize, usize)>), Failure> {
+    validate_joint_input(notes, pins, clock, weights)?;
+    if notes.len() > 4096 || !(1..=128).contains(&width) || !(1..=20_000_000).contains(&budget) {
+        return Err(Failure::Budget);
+    }
+    validate_shared_keys(notes)?;
+    let (c, path) = search_with_incumbent(
+        notes,
+        pins,
+        clock,
+        weights,
+        budget,
+        None,
+        false,
+        Some(width),
+    )?;
+    if replay_joint(notes, pins, &path, clock, weights) != Some(c) {
+        return Err(Failure::Invalid);
+    }
+    Ok((c, path))
+}
+#[test]
+fn joint_beam_long_replay() {
+    let clock = Clock {
+        divisions: 8,
+        ..Clock::default()
+    };
+    let notes: Vec<_> = (0..1024)
+        .map(|i| Note {
+            p: 48 + (i * 7) % 25,
+            on: i * 4,
+            off: i * 4 + 3,
+        })
+        .collect();
+    let pins = vec![None; notes.len()];
+    let result = joint_beam(&notes, &pins, &clock, DEFAULT, 16, 2_000_000).unwrap();
+    assert_eq!(
+        replay_joint(&notes, &pins, &result.1, &clock, DEFAULT),
+        Some(result.0)
+    );
+    assert_eq!(
+        joint_beam(&notes, &pins, &clock, DEFAULT, 16, 2_000_000),
+        Ok(result)
+    );
+    assert_eq!(
+        joint_beam(&notes, &pins, &clock, DEFAULT, 16, 1),
+        Err(Failure::Budget)
+    );
 }
