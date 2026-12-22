@@ -597,14 +597,20 @@ fn generate(
                 .filter(|s| super::check(&notes, &s.path, true) == Some(s.cost))
                 .map(|s| s.path)
         } else {
-            bem::solve(
+            bem::solve_diagnostic(
                 &notes,
                 &fixed,
                 &clock,
                 width,
                 model.weights.unwrap_or(bem::DEFAULT),
             )
-            .map(|s| s.path)
+            .map(|s| Some(s.path))
+            .map_err(|e| {
+                format!(
+                    "hand={}: {e} (left-hand model pitches are reflected: MIDI=124-p)",
+                    ["right", "left"][hand]
+                )
+            })?
         }
         .ok_or_else(|| {
             format!(
