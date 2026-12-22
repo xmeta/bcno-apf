@@ -504,6 +504,65 @@ fn check_score_with_budget(score: &TrainingScore, limit: usize) -> Result<(), St
     Ok(())
 }
 
+/// Minimum number of observed labels to release, under unchanged hand constraints.
+pub fn minimum_label_release(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    mut limit: usize,
+) -> Result<usize, TrainingError> {
+    if !valid_schedule(notes, pins, clock, MAX_NOTES) {
+        return Err(TrainingError::InvalidInput);
+    }
+    let mut layer = vec![(State::default(), 0usize)];
+    let (mut start, mut prev) = (0, 0);
+    while start < notes.len() {
+        let on = notes[start].on;
+        let end = start + notes[start..].partition_point(|n| n.on == on);
+        let attack = Attack {
+            notes: &notes[start..end],
+            ms: clock.ms(prev, on),
+            next: notes.get(end).map_or(i32::MAX, |n| n.on),
+        };
+        let candidates = choices(&vec![None; end - start]);
+        let mut indices = HashMap::new();
+        let mut next: Vec<(State, usize)> = Vec::new();
+        for (old, cost) in layer {
+            for &fs in &candidates {
+                if limit == 0 {
+                    return Err(TrainingError::TransitionLimit);
+                }
+                limit -= 1;
+                if let Some((state, _)) = attack.advance(old, fs) {
+                    let value = cost
+                        + pins[start..end]
+                            .iter()
+                            .zip(fs)
+                            .filter(|(p, f)| p.is_some_and(|v| v != *f))
+                            .count();
+                    if let Some(&i) = indices.get(&state) {
+                        let i: usize = i;
+                        next[i].1 = next[i].1.min(value);
+                    } else {
+                        if next.len() >= PARTITION_STATE_CAP {
+                            return Err(TrainingError::StateLimit);
+                        }
+                        indices.insert(state, next.len());
+                        next.push((state, value));
+                    }
+                }
+            }
+        }
+        if next.is_empty() {
+            return Err(TrainingError::Infeasible);
+        }
+        layer = next;
+        start = end;
+        prev = on;
+    }
+    Ok(layer.into_iter().map(|(_, cost)| cost).min().unwrap_or(0))
+}
+
 pub fn train(scores: &[TrainingScore]) -> Result<TrainingOutcome, TrainingError> {
     train_with_budget(scores, DEFAULT_TRAINING_BUDGET)
 }
@@ -670,6 +729,70 @@ mod tests {
             clock: clock.clone(),
             references,
         }
+    }
+
+    #[test]
+    fn minimum_release_matches_exhaustive_paths() {
+        let clock = Clock {
+            divisions: 4,
+            ..Default::default()
+        };
+        let notes = [
+            Note {
+                p: 60,
+                on: 0,
+                off: 4,
+            },
+            Note {
+                p: 64,
+                on: 1,
+                off: 3,
+            },
+            Note {
+                p: 67,
+                on: 2,
+                off: 5,
+            },
+        ];
+        for a in 0..5 {
+            for b in 0..5 {
+                for c in 0..5 {
+                    let pins = [Some(a), Some(b), Some(c)];
+                    let mut expected = usize::MAX;
+                    for i in 0..5 {
+                        for j in 0..5 {
+                            for k in 0..5 {
+                                let path = [i, j, k];
+                                if super::super::super::valid(&notes, &[None; 3], &path) {
+                                    expected = expected.min(
+                                        pins.iter()
+                                            .zip(path)
+                                            .filter(|(p, f)| p.is_some_and(|v| v != *f))
+                                            .count(),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    assert_eq!(
+                        minimum_label_release(&notes, &pins, &clock, 10000),
+                        Ok(expected)
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            minimum_label_release(&notes, &[None; 3], &clock, 10000),
+            Ok(0)
+        );
+        assert_eq!(
+            minimum_label_release(&notes, &[None; 3], &clock, 0),
+            Err(TrainingError::TransitionLimit)
+        );
+        assert_eq!(
+            minimum_label_release(&notes, &[None; 2], &clock, 10000),
+            Err(TrainingError::InvalidInput)
+        );
     }
 
     #[test]
