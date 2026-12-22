@@ -479,3 +479,107 @@ mod tests {
         assert_eq!(p.features[6], 1);
     }
 }
+
+#[cfg(test)]
+mod differential {
+    use super::*;
+    #[test]
+    fn seeded_exact_oracles() {
+        let mut seed = 42u32;
+        let mut draw = |n| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 12) % n
+        };
+        let clock = Clock {
+            divisions: 4,
+            ..Default::default()
+        };
+        for case in 0..160 {
+            let mut notes: Vec<_> = (0..4)
+                .map(|i| {
+                    let on = if case % 3 == 0 { i / 2 } else { i };
+                    Note {
+                        p: 60 + draw(10) as i32,
+                        on,
+                        off: on + if case % 3 == 1 { 1 } else { 1 + draw(3) as i32 },
+                    }
+                })
+                .collect();
+            notes.sort_by_key(|n| (n.on, n.p));
+            let pins: Vec<_> = (0..4)
+                .map(|_| (draw(4) == 0).then(|| draw(5) as usize))
+                .collect();
+            let weights = match case % 4 {
+                0 => [0; 9],
+                1 => [1, 0, 2, 0, 0, 3, 13, 0, 1],
+                _ => DEFAULT,
+            };
+            let mut classic = None;
+            let mut best = None;
+            for mut code in 0..625 {
+                let path: Vec<usize> = (0..4)
+                    .map(|_| {
+                        let f = code % 5;
+                        code /= 5;
+                        f
+                    })
+                    .collect();
+                if pins
+                    .iter()
+                    .zip(&path)
+                    .any(|(p, &f)| p.is_some_and(|v| v != f))
+                {
+                    continue;
+                }
+                if let Some(v) = crate::check(&notes, &path, true) {
+                    let row = (v, path.clone());
+                    if classic.as_ref().is_none_or(|old| &row < old) {
+                        classic = Some(row)
+                    }
+                }
+                if !valid(&notes, &pins, &path) {
+                    continue;
+                }
+                // Enumerate whole paths without state merging or pruning.
+                let mut state = State::default();
+                let mut total = 0;
+                let mut start = 0;
+                let mut prev = 0;
+                while start < 4 {
+                    let on = notes[start].on;
+                    let end = notes.partition_point(|n| n.on <= on);
+                    let attack = Attack {
+                        notes: &notes[start..end],
+                        ms: clock.ms(prev, on),
+                        next: notes.get(end).map_or(i32::MAX, |n| n.on),
+                    };
+                    let mut fs = [0; 5];
+                    fs[..end - start].copy_from_slice(&path[start..end]);
+                    let (new, a) = attack.advance(state, fs).unwrap();
+                    state = new;
+                    total += cost(a, weights);
+                    start = end;
+                    prev = on;
+                }
+                let row = (total, path);
+                if best.as_ref().is_none_or(|old| &row < old) {
+                    best = Some(row)
+                }
+            }
+            assert_eq!(
+                classic,
+                crate::search(&notes, None, Some(&pins)).map(|s| (s.cost, s.path))
+            );
+            for plan in [
+                solve(&notes, &pins, &clock, None, weights),
+                sparse(&notes, &pins, &clock, None, weights),
+            ] {
+                assert_eq!(
+                    best,
+                    plan.map(|p| (cost(p.features, weights), p.path)),
+                    "case {case}"
+                );
+            }
+        }
+    }
+}
