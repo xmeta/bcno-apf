@@ -68,3 +68,13 @@ class PilotTests(unittest.TestCase):
                 result = pilot(root,binary,4,check_only=True)
             self.assertEqual(result["mode"],"check")
             self.assertEqual([r["status"] for r in result["results"]],["feasible","free_infeasible","reference_infeasible","resource_limit"])
+
+    def test_summary(self):
+        from pianovam_pilot import summarize
+        rows = [dict(recording="a",status="feasible",notes=2),
+                dict(recording="a",status="timeout",notes=3),
+                dict(recording="b",status="feasible",notes=4)]
+        s = summarize(rows)
+        self.assertEqual(s["by_status"],{"feasible":{"windows":2,"notes":6},"timeout":{"windows":1,"notes":3}})
+        self.assertEqual(s["by_recording"]["a"]["timeout"],{"windows":1,"notes":3})
+        self.assertEqual(s["by_recording"]["b"]["feasible"],{"windows":1,"notes":4})
