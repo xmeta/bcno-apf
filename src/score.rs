@@ -522,6 +522,57 @@ struct Model {
     bpm: Option<f64>,
     weights: Option<bem::Features>,
 }
+// Collapse only simultaneous attacks on the same key within one assigned hand.
+fn normalize_attacks(
+    events: &[Event<'_, '_>],
+) -> Result<(Vec<Note>, Vec<Option<usize>>, Vec<usize>)> {
+    let mut notes: Vec<Note> = Vec::new();
+    let mut pins: Vec<Option<usize>> = Vec::new();
+    let mut mapping = Vec::new();
+    for e in events {
+        if let Some(last) = notes
+            .last_mut()
+            .filter(|n| n.on == e.note.on && n.p == e.note.p)
+        {
+            last.off = last.off.max(e.note.off);
+            let pin = pins.last_mut().unwrap();
+            if pin.is_some() && e.fixed.is_some() && *pin != e.fixed {
+                return Err("conflicting fingerings on simultaneous same-key notes".into());
+            }
+            *pin = pin.or(e.fixed);
+        } else {
+            notes.push(e.note);
+            pins.push(e.fixed);
+        }
+        mapping.push(notes.len() - 1);
+    }
+    Ok((notes, pins, mapping))
+}
+
+#[test]
+fn simultaneous_same_key_normalization() {
+    let xml = r#"<score-partwise><part><measure><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><notations><technical><fingering>2</fingering></technical></notations></note><backup><duration>2</duration></backup><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure></part></score-partwise>"#;
+    let doc = parse_xml(xml).unwrap();
+    let hands = extract(&doc, false, &mut bem::Clock::default(), None).unwrap();
+    let (notes, pins, map) = normalize_attacks(&hands[0]).unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].off, 4);
+    assert_eq!(pins, vec![Some(1)]);
+    assert_eq!(map, vec![0, 0]);
+    let (out, count) = annotate(xml, false, None).unwrap();
+    assert_eq!(count, 1);
+    let parsed = parse_xml(&out).unwrap();
+    assert_eq!(
+        parsed
+            .descendants()
+            .filter(|n| n.has_tag_name("fingering") && n.text() == Some("2"))
+            .count(),
+        2
+    );
+    let bad = xml.replace("<duration>4</duration></note>","<duration>4</duration><notations><technical><fingering>3</fingering></technical></notations></note>");
+    assert!(annotate(&bad, false, None).is_err());
+}
+
 fn generate(
     input: &str,
     left: bool,
@@ -540,8 +591,7 @@ fn generate(
     };
     let mut edits = Vec::new();
     for (hand, events) in hands.iter().enumerate() {
-        let notes: Vec<_> = events.iter().map(|e| e.note).collect();
-        let fixed: Vec<_> = events.iter().map(|e| e.fixed).collect();
+        let (notes, fixed, mapping) = normalize_attacks(events)?;
         let path = if model.classic {
             super::search(&notes, width, Some(&fixed))
                 .filter(|s| super::check(&notes, &s.path, true) == Some(s.cost))
@@ -562,7 +612,8 @@ fn generate(
                 ["右手", "左手"][hand]
             )
         })?;
-        for (e, f) in events.iter().zip(path) {
+        for (e, index) in events.iter().zip(mapping) {
+            let f = path[index];
             if let Some(pin) = e.fixed {
                 if pin != f {
                     return Err("指定された指番号と一致しません".into());
@@ -617,7 +668,7 @@ fn load_weights(file: &str) -> Result<bem::Features> {
     let text = fs::read_to_string(file).map_err(|e| e.to_string())?;
     let mut fields = text.split_whitespace();
     if fields.next() != Some("BEM-1-semitone-v2") {
-        return Err("BEM-1 の重みファイルが必要です".into());
+        return Err("Expected BEM-1-semitone-v2 weights; retrain legacy weights".into());
     }
     let mut w = [0; 9];
     for v in &mut w {
