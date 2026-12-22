@@ -107,26 +107,32 @@ def labelled_segments(aligned):
     """
     from itertools import groupby
     ordered = sorted(aligned, key=lambda row: row[0])
-    segment = []
+    stack = []
     blocked_until = Decimal("-Infinity")
     for onset, group in groupby(ordered, key=lambda row: row[0][0]):
         rows = list(group)
+        end = max(key[1] for key, _ in rows)
         if any(label is None for _, label in rows):
-            blocked_until = max(blocked_until, *(key[1] for key, _ in rows))
-            while segment and any(key[1] > onset for key, _ in segment):
-                last_onset = segment[-1][0][0]
-                removed = [row for row in segment if row[0][0] == last_onset]
-                segment = [row for row in segment if row[0][0] != last_onset]
+            blocked_until = max(blocked_until, end)
+            while stack and stack[-1][1] > onset:
+                removed, _ = stack.pop()
                 blocked_until = max(blocked_until, *(key[1] for key, _ in removed))
-            if segment:
-                yield segment
-            segment = []
+            if stack:
+                yield [row for rows, _ in stack for row in rows]
+            stack = []
         elif onset < blocked_until:
-            blocked_until = max(blocked_until, *(key[1] for key, _ in rows))
+            blocked_until = max(blocked_until, end)
         else:
-            segment.extend(rows)
-    if segment:
-        yield segment
+            stack.append((rows, max(end, stack[-1][1]) if stack else end))
+    if stack:
+        yield [row for rows, _ in stack for row in rows]
+
+
+def window_metrics(aligned):
+    lengths = [len(segment) for segment in labelled_segments(aligned)]
+    return dict(notes=len(aligned), labelled=sum(v is not None for _,v in aligned),
+                retained=sum(lengths), windows=len(lengths),
+                longest=max(lengths, default=0))
 
 
 def performer_overlap(records, splits):
@@ -182,6 +188,7 @@ def audit(root):
     held.update(composition(r) for r in records.values() if r["split"] != "train")
     counts = Counter()
     splits = {}
+    windows = Counter()
     for k in sorted(source_ids-auto_ids):
         f = root/"TSV"/(k+".tsv")
         notes = read(f, False, files, root)
@@ -203,6 +210,12 @@ def audit(root):
             reasons.append("non_solo")
         split = "excluded" if reasons else "train"
         splits[p.stem] = {"official": r["split"], "role": split, "reasons": reasons, "human": p.stem in gt, "notes": len(aligned), "labelled": sum(v is not None for _,v in aligned)}
+        if split == "train":
+            metrics = window_metrics(aligned)
+            splits[p.stem]["windows"] = metrics
+            for key in ("notes", "labelled", "retained", "windows"):
+                windows[key] += metrics[key]
+            windows["longest"] = max(windows["longest"], metrics["longest"])
         counts[split+"_recordings"] += 1
         counts[split+"_notes"] += len(aligned)
         counts[split+"_labelled"] += sum(v is not None for _,v in aligned)
@@ -216,7 +229,7 @@ def audit(root):
             counts["human_auto_correct"] += sum(v is not None and auto[k] == v for k,v in human)
     if not counts["train_labelled"]:
         raise ValueError("empty labelled training cohort")
-    return dict(performer_overlap=performer_overlap(records, splits), splits=splits, expected_revision=REVISION, provenance_verified=False, inventory_verification="count-only", missing_auto=sorted(source_ids-auto_ids), license="CC-BY-NC-4.0", counts=dict(counts), sha256=files)
+    return dict(training_windows=dict(windows), performer_overlap=performer_overlap(records, splits), splits=splits, expected_revision=REVISION, provenance_verified=False, inventory_verification="count-only", missing_auto=sorted(source_ids-auto_ids), license="CC-BY-NC-4.0", counts=dict(counts), sha256=files)
 
 
 if __name__ == "__main__":

@@ -130,3 +130,14 @@ class SegmentTests(unittest.TestCase):
         f = row(5,6,69,5)
         self.assertEqual(list(labelled_segments([f,d,a,c,b,e])),[[a],[f]])
         self.assertEqual(list(labelled_segments([c,d])),[])
+
+    def test_window_metrics(self):
+        from pianovam import window_metrics, labelled_segments
+        a = ((Decimal(0),Decimal(10),Decimal(10),60,80),1)
+        b = ((Decimal(1),Decimal(2),Decimal(2),62,80),2)
+        c = ((Decimal(3),Decimal(4),Decimal(4),64,80),None)
+        d = ((Decimal(10),Decimal(11),Decimal(11),65,80),3)
+        self.assertEqual(list(labelled_segments([a,b,c,d])),[[d]])
+        self.assertEqual(window_metrics([a,b,c,d]),dict(notes=4,labelled=3,retained=1,windows=1,longest=1))
+        self.assertEqual(list(labelled_segments([])),[])
+        self.assertEqual(list(labelled_segments([a,b])),[[a,b]])
