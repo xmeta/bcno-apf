@@ -148,3 +148,12 @@ Use only for two parts of the same piano performance with matching divisions
 and matching cumulative measure boundaries (including pickups). Conflicting tempo events and multi-staff parts are rejected; with --bpm or --classic score tempo events are ignored.
 The original part structure is preserved. Not automatic hand assignment; training
 and MIDI input do not support this option.
+
+### Parncutt span units
+
+BEM-1 tests simultaneous and held-note finger spans against Parncutt
+practical limits in **semitones** (MIDI pitch differences). The separate
+keyboard metric x(p) has 14 positions per octave and is used for wrist
+location and movement costs; it must not be compared to semitone thresholds.
+The 2-5 span row follows Parncutt's published 2/2/5/6/8/10 values.
+These are model assumptions, not validated personal hand-size limits.

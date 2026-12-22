@@ -5,8 +5,10 @@ mod joint;
 use crate::{x, Note};
 use std::collections::HashMap;
 
-// Positive distances only, in half white-key widths. Rows in triangular order:
-// 12 13 14 15 23 24 25 34 35 45. 25 and 35 are interpolated.
+// Positive semitone distances for simultaneous/held-note finger spans.
+// Wrist geometry remains in x(p)'s 14-key-per-octave coordinate system.
+// Rows in triangular order:
+// 12 13 14 15 23 24 25 34 35 45; positive grip distances only.
 // practical min, comfortable min, relaxed min/max, comfortable max, practical max.
 const SPANS: [[i32; 6]; 10] = [
     [1, 1, 1, 5, 8, 10],
@@ -15,7 +17,7 @@ const SPANS: [[i32; 6]; 10] = [
     [1, 1, 7, 10, 13, 15],
     [1, 1, 1, 2, 3, 5],
     [1, 1, 3, 4, 5, 7],
-    [1, 2, 5, 6, 7, 9],
+    [2, 2, 5, 6, 8, 10],
     [1, 1, 1, 2, 2, 4],
     [1, 1, 3, 4, 5, 7],
     [1, 1, 1, 2, 3, 5],
@@ -92,7 +94,7 @@ impl Attack<'_> {
             }
             for (j, h) in s.held.iter().enumerate() {
                 if let Some(v) = h {
-                    let d = x(n.p) - x(v.p);
+                    let d = n.p - v.p;
                     a[0] += if j < f {
                         span(j, f, d)?
                     } else {
@@ -191,7 +193,7 @@ fn valid(notes: &[Note], pins: &[Option<usize>], path: &[usize]) -> bool {
         }
         active.retain(|(v, _)| v.off > n.on);
         for &(v, j) in &active {
-            let d = x(n.p) - x(v.p);
+            let d = n.p - v.p;
             if d * (f as i32 - j as i32) <= 0 || span(f.min(j), f.max(j), d.abs()).is_none() {
                 return false;
             }
@@ -397,6 +399,61 @@ mod tests {
         Note { p, on, off }
     }
     #[test]
+    fn parncutt_positive_grip_table_parity() {
+        // Independent positive-grip reference from Parncutt 1997 Table 1;
+        // negative minima are clipped to 1 because BEM chord fingers and
+        // pitches must increase together (crossings are a different model).
+        let table = [
+            (0, 1, [1, 1, 1, 5, 8, 10]),
+            (0, 2, [1, 1, 3, 7, 10, 12]),
+            (0, 3, [1, 1, 5, 9, 12, 14]),
+            (0, 4, [1, 1, 7, 10, 13, 15]),
+            (1, 2, [1, 1, 1, 2, 3, 5]),
+            (1, 3, [1, 1, 3, 4, 5, 7]),
+            (1, 4, [2, 2, 5, 6, 8, 10]),
+            (2, 3, [1, 1, 1, 2, 2, 4]),
+            (2, 4, [1, 1, 3, 4, 5, 7]),
+            (3, 4, [1, 1, 1, 2, 3, 5]),
+        ];
+        for (i, j, expected) in table {
+            let idx = [0, 4, 7, 9][i] + j - i - 1;
+            assert_eq!(SPANS[idx], expected);
+            assert_eq!(span(i, j, expected[0] - 1), None);
+            assert!(span(i, j, expected[0]).is_some());
+            assert!(span(i, j, expected[5]).is_some());
+            assert_eq!(span(i, j, expected[5] + 1), None);
+        }
+    }
+
+    #[test]
+    fn parncutt_semitone_unit_regression() {
+        // These 1-5 chords differ by 13/15 semitones but 16/17 14-key units.
+        // Parncutt's practical maximum is in semitones; x() is still used for
+        // wrist geometry, never for Parncutt's span-gating comparisons.
+        for (lo, hi) in [(59, 72), (61, 76)] {
+            assert!(x(hi) - x(lo) > SPANS[3][5]);
+            let notes = [n(lo, 0, 4), n(hi, 0, 4)];
+            assert!(valid(&notes, &[None, None], &[0, 4]));
+            let plan = solve(&notes, &[None, None], &Clock::default(), None, DEFAULT)
+                .expect("13/15-semitone grip should have a feasible assignment");
+            assert!(valid(&notes, &[None, None], &plan.path));
+        }
+        let impossible = [n(60, 0, 4), n(76, 0, 4)];
+        assert!(!valid(&impossible, &[None, None], &[0, 4]));
+        assert!(solve(&impossible, &[None, None], &Clock::default(), None, DEFAULT).is_none());
+
+        // Original low-to-high left-hand chord [52,55,59,60,62],
+        // mirrored and sorted in BEM coordinates.
+        let pitches = [62, 64, 65, 69, 72];
+        let notes = pitches.map(|p| n(p, 0, 8));
+        assert_eq!(SPANS[6], [2, 2, 5, 6, 8, 10]); // Parncutt 2-5
+        assert!(valid(&notes, &[None; 5], &[0, 1, 2, 3, 4]));
+        let plan = solve(&notes, &[None; 5], &Clock::default(), None, DEFAULT)
+            .expect("five-note chord is Parncutt-span feasible");
+        assert!(valid(&notes, &[None; 5], &plan.path));
+    }
+
+    #[test]
     fn span_bands_and_pair_limits() {
         assert_eq!(span(0, 1, 5), Some(0));
         assert_eq!(span(0, 1, 6), Some(1));
@@ -404,7 +461,8 @@ mod tests {
         assert_eq!(span(0, 1, 11), None);
         assert_eq!(span(2, 3, 5), None);
         assert!(span(1, 2, 5).is_some());
-        assert_eq!(span(1, 4, 1), Some(19));
+        assert_eq!(span(1, 4, 1), None); // Parncutt 2-5 min practical = 2
+        assert_eq!(span(1, 4, 2), Some(9));
     }
     #[test]
     fn holds_and_leaps() {

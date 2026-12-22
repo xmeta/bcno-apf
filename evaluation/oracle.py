@@ -8,17 +8,20 @@ from compare import load_manifest
 from pig import read
 from predict import score
 
-# Practical maxima in src/bem.rs, indexed by one-based finger pair.
+# Practical maxima in src/bem.rs, in semitones for BEM and relaxed.
+# Classic retains the historical 14-key lattice coordinate.
 LIMITS = {(1, 2): 10, (1, 3): 12, (1, 4): 14, (1, 5): 15,
-          (2, 3): 5, (2, 4): 7, (2, 5): 9, (3, 4): 4, (3, 5): 7, (4, 5): 5}
+          (2, 3): 5, (2, 4): 7, (2, 5): 10, (3, 4): 4, (3, 5): 7, (4, 5): 5}
 
 
-def position(pitch, hand):
+def position(pitch, hand, rule="classic"):
     midi = (12 * (int(pitch[-1]) + 1) + "C D EF G A B".index(pitch[0])
             + pitch.count("#") - pitch.count("b"))
     if not 21 <= midi <= 108:
         raise ValueError("outside keyboard")
     p = 124 - midi if hand == "1" else midi
+    if rule != "classic":
+        return p  # BEM-1 Parncutt and relaxed spans are semitones
     return 14 * (p // 12) + (0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12)[p % 12]
 
 
@@ -31,6 +34,8 @@ def conflict(x, f, y, g, rule):
         limit = 4 + 3 * abs(f - g)
     else:
         limit = LIMITS[min(f, g), max(f, g)] + (2 if rule == "relaxed" else 0)
+    if rule != "classic" and (min(f, g), max(f, g)) == (2, 5) and abs(x - y) < 2:
+        return "span"
     if abs(x - y) > limit:
         return "span"
     return None
@@ -150,12 +155,15 @@ def audit(refs, *, max_states=100000):
     except ValueError:
         return dict(result, unsupported="timing")
     try:
-        hands = [sorted((on, off, position(p, h), i)
-                        for i, (_, on, off, p, h) in enumerate(keys) if h == hand)
-                 for hand in ("0", "1")]
+        # Enforce 88-key validity independently of each model's coordinate units.
+        for _, _, _, pitch, hand in keys:
+            position(pitch, hand)
     except ValueError:
         return dict(result, unsupported="keyboard")
     for rule in ("bem", "classic", "relaxed"):
+        hands = [sorted((on, off, position(p, h, rule), i)
+                        for i, (_, on, off, p, h) in enumerate(keys) if h == hand)
+                 for hand in ("0", "1")]
         def maximum(rows):
             # General uses whole signed strings. Substitutions cannot match.
             votes = [Counter(abs(int(f)) for f in column if "_" not in f)
@@ -190,7 +198,7 @@ def audit(refs, *, max_states=100000):
 
 def report(manifest):
     dataset, digest, train, validation = load_manifest(manifest, development=True)
-    out = dict(protocol="constraint-v2", dataset=dataset, manifest_sha256=digest)
+    out = dict(protocol="constraint-v3", dataset=dataset, manifest_sha256=digest)
     for split, entries in (("train", train), ("validation", validation)):
         pieces = {name: audit(refs) for name, refs in entries.items()}
         summary = {}

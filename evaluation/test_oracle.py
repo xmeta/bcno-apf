@@ -10,13 +10,13 @@ from pathlib import Path
 
 from predict import score
 from pig import read, errors, evaluate
-from oracle import audit, position, report, solve, press_oracle, ResourceLimit
+from oracle import audit, position, conflict, report, solve, press_oracle, ResourceLimit
 from test_develop import fixture
 
 
 def exhaustive(notes, votes, rule):
     # All paths and all interval pairs. Independent table from SPANS.
-    maxima = ((0,10,12,14,15), (0,0,5,7,9), (0,0,0,4,7),
+    maxima = ((0,10,12,14,15), (0,0,5,7,10), (0,0,0,4,7),
               (0,0,0,0,5), (0,0,0,0,0))
     best = None
     for path in itertools.product(range(1, 6), repeat=len(notes)):
@@ -29,6 +29,8 @@ def exhaustive(notes, votes, rule):
                 break
             lo, hi = sorted((f, g))
             limit = maxima[lo-1][hi-1] + 2 * (rule == "relaxed")
+            if rule != "classic" and (lo,hi) == (2,5) and abs(d) < 2:
+                break
             if abs(d) > (4 + 3*(hi-lo) if rule == "classic" else limit):
                 break
         else:
@@ -64,7 +66,7 @@ class Oracle(unittest.TestCase):
             for rule in ("bem", "classic", "relaxed"):
                 paths = []
                 for path in itertools.product(range(1, 6), repeat=4):
-                    maxima = ((0,10,12,14,15), (0,0,5,7,9), (0,0,0,4,7),
+                    maxima = ((0,10,12,14,15), (0,0,5,7,10), (0,0,0,4,7),
                               (0,0,0,0,5), (0,0,0,0,0))
                     for j, k in itertools.combinations(range(4), 2):
                         a, b, x, _ = notes[j]
@@ -75,7 +77,9 @@ class Oracle(unittest.TestCase):
                         lo, hi = sorted((f, g))
                         limit = (4 + 3*(hi-lo) if rule == "classic" else
                                  maxima[lo-1][hi-1] + 2*(rule == "relaxed"))
-                        if (x-y)*(f-g) <= 0 or abs(x-y) > limit:
+                        if (x-y)*(f-g) <= 0 or abs(x-y) > limit or (
+                                rule != "classic" and (lo,hi) == (2,5)
+                                and abs(x-y) < 2):
                             break
                     else:
                         paths.append(path)
@@ -147,6 +151,14 @@ class Oracle(unittest.TestCase):
 
     def test_bounds_and_hand(self):
         self.assertEqual(position("C4", "0"), 70)
+        self.assertEqual(position("C4", "0", "bem"), 60)
+        self.assertEqual(position("D5", "0", "bem") - position("C4", "0", "bem"), 14)
+        # Parncutt semitone boundaries are distinct from classic lattice units.
+        self.assertIsNone(conflict(60, 1, 75, 5, "bem"))
+        self.assertEqual(conflict(60, 1, 76, 5, "bem"), "span")
+        self.assertEqual(conflict(60, 2, 61, 5, "bem"), "span")
+        self.assertIsNone(conflict(60, 2, 62, 5, "bem"))
+        self.assertEqual(conflict(70, 1, 87, 5, "classic"), "span")
         self.assertGreater(position("C3", "1"), position("E3", "1"))
         with tempfile.TemporaryDirectory() as tmp:
             a, b = Path(tmp)/"a", Path(tmp)/"b"
@@ -158,12 +170,15 @@ class Oracle(unittest.TestCase):
             b.write_text("1 0 1 C3 80 64 1 -4_-3\n")
             self.assertEqual(audit([b])["bem"]["general"], 0)
             self.assertEqual(audit([b])["bem"]["highest"], 1)
-            a.write_text("1 0 1 C4 80 64 0 1\n2 0 1 D5 80 64 0 5\n")
+            a.write_text("1 0 1 C4 80 64 0 1\n2 0 1 E5 80 64 0 5\n")
             row = audit([a])
             self.assertIsNone(row["bem"]["general"])
             self.assertEqual(row["bem"]["press_conflicts"], [{"span": 1}])
             self.assertEqual(row["relaxed"]["general"], 1)
-            self.assertEqual(row["classic"]["general"], 1)
+            self.assertIsNone(row["classic"]["general"])
+            a.write_text("1 0 1 C4 80 64 0 1\n2 0 1 D#5 80 64 0 5\n")
+            self.assertEqual(audit([a])["bem"]["general"], 1)
+            self.assertIsNone(audit([a])["classic"]["general"])
 
     @unittest.skipUnless(os.getenv("BCNO_BIN"), "requires release binary")
     def test_pinned_cli(self):
