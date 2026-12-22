@@ -35,6 +35,25 @@ class ParserTests(unittest.TestCase):
                 read(p, True)
 
 
+def make_corpus(root):
+    import json
+    for folder in ("TSV","Fingering","Fingering_GT"):
+        (root/folder).mkdir()
+    records = {}
+    header = "onset\tkey_offset\tframe_offset\tnote\tvelocity"
+    note = "0\t1\t1\t60\t80"
+    for i in range(107):
+        k = str(i)
+        records[k] = dict(record_time=k, split="train", composer="C", piece="held" if i in (0,11) else k, performance_method="Solo")
+        (root/"TSV"/(k+".tsv")).write_text(header+"\n"+note+"\n")
+        if i < 106:
+            (root/"Fingering"/(k+".tsv")).write_text(header+"\thand\tfinger\n"+note+"\tR\t1\n")
+        if i < 11:
+            (root/"Fingering_GT"/(k+".tsv")).write_text(header+"\thand\tfinger\n"+note+"\tR\t1\n")
+    (root/"metadata.json").write_text(json.dumps(records))
+    return records
+
+
 class AuditTests(unittest.TestCase):
     def test_inventory_and_held_composition(self):
         import json
@@ -43,20 +62,7 @@ class AuditTests(unittest.TestCase):
         from pianovam import audit
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for folder in ("TSV","Fingering","Fingering_GT"):
-                (root/folder).mkdir()
-            records = {}
-            header = "onset\tkey_offset\tframe_offset\tnote\tvelocity"
-            note = "0\t1\t1\t60\t80"
-            for i in range(107):
-                k = str(i)
-                records[k] = dict(record_time=k, split="train", composer="C", piece="held" if i in (0,11) else k, performance_method="Solo")
-                (root/"TSV"/(k+".tsv")).write_text(header+"\n"+note+"\n")
-                if i < 106:
-                    (root/"Fingering"/(k+".tsv")).write_text(header+"\thand\tfinger\n"+note+"\tR\t1\n")
-                if i < 11:
-                    (root/"Fingering_GT"/(k+".tsv")).write_text(header+"\thand\tfinger\n"+note+"\tR\t1\n")
-            (root/"metadata.json").write_text(json.dumps(records))
+            records = make_corpus(root)
             result = audit(root)
             self.assertEqual(result["counts"]["train_recordings"],94)
             self.assertEqual(len(result["splits"]),107)
@@ -178,3 +184,47 @@ class ExportTests(unittest.TestCase):
                 self.assertEqual((dest/"window.xml").read_bytes(),b"test")
                 with self.assertRaises(ValueError):
                     export_training(root,dest)
+
+    def test_real_export(self):
+        import hashlib, json, os
+        import xml.etree.ElementTree as ET
+        from unittest.mock import patch
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from pianovam import export_training
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_corpus(root)
+            dest = root/"output"
+            with patch("pianovam.verify_upstream",side_effect=ValueError("upstream")):
+                with self.assertRaisesRegex(ValueError,"upstream"):
+                    export_training(root,dest)
+            self.assertFalse(dest.exists())
+            rename = os.rename
+            calls = []
+            def fail_second(src,dst):
+                calls.append(dst)
+                if len(calls)==2:
+                    raise OSError("publication failure")
+                return rename(src,dst)
+            with patch("pianovam.verify_upstream"), patch("os.rename",side_effect=fail_second):
+                with self.assertRaisesRegex(OSError,"publication failure"):
+                    export_training(root,dest)
+            self.assertFalse(dest.exists())
+            with patch("pianovam.verify_upstream"):
+                result = export_training(root,dest)
+            self.assertEqual(result["counts"]["retained"],94)
+            self.assertEqual(len(result["windows"]),94)
+            self.assertEqual({x["recording"] for x in result["windows"]},{str(i) for i in range(12,106)})
+            self.assertEqual(json.loads((dest/"manifest.json").read_text()),result)
+            for entry in result["windows"]:
+                data = (dest/entry["file"]).read_bytes()
+                self.assertEqual(hashlib.sha256(data).hexdigest(),entry["sha256"])
+                self.assertEqual(ET.fromstring(data).findtext(".//fingering"),"1")
+            def mutate(root,report):
+                p = root/"Fingering/12.tsv"
+                p.write_text(p.read_text().replace("R\t1","R\t2"))
+            with patch("pianovam.verify_upstream",side_effect=mutate):
+                with self.assertRaisesRegex(ValueError,"source changed"):
+                    export_training(root,root/"changed")
+            self.assertFalse((root/"changed").exists())
