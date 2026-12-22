@@ -328,6 +328,12 @@ fn extract<'a, 'b>(
     left: bool,
     clock: &mut bem::Clock,
 ) -> Result<[Vec<Event<'a, 'b>>; 2]> {
+    if doc
+        .descendants()
+        .any(|n| n.is_element() && n.tag_name().namespace().is_some())
+    {
+        return Err("名前空間付きのMusicXML要素には対応していません".into());
+    }
     let root = doc.root_element();
     if !root.has_tag_name("score-partwise") {
         return Err("score-partwise 形式が必要です".into());
@@ -570,6 +576,24 @@ mod tests {
         assert_eq!(count, 2);
         assert_eq!(marks(&out), "13");
         assert!(annotate(&xml.replace("<step>E", "<step>C"), false, None).is_err());
+    }
+    #[test]
+    fn rejects_namespaced_elements_before_editing() {
+        for xml in [
+            simple(&note(
+                "C",
+                r#"<notations><m:technical xmlns:m="urn:test"/></notations>"#,
+            )),
+            simple(&note("C", "")).replacen(
+                "<score-partwise",
+                r#"<score-partwise xmlns="urn:test""#,
+                1,
+            ),
+        ] {
+            assert!(annotate(&xml, false, None)
+                .unwrap_err()
+                .contains("名前空間"));
+        }
     }
     #[test]
     fn reuses_existing_notations_and_technical() {
