@@ -459,8 +459,15 @@ fn search_with_incumbent(
                 }
             });
             for (old, score, parent) in &layer {
-                for &r in &cs[0] {
-                    for &l in &cs[1] {
+                let mut cached = [vec![None; cs[0].len()], vec![None; cs[1].len()]];
+                let cross = if cross_weight != 0 {
+                    cross_weight * new_inversions(old, &ns)
+                } else {
+                    0
+                };
+                let ms = [clock.ms(old.last[0], on), clock.ms(old.last[1], on)];
+                for (ri, &r) in cs[0].iter().enumerate() {
+                    for (li, &l) in cs[1].iter().enumerate() {
                         remaining = remaining.checked_sub(1).ok_or(if beam.is_some() {
                             Failure::TransitionLimit { tick: on }
                         } else {
@@ -469,34 +476,41 @@ fn search_with_incumbent(
                         let mut state = *old;
                         let mut value = *score;
                         let mut feasible = true;
-                        for (h, fs) in [r, l].into_iter().enumerate() {
-                            if ns[h].is_empty() {
-                                for held in &mut state.hands[h].held {
-                                    if held.is_some_and(|n| n.off <= next) {
-                                        *held = None;
+                        for (h, (idx, fs)) in [(ri, r), (li, l)].into_iter().enumerate() {
+                            let result = *cached[h][idx].get_or_insert_with(|| {
+                                if ns[h].is_empty() {
+                                    let mut hand = old.hands[h];
+                                    for held in &mut hand.held {
+                                        if held.is_some_and(|n| n.off <= next) {
+                                            *held = None;
+                                        }
                                     }
+                                    Some((hand, 0))
+                                } else {
+                                    Attack {
+                                        notes: &ns[h],
+                                        ms: ms[h],
+                                        next,
+                                    }
+                                    .advance(old.hands[h], fs)
+                                    .map(|(hand, phi)| (hand, cost(phi, weights)))
                                 }
-                            } else {
-                                let attack = Attack {
-                                    notes: &ns[h],
-                                    ms: clock.ms(old.last[h], on),
-                                    next,
-                                };
-                                let Some((s, phi)) = attack.advance(old.hands[h], fs) else {
-                                    feasible = false;
-                                    break;
-                                };
-                                state.hands[h] = s;
+                            });
+                            let Some((hand, c)) = result else {
+                                feasible = false;
+                                break;
+                            };
+                            state.hands[h] = hand;
+                            if !ns[h].is_empty() {
                                 state.last[h] = on;
-                                value += cost(phi, weights);
                             }
+                            value += c;
                         }
                         if !feasible {
                             continue;
                         }
-                        if cross_weight != 0 {
-                            value += cross_weight * new_inversions(old, &ns);
-                        }
+                        value += cross;
+
                         if upper
                             .as_ref()
                             .is_some_and(|(bound, _)| value + suffix[end] > *bound)
