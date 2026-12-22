@@ -117,12 +117,30 @@ fn contextual_exact_matches_enumeration() {
 }
 
 // Research lattice: retain parallel transitions for exact path multiplicity.
+#[derive(Debug, PartialEq, Eq)]
+enum ContextError {
+    InvalidInput,
+    TransitionLimit,
+    StateLimit,
+    Infeasible,
+}
+
 fn partition(
     notes: &[Note],
     pins: &[Option<usize>],
     clock: &Clock,
     weights: [[f64; 9]; 4],
 ) -> Option<(f64, [[f64; 9]; 4])> {
+    partition_limited(notes, pins, clock, weights, &mut 1_000_000).ok()
+}
+
+fn partition_limited(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: [[f64; 9]; 4],
+    remaining: &mut usize,
+) -> Result<(f64, [[f64; 9]; 4]), ContextError> {
     if notes.len() != pins.len()
         || notes.len() > 128
         || weights
@@ -130,10 +148,10 @@ fn partition(
             .flatten()
             .any(|w| !w.is_finite() || w.abs() > 1000.)
     {
-        return None;
+        return Err(ContextError::InvalidInput);
     }
     let mut layer = vec![(State::default(), (0., [[0.; 9]; 4]))];
-    let (mut start, mut prev, mut attempts) = (0, 0, 0usize);
+    let (mut start, mut prev) = (0, 0);
     fn merge(a: &mut (f64, [[f64; 9]; 4]), b: (f64, [[f64; 9]; 4])) {
         let peak = a.0.max(b.0);
         let x = (a.0 - peak).exp();
@@ -159,10 +177,10 @@ fn partition(
         let mut next: Vec<(State, (f64, [[f64; 9]; 4]))> = Vec::new();
         for (old, (z, mean)) in layer {
             for &fs in &candidates {
-                attempts += 1;
-                if attempts > 1_000_000 {
-                    return None;
+                if *remaining == 0 {
+                    return Err(ContextError::TransitionLimit);
                 }
+                *remaining -= 1;
                 if let Some((state, phi)) = attack.advance(old, fs) {
                     let mut m = mean;
                     for j in 0..9 {
@@ -181,7 +199,7 @@ fn partition(
                         merge(&mut next[i].1, item);
                     } else {
                         if next.len() >= 10000 {
-                            return None;
+                            return Err(ContextError::StateLimit);
                         }
                         indices.insert(state, next.len());
                         next.push((state, item));
@@ -189,19 +207,19 @@ fn partition(
                 }
             }
         }
-        if next.is_empty() || next.len() > 10000 {
-            return None;
+        if next.is_empty() {
+            return Err(ContextError::Infeasible);
         }
         layer = next;
         prev = on;
         start = end;
     }
     let mut values = layer.into_iter().map(|(_, v)| v);
-    let mut result = values.next()?;
+    let mut result = values.next().ok_or(ContextError::Infeasible)?;
     for v in values {
         merge(&mut result, v);
     }
-    Some(result)
+    Ok(result)
 }
 
 #[test]
@@ -344,6 +362,14 @@ type Sample<'a> = (&'a [Note], &'a [Option<usize>], &'a Clock);
 type Parameters = [[f64; 9]; 4];
 
 fn objective(data: &[Sample<'_>], w: Parameters) -> Option<(f64, Parameters)> {
+    objective_limited(data, w, &mut 20_000_000)
+}
+
+fn objective_limited(
+    data: &[Sample<'_>],
+    w: Parameters,
+    remaining: &mut usize,
+) -> Option<(f64, Parameters)> {
     if data.is_empty() {
         return None;
     }
@@ -353,8 +379,9 @@ fn objective(data: &[Sample<'_>], w: Parameters) -> Option<(f64, Parameters)> {
         if !pins.iter().any(Option::is_some) {
             return None;
         }
-        let (z, a) = partition(notes, &vec![None; notes.len()], clock, w)?;
-        let (q, b) = partition(notes, pins, clock, w)?;
+        let (z, a) =
+            partition_limited(notes, &vec![None; notes.len()], clock, w, remaining).ok()?;
+        let (q, b) = partition_limited(notes, pins, clock, w, remaining).ok()?;
         loss += (z - q) / data.len() as f64;
         for c in 0..4 {
             for j in 0..9 {
@@ -376,7 +403,8 @@ fn objective(data: &[Sample<'_>], w: Parameters) -> Option<(f64, Parameters)> {
 
 fn train_context(data: &[Sample<'_>]) -> Option<(Parameters, f64, f64)> {
     let mut w = [DEFAULT.map(|v| v as f64 / 10.); 4];
-    let mut current = objective(data, w)?;
+    let mut remaining = 20_000_000;
+    let mut current = objective_limited(data, w, &mut remaining)?;
     let initial = current.0;
     for _ in 0..30 {
         let mut step = 1.;
@@ -385,7 +413,7 @@ fn train_context(data: &[Sample<'_>]) -> Option<(Parameters, f64, f64)> {
             let candidate = std::array::from_fn(|c| {
                 std::array::from_fn(|j| (w[c][j] - step * current.1[c][j]).clamp(0., 10.))
             });
-            let next = objective(data, candidate)?;
+            let next = objective_limited(data, candidate, &mut remaining)?;
             if next.0 < current.0 {
                 w = candidate;
                 current = next;
@@ -505,4 +533,34 @@ fn contextual_partition_repeatable() {
             }
         }
     }
+}
+
+#[test]
+fn contextual_shared_budget() {
+    let notes = [Note {
+        p: 60,
+        on: 0,
+        off: 1,
+    }];
+    let clock = Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    let w = [[0.1; 9]; 4];
+    let mut budget = 6;
+    assert!(partition_limited(&notes, &[None], &clock, w, &mut budget).is_ok());
+    assert_eq!(budget, 1);
+    assert!(partition_limited(&notes, &[Some(0)], &clock, w, &mut budget).is_ok());
+    assert_eq!(budget, 0);
+    assert_eq!(
+        partition_limited(&notes, &[None], &clock, w, &mut budget),
+        Err(ContextError::TransitionLimit)
+    );
+    assert_eq!(
+        partition_limited(&notes, &[], &clock, w, &mut budget),
+        Err(ContextError::InvalidInput)
+    );
+    let data = [(&notes[..], &[Some(0)][..], &clock)];
+    assert!(objective_limited(&data, w, &mut 5).is_none());
+    assert!(objective_limited(&data, w, &mut 6).is_some());
 }
