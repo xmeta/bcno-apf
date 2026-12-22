@@ -14,6 +14,8 @@ bcno-apf INPUT.mid OUTPUT.json --split-midi N [--beam N]
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam] [--beam 1..128] [--bpm N] [--weights FILE]
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
+bcno-apf train-context OUTPUT.model REF.xml [REF2.xml ...] [--next REF.xml ...]
+  文脈依存CRF学習。単一REFは未指定指を自由ラベル、複数REFは同曲の完全な代替。
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
   既定は厳密探索。--beam N で探索幅を制限。出力先は新規ファイル。
 bcno-apf bench    合成データのベンチマーク";
@@ -38,6 +40,9 @@ pub fn run() -> Result<()> {
     }
     if args[0] == "train-crf" {
         return train_crf(&args[1..]);
+    }
+    if args[0] == "train-context" {
+        return train_context(&args[1..]);
     }
     if args[0] == "train" {
         return train(&args[1..]);
@@ -852,6 +857,90 @@ fn train_crf(args: &[String]) -> Result<()> {
     let values = weights.map(|v| v.to_string()).join(" ");
     let mut file = fs::File::create_new(output).map_err(|e| e.to_string())?;
     writeln!(file, "BEM-1-semitone-v2 {values}").map_err(|e| e.to_string())
+}
+
+fn train_context(args: &[String]) -> Result<()> {
+    let (output, inputs) = args.split_first().ok_or(HELP)?;
+    if inputs.is_empty() {
+        return Err(HELP.into());
+    }
+    let mut data = Vec::new();
+    for group in inputs.split(|s| s == "--next") {
+        let first = group.first().ok_or(HELP)?;
+        let mut piece: Option<([Vec<Note>; 2], bem::Clock)> = None;
+        let mut refs = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for file in group {
+            let input = mxl::read(file)?;
+            let doc = parse_xml(&input)?;
+            let mut clock = bem::Clock::default();
+            let events = extract(&doc, false, &mut clock, None)?;
+            clock.divisions = clock.divisions.max(1);
+            let mut notes = [vec![], vec![]];
+            let mut pins = [vec![], vec![]];
+            for hand in 0..2 {
+                let (ns, ps, _) =
+                    normalize_attacks(&events[hand]).map_err(|e| format!("{file}: {e}"))?;
+                notes[hand] = ns;
+                pins[hand] = ps;
+            }
+            if let Some((piece_notes, piece_clock)) = &piece {
+                if *piece_notes != notes || *piece_clock != clock {
+                    return Err(format!("{file}: notes or tempo differ from {first}"));
+                }
+            } else {
+                piece = Some((notes, clock));
+            }
+            if seen.insert(pins.clone()) {
+                refs.push(pins);
+            }
+        }
+        let (notes, clock) = piece.ok_or(HELP)?;
+        data.push(bem::context::TrainingScore {
+            notes,
+            clock,
+            references: refs,
+        });
+    }
+    let outcome = bem::context::train(&data).map_err(|e| format!("train-context: {e}"))?;
+    let model =
+        bem::context::encode_model(outcome.weights).map_err(|e| format!("train-context: {e}"))?;
+    let mut file = fs::File::create_new(output).map_err(|e| e.to_string())?;
+    file.write_all(model.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let rows = outcome
+        .weights
+        .iter()
+        .map(|row| {
+            format!(
+                "[{}]",
+                row.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    eprintln!(
+        "CONTEXT {{\"model_version\":\"{}\",\"binary\":\"bcno-apf\",\"binary_version\":\"{}\",\"binary_commit\":\"{}\",\"data_id\":\"{}\",\"scores\":{},\"initial_objective\":{},\"final_objective\":{},\"quantized_objective\":{},\"updates\":{},\"stop\":\"{}\",\"projected_residual\":{},\"resources\":{{\"transitions\":{},\"states\":{},\"peak_states\":{}}},\"quantized_resources\":{{\"transitions\":{},\"states\":{},\"peak_states\":{}}},\"weights\":[{}]}}",
+        bem::context::MODEL_FORMAT,
+        env!("CARGO_PKG_VERSION"),
+        env!("BCNO_GIT_COMMIT"),
+        outcome.data_id,
+        outcome.scores,
+        outcome.initial_objective,
+        outcome.final_objective,
+        outcome.quantized_objective,
+        outcome.updates,
+        outcome.stop.as_str(),
+        outcome.projected_residual,
+        outcome.resources.transitions,
+        outcome.resources.states,
+        outcome.resources.peak_states,
+        outcome.quantized_resources.transitions,
+        outcome.quantized_resources.states,
+        outcome.quantized_resources.peak_states,
+        rows
+    );
+    Ok(())
 }
 
 // Projected structured perceptron. Gold paths must satisfy the same hard constraints.

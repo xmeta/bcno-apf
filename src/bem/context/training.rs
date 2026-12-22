@@ -1,0 +1,783 @@
+//! BEM-2 contextual CRF training: exact forward-backward, partial labels,
+//! shared budget, resource accounting and deterministic diagnostics.
+use super::super::{choices, Attack, Clock, State, DEFAULT};
+use super::{context, valid_schedule, valid_weights, ContextWeights, MAX_NOTES, WEIGHT_SCALE};
+use crate::Note;
+use std::collections::HashMap;
+
+pub const DEFAULT_TRAINING_BUDGET: usize = 20_000_000;
+const LOCAL_TRANSITION_BUDGET: usize = 1_000_000;
+const PARTITION_STATE_CAP: usize = 10_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrainingError {
+    InvalidInput,
+    Infeasible,
+    TransitionLimit,
+    StateLimit,
+    NumericalError,
+}
+
+impl std::fmt::Display for TrainingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidInput => "invalid training input",
+            Self::Infeasible => "no feasible training path",
+            Self::TransitionLimit => "training transition limit reached",
+            Self::StateLimit => "training state limit reached",
+            Self::NumericalError => "training numerical error",
+        })
+    }
+}
+impl std::error::Error for TrainingError {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopReason {
+    IterationLimit,
+    NoImprovement,
+    Budget,
+}
+
+impl StopReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::IterationLimit => "iteration_limit",
+            Self::NoImprovement => "no_improving_step",
+            Self::Budget => "budget",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TrainingResources {
+    pub transitions: usize,
+    pub states: usize,
+    pub peak_states: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrainingOutcome {
+    pub weights: ContextWeights,
+    pub initial_objective: f64,
+    pub final_objective: f64,
+    pub quantized_objective: f64,
+    pub updates: usize,
+    pub stop: StopReason,
+    pub projected_residual: f64,
+    /// Training budget consumption: initial objective and candidate/update evaluations.
+    pub resources: TrainingResources,
+    /// Fresh default-budget consumption for the quantized-objective evaluation.
+    pub quantized_resources: TrainingResources,
+    pub scores: usize,
+    pub data_id: String,
+}
+
+/// One score and its reference annotations. With one reference, unspecified
+/// fingers are free (partial labels). Multiple references must be complete and
+/// represent whole-piece alternatives, never a hand-wise Cartesian product.
+#[derive(Clone)]
+pub struct TrainingScore {
+    pub notes: [Vec<Note>; 2],
+    pub clock: Clock,
+    pub references: Vec<[Vec<Option<usize>>; 2]>,
+}
+
+struct PreparedScore {
+    notes: [Vec<Note>; 2],
+    clock: Clock,
+    references: Vec<[Vec<Option<usize>>; 2]>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Budget {
+    remaining: usize,
+    transitions: usize,
+    states: usize,
+    peak_states: usize,
+}
+
+fn prepare_scores(scores: &[TrainingScore]) -> Result<Vec<PreparedScore>, TrainingError> {
+    if scores.is_empty() {
+        return Err(TrainingError::InvalidInput);
+    }
+    let mut prepared = Vec::with_capacity(scores.len());
+    for score in scores {
+        if score.references.is_empty() || (score.notes[0].is_empty() && score.notes[1].is_empty()) {
+            return Err(TrainingError::InvalidInput);
+        }
+        for reference in &score.references {
+            for hand in 0..2 {
+                if !valid_schedule(
+                    &score.notes[hand],
+                    &reference[hand],
+                    &score.clock,
+                    MAX_NOTES,
+                ) {
+                    return Err(TrainingError::InvalidInput);
+                }
+            }
+        }
+        if score.references.len() > 1
+            && score
+                .references
+                .iter()
+                .any(|r| r.iter().any(|pins| pins.iter().any(Option::is_none)))
+        {
+            return Err(TrainingError::InvalidInput);
+        }
+        let mut references = score.references.clone();
+        references.sort();
+        references.dedup();
+        if references.len() == 1
+            && !references[0]
+                .iter()
+                .any(|pins| pins.iter().any(Option::is_some))
+        {
+            return Err(TrainingError::InvalidInput);
+        }
+        prepared.push(PreparedScore {
+            notes: score.notes.clone(),
+            clock: score.clock.clone(),
+            references,
+        });
+    }
+    Ok(prepared)
+}
+
+fn feed(hash: &mut u64, bytes: &[u8]) {
+    for &byte in bytes {
+        *hash ^= u64::from(byte);
+        *hash = hash.wrapping_mul(0x100_0000_01b3);
+    }
+}
+fn feed_u64(hash: &mut u64, value: u64) {
+    feed(hash, &value.to_le_bytes());
+}
+fn feed_u32(hash: &mut u64, value: u32) {
+    feed(hash, &value.to_le_bytes());
+}
+
+fn data_id_prepared(scores: &[PreparedScore]) -> String {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    feed(&mut hash, b"BCNO-APF-context-training-v1");
+    feed_u64(&mut hash, scores.len() as u64);
+    for score in scores {
+        for notes in &score.notes {
+            feed_u64(&mut hash, notes.len() as u64);
+            for note in notes {
+                feed_u32(&mut hash, note.p as u32);
+                feed_u32(&mut hash, note.on as u32);
+                feed_u32(&mut hash, note.off as u32);
+            }
+        }
+        feed_u32(&mut hash, score.clock.divisions as u32);
+        match score.clock.override_bpm {
+            None => feed(&mut hash, &[0]),
+            Some(value) => {
+                feed(&mut hash, &[1]);
+                feed_u64(&mut hash, value.to_bits());
+            }
+        }
+        feed_u64(&mut hash, score.clock.changes.len() as u64);
+        for (&tick, &bpm) in &score.clock.changes {
+            feed_u32(&mut hash, tick as u32);
+            feed_u64(&mut hash, bpm.to_bits());
+        }
+        feed_u64(&mut hash, score.references.len() as u64);
+        for reference in &score.references {
+            for pins in reference {
+                feed_u64(&mut hash, pins.len() as u64);
+                for pin in pins {
+                    match pin {
+                        None => feed(&mut hash, &[0]),
+                        Some(finger) => {
+                            feed(&mut hash, &[1]);
+                            feed(&mut hash, &[*finger as u8]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    format!("fnv1a64:{hash:016x}")
+}
+
+fn partition_limited_impl(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: [[f64; 9]; 4],
+    budget: &mut Budget,
+) -> Result<(f64, [[f64; 9]; 4]), TrainingError> {
+    if !valid_schedule(notes, pins, clock, MAX_NOTES)
+        || weights
+            .iter()
+            .flatten()
+            .any(|w| !w.is_finite() || !(0.0..=10.0).contains(w))
+    {
+        return Err(TrainingError::InvalidInput);
+    }
+    let mut local = LOCAL_TRANSITION_BUDGET;
+    let mut layer = vec![(State::default(), (0., [[0.; 9]; 4]))];
+    let (mut start, mut prev) = (0, 0);
+    fn merge(a: &mut (f64, [[f64; 9]; 4]), b: (f64, [[f64; 9]; 4])) {
+        let peak = a.0.max(b.0);
+        let x = (a.0 - peak).exp();
+        let y = (b.0 - peak).exp();
+        for c in 0..4 {
+            for j in 0..9 {
+                a.1[c][j] = (x * a.1[c][j] + y * b.1[c][j]) / (x + y);
+            }
+        }
+        a.0 = peak + (x + y).ln();
+    }
+    while start < notes.len() {
+        let on = notes[start].on;
+        let end = start + notes[start..].partition_point(|n| n.on == on);
+        let attack = Attack {
+            notes: &notes[start..end],
+            ms: clock.ms(prev, on),
+            next: notes.get(end).map_or(i32::MAX, |n| n.on),
+        };
+        let c = context(&attack, start == 0);
+        let candidates = choices(&pins[start..end]);
+        let mut indices = HashMap::new();
+        let mut next: Vec<(State, (f64, [[f64; 9]; 4]))> = Vec::new();
+        for (old, (z, mean)) in layer {
+            for &fs in &candidates {
+                if budget.remaining == 0 || local == 0 {
+                    return Err(TrainingError::TransitionLimit);
+                }
+                budget.remaining -= 1;
+                budget.transitions += 1;
+                local -= 1;
+                if let Some((state, phi)) = attack.advance(old, fs) {
+                    let mut m = mean;
+                    for j in 0..9 {
+                        m[c][j] += phi[j] as f64;
+                    }
+                    let item = (
+                        z - phi
+                            .iter()
+                            .zip(weights[c])
+                            .map(|(&v, w)| v as f64 * w)
+                            .sum::<f64>(),
+                        m,
+                    );
+                    if let Some(&i) = indices.get(&state) {
+                        let i: usize = i;
+                        merge(&mut next[i].1, item);
+                    } else {
+                        if next.len() >= PARTITION_STATE_CAP {
+                            return Err(TrainingError::StateLimit);
+                        }
+                        indices.insert(state, next.len());
+                        next.push((state, item));
+                        budget.states += 1;
+                        budget.peak_states = budget.peak_states.max(next.len());
+                    }
+                }
+            }
+        }
+        if next.is_empty() {
+            return Err(TrainingError::Infeasible);
+        }
+        layer = next;
+        prev = on;
+        start = end;
+    }
+    let mut values = layer.into_iter().map(|(_, v)| v);
+    let mut result = values.next().ok_or(TrainingError::Infeasible)?;
+    for v in values {
+        merge(&mut result, v);
+    }
+    Ok(result)
+}
+
+fn objective(
+    scores: &[PreparedScore],
+    w: [[f64; 9]; 4],
+    budget: &mut Budget,
+) -> Result<(f64, [[f64; 9]; 4]), TrainingError> {
+    if scores.is_empty()
+        || w.iter()
+            .flatten()
+            .any(|v| !v.is_finite() || !(0.0..=10.0).contains(v))
+    {
+        return Err(TrainingError::InvalidInput);
+    }
+    let n = scores.len() as f64;
+    let mut loss = 0.;
+    let mut grad = [[0.; 9]; 4];
+    for score in scores {
+        let mut free_z = 0.;
+        let mut free_mean = [[0.; 9]; 4];
+        for hand in 0..2 {
+            let pins = vec![None; score.notes[hand].len()];
+            let (z, mean) =
+                partition_limited_impl(&score.notes[hand], &pins, &score.clock, w, budget)?;
+            free_z += z;
+            for c in 0..4 {
+                for j in 0..9 {
+                    free_mean[c][j] += mean[c][j];
+                }
+            }
+        }
+        let (observed_z, observed_mean) = if score.references.len() == 1 {
+            let mut z = 0.;
+            let mut mean = [[0.; 9]; 4];
+            for hand in 0..2 {
+                let (hand_z, hand_mean) = partition_limited_impl(
+                    &score.notes[hand],
+                    &score.references[0][hand],
+                    &score.clock,
+                    w,
+                    budget,
+                )?;
+                z += hand_z;
+                for c in 0..4 {
+                    for j in 0..9 {
+                        mean[c][j] += hand_mean[c][j];
+                    }
+                }
+            }
+            (z, mean)
+        } else {
+            let mut alternatives = Vec::with_capacity(score.references.len());
+            for reference in &score.references {
+                let mut z = 0.;
+                let mut mean = [[0.; 9]; 4];
+                for hand in 0..2 {
+                    let (hand_z, hand_mean) = partition_limited_impl(
+                        &score.notes[hand],
+                        &reference[hand],
+                        &score.clock,
+                        w,
+                        budget,
+                    )?;
+                    z += hand_z;
+                    for c in 0..4 {
+                        for j in 0..9 {
+                            mean[c][j] += hand_mean[c][j];
+                        }
+                    }
+                }
+                alternatives.push((z, mean));
+            }
+            let peak = alternatives
+                .iter()
+                .map(|a| a.0)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let masses: Vec<f64> = alternatives.iter().map(|a| (a.0 - peak).exp()).collect();
+            let total: f64 = masses.iter().sum();
+            let z = peak + total.ln();
+            let mut mean = [[0.; 9]; 4];
+            for ((_, m), mass) in alternatives.iter().zip(&masses) {
+                let probability = mass / total;
+                for c in 0..4 {
+                    for j in 0..9 {
+                        mean[c][j] += probability * m[c][j];
+                    }
+                }
+            }
+            (z, mean)
+        };
+        loss += (free_z - observed_z) / n;
+        for c in 0..4 {
+            for j in 0..9 {
+                grad[c][j] += (observed_mean[c][j] - free_mean[c][j]) / n;
+            }
+        }
+    }
+    for c in 0..4 {
+        for j in 0..9 {
+            loss += 0.005 * w[c][j] * w[c][j];
+            grad[c][j] += 0.01 * w[c][j];
+        }
+    }
+    if !loss.is_finite() || grad.iter().flatten().any(|v| !v.is_finite()) {
+        return Err(TrainingError::NumericalError);
+    }
+    Ok((loss, grad))
+}
+
+pub fn quantize(w: [[f64; 9]; 4]) -> Result<ContextWeights, TrainingError> {
+    if w.iter()
+        .flatten()
+        .any(|v| !v.is_finite() || !(0.0..=10.0).contains(v))
+    {
+        return Err(TrainingError::InvalidInput);
+    }
+    let scale = f64::from(WEIGHT_SCALE as i32);
+    Ok(w.map(|row| row.map(|v| (v * scale).round() as i64)))
+}
+
+pub fn train(scores: &[TrainingScore]) -> Result<TrainingOutcome, TrainingError> {
+    train_with_budget(scores, DEFAULT_TRAINING_BUDGET)
+}
+
+pub fn train_with_budget(
+    scores: &[TrainingScore],
+    transition_budget: usize,
+) -> Result<TrainingOutcome, TrainingError> {
+    let prepared = prepare_scores(scores)?;
+    let data_id = data_id_prepared(&prepared);
+    let mut budget = Budget {
+        remaining: transition_budget,
+        ..Default::default()
+    };
+    let mut w = [DEFAULT.map(|v| v as f64 / 10.); 4];
+    let mut current = objective(&prepared, w, &mut budget)?;
+    let initial = current.0;
+    let mut updates = 0;
+    let mut stop = StopReason::IterationLimit;
+    'outer: for _ in 0..30 {
+        let mut step = 1.;
+        let mut improved = false;
+        for _ in 0..24 {
+            let candidate = std::array::from_fn(|c| {
+                std::array::from_fn(|j| (w[c][j] - step * current.1[c][j]).clamp(0., 10.))
+            });
+            let next = match objective(&prepared, candidate, &mut budget) {
+                Ok(v) => v,
+                Err(TrainingError::TransitionLimit) => {
+                    stop = StopReason::Budget;
+                    break 'outer;
+                }
+                Err(e) => return Err(e),
+            };
+            if next.0 < current.0 {
+                w = candidate;
+                current = next;
+                updates += 1;
+                improved = true;
+                break;
+            }
+            step *= 0.5;
+        }
+        if !improved {
+            stop = StopReason::NoImprovement;
+            break;
+        }
+    }
+    let mut residual = 0f64;
+    for c in 0..4 {
+        for j in 0..9 {
+            residual = residual.max((w[c][j] - (w[c][j] - current.1[c][j]).clamp(0., 10.)).abs());
+        }
+    }
+    let weights = quantize(w)?;
+    if !valid_weights(weights) {
+        return Err(TrainingError::InvalidInput);
+    }
+    let dequantized = weights.map(|row| row.map(|v| v as f64 / WEIGHT_SCALE as f64));
+    let mut quantized_budget = Budget {
+        remaining: DEFAULT_TRAINING_BUDGET,
+        ..Default::default()
+    };
+    let quantized_objective = objective(&prepared, dequantized, &mut quantized_budget)?.0;
+    let resources = |b: Budget| TrainingResources {
+        transitions: b.transitions,
+        states: b.states,
+        peak_states: b.peak_states,
+    };
+    Ok(TrainingOutcome {
+        weights,
+        initial_objective: initial,
+        final_objective: current.0,
+        quantized_objective,
+        updates,
+        stop,
+        projected_residual: residual,
+        resources: resources(budget),
+        quantized_resources: resources(quantized_budget),
+        scores: prepared.len(),
+        data_id,
+    })
+}
+
+#[cfg(test)]
+pub(super) mod test_support {
+    use super::*;
+
+    pub(crate) type ResearchError = TrainingError;
+    pub(crate) const QUANT_SCALE: f64 = WEIGHT_SCALE as f64;
+    pub(crate) type Sample<'a> = (&'a [Note], &'a [Option<usize>], &'a Clock);
+
+    pub(crate) fn partition_limited(
+        notes: &[Note],
+        pins: &[Option<usize>],
+        clock: &Clock,
+        weights: [[f64; 9]; 4],
+        remaining: &mut usize,
+    ) -> Result<(f64, [[f64; 9]; 4]), TrainingError> {
+        let mut budget = Budget {
+            remaining: *remaining,
+            ..Default::default()
+        };
+        let result = partition_limited_impl(notes, pins, clock, weights, &mut budget);
+        *remaining = budget.remaining;
+        result
+    }
+
+    pub(crate) fn partition(
+        notes: &[Note],
+        pins: &[Option<usize>],
+        clock: &Clock,
+        weights: [[f64; 9]; 4],
+    ) -> Option<(f64, [[f64; 9]; 4])> {
+        partition_limited(notes, pins, clock, weights, &mut 1_000_000).ok()
+    }
+
+    fn sample_scores(data: &[Sample<'_>]) -> Vec<TrainingScore> {
+        data.iter()
+            .map(|(notes, pins, clock)| TrainingScore {
+                notes: [notes.to_vec(), vec![]],
+                clock: (*clock).clone(),
+                references: vec![[pins.to_vec(), vec![]]],
+            })
+            .collect()
+    }
+
+    pub(crate) fn objective_limited(
+        data: &[Sample<'_>],
+        w: [[f64; 9]; 4],
+        remaining: &mut usize,
+    ) -> Result<(f64, [[f64; 9]; 4]), TrainingError> {
+        let scores = sample_scores(data);
+        let prepared = prepare_scores(&scores)?;
+        let mut budget = Budget {
+            remaining: *remaining,
+            ..Default::default()
+        };
+        let result = super::objective(&prepared, w, &mut budget);
+        *remaining = budget.remaining;
+        result
+    }
+
+    pub(crate) fn objective(data: &[Sample<'_>], w: [[f64; 9]; 4]) -> Option<(f64, [[f64; 9]; 4])> {
+        objective_limited(data, w, &mut 20_000_000).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data_id(scores: &[TrainingScore]) -> Result<String, TrainingError> {
+        Ok(data_id_prepared(&prepare_scores(scores)?))
+    }
+
+    fn score(
+        notes: [Vec<Note>; 2],
+        clock: &Clock,
+        references: Vec<[Vec<Option<usize>>; 2]>,
+    ) -> TrainingScore {
+        TrainingScore {
+            notes,
+            clock: clock.clone(),
+            references,
+        }
+    }
+
+    #[test]
+    fn whole_score_references_gradient_and_determinism() {
+        let clock = Clock {
+            divisions: 4,
+            ..Default::default()
+        };
+        let right = vec![
+            Note {
+                p: 60,
+                on: 0,
+                off: 1,
+            },
+            Note {
+                p: 62,
+                on: 1,
+                off: 2,
+            },
+        ];
+        let left = vec![Note {
+            p: 52,
+            on: 0,
+            off: 2,
+        }];
+        let refs = vec![
+            [vec![Some(0), Some(1)], vec![Some(4)]],
+            [vec![Some(1), Some(2)], vec![Some(3)]],
+            [vec![Some(1), Some(2)], vec![Some(3)]],
+        ];
+        let data = vec![score([right.clone(), left.clone()], &clock, refs)];
+        let prepared = prepare_scores(&data).unwrap();
+        assert_eq!(prepared[0].references.len(), 2);
+        let w = [[0.3; 9]; 4];
+        let mut budget = Budget {
+            remaining: DEFAULT_TRAINING_BUDGET,
+            ..Default::default()
+        };
+        let (_, grad) = objective(&prepared, w, &mut budget).unwrap();
+        for c in 0..4 {
+            for j in 0..9 {
+                let mut a = w;
+                let mut b = w;
+                a[c][j] += 1e-5;
+                b[c][j] -= 1e-5;
+                let plus = objective(
+                    &prepared,
+                    a,
+                    &mut Budget {
+                        remaining: DEFAULT_TRAINING_BUDGET,
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .0;
+                let minus = objective(
+                    &prepared,
+                    b,
+                    &mut Budget {
+                        remaining: DEFAULT_TRAINING_BUDGET,
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .0;
+                assert!(((plus - minus) / 2e-5 - grad[c][j]).abs() < 1e-6);
+            }
+        }
+        let first = train(&data).unwrap();
+        let second = train(&data).unwrap();
+        assert_eq!(first, second);
+        assert!(first.final_objective < first.initial_objective);
+        assert!(first.projected_residual.is_finite());
+        assert!(first.quantized_objective.is_finite());
+        assert!(first.resources.transitions > 0);
+        assert!(first.resources.states > 0);
+        assert!(first.resources.peak_states > 0);
+        assert!(first
+            .weights
+            .iter()
+            .flatten()
+            .all(|v| (0..=1000).contains(v)));
+        assert_eq!(first.data_id, data_id(&data).unwrap());
+        let reversed = vec![score(
+            [right, left],
+            &clock,
+            vec![
+                [vec![Some(1), Some(2)], vec![Some(3)]],
+                [vec![Some(0), Some(1)], vec![Some(4)]],
+            ],
+        )];
+        assert_eq!(data_id(&data).unwrap(), data_id(&reversed).unwrap());
+    }
+
+    #[test]
+    fn training_validation_and_partial_labels() {
+        let clock = Clock {
+            divisions: 4,
+            ..Default::default()
+        };
+        let notes = vec![
+            Note {
+                p: 60,
+                on: 0,
+                off: 1,
+            },
+            Note {
+                p: 62,
+                on: 1,
+                off: 2,
+            },
+        ];
+        let partial = score(
+            [notes.clone(), vec![]],
+            &clock,
+            vec![[vec![Some(0), None], vec![]]],
+        );
+        assert!(data_id(std::slice::from_ref(&partial)).is_ok());
+        assert!(train_with_budget(std::slice::from_ref(&partial), 0).is_err());
+        let free = score(
+            [notes.clone(), vec![]],
+            &clock,
+            vec![[vec![None, None], vec![]]],
+        );
+        assert_eq!(data_id(&[free]), Err(TrainingError::InvalidInput));
+        let mut incomplete = partial.clone();
+        incomplete.references.push([vec![Some(1), Some(2)], vec![]]);
+        assert_eq!(data_id(&[incomplete]), Err(TrainingError::InvalidInput));
+        let mut wrong_length = partial.clone();
+        wrong_length.references[0][0].pop();
+        assert_eq!(data_id(&[wrong_length]), Err(TrainingError::InvalidInput));
+        assert_eq!(data_id(&[]), Err(TrainingError::InvalidInput));
+        let mut bad_clock = partial.clone();
+        bad_clock.clock.divisions = 0;
+        assert_eq!(data_id(&[bad_clock]), Err(TrainingError::InvalidInput));
+
+        let long: Vec<_> = (0..129)
+            .map(|i| Note {
+                p: 60,
+                on: i,
+                off: i + 1,
+            })
+            .collect();
+        let long_score = score(
+            [long.clone(), vec![]],
+            &clock,
+            vec![[vec![Some(0); long.len()], vec![]]],
+        );
+        assert_eq!(
+            train_with_budget(&[long_score], 0),
+            Err(TrainingError::TransitionLimit)
+        );
+    }
+
+    #[test]
+    fn training_budget_and_stop_diagnostics() {
+        let clock = Clock {
+            divisions: 4,
+            ..Default::default()
+        };
+        let notes = vec![Note {
+            p: 60,
+            on: 0,
+            off: 1,
+        }];
+        let data = [score(
+            [notes, vec![]],
+            &clock,
+            vec![[vec![Some(0)], vec![]]],
+        )];
+        assert!(matches!(
+            train_with_budget(&data, 5),
+            Err(TrainingError::TransitionLimit)
+        ));
+        let r = train_with_budget(&data, 6).unwrap();
+        assert_eq!(r.stop, StopReason::Budget);
+        assert_eq!(r.stop.as_str(), "budget");
+        assert_eq!(r.updates, 0);
+        assert_eq!(r.initial_objective.to_bits(), r.final_objective.to_bits());
+        assert_eq!(r.weights, [DEFAULT.map(|v| v * 10); 4]);
+        assert_eq!(r.resources.transitions, 6);
+        assert_eq!(r.resources.states, 6);
+        assert_eq!(r.resources.peak_states, 5);
+        assert_eq!(r.quantized_resources.transitions, 6);
+        assert_eq!(r.quantized_resources.states, 6);
+        assert_eq!(r.quantized_resources.peak_states, 5);
+        assert_eq!(r.scores, 1);
+        assert!(r.data_id.starts_with("fnv1a64:"));
+        let a = train_with_budget(&data, 20_000_000).unwrap();
+        let b = train_with_budget(&data, 20_000_000).unwrap();
+        assert_eq!(a.stop, b.stop);
+        assert_eq!(a.updates, b.updates);
+        assert_eq!(a.final_objective.to_bits(), b.final_objective.to_bits());
+        assert_eq!(
+            a.projected_residual.to_bits(),
+            b.projected_residual.to_bits()
+        );
+        assert_eq!(a.weights, b.weights);
+        assert_eq!(a.resources, b.resources);
+        assert_eq!(a.quantized_resources, b.quantized_resources);
+        assert_eq!(a.data_id, b.data_id);
+    }
+}

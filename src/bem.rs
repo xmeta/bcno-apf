@@ -1,6 +1,4 @@
 //! BEM-1: event-level dynamic programming. All finger indices are zero based.
-// Production API is wired into the CLI in the next change.
-#[allow(dead_code)]
 pub mod context;
 pub mod crf;
 #[allow(dead_code)]
@@ -42,7 +40,7 @@ fn cost(a: Features, b: Features) -> i64 {
     a.into_iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Clock {
     pub divisions: i32,
     pub changes: std::collections::BTreeMap<i32, f64>,
