@@ -351,6 +351,39 @@ fn event_dp_bounds(
     )
 }
 
+// Internal bounded DP map; equality still compares the complete state.
+#[derive(Clone)]
+struct StateHasher(u64);
+impl Default for StateHasher {
+    fn default() -> Self {
+        Self(0x517cc1b727220a95)
+    }
+}
+impl std::hash::Hasher for StateHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(b as u64);
+        }
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x517cc1b727220a95);
+    }
+    fn write_usize(&mut self, v: usize) {
+        self.write_u64(v as u64);
+    }
+    fn write_i32(&mut self, v: i32) {
+        self.write_u64(v as u32 as u64);
+    }
+    fn write_isize(&mut self, v: isize) {
+        self.write_u64(v as u64);
+    }
+    fn write_u8(&mut self, v: u8) {
+        self.write_u64(v as u64);
+    }
+}
 fn search_with_incumbent(
     notes: &[Note],
     pins: &[Option<usize>],
@@ -397,7 +430,8 @@ fn search_with_incumbent(
         }
         let next = order.get(end).map_or(i32::MAX, |&i| notes[i].on);
         let mut dest = Vec::<(JointState, i64, usize, [u8; 10])>::new();
-        let mut index = HashMap::<JointState, usize>::new();
+        let mut index =
+            HashMap::<JointState, usize, std::hash::BuildHasherDefault<StateHasher>>::default();
         for mask in 0..(1usize << ids.len()) {
             let mut groups = [Vec::new(), Vec::new()];
             for (j, &i) in ids.iter().enumerate() {
