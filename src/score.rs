@@ -1839,3 +1839,47 @@ fn joint_json_wide_chord() {
     assert_eq!(marked.matches("<fingering>").count(), 2);
     assert!(joint_output(&marked, Model::default(), 16, false, true, 0, false).is_err());
 }
+
+#[test]
+fn staff_repair_destination_key_count() {
+    let doc = parse_xml("<note><staff>1</staff></note>").unwrap();
+    let event = |p, on, off, voice: &str| Event {
+        note: Note { p, on, off },
+        xml: doc.root_element(),
+        fixed: None,
+        voice: Some(voice.into()),
+        moved: false,
+    };
+    for (destination, expected) in [
+        (vec![(42, 0, 4), (43, 0, 4), (44, 0, 4), (45, 0, 4)], 1),
+        (
+            vec![(42, 0, 4), (43, 0, 4), (44, 0, 4), (45, 0, 4), (46, 0, 4)],
+            0,
+        ),
+        (
+            vec![
+                (42, 0, 1),
+                (43, 0, 1),
+                (44, 1, 2),
+                (45, 1, 2),
+                (46, 2, 3),
+                (47, 3, 4),
+            ],
+            1,
+        ),
+        (
+            vec![(42, 0, 4), (42, 0, 4), (43, 0, 4), (44, 0, 4), (45, 0, 4)],
+            1,
+        ),
+    ] {
+        let mut hands = [
+            vec![event(60, 0, 4, "1"), event(83, 0, 4, "2")],
+            destination
+                .into_iter()
+                .map(|(p, on, off)| event(p, on, off, "1"))
+                .collect(),
+        ];
+        assert_eq!(repair_fixed_staff_overlaps(&mut hands), expected);
+        assert_eq!(hands[1].iter().filter(|e| e.moved).count(), expected);
+    }
+}
