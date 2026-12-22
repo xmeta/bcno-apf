@@ -39,6 +39,18 @@ class Development(unittest.TestCase):
                 load_manifest(path, development=True)
 
     @unittest.skipUnless(os.getenv("BCNO_BIN"), "requires release binary")
+    def test_crf_comparison(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = fixture(root)
+            result = develop(manifest, Path(os.environ["BCNO_BIN"]),
+                             root/"perceptron", root/"crf")
+            self.assertEqual(set(result["model_hashes"]), {"perceptron", "crf"})
+            self.assertEqual(result["common"]["count"], 2)
+            self.assertIn("crf_minus_perceptron", result["common"]["comparisons"])
+            self.assertEqual(result["models"]["crf"]["failures"], 1)
+
+    @unittest.skipUnless(os.getenv("BCNO_BIN"), "requires release binary")
     def test_train_only_and_coverage(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

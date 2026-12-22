@@ -1,5 +1,6 @@
-"""Development only: train once, evaluate three fixed-hand baselines."""
+"""Development only: evaluate fixed-hand baselines."""
 import argparse
+import hashlib
 import json
 import subprocess
 import tempfile
@@ -15,10 +16,12 @@ from predict import score
 METRICS = ("general", "highest", "soft", "recombination")
 
 
-def train_model(train, binary, model):
+def train_model(train, binary, model, crf=False):
     with tempfile.TemporaryDirectory() as tmp:
         files = []
         for piece, refs in sorted(train.items()):
+            if crf and files:
+                files.append("--next")
             keys = read(refs[0])[0]
             for ref in refs:
                 notes, labels = read(ref)
@@ -31,15 +34,21 @@ def train_model(train, binary, model):
                 path = Path(tmp)/f"{len(files)}.xml"
                 ET.ElementTree(root).write(path)
                 files.append(path)
-        subprocess.run([binary, "train", model, *files], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([binary, "train-crf" if crf else "train", model, *files], check=True, stdout=subprocess.DEVNULL)
 
 
-def develop(manifest, binary, model):
+def develop(manifest, binary, model, crf_model=None):
     dataset, digest, train, validation = load_manifest(manifest, development=True)
     binary = binary.resolve(strict=True)
+    before = hashlib.sha256(binary.read_bytes()).hexdigest()
     train_model(train, binary, model)
     configs = {"classic": None, "bem": None, "perceptron": model}
+    if crf_model is not None:
+        train_model(train, binary, crf_model, crf=True)
+        configs["crf"] = crf_model
     report = measure(validation, binary, configs)
+    if before != report["binary_sha256"]:
+        raise ValueError("binary changed during training")
     if load_manifest(manifest, development=True)[:2] != (dataset, digest):
         raise ValueError("development inputs changed")
     zero = dict.fromkeys(METRICS, 0.0)
@@ -57,8 +66,11 @@ def develop(manifest, binary, model):
                 if i != 1:
                     pairs = {p: [r[1], r[i]] for p, r in rows.items()}
                     intervals[m + "_minus_bem"] = bootstrap(pairs)
+            if crf_model is not None:
+                intervals["crf_minus_perceptron"] = bootstrap(
+                    {p: [r[2], r[3]] for p, r in rows.items()})
         report[name] = dict(count=len(rows), means=means, comparisons=intervals)
-    return dict(protocol="development-v1", dataset=dataset, manifest_sha256=digest,
+    return dict(protocol="development-crf-v1" if crf_model else "development-v1", dataset=dataset, manifest_sha256=digest,
                 train_pieces=len(train), **report)
 
 
@@ -67,8 +79,9 @@ if __name__ == "__main__":
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--crf-model", type=Path)
     args = parser.parse_args()
-    report = develop(args.manifest, args.binary, args.model)
+    report = develop(args.manifest, args.binary, args.model, args.crf_model)
     print(json.dumps(report, indent=2))
     if report["paired_count"] != report["total"]:
         raise SystemExit(1)

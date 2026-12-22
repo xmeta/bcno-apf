@@ -7,6 +7,7 @@ type Result<T> = std::result::Result<T, String>;
 const HELP: &str = "bcno-apf INPUT.musicxml OUTPUT.musicxml [--left] [--beam N] [--bpm N] [--weights FILE | --classic]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
+bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
   既定は厳密探索。--beam N で探索幅を制限。出力先は新規ファイル。
 bcno-apf bench    合成データのベンチマーク";
@@ -28,6 +29,9 @@ pub fn run() -> Result<()> {
         }
         [_, _, ..] => {}
         _ => return Err(HELP.into()),
+    }
+    if args[0] == "train-crf" {
+        return train_crf(&args[1..]);
     }
     if args[0] == "train" {
         return train(&args[1..]);
@@ -469,6 +473,44 @@ fn load_weights(file: &str) -> Result<bem::Features> {
         return Err("重みが不正です".into());
     }
     Ok(w)
+}
+
+fn train_crf(args: &[String]) -> Result<()> {
+    let (output, inputs) = args.split_first().ok_or(HELP)?;
+    let mut data = Vec::new();
+    for group in inputs.split(|s| s == "--next") {
+        let first = group.first().ok_or(HELP)?;
+        let mut piece = None;
+        let mut refs = std::collections::BTreeSet::new();
+        for file in group {
+            let input = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+            let doc = parse_xml(&input)?;
+            let mut clock = bem::Clock::default();
+            let events = extract(&doc, false, &mut clock)?;
+            let notes = events
+                .each_ref()
+                .map(|hand| hand.iter().map(|e| e.note).collect::<Vec<_>>());
+            let pins = events
+                .each_ref()
+                .map(|hand| hand.iter().map(|e| e.fixed).collect());
+            if let Some((ns, c)) = &piece {
+                if *ns != notes || *c != clock {
+                    return Err(format!("{file}: notes or tempo differ from {first}"));
+                }
+            } else {
+                piece = Some((notes, clock));
+            }
+            refs.insert(pins);
+        }
+        let (notes, clock) = piece.ok_or(HELP)?;
+        data.push(
+            bem::crf::Example::new(&notes, &clock, refs).map_err(|e| format!("{first}: {e}"))?,
+        );
+    }
+    let weights = bem::crf::train(&data)?;
+    let values = weights.map(|v| v.to_string()).join(" ");
+    let mut file = fs::File::create_new(output).map_err(|e| e.to_string())?;
+    writeln!(file, "BEM-1 {values}").map_err(|e| e.to_string())
 }
 
 // Projected structured perceptron. Gold paths must satisfy the same hard constraints.

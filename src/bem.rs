@@ -1,4 +1,5 @@
 //! BEM-1: event-level dynamic programming. All finger indices are zero based.
+pub mod crf;
 use crate::{x, Note};
 use std::collections::HashMap;
 
@@ -34,7 +35,7 @@ fn cost(a: Features, b: Features) -> i64 {
     a.into_iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct Clock {
     pub divisions: i32,
     pub changes: std::collections::BTreeMap<i32, f64>,

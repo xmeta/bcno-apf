@@ -25,8 +25,11 @@ def run(manifest, binary, weights=None):
 def measure(tests, binary, configurations):
     binary = binary.resolve(strict=True)
     binary_hash = hashlib.sha256(binary.read_bytes()).hexdigest()
-    weights = next((w for w in configurations.values() if w is not None), None)
-    weight_hash = hashlib.sha256(weights.read_bytes()).hexdigest() if weights else None
+    def hashes():
+        return {m: hashlib.sha256(w.read_bytes()).hexdigest()
+                for m, w in configurations.items() if w is not None}
+
+    weights = hashes()
     models = tuple(configurations)
     rows, paired = {}, {}
     timings = {m: [] for m in models}
@@ -61,10 +64,11 @@ def measure(tests, binary, configurations):
             for q in (50, 95):
                 stats[f"p{q}_ms"] = values[math.ceil(len(values)*q/100)-1]
     if (hashlib.sha256(binary.read_bytes()).hexdigest() != binary_hash
-            or (weights and hashlib.sha256(weights.read_bytes()).hexdigest() != weight_hash)):
+            or hashes() != weights):
         raise ValueError("evaluation inputs changed during run")
     return dict(binary_sha256=binary_hash,
-                weights_sha256=weight_hash,
+                weights_sha256=next(iter(weights.values())) if len(weights) == 1 else None,
+                model_hashes=weights,
                 system=platform.platform(), processor=platform.processor(),
                 total=len(tests), paired_count=len(paired), models=summary, pieces=rows,
                 paired=bootstrap(paired) if len(models) == 2 and len(paired) >= 2 else None)
