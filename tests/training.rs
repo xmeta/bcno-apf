@@ -95,3 +95,120 @@ fn train_and_apply_on_synthetic_repetitions() {
     }
     fs::remove_dir(root).unwrap();
 }
+
+#[test]
+fn context_model_cli_contract() {
+    let root = std::env::temp_dir().join(format!(
+        "apf-context-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    fs::write(
+        root.join("input.xml"),
+        include_str!("../examples/scale.musicxml"),
+    )
+    .unwrap();
+    let model = concat!(
+        "BEM-2-context-v1 BEM-1-semitone-v2 scale=100 ioi_ms=150\n",
+        "span displacement non_thumb_crossing thumb_pass short_black rapid_repetition three_note speed_excess same_finger_pitch\n",
+        "single_normal 2 2 16 3 5 12 6 2 10\n",
+        "chord_normal 2 2 16 3 5 12 6 2 10\n",
+        "single_short 2 2 16 3 5 12 6 2 10\n",
+        "chord_short 2 2 16 3 5 12 6 2 10\n"
+    );
+    fs::write(root.join("model.bem2"), model).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_bcno-apf"))
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(run(&["input.xml", "bem1.xml"]).status.success());
+    let out = run(&["input.xml", "bem2.xml", "--context-model", "model.bem2"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("bem1.xml")).unwrap(),
+        fs::read_to_string(root.join("bem2.xml")).unwrap()
+    );
+
+    let before = fs::read_to_string(root.join("bem2.xml")).unwrap();
+    assert!(
+        !run(&["input.xml", "bem2.xml", "--context-model", "model.bem2"])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read_to_string(root.join("bem2.xml")).unwrap(), before);
+
+    fs::write(
+        root.join("weights"),
+        "BEM-1-semitone-v2 2 2 16 3 5 12 6 2 10\n",
+    )
+    .unwrap();
+    for args in [
+        vec![
+            "input.xml",
+            "bad-classic.xml",
+            "--context-model",
+            "model.bem2",
+            "--classic",
+        ],
+        vec![
+            "input.xml",
+            "bad-weights.xml",
+            "--context-model",
+            "model.bem2",
+            "--weights",
+            "weights",
+        ],
+        vec![
+            "input.xml",
+            "bad-auto.xml",
+            "--context-model",
+            "model.bem2",
+            "--auto-hands",
+        ],
+        vec![
+            "dummy.mid",
+            "bad-midi.json",
+            "--left",
+            "--context-model",
+            "model.bem2",
+        ],
+    ] {
+        let out = run(&args);
+        assert!(!out.status.success(), "unexpected success: {args:?}");
+        assert!(!root.join(args[1]).exists(), "created output: {args:?}");
+    }
+    fs::write(
+        root.join("bad.bem2"),
+        model.replace("context-v1", "context-v2"),
+    )
+    .unwrap();
+    fs::write(root.join("large.bem2"), " ".repeat(4097)).unwrap();
+    for args in [
+        vec!["input.xml", "bad1.xml", "--context-model", "bad.bem2"],
+        vec!["input.xml", "bad2.xml", "--context-model", "large.bem2"],
+        vec!["input.xml", "bad3.xml", "--context-model", "missing.bem2"],
+    ] {
+        let out = run(&args);
+        assert!(!out.status.success(), "unexpected success: {args:?}");
+        assert!(!root.join(args[1]).exists(), "created output: {args:?}");
+    }
+    let wide = r#"<score-partwise><part><measure><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>1</octave></pitch><duration>4</duration></note><note><chord/><pitch><step>D</step><octave>5</octave></pitch><duration>4</duration></note></measure></part></score-partwise>"#;
+    fs::write(root.join("wide.xml"), wide).unwrap();
+    let out = run(&["wide.xml", "wide-out.xml", "--context-model", "model.bem2"]);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("tick=0") && err.contains("pitches"), "{err}");
+    assert!(!root.join("wide-out.xml").exists());
+    fs::remove_dir_all(root).unwrap();
+}

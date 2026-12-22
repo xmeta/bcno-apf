@@ -10,15 +10,20 @@ pub type ContextWeights = [Features; 4];
 pub const MODEL_MAX_BYTES: usize = 4096;
 /// Production input length cap. Research-only training keeps its own 128-note cap.
 pub const MAX_NOTES: usize = 4096;
-/// Default attempted-transition budget per call.
-pub const MAX_TRANSITIONS: usize = 10_000_000;
-/// Default unique-state cap per attack layer.
-pub const MAX_STATES: usize = 10_000;
-/// Default retained trace cap. Mono counts one 25-byte row per note; sparse counts
-/// one row per retained state per layer, so the same cap does not bound memory equally.
-pub const MAX_TRACE: usize = 1_000_000;
+/// Default attempted-transition budget used by `solve`. These are solver defaults,
+/// not hard caps; `solve_limited` uses caller limits verbatim.
+pub const DEFAULT_TRANSITIONS: usize = 10_000_000;
+/// Default unique-state cap per attack layer used by `solve`.
+pub const DEFAULT_STATES: usize = 10_000;
+/// Default retained trace cap used by `solve`. Mono counts one 25-byte row per note;
+/// sparse counts one row per retained state per layer, so the same value does not
+/// bound memory equally. The transition budget counts DP attempts only: input and
+/// tempo-map validation, replay verification and allocations are outside it.
+pub const DEFAULT_TRACE: usize = 1_000_000;
 /// Short inter-onset interval threshold in milliseconds (inclusive).
 pub const IOI_SHORT_MS: i64 = 150;
+/// Model weight scale: file values are `round(weight * WEIGHT_SCALE)`.
+pub const WEIGHT_SCALE: i64 = 100;
 #[cfg(test)]
 const RESEARCH_MAX_NOTES: usize = 128;
 
@@ -28,29 +33,49 @@ fn context(attack: &Attack, first: bool) -> usize {
     usize::from(attack.notes.len() > 1) + 2 * usize::from(!first && attack.ms <= IOI_SHORT_MS)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ContextError {
     InvalidInput,
-    Infeasible,
-    TransitionLimit,
-    StateLimit,
-    TraceLimit,
+    Infeasible {
+        tick: i32,
+        pitches: Vec<i32>,
+    },
+    TransitionLimit {
+        tick: i32,
+    },
+    StateLimit {
+        tick: i32,
+    },
+    TraceLimit {
+        tick: i32,
+    },
     NumericalError,
     /// Only returned when a beam width is set and no state survives an attack.
-    BeamExhausted,
+    BeamExhausted {
+        tick: i32,
+        pitches: Vec<i32>,
+    },
 }
 
 impl std::fmt::Display for ContextError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::InvalidInput => "invalid contextual input",
-            Self::Infeasible => "no feasible fingering",
-            Self::TransitionLimit => "transition limit reached",
-            Self::StateLimit => "state limit reached",
-            Self::TraceLimit => "trace limit reached",
-            Self::NumericalError => "numerical or verification error",
-            Self::BeamExhausted => "beam search exhausted",
-        })
+        match self {
+            Self::InvalidInput => f.write_str("invalid contextual input"),
+            Self::Infeasible { tick, pitches } => write!(
+                f,
+                "no feasible fingering at tick={tick}, model pitches={pitches:?}"
+            ),
+            Self::TransitionLimit { tick } => {
+                write!(f, "transition limit reached at tick={tick}")
+            }
+            Self::StateLimit { tick } => write!(f, "state limit reached at tick={tick}"),
+            Self::TraceLimit { tick } => write!(f, "trace limit reached at tick={tick}"),
+            Self::NumericalError => f.write_str("numerical or verification error"),
+            Self::BeamExhausted { tick, pitches } => write!(
+                f,
+                "beam search exhausted at tick={tick}, model pitches={pitches:?}"
+            ),
+        }
     }
 }
 impl std::error::Error for ContextError {}
@@ -65,9 +90,9 @@ pub struct InferenceLimits {
 impl Default for InferenceLimits {
     fn default() -> Self {
         Self {
-            transitions: MAX_TRANSITIONS,
-            states: MAX_STATES,
-            trace: MAX_TRACE,
+            transitions: DEFAULT_TRANSITIONS,
+            states: DEFAULT_STATES,
+            trace: DEFAULT_TRACE,
         }
     }
 }
@@ -111,14 +136,14 @@ fn valid_input(notes: &[Note], pins: &[Option<usize>], clock: &Clock) -> bool {
 
 fn map_failure(failure: SearchFailure, width: Option<usize>) -> ContextError {
     match failure {
-        SearchFailure::TransitionLimit { .. } => ContextError::TransitionLimit,
-        SearchFailure::StateLimit { .. } => ContextError::StateLimit,
-        SearchFailure::TraceLimit { .. } => ContextError::TraceLimit,
-        SearchFailure::NoFeasibleState { .. } => {
+        SearchFailure::TransitionLimit { tick, .. } => ContextError::TransitionLimit { tick },
+        SearchFailure::StateLimit { tick, .. } => ContextError::StateLimit { tick },
+        SearchFailure::TraceLimit { tick, .. } => ContextError::TraceLimit { tick },
+        SearchFailure::NoFeasibleState { tick, pitches, .. } => {
             if width.is_some() {
-                ContextError::BeamExhausted
+                ContextError::BeamExhausted { tick, pitches }
             } else {
-                ContextError::Infeasible
+                ContextError::Infeasible { tick, pitches }
             }
         }
         SearchFailure::VerificationFailed => ContextError::NumericalError,
@@ -129,6 +154,8 @@ fn map_failure(failure: SearchFailure, width: Option<usize>) -> ContextError {
 /// Empty input (with empty pins) returns an empty path and zero cost.
 /// Inputs are validated before any search. With validated bounds the i64 objective
 /// cannot overflow: at most 5 simultaneous notes, 4096 attacks and weights <= 1000.
+/// Uses `InferenceLimits::default()`. The transition budget counts DP attempts only;
+/// tempo-map validation, replay verification and allocation/RSS are outside it.
 pub fn solve(
     notes: &[Note],
     pins: &[Option<usize>],
@@ -185,7 +212,9 @@ pub fn solve_limited(
         .map_err(|failure| map_failure(failure, width))
 }
 
-const MODEL_HEADER: &str = "BEM-2-context-v1 BEM-1-semitone-v2 scale=100 ioi_ms=150";
+fn model_header() -> String {
+    format!("BEM-2-context-v1 BEM-1-semitone-v2 scale={WEIGHT_SCALE} ioi_ms={IOI_SHORT_MS}")
+}
 const MODEL_FEATURES: &str = "span displacement non_thumb_crossing thumb_pass short_black rapid_repetition three_note speed_excess same_finger_pitch";
 const MODEL_CONTEXTS: [&str; 4] = [
     "single_normal",
@@ -198,7 +227,7 @@ pub fn encode_model(weights: ContextWeights) -> Result<String, ContextError> {
     if !valid_weights(weights) {
         return Err(ContextError::InvalidInput);
     }
-    let mut out = format!("{MODEL_HEADER}\n{MODEL_FEATURES}\n");
+    let mut out = format!("{}\n{MODEL_FEATURES}\n", model_header());
     for (name, row) in MODEL_CONTEXTS.iter().zip(weights) {
         out.push_str(name);
         for v in row {
@@ -213,8 +242,9 @@ pub fn decode_model(input: &str) -> Result<ContextWeights, ContextError> {
     if input.len() > MODEL_MAX_BYTES {
         return Err(ContextError::InvalidInput);
     }
+    let header = model_header();
     let mut lines = input.lines();
-    if lines.next() != Some(MODEL_HEADER) || lines.next() != Some(MODEL_FEATURES) {
+    if lines.next() != Some(header.as_str()) || lines.next() != Some(MODEL_FEATURES) {
         return Err(ContextError::InvalidInput);
     }
     let mut weights = [[0; 9]; 4];
@@ -249,6 +279,15 @@ pub fn decode_model(input: &str) -> Result<ContextWeights, ContextError> {
 #[cfg(test)]
 mod research {
     use super::*;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) enum ResearchError {
+        InvalidInput,
+        Infeasible,
+        TransitionLimit,
+        StateLimit,
+        NumericalError,
+    }
 
     // Research reference MAP: keeps complete paths and performs no resource limits.
     pub(super) fn decode(
@@ -310,14 +349,14 @@ mod research {
         clock: &Clock,
         weights: [[f64; 9]; 4],
         remaining: &mut usize,
-    ) -> Result<(f64, [[f64; 9]; 4]), ContextError> {
+    ) -> Result<(f64, [[f64; 9]; 4]), ResearchError> {
         if !valid_input(notes, pins, clock)
             || weights
                 .iter()
                 .flatten()
                 .any(|w| !w.is_finite() || w.abs() > 1000.)
         {
-            return Err(ContextError::InvalidInput);
+            return Err(ResearchError::InvalidInput);
         }
         let mut local = 1_000_000usize;
         let mut layer = vec![(State::default(), (0., [[0.; 9]; 4]))];
@@ -348,7 +387,7 @@ mod research {
             for (old, (z, mean)) in layer {
                 for &fs in &candidates {
                     if *remaining == 0 || local == 0 {
-                        return Err(ContextError::TransitionLimit);
+                        return Err(ResearchError::TransitionLimit);
                     }
                     *remaining -= 1;
                     local -= 1;
@@ -370,7 +409,7 @@ mod research {
                             merge(&mut next[i].1, item);
                         } else {
                             if next.len() >= 10000 {
-                                return Err(ContextError::StateLimit);
+                                return Err(ResearchError::StateLimit);
                             }
                             indices.insert(state, next.len());
                             next.push((state, item));
@@ -379,14 +418,14 @@ mod research {
                 }
             }
             if next.is_empty() {
-                return Err(ContextError::Infeasible);
+                return Err(ResearchError::Infeasible);
             }
             layer = next;
             prev = on;
             start = end;
         }
         let mut values = layer.into_iter().map(|(_, v)| v);
-        let mut result = values.next().ok_or(ContextError::Infeasible)?;
+        let mut result = values.next().ok_or(ResearchError::Infeasible)?;
         for v in values {
             merge(&mut result, v);
         }
@@ -404,15 +443,15 @@ mod research {
         data: &[Sample<'_>],
         w: Parameters,
         remaining: &mut usize,
-    ) -> Result<(f64, Parameters), ContextError> {
+    ) -> Result<(f64, Parameters), ResearchError> {
         if data.is_empty() {
-            return Err(ContextError::InvalidInput);
+            return Err(ResearchError::InvalidInput);
         }
         let mut loss = 0.;
         let mut grad = [[0.; 9]; 4];
         for &(notes, pins, clock) in data {
             if !valid_input(notes, pins, clock) || !pins.iter().any(Option::is_some) {
-                return Err(ContextError::InvalidInput);
+                return Err(ResearchError::InvalidInput);
             }
             let (z, a) = partition_limited(notes, &vec![None; notes.len()], clock, w, remaining)?;
             let (q, b) = partition_limited(notes, pins, clock, w, remaining)?;
@@ -430,7 +469,7 @@ mod research {
             }
         }
         if !loss.is_finite() || grad.iter().flatten().any(|v| !v.is_finite()) {
-            return Err(ContextError::NumericalError);
+            return Err(ResearchError::NumericalError);
         }
         Ok((loss, grad))
     }
@@ -457,7 +496,7 @@ mod research {
     pub(super) fn train_limited(
         data: &[Sample<'_>],
         mut remaining: usize,
-    ) -> Result<TrainingResult, ContextError> {
+    ) -> Result<TrainingResult, ResearchError> {
         let mut w = [DEFAULT.map(|v| v as f64 / 10.); 4];
         let mut current = objective_limited(data, w, &mut remaining)?;
         let initial = current.0;
@@ -472,7 +511,7 @@ mod research {
                 });
                 let next = match objective_limited(data, candidate, &mut remaining) {
                     Ok(v) => v,
-                    Err(ContextError::TransitionLimit) => {
+                    Err(ResearchError::TransitionLimit) => {
                         stop = Stop::Budget;
                         break 'outer;
                     }
@@ -509,22 +548,22 @@ mod research {
         })
     }
 
-    pub(super) const QUANT_SCALE: f64 = 100.;
-    pub(super) fn quantize(w: Parameters) -> Result<ContextWeights, ContextError> {
+    pub(super) const QUANT_SCALE: f64 = WEIGHT_SCALE as f64;
+    pub(super) fn quantize(w: Parameters) -> Result<ContextWeights, ResearchError> {
         if w.iter()
             .flatten()
             .any(|v| !v.is_finite() || !(0. ..=10.).contains(v))
         {
-            return Err(ContextError::InvalidInput);
+            return Err(ResearchError::InvalidInput);
         }
         Ok(w.map(|row| row.map(|v| (v * QUANT_SCALE).round() as i64)))
     }
     pub(super) fn quantized_objective(
         data: &[Sample<'_>],
         w: ContextWeights,
-    ) -> Result<f64, ContextError> {
+    ) -> Result<f64, ResearchError> {
         if !valid_weights(w) {
-            return Err(ContextError::InvalidInput);
+            return Err(ResearchError::InvalidInput);
         }
         let dequantized = w.map(|row| row.map(|v| v as f64 / QUANT_SCALE));
         Ok(objective_limited(data, dequantized, &mut 20_000_000)?.0)
@@ -865,11 +904,11 @@ fn contextual_shared_budget() {
     assert_eq!(budget, 0);
     assert_eq!(
         partition_limited(&notes, &[None], &clock, w, &mut budget),
-        Err(ContextError::TransitionLimit)
+        Err(ResearchError::TransitionLimit)
     );
     assert_eq!(
         partition_limited(&notes, &[], &clock, w, &mut budget),
-        Err(ContextError::InvalidInput)
+        Err(ResearchError::InvalidInput)
     );
     let data = [(&notes[..], &[Some(0)][..], &clock)];
     assert!(objective_limited(&data, w, &mut 5).is_err());
@@ -891,17 +930,17 @@ fn contextual_invalid_inputs() {
     let mut budget = 100;
     assert_eq!(
         partition_limited(&notes, &[Some(5)], &clock, w, &mut budget),
-        Err(ContextError::InvalidInput)
+        Err(ResearchError::InvalidInput)
     );
     assert_eq!(
         partition_limited(&notes, &[None], &Clock::default(), w, &mut budget),
-        Err(ContextError::InvalidInput)
+        Err(ResearchError::InvalidInput)
     );
     assert_eq!(budget, 100);
     let data = [(&notes[..], &[Some(0)][..], &clock)];
     assert_eq!(
         objective_limited(&data, w, &mut 5),
-        Err(ContextError::TransitionLimit)
+        Err(ResearchError::TransitionLimit)
     );
 }
 
@@ -919,7 +958,7 @@ fn contextual_training_budget_result() {
     let data = [(&notes[..], &[Some(0)][..], &clock)];
     assert!(matches!(
         train_limited(&data, 5),
-        Err(ContextError::TransitionLimit)
+        Err(ResearchError::TransitionLimit)
     ));
     let r = train_limited(&data, 6).unwrap();
     assert_eq!(r.stop, Stop::Budget);
@@ -955,7 +994,7 @@ fn contextual_quantization_contract() {
     assert_eq!(quantize([[10.; 9]; 4]).unwrap(), [[1000; 9]; 4]);
     assert_eq!(quantize([[0.; 9]; 4]).unwrap(), [[0; 9]; 4]);
     for v in [f64::NAN, f64::INFINITY, -0.01, 10.01] {
-        assert_eq!(quantize([[v; 9]; 4]), Err(ContextError::InvalidInput));
+        assert_eq!(quantize([[v; 9]; 4]), Err(ResearchError::InvalidInput));
     }
     let notes = [
         Note {
@@ -1438,12 +1477,40 @@ fn contextual_api_validation_and_fixed_fingers() {
     ];
     assert_eq!(
         solve(&wide, &[None; 2], &clock, None, w),
-        Err(ContextError::Infeasible)
+        Err(ContextError::Infeasible {
+            tick: 0,
+            pitches: vec![60, 76]
+        })
     );
     assert_eq!(
         solve(&wide, &[None; 2], &clock, Some(1), w),
-        Err(ContextError::BeamExhausted)
+        Err(ContextError::BeamExhausted {
+            tick: 0,
+            pitches: vec![60, 76]
+        })
     );
+    let six = [60, 61, 62, 63, 64, 65].map(|p| Note { p, on: 0, off: 4 });
+    assert_eq!(
+        solve(&six, &[None; 6], &clock, None, w),
+        Err(ContextError::Infeasible {
+            tick: 0,
+            pitches: vec![60, 61, 62, 63, 64, 65]
+        })
+    );
+    let late = [Note {
+        p: 60,
+        on: i32::MAX - 1,
+        off: i32::MAX,
+    }];
+    for bpm in [1e-300, 1e-9, 1.0, 1e9, 1e300] {
+        let clock = Clock {
+            divisions: 4,
+            override_bpm: Some(bpm),
+            ..Default::default()
+        };
+        let plan = solve(&late, &[None], &clock, None, w).unwrap();
+        assert_eq!(plan.path.len(), 1);
+    }
 }
 
 #[test]
@@ -1481,15 +1548,15 @@ fn contextual_limits_and_beam_contract() {
                 transitions: 0,
                 ..exact
             },
-            ContextError::TransitionLimit,
+            ContextError::TransitionLimit { tick: 0 },
         ),
         (
             InferenceLimits { states: 0, ..exact },
-            ContextError::StateLimit,
+            ContextError::StateLimit { tick: 0 },
         ),
         (
             InferenceLimits { trace: 0, ..exact },
-            ContextError::TraceLimit,
+            ContextError::TraceLimit { tick: 0 },
         ),
     ] {
         assert_eq!(
@@ -1519,7 +1586,7 @@ fn contextual_limits_and_beam_contract() {
                 ..tight
             }
         ),
-        Err(ContextError::TransitionLimit)
+        Err(ContextError::TransitionLimit { tick: 1 })
     );
     let sparse_notes = [
         Note {
@@ -1544,15 +1611,15 @@ fn contextual_limits_and_beam_contract() {
                 transitions: 0,
                 ..exact
             },
-            ContextError::TransitionLimit,
+            ContextError::TransitionLimit { tick: 0 },
         ),
         (
             InferenceLimits { states: 0, ..exact },
-            ContextError::StateLimit,
+            ContextError::StateLimit { tick: 0 },
         ),
         (
             InferenceLimits { trace: 0, ..exact },
-            ContextError::TraceLimit,
+            ContextError::TraceLimit { tick: 0 },
         ),
     ] {
         assert_eq!(
@@ -1592,7 +1659,7 @@ fn contextual_limits_and_beam_contract() {
                 trace: 1000,
             }
         ),
-        Err(ContextError::StateLimit)
+        Err(ContextError::StateLimit { tick: 0 })
     );
     assert_eq!(
         solve_limited(
@@ -1623,7 +1690,7 @@ fn contextual_limits_and_beam_contract() {
                 trace: 2,
             }
         ),
-        Err(ContextError::TraceLimit)
+        Err(ContextError::TraceLimit { tick: 2 })
     );
     // Merging into an existing state is allowed at the exact state cap.
     let sparse_exact = solve(&tapped, &[None; 3], &clock, Some(64), [DEFAULT; 4]).unwrap();
@@ -1639,12 +1706,12 @@ fn contextual_limits_and_beam_contract() {
                 assert_eq!(plan, sparse_exact);
                 break;
             }
-            Err(ContextError::StateLimit) => cap += 1,
+            Err(ContextError::StateLimit { .. }) => cap += 1,
             Err(e) => panic!("unexpected error: {e}"),
         }
     }
     assert!(cap > 1);
-    assert_eq!(
+    assert!(matches!(
         solve_limited(
             &tapped,
             &[None; 3],
@@ -1657,8 +1724,8 @@ fn contextual_limits_and_beam_contract() {
                 trace: 1000,
             }
         ),
-        Err(ContextError::StateLimit)
-    );
+        Err(ContextError::StateLimit { .. })
+    ));
     // Beam width 1 keeps a zero-cost finger for the held black-key note, but the
     // pinned second note can only follow finger 0. Exact search succeeds.
     let beam_notes = [
@@ -1679,15 +1746,23 @@ fn contextual_limits_and_beam_contract() {
     assert_eq!(exact_plan.total_cost, cost(exact_plan.features, DEFAULT));
     assert_eq!(
         solve(&beam_notes, &pins, &clock, Some(1), [DEFAULT; 4]),
-        Err(ContextError::BeamExhausted)
+        Err(ContextError::BeamExhausted {
+            tick: 1,
+            pitches: vec![62]
+        })
     );
 }
 
 #[test]
 fn contextual_model_roundtrip_and_inference() {
+    assert_eq!(
+        model_header(),
+        "BEM-2-context-v1 BEM-1-semitone-v2 scale=100 ioi_ms=150"
+    );
     let weights =
         std::array::from_fn(|c| std::array::from_fn(|j| ((c * 31 + j * 17) % 1001) as i64));
     let encoded = encode_model(weights).unwrap();
+    assert_eq!(encoded.lines().next(), Some(model_header().as_str()));
     let decoded = decode_model(&encoded).unwrap();
     assert_eq!(decoded, weights);
     assert_eq!(
@@ -1772,6 +1847,8 @@ fn contextual_long_mono_and_input_cap() {
     assert!(valid(&notes, &pins, &plan.path));
     assert_eq!(plan.total_cost, cost(plan.features, DEFAULT));
     assert_eq!(solve(&notes, &pins, &clock, None, weights).unwrap(), plan);
+    let heavy = solve(&notes, &pins, &clock, None, [[1000; 9]; 4]).unwrap();
+    assert_eq!(heavy.total_cost, cost(heavy.features, [1000; 9]));
 
     let too_long = make(MAX_NOTES + 1);
     let pins = vec![None; too_long.len()];
