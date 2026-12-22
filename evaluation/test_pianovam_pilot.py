@@ -78,3 +78,11 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(s["by_status"],{"feasible":{"windows":2,"notes":6},"timeout":{"windows":1,"notes":3}})
         self.assertEqual(s["by_recording"]["a"]["timeout"],{"windows":1,"notes":3})
         self.assertEqual(s["by_recording"]["b"]["feasible"],{"windows":1,"notes":4})
+
+    def test_failure_event(self):
+        from pianovam_pilot import failure_event
+        prefix = "free hand 1: no feasible training path"
+        self.assertEqual(failure_event(prefix+"; start=3 end=5 onset=12 prior_states=10 candidates=0\n"),
+                         dict(start=3,end=5,onset=12,prior_states=10,candidates=0))
+        for bad in (prefix, prefix+"; start=3 end=3 onset=12 prior_states=10 candidates=0", prefix+"; start=3 end=5 onset=12 prior_states=0 candidates=0"):
+            self.assertIsNone(failure_event(bad))
