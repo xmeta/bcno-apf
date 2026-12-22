@@ -293,3 +293,7 @@ indices. Ties retain the first minimum in deterministic traversal order.
 Each hand has a one-million attempted-transition budget and a bounded trace;
 resource failures are errors, not approximate results. A release is a
 model-relative incompatibility, not proof of annotation error.
+
+### Partial context teacher export
+
+`bcno-apf export-partial-context REF.xml OUTPUT.xml` writes a new plain XML file, never overwriting an existing destination. It removes only technical fingering elements selected by the minimum-release witness; normalized same-key attacks can map to multiple XML marks, so mark counts need not equal normalized release counts. Ties are rejected. Invalid input, infeasible schedules, resource limits and references with no retained labels fail without publishing output. This is model-relative masking, not correction of human fingering.
