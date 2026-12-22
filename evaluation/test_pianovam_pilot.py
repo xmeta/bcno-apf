@@ -47,3 +47,24 @@ class PilotTests(unittest.TestCase):
                 manifest.write_text(json.dumps(dict(windows=bad)))
                 with self.assertRaises(ValueError):
                     pilot(root,binary)
+
+    def test_check_only(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root/"binary"
+            binary.write_bytes(b"binary")
+            rows = []
+            for i in range(4):
+                name = f"window-{i}.xml"
+                (root/name).write_bytes(b"xml")
+                rows.append(dict(file=name, notes=1, sha256=hashlib.sha256(b"xml").hexdigest()))
+            (root/"manifest.json").write_text(json.dumps(dict(windows=rows)))
+            outcomes = [(0,b"CONTEXT_CHECK feasible",b""),(1,b"",b"free hand 1: no feasible training path"),(1,b"",b"reference 1 hand 2: no feasible training path"),(1,b"",b"free hand 2: training transition limit reached")]
+            def run(args, **kwargs):
+                self.assertEqual(args[1],"check-context")
+                code, stdout, stderr = outcomes.pop(0)
+                return subprocess.CompletedProcess(args,code,stdout,stderr)
+            with patch("pianovam_pilot.subprocess.run",side_effect=run):
+                result = pilot(root,binary,4,check_only=True)
+            self.assertEqual(result["mode"],"check")
+            self.assertEqual([r["status"] for r in result["results"]],["feasible","free_infeasible","reference_infeasible","resource_limit"])

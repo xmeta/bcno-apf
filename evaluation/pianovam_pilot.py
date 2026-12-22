@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 
-def pilot(root, binary, count=32, timeout=30):
+def pilot(root, binary, count=32, timeout=30, check_only=False):
     if not isinstance(count,int) or count <= 0 or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("invalid count or timeout")
     manifest_bytes = (root/"manifest.json").read_bytes()
@@ -37,12 +37,21 @@ def pilot(root, binary, count=32, timeout=30):
             returncode = None
             start = time.monotonic()
             try:
-                proc = subprocess.run([str(binary.resolve()), "train-context", str(model), str(snapshot.resolve())],
+                command = [str(binary.resolve()), "check-context", str(snapshot.resolve())] if check_only else [str(binary.resolve()), "train-context", str(model), str(snapshot.resolve())]
+                proc = subprocess.run(command,
                                       capture_output=True, timeout=timeout)
                 returncode = proc.returncode
                 status = "exit_zero" if proc.returncode == 0 else "failed"
                 diagnostic = proc.stderr.decode("utf-8", errors="replace")
-                if returncode == 0:
+                if check_only:
+                    if returncode == 0 and proc.stdout.strip() == b"CONTEXT_CHECK feasible":
+                        status = "feasible"
+                    elif returncode != 0:
+                        match = re.search(r"(free|reference [0-9]+) hand ([12]): (no feasible training path|training transition limit reached|training state limit reached)", diagnostic)
+                        if match:
+                            stage, hand, reason = match.groups()
+                            status = ("free_infeasible" if stage == "free" else "reference_infeasible") if reason == "no feasible training path" else "resource_limit"
+                elif returncode == 0:
                     try:
                         lines = [line[8:] for line in diagnostic.splitlines() if line.startswith("CONTEXT ")]
                         d = json.loads(lines[0]) if len(lines)==1 else {}
@@ -50,7 +59,7 @@ def pilot(root, binary, count=32, timeout=30):
                             status = "success"
                     except (ValueError, KeyError, TypeError):
                         pass
-                if proc.returncode != 0 and "no feasible training path" in diagnostic:
+                if not check_only and proc.returncode != 0 and "no feasible training path" in diagnostic:
                     status = "infeasible"
             except subprocess.TimeoutExpired:
                 status, diagnostic = "timeout", ""
@@ -61,7 +70,7 @@ def pilot(root, binary, count=32, timeout=30):
         raise ValueError("binary changed")
     return dict(manifest_sha256=hashlib.sha256(manifest_bytes).hexdigest(), binary_sha256=binary_hash,
                 revision=manifest.get("revision"), selection="sha256-filename", requested=count,
-                actual=len(rows), timeout=timeout, results=results)
+                actual=len(rows), timeout=timeout, mode="check" if check_only else "train", results=results)
 
 
 if __name__ == "__main__":
@@ -70,7 +79,8 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("--count", type=int, default=32)
     parser.add_argument("--timeout", type=float, default=30)
+    parser.add_argument("--check-only", action="store_true")
     args = parser.parse_args()
     if args.count <= 0:
         parser.error("count must be positive")
-    print(json.dumps(pilot(args.root,args.binary,args.count,args.timeout),indent=2))
+    print(json.dumps(pilot(args.root,args.binary,args.count,args.timeout,args.check_only),indent=2))
