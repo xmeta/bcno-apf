@@ -5,6 +5,10 @@ use super::*;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Failure {
     Budget,
+    BeamExhausted { tick: i32, pitches: Vec<i32> },
+    TransitionLimit { tick: i32 },
+    StateLimit { tick: i32 },
+    TraceLimit { tick: i32 },
     Infeasible,
     Invalid,
 }
@@ -422,7 +426,11 @@ fn search_with_incumbent(
             for (old, score, parent) in &layer {
                 for &r in &cs[0] {
                     for &l in &cs[1] {
-                        remaining = remaining.checked_sub(1).ok_or(Failure::Budget)?;
+                        remaining = remaining.checked_sub(1).ok_or(if beam.is_some() {
+                            Failure::TransitionLimit { tick: on }
+                        } else {
+                            Failure::Budget
+                        })?;
                         let mut state = *old;
                         let mut value = *score;
                         let mut feasible = true;
@@ -473,7 +481,11 @@ fn search_with_incumbent(
                             }
                         } else {
                             if dest.len() >= 10_000 {
-                                return Err(Failure::Budget);
+                                return Err(if beam.is_some() {
+                                    Failure::StateLimit { tick: on }
+                                } else {
+                                    Failure::Budget
+                                });
                             }
                             index.insert(state, dest.len());
                             dest.push((state, value, *parent, candidate));
@@ -484,7 +496,10 @@ fn search_with_incumbent(
         }
         if dest.is_empty() {
             return Err(if beam.is_some() {
-                Failure::Budget
+                Failure::BeamExhausted {
+                    tick: on,
+                    pitches: ids.iter().map(|&i| notes[i].p).collect(),
+                }
             } else {
                 Failure::Infeasible
             });
@@ -496,7 +511,11 @@ fn search_with_incumbent(
         layer.clear();
         for (state, value, parent, assignment) in dest {
             if trace.len() >= 1_000_000 {
-                return Err(Failure::Budget);
+                return Err(if beam.is_some() {
+                    Failure::TraceLimit { tick: on }
+                } else {
+                    Failure::Budget
+                });
             }
             layer.push((state, value, trace.len()));
             trace.push((parent, start, assignment));
@@ -1447,7 +1466,7 @@ fn joint_beam_long_replay() {
     );
     assert_eq!(
         joint_beam(&notes, &pins, &clock, DEFAULT, 16, 1),
-        Err(Failure::Budget)
+        Err(Failure::TransitionLimit { tick: 0 })
     );
 }
 
@@ -1566,4 +1585,42 @@ fn crossing_penalty_replay() {
                 + w * inverted_pairs(&notes, &path).unwrap() as i64
         );
     }
+}
+
+#[test]
+fn beam_exhaustion_diagnostic() {
+    let notes = [
+        Note {
+            p: 21,
+            on: 4,
+            off: 8,
+        },
+        Note {
+            p: 60,
+            on: 4,
+            off: 8,
+        },
+        Note {
+            p: 108,
+            on: 4,
+            off: 8,
+        },
+    ];
+    assert_eq!(
+        joint_beam(
+            &notes,
+            &[None; 3],
+            &Clock {
+                divisions: 4,
+                ..Default::default()
+            },
+            DEFAULT,
+            16,
+            100000
+        ),
+        Err(Failure::BeamExhausted {
+            tick: 4,
+            pitches: vec![21, 60, 108]
+        })
+    );
 }
