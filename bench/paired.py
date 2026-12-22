@@ -1,7 +1,6 @@
 """Run from repo root on Windows with Python 3 and psutil. Pass two git revisions."""
 import csv
 import hashlib
-import platform
 import subprocess as sp
 import sys
 import tempfile
@@ -51,7 +50,8 @@ if __name__ == "__main__":
                                 us, peak, cost, path = sample(exe, model, kind, n)
                                 if ref is None:
                                     ref = cost, path
-                                assert ref == (cost, path)
+                                if ref != (cost, path):
+                                    raise RuntimeError(f"mismatch: {model}, {kind}, {n}, {sha}")
                                 w.writerow([sha, model, kind, n, trial, us, peak, cost,
                                             hashlib.sha256(path).hexdigest()])
                         out.flush()
