@@ -1,0 +1,4 @@
+﻿# Experimental BEM-1
+Run cargo test --release and cargo run --release -- --bench-bem.
+Baseline ee875a3c0a0cc3be8485e1fbf31a1a5a3f47577f; Windows Rust 1.100.1.
+CSV: median of five solver runs, three synthetic repeating patterns, tuned on these same fixtures. Feasible means simplified BEM pair constraints, not anatomical validation. No PIG, human evaluation or competitor execution. BEM is slower and has no demonstrated accuracy gain. Existing MusicXML path unchanged. Experimental uncalibrated integer span limits, black-key penalty (not full 2D geometry), event centroid pose, three-event motion penalty. No tempo-dependent cost, personal profiles or learned weights yet. Exhaustive oracle shares transition function. Do not claim SOTA. Next: fixed-array monophonic DP, held-note benchmark, independent reference and held-out PIG.

@@ -1,3 +1,4 @@
+mod bem;
 #[cfg(test)]
 mod legacy;
 mod score;
@@ -250,6 +251,10 @@ fn synth(kind: usize, n: usize) -> Vec<Note> {
         .collect()
 }
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--bench-bem") {
+        bem::benchmark();
+        return;
+    }
     if let Err(e) = score::run() {
         eprintln!("エラー: {e}");
         std::process::exit(1);
