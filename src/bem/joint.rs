@@ -269,3 +269,189 @@ fn exhaustive_hand_and_finger_cost() {
         Err(Failure::Budget)
     );
 }
+
+// Bounded exact event DP, independent hand costs, same semantics as oracle.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+struct JointState {
+    hands: [State; 2],
+    last: [i32; 2],
+}
+
+fn event_dp(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+    budget: usize,
+) -> Result<(i64, Vec<(usize, usize)>), Failure> {
+    if notes.len() != pins.len()
+        || notes
+            .iter()
+            .any(|n| n.on < 0 || n.off <= n.on || !(21..=108).contains(&n.p))
+        || pins.iter().flatten().any(|&f| f >= 5)
+        || weights.iter().any(|w| !(0..=1000).contains(w))
+        || clock.divisions < 0
+        || clock
+            .changes
+            .iter()
+            .any(|(&t, &b)| t < 0 || !b.is_finite() || b <= 0.)
+        || clock
+            .override_bpm
+            .is_some_and(|b| !b.is_finite() || b <= 0.)
+    {
+        return Err(Failure::Invalid);
+    }
+
+    if notes.len() > 128 || budget > 1_000_000 || budget == 0 {
+        return Err(Failure::Budget);
+    }
+    let mut order: Vec<_> = (0..notes.len()).collect();
+    order.sort_by_key(|&i| (notes[i].on, notes[i].p, i));
+    let mut layer = vec![(JointState::default(), 0i64, vec![(0, 0); notes.len()])];
+    let mut remaining = budget;
+    let mut start = 0;
+    while start < order.len() {
+        let on = notes[order[start]].on;
+        let end = start + order[start..].partition_point(|&i| notes[i].on == on);
+        let ids = &order[start..end];
+        if ids.len() > 10 {
+            return Err(Failure::Infeasible);
+        }
+        let next = order.get(end).map_or(i32::MAX, |&i| notes[i].on);
+        let mut dest = Vec::<(JointState, i64, Vec<(usize, usize)>)>::new();
+        let mut index = HashMap::<JointState, usize>::new();
+        for mask in 0..(1usize << ids.len()) {
+            let mut groups = [Vec::new(), Vec::new()];
+            for (j, &i) in ids.iter().enumerate() {
+                let h = (mask >> j) & 1;
+                let mut n = notes[i];
+                if h == 1 {
+                    n.p = 124 - n.p;
+                }
+                groups[h].push((i, n));
+            }
+            if groups.iter().any(|g| g.len() > 5) {
+                continue;
+            }
+            for g in &mut groups {
+                g.sort_by_key(|(i, n)| (n.p, *i));
+            }
+            let ns = groups
+                .each_ref()
+                .map(|g| g.iter().map(|(_, n)| *n).collect::<Vec<_>>());
+            let cs = groups.each_ref().map(|g| {
+                if g.is_empty() {
+                    vec![[0; 5]]
+                } else {
+                    choices(&g.iter().map(|(i, _)| pins[*i]).collect::<Vec<_>>())
+                }
+            });
+            for (old, score, path) in &layer {
+                for &r in &cs[0] {
+                    for &l in &cs[1] {
+                        remaining = remaining.checked_sub(1).ok_or(Failure::Budget)?;
+                        let mut state = *old;
+                        let mut value = *score;
+                        let mut feasible = true;
+                        for (h, fs) in [r, l].into_iter().enumerate() {
+                            if ns[h].is_empty() {
+                                for held in &mut state.hands[h].held {
+                                    if held.is_some_and(|n| n.off <= next) {
+                                        *held = None;
+                                    }
+                                }
+                            } else {
+                                let attack = Attack {
+                                    notes: &ns[h],
+                                    ms: clock.ms(old.last[h], on),
+                                    next,
+                                };
+                                let Some((s, phi)) = attack.advance(old.hands[h], fs) else {
+                                    feasible = false;
+                                    break;
+                                };
+                                state.hands[h] = s;
+                                state.last[h] = on;
+                                value += cost(phi, weights);
+                            }
+                        }
+                        if !feasible {
+                            continue;
+                        }
+                        let mut candidate = path.clone();
+                        for (h, fs) in [r, l].into_iter().enumerate() {
+                            for ((i, _), f) in groups[h].iter().zip(fs) {
+                                candidate[*i] = (h, f);
+                            }
+                        }
+                        if let Some(&k) = index.get(&state) {
+                            if (value, &candidate) < (dest[k].1, &dest[k].2) {
+                                dest[k] = (state, value, candidate);
+                            }
+                        } else {
+                            if dest.len() >= 10_000 {
+                                return Err(Failure::Budget);
+                            }
+                            index.insert(state, dest.len());
+                            dest.push((state, value, candidate));
+                        }
+                    }
+                }
+            }
+        }
+        if dest.is_empty() {
+            return Err(Failure::Infeasible);
+        }
+        layer = dest;
+        start = end;
+    }
+    layer
+        .into_iter()
+        .map(|(_, c, p)| (c, p))
+        .min()
+        .ok_or(Failure::Infeasible)
+}
+
+#[test]
+fn event_dp_matches_oracle() {
+    let clock = Clock {
+        divisions: 8,
+        ..Clock::default()
+    };
+    for seed in 0..24 {
+        let notes: Vec<_> = (0..4)
+            .map(|i| Note {
+                p: 48 + (seed * 7 + i * 11) % 37,
+                on: (i / 2) * 4,
+                off: (i / 2) * 4 + 1 + (seed + i) % 7,
+            })
+            .collect();
+        let pins = [None, Some((seed % 5) as usize), None, None];
+        let expected = oracle(&notes, &pins, &clock, DEFAULT, 16);
+        let actual = event_dp(&notes, &pins, &clock, DEFAULT, 1_000_000);
+        assert_eq!(
+            actual.as_ref().map(|v| v.0),
+            expected.as_ref().map(|v| v.0),
+            "seed={seed}"
+        );
+        assert_eq!(actual, event_dp(&notes, &pins, &clock, DEFAULT, 1_000_000));
+    }
+    let notes = [
+        Note {
+            p: 25,
+            on: 0,
+            off: 2,
+        },
+        Note {
+            p: 74,
+            on: 0,
+            off: 2,
+        },
+    ];
+    assert_eq!(
+        event_dp(&notes, &[None; 2], &clock, DEFAULT, 1),
+        Err(Failure::Budget)
+    );
+    let (_, path) = event_dp(&notes, &[None; 2], &clock, DEFAULT, 1000).unwrap();
+    assert_ne!(path[0].0, path[1].0);
+}
