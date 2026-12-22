@@ -660,6 +660,19 @@ fn validate_physical(
     weights: Features,
     budget: usize,
 ) -> Result<(), Failure> {
+    validate_joint_input(notes, pins, clock, weights)?;
+    if notes.len() > 128 || budget == 0 || budget > 1_000_000 {
+        return Err(Failure::Budget);
+    }
+    validate_shared_keys(notes)
+}
+
+fn validate_joint_input(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+) -> Result<(), Failure> {
     if notes.len() != pins.len()
         || notes
             .iter()
@@ -677,9 +690,10 @@ fn validate_physical(
     {
         return Err(Failure::Invalid);
     }
-    if notes.len() > 128 || budget == 0 || budget > 1_000_000 {
-        return Err(Failure::Budget);
-    }
+    Ok(())
+}
+
+fn validate_shared_keys(notes: &[Note]) -> Result<(), Failure> {
     let mut order: Vec<_> = notes.iter().collect();
     order.sort_by_key(|n| (n.p, n.on, n.off));
     if order
@@ -1129,6 +1143,52 @@ fn anytime_status_and_witness() {
     assert_eq!(
         physical_anytime(&impossible, &[None; 3], &clock, DEFAULT, 1_000_000),
         Err(Failure::Infeasible)
+    );
+}
+
+// Bounded-size heuristic entry point, independent of the exact DP note cap.
+// A missing witness is not a proof of infeasibility.
+fn long_incumbent(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+) -> Result<(i64, Vec<(usize, usize)>), Failure> {
+    validate_joint_input(notes, pins, clock, weights)?;
+    if notes.len() > 4096 {
+        return Err(Failure::Budget);
+    }
+    validate_shared_keys(notes)?;
+    incumbent(notes, pins, clock, weights).ok_or(Failure::Budget)
+}
+
+#[test]
+fn long_incumbent_contract() {
+    let clock = Clock {
+        divisions: 8,
+        ..Clock::default()
+    };
+    let notes: Vec<_> = (0..1024)
+        .map(|i| Note {
+            p: 48 + (i * 7) % 25,
+            on: i * 4,
+            off: i * 4 + 3,
+        })
+        .collect();
+    let pins = vec![None; notes.len()];
+    let (c, path) = long_incumbent(&notes, &pins, &clock, DEFAULT).unwrap();
+    assert_eq!(replay_joint(&notes, &pins, &path, &clock, DEFAULT), Some(c));
+    assert_eq!(
+        long_incumbent(&notes, &pins[..1], &clock, DEFAULT),
+        Err(Failure::Invalid)
+    );
+    assert_eq!(
+        long_incumbent(&[notes[0]; 2], &[None; 2], &clock, DEFAULT),
+        Err(Failure::Infeasible)
+    );
+    assert_eq!(
+        long_incumbent(&vec![notes[0]; 4097], &vec![None; 4097], &clock, DEFAULT),
+        Err(Failure::Budget)
     );
 }
 
