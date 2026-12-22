@@ -578,6 +578,102 @@ fn joint_trace_replay_tempos_and_idle() {
     assert_eq!(event_dp(&[], &[], &clock, DEFAULT, 1), Ok((0, vec![])));
 }
 
+// Physical-key contract: callers must normalize simultaneous duplicate attacks
+// before solving. Distinct overlapping attacks on one key cannot be represented
+// by this held-key model, regardless of hand assignment.
+fn physical_event_dp(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+    budget: usize,
+) -> Result<(i64, Vec<(usize, usize)>), Failure> {
+    if notes.len() != pins.len()
+        || notes
+            .iter()
+            .any(|n| n.on < 0 || n.off <= n.on || !(21..=108).contains(&n.p))
+        || pins.iter().flatten().any(|&f| f >= 5)
+        || weights.iter().any(|w| !(0..=1000).contains(w))
+        || clock.divisions < 0
+        || clock
+            .changes
+            .iter()
+            .any(|(&t, &b)| t < 0 || !b.is_finite() || b <= 0.)
+        || clock
+            .override_bpm
+            .is_some_and(|b| !b.is_finite() || b <= 0.)
+    {
+        return Err(Failure::Invalid);
+    }
+    if notes.len() > 128 || budget == 0 || budget > 1_000_000 {
+        return Err(Failure::Budget);
+    }
+    let mut order: Vec<_> = notes.iter().collect();
+    order.sort_by_key(|n| (n.p, n.on, n.off));
+    if order
+        .windows(2)
+        .any(|w| w[0].p == w[1].p && w[0].off > w[1].on)
+    {
+        return Err(Failure::Infeasible);
+    }
+    event_dp(notes, pins, clock, weights, budget)
+}
+
+#[test]
+fn physical_key_collision_contract() {
+    let clock = Clock::default();
+    let a = Note {
+        p: 60,
+        on: 0,
+        off: 4,
+    };
+    for b in [
+        Note {
+            p: 60,
+            on: 0,
+            off: 2,
+        },
+        Note {
+            p: 60,
+            on: 2,
+            off: 6,
+        },
+    ] {
+        assert!(event_dp(&[a, b], &[None; 2], &clock, DEFAULT, 10000).is_ok());
+        assert_eq!(
+            physical_event_dp(&[b, a], &[None; 2], &clock, DEFAULT, 10000),
+            Err(Failure::Infeasible)
+        );
+    }
+    for b in [
+        Note {
+            p: 60,
+            on: 4,
+            off: 6,
+        },
+        Note {
+            p: 61,
+            on: 2,
+            off: 6,
+        },
+    ] {
+        let notes = [b, a];
+        let result = physical_event_dp(&notes, &[None; 2], &clock, DEFAULT, 10000).unwrap();
+        assert_eq!(
+            replay_joint(&notes, &[None; 2], &result.1, &clock, DEFAULT),
+            Some(result.0)
+        );
+        assert_eq!(
+            result.0,
+            oracle(&notes, &[None; 2], &clock, DEFAULT, 4).unwrap().0
+        );
+    }
+    assert_eq!(
+        physical_event_dp(&[a], &[], &clock, DEFAULT, 100),
+        Err(Failure::Invalid)
+    );
+}
+
 fn event_dp_full_path(
     notes: &[Note],
     pins: &[Option<usize>],
