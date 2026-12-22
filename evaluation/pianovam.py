@@ -128,6 +128,22 @@ def labelled_segments(aligned):
         yield [row for rows, _ in stack for row in rows]
 
 
+def segment_xml(segment):
+    """Encode a complete-label window as fixed-hand training MusicXML."""
+    import xml.etree.ElementTree as ET
+    from predict import score
+    pitches = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+    if not segment or any(label not in (-5,-4,-3,-2,-1,1,2,3,4,5) for _, label in segment):
+        raise ValueError("expected complete signed labels")
+    keys = [(str(i), key[0], key[1], pitches[key[3]%12]+str(key[3]//12-1),
+             "1" if label < 0 else "0") for i,(key,label) in enumerate(segment)]
+    root = ET.fromstring(score(keys))
+    for note, (_, label) in zip(root.findall(".//note"), segment):
+        technical = ET.SubElement(ET.SubElement(note, "notations"), "technical")
+        ET.SubElement(technical, "fingering").text = str(abs(label))
+    return ET.tostring(root, encoding="utf-8")
+
+
 def window_metrics(aligned):
     lengths = [len(segment) for segment in labelled_segments(aligned)]
     return dict(notes=len(aligned), labelled=sum(v is not None for _,v in aligned),
