@@ -205,6 +205,7 @@ fn valid(notes: &[Note], pins: &[Option<usize>], path: &[usize]) -> bool {
     true
 }
 pub struct Plan {
+    pub total_cost: i64,
     pub path: Vec<usize>,
     pub features: Features,
 }
@@ -303,7 +304,11 @@ fn mono(
             *x += y;
         }
     }
-    (replay == total && valid(notes, pins, &path)).then_some(Plan { path, features })
+    (replay == total && valid(notes, pins, &path)).then_some(Plan {
+        path,
+        features,
+        total_cost: total,
+    })
 }
 
 pub fn solve(
@@ -416,7 +421,11 @@ fn sparse(
     if replay != total || !valid(notes, pins, &path) {
         return None;
     }
-    Some(Plan { path, features })
+    Some(Plan {
+        path,
+        features,
+        total_cost: total,
+    })
 }
 
 #[cfg(test)]
