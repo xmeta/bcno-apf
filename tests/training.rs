@@ -541,6 +541,12 @@ fn context_training_cli_contract() {
             "fast.xml",
         ],
         vec!["train-context", "bad-free.bem2", "free.xml"],
+        vec![
+            "train-context",
+            "bad-dup-partial.bem2",
+            "partial.xml",
+            "partial.xml",
+        ],
         vec!["train-context", "bad-missing.bem2", "missing.xml"],
         vec!["train-context", "bad-group.bem2", "--next", "partial.xml"],
     ] {

@@ -1,5 +1,6 @@
-//! BEM-2 contextual CRF training: exact forward-backward, partial labels,
-//! shared budget, resource accounting and deterministic diagnostics.
+//! BEM-2 contextual CRF training: exact forward expectation-semiring DP
+//! (log-sum-exp merging), partial labels, shared budget, resource accounting
+//! and deterministic diagnostics.
 use super::super::{choices, Attack, Clock, State, DEFAULT};
 use super::{context, valid_schedule, valid_weights, ContextWeights, MAX_NOTES, WEIGHT_SCALE};
 use crate::Note;
@@ -706,6 +707,14 @@ mod tests {
         let mut incomplete = partial.clone();
         incomplete.references.push([vec![Some(1), Some(2)], vec![]]);
         assert_eq!(data_id(&[incomplete]), Err(TrainingError::InvalidInput));
+        let mut duplicate_partial = partial.clone();
+        duplicate_partial
+            .references
+            .push(partial.references[0].clone());
+        assert_eq!(
+            data_id(&[duplicate_partial]),
+            Err(TrainingError::InvalidInput)
+        );
         let mut wrong_length = partial.clone();
         wrong_length.references[0][0].pop();
         assert_eq!(data_id(&[wrong_length]), Err(TrainingError::InvalidInput));
@@ -730,6 +739,182 @@ mod tests {
             train_with_budget(&[long_score], 0),
             Err(TrainingError::TransitionLimit)
         );
+    }
+
+    fn brute_path(
+        notes: &[Note],
+        path: &[usize],
+        clock: &Clock,
+        w: [[f64; 9]; 4],
+    ) -> (f64, [[f64; 9]; 4]) {
+        let mut state = State::default();
+        let mut energy = 0.;
+        let mut features = [[0.; 9]; 4];
+        let (mut start, mut prev) = (0, 0);
+        while start < notes.len() {
+            let on = notes[start].on;
+            let end = start + notes[start..].partition_point(|n| n.on == on);
+            let attack = Attack {
+                notes: &notes[start..end],
+                ms: clock.ms(prev, on),
+                next: notes.get(end).map_or(i32::MAX, |n| n.on),
+            };
+            let c = context(&attack, start == 0);
+            let mut fs = [0; 5];
+            fs[..end - start].copy_from_slice(&path[start..end]);
+            let (next, phi) = attack.advance(state, fs).unwrap();
+            state = next;
+            for j in 0..9 {
+                features[c][j] += phi[j] as f64;
+                energy += phi[j] as f64 * w[c][j];
+            }
+            prev = on;
+            start = end;
+        }
+        (energy, features)
+    }
+
+    fn brute_partition(
+        notes: &[Note],
+        pins: &[Option<usize>],
+        clock: &Clock,
+        w: [[f64; 9]; 4],
+    ) -> (f64, [[f64; 9]; 4]) {
+        let mut paths = Vec::new();
+        let total = 5usize.pow(notes.len() as u32);
+        for mut code in 0..total {
+            let mut path = vec![0usize; notes.len()];
+            for slot in &mut path {
+                *slot = code % 5;
+                code /= 5;
+            }
+            if !crate::bem::valid(notes, pins, &path) {
+                continue;
+            }
+            paths.push(brute_path(notes, &path, clock, w));
+        }
+        assert!(!paths.is_empty());
+        let peak = paths.iter().map(|p| -p.0).fold(f64::NEG_INFINITY, f64::max);
+        let total_mass: f64 = paths.iter().map(|p| (-p.0 - peak).exp()).sum();
+        let z = peak + total_mass.ln();
+        let mut mean = [[0.; 9]; 4];
+        for (energy, phi) in &paths {
+            let probability = (-energy - z).exp();
+            for c in 0..4 {
+                for j in 0..9 {
+                    mean[c][j] += probability * phi[c][j];
+                }
+            }
+        }
+        (z, mean)
+    }
+
+    #[test]
+    fn joint_reference_objective_matches_bruteforce_oracle() {
+        let clock = Clock {
+            divisions: 4,
+            ..Default::default()
+        };
+        let right = vec![
+            Note {
+                p: 60,
+                on: 0,
+                off: 1,
+            },
+            Note {
+                p: 62,
+                on: 1,
+                off: 2,
+            },
+        ];
+        let left = vec![Note {
+            p: 52,
+            on: 0,
+            off: 2,
+        }];
+        let references = vec![
+            [vec![Some(0), Some(1)], vec![Some(4)]],
+            [vec![Some(1), Some(2)], vec![Some(3)]],
+        ];
+        let data = vec![score(
+            [right.clone(), left.clone()],
+            &clock,
+            references.clone(),
+        )];
+        let prepared = prepare_scores(&data).unwrap();
+        let w = std::array::from_fn(|c| {
+            std::array::from_fn(|j| {
+                0.11 * (c as f64 + 1.) + 0.07 * (j as f64 + 1.) + 0.03 * ((c * 9 + j) % 5) as f64
+            })
+        });
+        let (zr, mr) = brute_partition(&right, &vec![None; 2], &clock, w);
+        let (zl, ml) = brute_partition(&left, &vec![None; 1], &clock, w);
+        let free_z = zr + zl;
+        let mut free_mean = [[0.; 9]; 4];
+        for c in 0..4 {
+            for j in 0..9 {
+                free_mean[c][j] = mr[c][j] + ml[c][j];
+            }
+        }
+        let mut alternatives = Vec::new();
+        for reference in &references {
+            let mut energy = 0.;
+            let mut phi = [[0.; 9]; 4];
+            for (hand, notes) in [&right, &left].into_iter().enumerate() {
+                let path: Vec<usize> = reference[hand].iter().map(|p| p.unwrap()).collect();
+                assert!(crate::bem::valid(notes, &reference[hand], &path));
+                let (hand_energy, hand_phi) = brute_path(notes, &path, &clock, w);
+                energy += hand_energy;
+                for c in 0..4 {
+                    for j in 0..9 {
+                        phi[c][j] += hand_phi[c][j];
+                    }
+                }
+            }
+            alternatives.push((energy, phi));
+        }
+        let peak = alternatives
+            .iter()
+            .map(|a| -a.0)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let total_mass: f64 = alternatives.iter().map(|a| (-a.0 - peak).exp()).sum();
+        let observed_z = peak + total_mass.ln();
+        let mut observed_mean = [[0.; 9]; 4];
+        for (energy, phi) in &alternatives {
+            let probability = (-energy - observed_z).exp();
+            for c in 0..4 {
+                for j in 0..9 {
+                    observed_mean[c][j] += probability * phi[c][j];
+                }
+            }
+        }
+        let mut expected_loss = free_z - observed_z;
+        let mut expected_grad = [[0.; 9]; 4];
+        for c in 0..4 {
+            for j in 0..9 {
+                expected_loss += 0.005 * w[c][j] * w[c][j];
+                expected_grad[c][j] = observed_mean[c][j] - free_mean[c][j] + 0.01 * w[c][j];
+            }
+        }
+        let mut budget = Budget {
+            remaining: DEFAULT_TRAINING_BUDGET,
+            ..Default::default()
+        };
+        let (loss, grad) = objective(&prepared, w, &mut budget).unwrap();
+        assert!(
+            (loss - expected_loss).abs() < 1e-9,
+            "{loss} != {expected_loss}"
+        );
+        for c in 0..4 {
+            for j in 0..9 {
+                assert!(
+                    (grad[c][j] - expected_grad[c][j]).abs() < 1e-9,
+                    "{} {}",
+                    grad[c][j],
+                    expected_grad[c][j]
+                );
+            }
+        }
     }
 
     #[test]

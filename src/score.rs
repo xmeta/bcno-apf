@@ -859,6 +859,48 @@ fn train_crf(args: &[String]) -> Result<()> {
     writeln!(file, "BEM-1-semitone-v2 {values}").map_err(|e| e.to_string())
 }
 
+fn write_new_atomic(output: &str, bytes: &[u8]) -> Result<()> {
+    use std::ffi::OsString;
+    use std::path::Path;
+    let path = Path::new(output);
+    let name = path.file_name().ok_or("出力先が不正です")?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_nanos();
+    let mut attempt = 0u32;
+    let (temporary, mut file) = loop {
+        let mut temporary_name = OsString::from(".");
+        temporary_name.push(name);
+        temporary_name.push(format!(".{}.{}.{}.tmp", std::process::id(), stamp, attempt));
+        let temporary = parent.join(temporary_name);
+        match fs::File::create_new(&temporary) {
+            Ok(file) => break (temporary, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < 100 => {
+                attempt += 1;
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    let written = (|| -> std::io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()
+    })();
+    drop(file);
+    if let Err(e) = written {
+        let _ = fs::remove_file(&temporary);
+        return Err(e.to_string());
+    }
+    let linked = fs::hard_link(&temporary, path);
+    let cleaned = fs::remove_file(&temporary);
+    linked.map_err(|e| e.to_string())?;
+    cleaned.map_err(|e| e.to_string())
+}
+
 fn train_context(args: &[String]) -> Result<()> {
     let (output, inputs) = args.split_first().ok_or(HELP)?;
     if inputs.is_empty() {
@@ -869,7 +911,6 @@ fn train_context(args: &[String]) -> Result<()> {
         let first = group.first().ok_or(HELP)?;
         let mut piece: Option<([Vec<Note>; 2], bem::Clock)> = None;
         let mut refs = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
         for file in group {
             let input = mxl::read(file)?;
             let doc = parse_xml(&input)?;
@@ -891,9 +932,7 @@ fn train_context(args: &[String]) -> Result<()> {
             } else {
                 piece = Some((notes, clock));
             }
-            if seen.insert(pins.clone()) {
-                refs.push(pins);
-            }
+            refs.push(pins);
         }
         let (notes, clock) = piece.ok_or(HELP)?;
         data.push(bem::context::TrainingScore {
@@ -905,9 +944,7 @@ fn train_context(args: &[String]) -> Result<()> {
     let outcome = bem::context::train(&data).map_err(|e| format!("train-context: {e}"))?;
     let model =
         bem::context::encode_model(outcome.weights).map_err(|e| format!("train-context: {e}"))?;
-    let mut file = fs::File::create_new(output).map_err(|e| e.to_string())?;
-    file.write_all(model.as_bytes())
-        .map_err(|e| e.to_string())?;
+    write_new_atomic(output, model.as_bytes())?;
     let rows = outcome
         .weights
         .iter()
@@ -1151,6 +1188,35 @@ mod tests {
             let (xml, _) = annotate(&simple(&chord), false, Some(1)).unwrap();
             assert_eq!(marks(&xml), expected);
         }
+    }
+
+    #[test]
+    fn context_model_atomic_publication() {
+        let dir = std::env::temp_dir().join(format!(
+            "bcno-atomic-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let output = dir.join("model.bem2");
+        let output_text = output.to_str().unwrap();
+        write_new_atomic(output_text, b"first").unwrap();
+        assert_eq!(fs::read(&output).unwrap(), b"first");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert!(write_new_atomic(output_text, b"second").is_err());
+        assert_eq!(fs::read(&output).unwrap(), b"first");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        let missing = dir.join("missing").join("model.bem2");
+        assert!(write_new_atomic(missing.to_str().unwrap(), b"x").is_err());
+        assert!(!dir.join("missing").exists());
+        let target_dir = dir.join("target");
+        fs::create_dir(&target_dir).unwrap();
+        assert!(write_new_atomic(target_dir.to_str().unwrap(), b"x").is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
