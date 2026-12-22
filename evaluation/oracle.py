@@ -79,6 +79,47 @@ def solve(notes, votes, rule):
     return -cost, path
 
 
+def press_oracle(notes, labels, rule, soft, hard):
+    """Exact product DP in evaluator order, including out-of-order attacks."""
+    notes = sorted(notes, key=lambda note: note[3])
+    if not notes:
+        return 0
+    # Keep a past assignment until its last overlapping future note.
+    last = list(range(len(notes)))
+    overlaps = [[] for _ in notes]
+    for t, (on, off, _, _) in enumerate(notes):
+        for j, (a, b, _, _) in enumerate(notes[:t]):
+            if a < off and on < b:
+                overlaps[t].append(j)
+                last[j] = t
+    refs = [[abs(int(f.split("_")[0])) for f in row] for row in labels]
+    layer = {((), r): 0 for r in range(len(refs))}
+    previous = None
+    for t, (_, _, x, i) in enumerate(notes):
+        nxt = {}
+        for (held, r), cost in layer.items():
+            assigned = dict(held)
+            for f in range(1, 6):
+                if any(conflict(x, f, notes[j][2], assigned[j], rule)
+                       for j in overlaps[t]):
+                    continue
+                state = tuple((j, g) for j, g in held + ((t, f),)
+                              if last[j] > t)
+                for q, ref in enumerate(refs):
+                    penalty = (0 if previous is None or r == q else
+                               min(soft, hard) if refs[r][previous] == ref[previous]
+                               else hard)
+                    key = state, q
+                    value = cost + penalty + (f != ref[i])
+                    if value < nxt.get(key, float("inf")):
+                        nxt[key] = value
+        if not nxt:
+            return None
+        layer = nxt
+        previous = i
+    return min(layer.values())
+
+
 def audit(refs):
     keys = read(refs[0])[0]
     labels = []
@@ -114,7 +155,12 @@ def audit(refs):
         for row in labels:
             presses = [abs(int(f.split("_")[0])) for f in row]
             violations.append(sum((diagnose(hand, presses, rule) for hand in hands), Counter()))
-        result[rule] = dict(general=maximum(labels),
+        metrics = {}
+        for name, soft, hard in (("highest", 10000, 10000),
+                                 ("soft", 0, 0), ("recombination", 1, 10000)):
+            costs = [press_oracle(hand, labels, rule, soft, hard) for hand in hands]
+            metrics[name] = None if None in costs else 1 - sum(costs) / n
+        result[rule] = dict(**metrics, general=maximum(labels),
                             individual=[maximum([r]) for r in labels],
                             press_conflicts=violations)
     return result
@@ -122,7 +168,7 @@ def audit(refs):
 
 def report(manifest):
     dataset, digest, train, validation = load_manifest(manifest, development=True)
-    out = dict(protocol="constraint-v1", dataset=dataset, manifest_sha256=digest)
+    out = dict(protocol="constraint-v2", dataset=dataset, manifest_sha256=digest)
     for split, entries in (("train", train), ("validation", validation)):
         pieces = {name: audit(refs) for name, refs in entries.items()}
         summary = {}

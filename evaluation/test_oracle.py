@@ -9,8 +9,8 @@ from collections import Counter
 from pathlib import Path
 
 from predict import score
-from pig import read
-from oracle import audit, position, report, solve
+from pig import read, errors
+from oracle import audit, position, report, solve, press_oracle
 from test_develop import fixture
 
 
@@ -52,6 +52,38 @@ class Oracle(unittest.TestCase):
             for rule in ("bem", "classic", "relaxed"):
                 self.assertEqual(solve(notes, votes, rule), exhaustive(notes, votes, rule))
 
+    def test_product_oracle(self):
+        rng = random.Random(73)
+        for _ in range(40):
+            notes = []
+            for i in range(4):
+                on = rng.randrange(4)
+                notes.append((on, on + rng.randint(1, 3), rng.randrange(12), i))
+            labels = [[str(rng.randint(1, 5)) for _ in notes] for _ in range(3)]
+            refs = [[int(f) for f in row] for row in labels]
+            for rule in ("bem", "classic", "relaxed"):
+                paths = []
+                for path in itertools.product(range(1, 6), repeat=4):
+                    maxima = ((0,10,12,14,15), (0,0,5,7,9), (0,0,0,4,7),
+                              (0,0,0,0,5), (0,0,0,0,0))
+                    for j, k in itertools.combinations(range(4), 2):
+                        a, b, x, _ = notes[j]
+                        c, d, y, _ = notes[k]
+                        if a >= d or c >= b:
+                            continue
+                        f, g = path[j], path[k]
+                        lo, hi = sorted((f, g))
+                        limit = (4 + 3*(hi-lo) if rule == "classic" else
+                                 maxima[lo-1][hi-1] + 2*(rule == "relaxed"))
+                        if (x-y)*(f-g) <= 0 or abs(x-y) > limit:
+                            break
+                    else:
+                        paths.append(path)
+                for soft, hard in ((10000, 10000), (0, 0), (1, 10000)):
+                    expected = min((errors(path, refs, soft, hard) for path in paths),
+                                   default=None)
+                    self.assertEqual(press_oracle(notes, labels, rule, soft, hard), expected)
+
     def test_bounds_and_hand(self):
         self.assertEqual(position("C4", "0"), 70)
         self.assertGreater(position("C3", "1"), position("E3", "1"))
@@ -64,6 +96,7 @@ class Oracle(unittest.TestCase):
             self.assertEqual(row["general"], .5)
             b.write_text("1 0 1 C3 80 64 1 -4_-3\n")
             self.assertEqual(audit([b])["bem"]["general"], 0)
+            self.assertEqual(audit([b])["bem"]["highest"], 1)
             a.write_text("1 0 1 C4 80 64 0 1\n2 0 1 D5 80 64 0 5\n")
             row = audit([a])
             self.assertIsNone(row["bem"]["general"])

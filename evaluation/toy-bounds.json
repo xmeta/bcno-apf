@@ -1,5 +1,5 @@
 {
-  "protocol": "constraint-v1",
+  "protocol": "constraint-v2",
   "dataset": "toy-v1",
   "manifest_sha256": "4704f1cb12c48a50f0c5aae63e7496f01a4eb7cf839cf071ba61d069ee6af768",
   "train": {
@@ -11,6 +11,9 @@
           0
         ],
         "bem": {
+          "highest": 1.0,
+          "soft": 1.0,
+          "recombination": 1.0,
           "general": 1.0,
           "individual": [
             1.0
@@ -20,6 +23,9 @@
           ]
         },
         "classic": {
+          "highest": 1.0,
+          "soft": 1.0,
+          "recombination": 1.0,
           "general": 1.0,
           "individual": [
             1.0
@@ -29,6 +35,9 @@
           ]
         },
         "relaxed": {
+          "highest": 1.0,
+          "soft": 1.0,
+          "recombination": 1.0,
           "general": 1.0,
           "individual": [
             1.0
@@ -65,6 +74,9 @@
           0
         ],
         "bem": {
+          "highest": 1.0,
+          "soft": 1.0,
+          "recombination": 1.0,
           "general": 1.0,
           "individual": [
             1.0
@@ -74,6 +86,9 @@
           ]
         },
         "classic": {
+          "highest": 1.0,
+          "soft": 1.0,
+          "recombination": 1.0,
           "general": 1.0,
           "individual": [
             1.0
@@ -83,6 +98,9 @@
           ]
         },
         "relaxed": {
+          "highest": 1.0,
+          "soft": 1.0,
+          "recombination": 1.0,
           "general": 1.0,
           "individual": [
             1.0
@@ -99,6 +117,9 @@
           0
         ],
         "bem": {
+          "highest": 1.0,
+          "soft": 1.0,
+          "recombination": 1.0,
           "general": 1.0,
           "individual": [
             1.0
@@ -108,6 +129,9 @@
           ]
         },
         "classic": {
+          "highest": 1.0,
+          "soft": 1.0,
+          "recombination": 1.0,
           "general": 1.0,
           "individual": [
             1.0
@@ -117,6 +141,9 @@
           ]
         },
         "relaxed": {
+          "highest": 1.0,
+          "soft": 1.0,
+          "recombination": 1.0,
           "general": 1.0,
           "individual": [
             1.0
@@ -133,6 +160,9 @@
           0
         ],
         "bem": {
+          "highest": null,
+          "soft": null,
+          "recombination": null,
           "general": null,
           "individual": [
             null
@@ -144,6 +174,9 @@
           ]
         },
         "classic": {
+          "highest": null,
+          "soft": null,
+          "recombination": null,
           "general": null,
           "individual": [
             null
@@ -155,6 +188,9 @@
           ]
         },
         "relaxed": {
+          "highest": null,
+          "soft": null,
+          "recombination": null,
           "general": null,
           "individual": [
             null

@@ -156,7 +156,7 @@ was obtained, split frozen or test results produced. The
 lists MIT for code. Weight and data permissions and ThumbSet overlap still
 need verification. Real-data baselines, solver timing and RSS remain open.
 
-## Constraint audit v1 (Issue #12)
+## Constraint audit v2 (Issue #12)
 
     python evaluation/oracle.py dev.json > bounds.json
 
@@ -172,8 +172,12 @@ first finger sequence in attack order.
 
 Each individual bound may use a different path. General requires one path
 for all references. For two conflicting labels on one note the individual
-bounds are both 1 and General is 0.5. No bound on Highest, Soft or
-Recombination is implied. Null denotes an empty feasible set. Check timing
+bounds are both 1 and General is 0.5. Highest, Soft and Recombination are independently optimized using the
+official press-label evaluator penalties (including finite 10000 switches).
+The product DP follows original per-hand row order, retaining prior assignments
+until their last overlapping future row. This also handles unsorted attacks.
+The product audit uses quadratic overlap preprocessing and may grow
+exponentially with frontier width; it is not a production inference path. Null denotes an empty feasible set. Check timing
 and keyboard exclusions before interpreting coverage. Bad labels and hand
 misalignment reject the input. Press conflicts count overlapping pairs,
 with occupancy checked before order and span. Counts can overlap across
