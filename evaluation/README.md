@@ -66,3 +66,29 @@ The manifest rejects the same sorted multiset of numeric onset, offset and
 spelled pitch under different piece IDs across or within splits. This ignores
 IDs, row order, velocities, hands and finger labels. Different timing,
 enharmonic spelling or editions can evade this check. Audit aliases separately.
+
+## Fixed-hand inference
+
+From the repository root, with a PIG file you may use:
+
+    cargo build --locked --release
+    python evaluation/predict.py piece.txt bem.txt --binary target/release/bcno-apf
+    python evaluation/predict.py piece.txt classic.txt --binary target/release/bcno-apf --classic
+    python evaluation/pig.py bem.txt piece.txt
+    python evaluation/pig.py classic.txt piece.txt
+
+Append .exe to the binary path on Windows. BCNO_BIN enables the CLI test
+when running unittest discovery. The input must pass the labeled PIG reader.
+Only relative timing, spelling, order and the supplied hand enter inference.
+The adapter builds temporary MusicXML without finger annotations, using
+generated row IDs. It restores original IDs and emits placeholder velocities
+80 and 64 for scoring. Do not use this output for velocity evaluation.
+The fixed-hand protocol excludes hand prediction. Compare against references
+with identical hands. No reference file is modified.
+
+Times are parsed as seconds. Relative times after float parsing must fit
+integer microseconds within 2147.483647 seconds from the first attack.
+Unsupported timing, infeasible fingerings or invalid output fail the command.
+Record these failures in the denominator and keep prediction files separate
+per run. Output creation is exclusive. The bridge includes file conversion
+and process startup, so its runtime is distinct from solver-only timing.
