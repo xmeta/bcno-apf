@@ -1297,6 +1297,9 @@ fn attack_lower_bound(
                 }
                 if valid {
                     minimum = Some(minimum.map_or(c, |m: i64| m.min(c)));
+                    if c == 0 {
+                        break;
+                    }
                 }
             }
             if let Some(c) = minimum {
@@ -1307,6 +1310,9 @@ fn attack_lower_bound(
             }
         }
         if feasible {
+            if total == 0 {
+                return Some(0);
+            }
             best = Some(best.map_or(total, |m: i64| m.min(total)));
         }
     }
@@ -1640,13 +1646,18 @@ pub(crate) fn preflight_attacks(
     validate_shared_keys(notes)?;
     let mut order: Vec<_> = (0..notes.len()).collect();
     order.sort_by_key(|&i| (notes[i].on, notes[i].p, i));
+    let mut cache = std::collections::HashSet::new();
     let mut start = 0;
     while start < order.len() {
         let tick = notes[order[start]].on;
         let end = start + order[start..].partition_point(|&i| notes[i].on == tick);
         let ids = &order[start..end];
         // Single notes always admit a valid finger under validated inputs.
-        if ids.len() > 1 && attack_lower_bound(notes, pins, ids, [0; 9]).is_none() {
+        let signature: Vec<_> = ids.iter().map(|&i| (notes[i].p, pins[i])).collect();
+        if ids.len() > 1
+            && cache.insert(signature)
+            && attack_lower_bound(notes, pins, ids, [0; 9]).is_none()
+        {
             return Err(Failure::IntrinsicAttack {
                 tick,
                 pitches: ids.iter().map(|&i| notes[i].p).collect(),
@@ -1690,4 +1701,37 @@ fn preflight_attack_contract() {
         preflight_attacks(&notes[..2], &[None; 2], &clock, DEFAULT),
         Ok(())
     );
+}
+
+#[test]
+fn preflight_matches_exhaustive_single_attacks() {
+    let clock = Clock {
+        divisions: 4,
+        ..Clock::default()
+    };
+    for seed in 0..96 {
+        let mut notes: Vec<_> = (0..4)
+            .map(|i| Note {
+                p: 21 + (seed * 13 + i * 17) % 88,
+                on: 4,
+                off: 8,
+            })
+            .collect();
+        notes.sort_by_key(|n| n.p);
+        let pins: Vec<_> = (0..4)
+            .map(|i| {
+                if (seed + i) % 3 == 0 {
+                    Some(((seed + i) % 5) as usize)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let expected = oracle(&notes, &pins, &clock, DEFAULT, 16).is_ok();
+        assert_eq!(
+            preflight_attacks(&notes, &pins, &clock, DEFAULT).is_ok(),
+            expected,
+            "seed {seed}"
+        );
+    }
 }
