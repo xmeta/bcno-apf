@@ -5,8 +5,8 @@
 | 実装 | 身体モデル・探索 | BCNOへの示唆 | 証拠 |
 |---|---|---|---|
 | BCNO-APF BEM-1 | 指ペア6境界、9特徴、イベントDP、テンポ、構造化パーセプトロン | 現行正本 | src/bem.rs, src/score.rs |
-| [PianoPlayer](https://github.com/marcomusy/pianoplayer) | 指別自然位置、手サイズ、移動速度、任意の姿勢記憶 | 個人適応、手位置モデル | hand.py blob 169bfca（短縮SHA、過去調査） |
-| [Pydactyl](https://github.com/dvdrndlph/pydactyl) | Parncutt/Jacobs/Balliauw系の指別可動域と高次ルール | 指ペア校正、3音特徴 | pydactyl/dactyler/Parncutt.py blob f2520d4（短縮SHA、過去調査） |
+| [PianoPlayer](https://github.com/marcomusy/pianoplayer) | 指別自然位置、手サイズ、移動速度、任意の姿勢記憶 | 個人適応、手位置モデル | [hand.py](https://github.com/marcomusy/pianoplayer/blob/HEAD/pianoplayer/hand.py) — 過去観測 blob 169bfca479effbd7552d776eb59f443b352b8dd8、固定commit未確認 |
+| [Pydactyl](https://github.com/dvdrndlph/pydactyl) | Parncutt/Jacobs/Balliauw系の指別可動域と高次ルール | 指ペア校正、3音特徴 | [Parncutt.py](https://github.com/dvdrndlph/pydactyl/blob/HEAD/pydactyl/dactyler/Parncutt.py) — 過去観測 blob f2520d4887d89f83eccbfd0a812fa3a28c631225、固定commit未確認 |
 | [Chirality](https://pypi.org/project/chirality/) | 身体ルール、重み学習、DP/VNS/HMM/PPO | 学習済み重みと統計モデル | 公開文書、全コード未監査 |
 | [ArGNN/ArLSTM](https://github.com/PRamoneda/Automatic-Piano-Fingering) | 自己回帰GNN/LSTM | 多声部文脈、学習モデル比較 | 公開文書 |
 | [autofingering](https://github.com/thegreatkwanghyeon/autofingering) | HMM | 軽量統計ベースライン | 公開文書 |
@@ -18,7 +18,7 @@
 Pydactylの自然・快適・実用範囲は現行BEMに反映済み。ただし正の距離に限定した同時打鍵モデルで、原研究の符号付き遷移範囲と同一ではない。2–5/3–5は仮設定。PianoPlayerの非等間隔の自然指位置と手サイズ係数は未導入。現行は [0,2,4,6,8] の基準位置と一次元鍵盤。黒鍵の奥行き、身体寸法の校正、個人差は未対応。3音ルール、テンポ依存、和音イベント、重み学習は既に実装済みであり再実装不要。保持音を含む状態の最適性を保つこと。
 
 ## 定量的証拠
-[Chiralityモデルカード](https://huggingface.co/vibetuned/chirality-models) の過去調査報告: 学習身体ルール65.4%、3次HMM64.4%、固定ルール約59–60%、人間同士71.4%。General Matchの報告値であり分割・集計条件の再確認と独立再現が必要。ArGNNThumb-sの過去調査報告66.84%も同様。順位付けやSOTA認定には使用しない。
+ChiralityおよびArGNNThumb-sの過去報告値は原典の固定revision・表・分割を確認できていないため除外した。コード比較も固定commit未確認の項目は暫定的な調査メモであり、再現済みの比較ではない。
 現行BEM-1、classic、競合全ての同条件PIG精度、CPU p50/p95、RSS、成功率は未測定。
 
 旧試作 [PR #5](https://github.com/xmeta/bcno-apf/pull/5) は未マージで終了。 [CSV原記録](https://github.com/xmeta/bcno-apf/blob/84675a5c3c2c78181561a960464197a8aabbb861/bem-benchmark.csv) は現行BEMとは別の目的関数。Windows Release、5回中央値、1000音符の3合成パターン平均: classic 4.554ms、旧試作29.094ms、約6.4倍低速。参照一致率は両者100%（調整に使用したデータ）。品質向上の証拠ではない。現行版の測定値に流用しない。
