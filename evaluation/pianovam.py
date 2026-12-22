@@ -2,6 +2,7 @@
 import argparse
 import csv
 import hashlib
+import io
 import json
 from collections import Counter
 from decimal import Decimal
@@ -11,11 +12,16 @@ REVISION = "bf69587774aa67d034664eed8f27fde33d7943ac"
 FIELDS = ("onset", "key_offset", "frame_offset", "note", "velocity")
 
 
-def read(path, labelled):
+def read(path, labelled, files=None, root=None):
     rows = []
-    with path.open(encoding="utf-8-sig", newline="") as f:
+    data = path.read_bytes()
+    if files is not None:
+        files[path.relative_to(root).as_posix()] = hashlib.sha256(data).hexdigest()
+    with io.StringIO(data.decode("utf-8-sig"), newline="") as f:
         reader = csv.reader(f, delimiter="\t")
-        header = next(reader)
+        header = next(reader, [])
+        if not header:
+            raise ValueError('empty header')
         header[0] = header[0].lstrip("# ")
         if tuple(header) != FIELDS + (("hand", "finger") if labelled else ()):
             raise ValueError("unexpected header")
@@ -57,7 +63,10 @@ def align(notes, labels, subset=False):
 
 
 def audit(root):
-    metadata = json.loads((root/"metadata.json").read_text(encoding="utf-8"))
+    files = {}
+    data = (root/"metadata.json").read_bytes()
+    metadata = json.loads(data)
+    files["metadata.json"] = hashlib.sha256(data).hexdigest()
     records = {}
     for r in metadata.values():
         k = r["record_time"]
@@ -81,34 +90,38 @@ def audit(root):
     held.update(composition(r) for r in records.values() if r["split"] != "train")
     counts = Counter()
     splits = {}
-    files = {}
     for k in sorted(source_ids-auto_ids):
-        splits[k] = {"official": records[k]["split"], "role": "missing_auto"}
         f = root/"TSV"/(k+".tsv")
-        read(f, False)
-        files[f.relative_to(root).as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
+        notes = read(f, False, files, root)
+        align(notes, [], subset=True)
+        splits[k] = {"official": records[k]["split"], "role": "missing_auto", "human": False, "notes": len(notes), "labelled": 0, "reasons": ["missing_auto"]}
+        counts["missing_auto_recordings"] += 1
+        counts["missing_auto_notes"] += len(notes)
     for p in sorted((root/"Fingering").glob("*.tsv")):
         r = records[p.stem]
         source = root/"TSV"/p.name
-        notes = read(source, False)
-        aligned = align(notes, read(p, True))
-        split = "train" if r["split"] == "train" and composition(r) not in held and r["performance_method"] == "Solo" else "excluded"
-        splits[p.stem] = {"official": r["split"], "role": split, "human": p.stem in gt, "notes": len(aligned), "labelled": sum(v is not None for _,v in aligned)}
+        notes = read(source, False, files, root)
+        aligned = align(notes, read(p, True, files, root))
+        reasons = []
+        if r["split"] != "train":
+            reasons.append("official_non_train")
+        if composition(r) in held:
+            reasons.append("held_composition")
+        if r["performance_method"] != "Solo":
+            reasons.append("non_solo")
+        split = "excluded" if reasons else "train"
+        splits[p.stem] = {"official": r["split"], "role": split, "reasons": reasons, "human": p.stem in gt, "notes": len(aligned), "labelled": sum(v is not None for _,v in aligned)}
         counts[split+"_recordings"] += 1
         counts[split+"_notes"] += len(aligned)
         counts[split+"_labelled"] += sum(v is not None for _,v in aligned)
-        for f in (source,p):
-            files[f.relative_to(root).as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
         if p.stem in gt:
             f = root/"Fingering_GT"/p.name
-            human = read(f, True)
+            human = read(f, True, files, root)
             align(notes, human, subset=True)
             auto = dict(aligned)
             counts["human_labelled"] += sum(v is not None for _,v in human)
             counts["human_auto_covered"] += sum(v is not None and auto[k] is not None for k,v in human)
             counts["human_auto_correct"] += sum(v is not None and auto[k] == v for k,v in human)
-            files[f.relative_to(root).as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
-    files["metadata.json"] = hashlib.sha256((root/"metadata.json").read_bytes()).hexdigest()
     if not counts["train_labelled"]:
         raise ValueError("empty labelled training cohort")
     return dict(splits=splits, expected_revision=REVISION, provenance_verified=False, inventory_verification="count-only", missing_auto=sorted(source_ids-auto_ids), license="CC-BY-NC-4.0", counts=dict(counts), sha256=files)

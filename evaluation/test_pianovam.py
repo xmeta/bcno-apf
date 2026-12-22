@@ -69,6 +69,14 @@ class AuditTests(unittest.TestCase):
             self.assertEqual(result["inventory_verification"],"count-only")
             self.assertFalse(result["provenance_verified"])
             self.assertIn("TSV/106.tsv",result["sha256"])
+            self.assertEqual(result["splits"]["106"]["notes"],1)
+            self.assertEqual(result["splits"]["11"]["reasons"],["held_composition"])
+            self.assertEqual(result["counts"]["missing_auto_notes"],1)
+            for r in records.values():
+                r["split"] = "valid"
+            (root/"metadata.json").write_text(json.dumps(records))
+            with self.assertRaisesRegex(ValueError,"empty labelled training"):
+                audit(root)
             (root/"Fingering"/"0.tsv").unlink()
             with self.assertRaises(ValueError):
                 audit(root)
