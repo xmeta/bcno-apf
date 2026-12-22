@@ -245,3 +245,5 @@ recordings. It does not export names or establish canonical identities.
 The official composition-filtered protocol is not performer-independent.
 A separate performer-group holdout protocol is needed for that claim;
 do not tune or select groups using held-out fingering outcomes.
+
+Use `pianovam.py ROOT --export-training DEST` with a new destination outside Git. On Windows, secure the parent ACL before exporting; POSIX output directories use mode 0700. Only a completed manifest marks a usable export. Do not redistribute corpus-derived files.

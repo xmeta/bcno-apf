@@ -154,3 +154,27 @@ class SegmentTests(unittest.TestCase):
         self.assertEqual(notes[0].findtext("pitch/alter"),"1")
         with self.assertRaises(ValueError):
             segment_xml([(rows[0][0],None)])
+
+class ExportTests(unittest.TestCase):
+    def test_publication_and_failure(self):
+        from unittest.mock import patch
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from pianovam import export_training
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dest = root/"output"
+            report = {"training_windows":{"retained":1}}
+            with patch("pianovam.audit",return_value=report), patch("pianovam.verify_upstream"), patch("pianovam._export_windows",side_effect=ValueError("conversion")):
+                with self.assertRaises(ValueError):
+                    export_training(root,dest)
+                self.assertFalse(dest.exists())
+            def fake(root,stage,report):
+                (stage/"window.xml").write_bytes(b"test")
+                (stage/"manifest.json").write_text("{}")
+                return report
+            with patch("pianovam.audit",return_value=report), patch("pianovam.verify_upstream"), patch("pianovam._export_windows",side_effect=fake):
+                self.assertEqual(export_training(root,dest),report)
+                self.assertEqual((dest/"window.xml").read_bytes(),b"test")
+                with self.assertRaises(ValueError):
+                    export_training(root,dest)

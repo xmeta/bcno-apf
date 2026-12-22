@@ -254,7 +254,35 @@ def export_training(root, dest):
     verify_upstream(root, report)
     if not report["training_windows"]["retained"]:
         raise ValueError("no retained training notes")
-    dest.mkdir(parents=False, exist_ok=False)
+    import tempfile
+    import os
+    dest = dest.resolve()
+    if dest.exists() or any((parent/".git").exists() for parent in (dest, *dest.parents)):
+        raise ValueError("destination exists or is inside Git worktree")
+    # A private staging directory protects incomplete exports on POSIX.
+    # Windows inherits ACLs from the parent; caller must secure that parent.
+    with tempfile.TemporaryDirectory(prefix=".pianovam-", dir=dest.parent) as tmp:
+        stage = Path(tmp)/"export"
+        stage.mkdir(mode=0o700)
+        result = _export_windows(root, stage, report)
+        # Reserve destination exclusively; never replace an existing directory.
+        dest.mkdir(mode=0o700)
+        published = []
+        try:
+            for path in stage.iterdir():
+                if path.name != "manifest.json":
+                    os.rename(path, dest/path.name)
+                    published.append(dest/path.name)
+            os.rename(stage/"manifest.json", dest/"manifest.json")
+        except BaseException:
+            for path in published:
+                path.unlink()
+            dest.rmdir()
+            raise
+        return result
+
+
+def _export_windows(root, dest, report):
     exported = []
     for k, entry in sorted(report["splits"].items()):
         if entry["role"] != "train":
@@ -267,12 +295,16 @@ def export_training(root, dest):
         for segment in labelled_segments(align(notes, labels)):
             name = f"window-{len(exported):06d}.xml"
             data = segment_xml(segment)
-            (dest/name).write_bytes(data)
+            with (dest/name).open("xb") as stream:
+                stream.write(data)
             exported.append(dict(file=name, recording=k, notes=len(segment),
                                  sha256=hashlib.sha256(data).hexdigest()))
     if sum(x["notes"] for x in exported) != report["training_windows"]["retained"]:
         raise ValueError("export retention mismatch")
-    result = dict(revision=REVISION, windows=exported, counts=report["training_windows"])
+    if len(exported) != report["training_windows"]["windows"] or max(x["notes"] for x in exported) != report["training_windows"]["longest"]:
+        raise ValueError("export window count or longest mismatch")
+    result = dict(revision=REVISION, windows=exported, counts=report["training_windows"],
+                  source_sha256=report["sha256"], license=report["license"])
     (dest/"manifest.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     return result
 
