@@ -333,7 +333,18 @@ fn event_dp_bounds(
     } else {
         None
     };
-    if let Some((0, path)) = &upper {
+    search_with_incumbent(notes, pins, clock, weights, budget, upper.as_ref())
+}
+
+fn search_with_incumbent(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+    budget: usize,
+    upper: Option<&(i64, Vec<(usize, usize)>)>,
+) -> Result<(i64, Vec<(usize, usize)>), Failure> {
+    if let Some((0, path)) = upper {
         return Ok((0, path.clone()));
     }
     let mut order: Vec<_> = (0..notes.len()).collect();
@@ -1051,9 +1062,10 @@ fn physical_anytime(
     budget: usize,
 ) -> Result<JointOutcome, Failure> {
     validate_physical(notes, pins, clock, weights, budget)?;
-    match event_dp_impl(notes, pins, clock, weights, budget, true) {
+    let upper = incumbent(notes, pins, clock, weights);
+    match search_with_incumbent(notes, pins, clock, weights, budget, upper.as_ref()) {
         Ok((c, path)) => Ok(JointOutcome::Exact(c, path)),
-        Err(Failure::Budget) => incumbent(notes, pins, clock, weights)
+        Err(Failure::Budget) => upper
             .map(|(c, path)| JointOutcome::FeasibleBudget(c, path))
             .ok_or(Failure::Budget),
         Err(e) => Err(e),
