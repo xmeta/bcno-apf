@@ -333,7 +333,7 @@ fn event_dp_bounds(
     } else {
         None
     };
-    search_with_incumbent(notes, pins, clock, weights, budget, upper.as_ref())
+    search_with_incumbent(notes, pins, clock, weights, budget, upper.as_ref(), lower)
 }
 
 fn search_with_incumbent(
@@ -343,6 +343,7 @@ fn search_with_incumbent(
     weights: Features,
     budget: usize,
     upper: Option<&(i64, Vec<(usize, usize)>)>,
+    lower: bool,
 ) -> Result<(i64, Vec<(usize, usize)>), Failure> {
     if let Some((0, path)) = upper {
         return Ok((0, path.clone()));
@@ -1063,7 +1064,7 @@ fn physical_anytime(
 ) -> Result<JointOutcome, Failure> {
     validate_physical(notes, pins, clock, weights, budget)?;
     let upper = incumbent(notes, pins, clock, weights);
-    match search_with_incumbent(notes, pins, clock, weights, budget, upper.as_ref()) {
+    match search_with_incumbent(notes, pins, clock, weights, budget, upper.as_ref(), false) {
         Ok((c, path)) => Ok(JointOutcome::Exact(c, path)),
         Err(Failure::Budget) => upper
             .map(|(c, path)| JointOutcome::FeasibleBudget(c, path))
