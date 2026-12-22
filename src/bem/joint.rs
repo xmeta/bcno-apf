@@ -814,3 +814,185 @@ fn incumbent_benchmark() {
         }
     }
 }
+
+fn event_dp_full_path(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+    budget: usize,
+) -> Result<(i64, Vec<(usize, usize)>), Failure> {
+    if notes.len() != pins.len()
+        || notes
+            .iter()
+            .any(|n| n.on < 0 || n.off <= n.on || !(21..=108).contains(&n.p))
+        || pins.iter().flatten().any(|&f| f >= 5)
+        || weights.iter().any(|w| !(0..=1000).contains(w))
+        || clock.divisions < 0
+        || clock
+            .changes
+            .iter()
+            .any(|(&t, &b)| t < 0 || !b.is_finite() || b <= 0.)
+        || clock
+            .override_bpm
+            .is_some_and(|b| !b.is_finite() || b <= 0.)
+    {
+        return Err(Failure::Invalid);
+    }
+
+    if notes.len() > 128 || budget > 1_000_000 || budget == 0 {
+        return Err(Failure::Budget);
+    }
+    let mut order: Vec<_> = (0..notes.len()).collect();
+    order.sort_by_key(|&i| (notes[i].on, notes[i].p, i));
+    let mut layer = vec![(JointState::default(), 0i64, vec![(0, 0); notes.len()])];
+    let mut remaining = budget;
+    let mut start = 0;
+    while start < order.len() {
+        let on = notes[order[start]].on;
+        let end = start + order[start..].partition_point(|&i| notes[i].on == on);
+        let ids = &order[start..end];
+        if ids.len() > 10 {
+            return Err(Failure::Infeasible);
+        }
+        let next = order.get(end).map_or(i32::MAX, |&i| notes[i].on);
+        let mut dest = Vec::<(JointState, i64, Vec<(usize, usize)>)>::new();
+        let mut index = HashMap::<JointState, usize>::new();
+        for mask in 0..(1usize << ids.len()) {
+            let mut groups = [Vec::new(), Vec::new()];
+            for (j, &i) in ids.iter().enumerate() {
+                let h = (mask >> j) & 1;
+                let mut n = notes[i];
+                if h == 1 {
+                    n.p = 124 - n.p;
+                }
+                groups[h].push((i, n));
+            }
+            if groups.iter().any(|g| g.len() > 5) {
+                continue;
+            }
+            for g in &mut groups {
+                g.sort_by_key(|(i, n)| (n.p, *i));
+            }
+            let ns = groups
+                .each_ref()
+                .map(|g| g.iter().map(|(_, n)| *n).collect::<Vec<_>>());
+            let cs = groups.each_ref().map(|g| {
+                if g.is_empty() {
+                    vec![[0; 5]]
+                } else {
+                    choices(&g.iter().map(|(i, _)| pins[*i]).collect::<Vec<_>>())
+                }
+            });
+            for (old, score, path) in &layer {
+                for &r in &cs[0] {
+                    for &l in &cs[1] {
+                        remaining = remaining.checked_sub(1).ok_or(Failure::Budget)?;
+                        let mut state = *old;
+                        let mut value = *score;
+                        let mut feasible = true;
+                        for (h, fs) in [r, l].into_iter().enumerate() {
+                            if ns[h].is_empty() {
+                                for held in &mut state.hands[h].held {
+                                    if held.is_some_and(|n| n.off <= next) {
+                                        *held = None;
+                                    }
+                                }
+                            } else {
+                                let attack = Attack {
+                                    notes: &ns[h],
+                                    ms: clock.ms(old.last[h], on),
+                                    next,
+                                };
+                                let Some((s, phi)) = attack.advance(old.hands[h], fs) else {
+                                    feasible = false;
+                                    break;
+                                };
+                                state.hands[h] = s;
+                                state.last[h] = on;
+                                value += cost(phi, weights);
+                            }
+                        }
+                        if !feasible {
+                            continue;
+                        }
+                        let mut candidate = path.clone();
+                        for (h, fs) in [r, l].into_iter().enumerate() {
+                            for ((i, _), f) in groups[h].iter().zip(fs) {
+                                candidate[*i] = (h, f);
+                            }
+                        }
+                        if let Some(&k) = index.get(&state) {
+                            if (value, &candidate) < (dest[k].1, &dest[k].2) {
+                                dest[k] = (state, value, candidate);
+                            }
+                        } else {
+                            if dest.len() >= 10_000 {
+                                return Err(Failure::Budget);
+                            }
+                            index.insert(state, dest.len());
+                            dest.push((state, value, candidate));
+                        }
+                    }
+                }
+            }
+        }
+        if dest.is_empty() {
+            return Err(Failure::Infeasible);
+        }
+        layer = dest;
+        start = end;
+    }
+    layer
+        .into_iter()
+        .map(|(_, c, p)| (c, p))
+        .min()
+        .ok_or(Failure::Infeasible)
+}
+
+#[test]
+#[ignore = "manual release benchmark"]
+fn joint_benchmark() {
+    let clock = Clock {
+        divisions: 8,
+        ..Clock::default()
+    };
+    for n in [4, 6, 8, 12, 16] {
+        let notes: Vec<_> = (0..n)
+            .map(|i| Note {
+                p: 48 + (i * 7) % 25,
+                on: i * 4,
+                off: i * 4 + 3,
+            })
+            .collect();
+        let pins = vec![None; notes.len()];
+        let mut times = [Vec::new(), Vec::new()];
+        for rep in 0..11 {
+            let mut results = [None, None];
+            for k in [rep % 2, 1 - rep % 2] {
+                let start = std::time::Instant::now();
+                let result = if k == 0 {
+                    event_dp_full_path(&notes, &pins, &clock, DEFAULT, 1_000_000)
+                } else {
+                    event_dp(&notes, &pins, &clock, DEFAULT, 1_000_000)
+                };
+                let elapsed = start.elapsed().as_micros();
+                if rep > 0 {
+                    times[k].push(elapsed);
+                }
+                results[k] = Some(result.map(|v| v.0));
+            }
+            assert_eq!(results[0], results[1]);
+            if rep == 0 {
+                println!("notes={n} result={:?}", results[0]);
+            }
+        }
+        for t in &mut times {
+            t.sort_unstable();
+        }
+        println!(
+            "notes={n} full_us={:?} backpointer_us={:?}",
+            times[0], times[1]
+        );
+    }
+}
