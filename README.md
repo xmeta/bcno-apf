@@ -59,7 +59,24 @@ cargo run --release -- input.musicxml output.musicxml --context-model model.bem2
 - モデルファイルは UTF-8 のテキストです。1行目は `BEM-2-context-v1 BEM-1-semitone-v2 scale=100 ioi_ms=150`、2行目は特徴量9個の名前、続いて `single_normal`、`chord_normal`、`single_short`、`chord_short` の各文脈に0〜1000の整数重み9個を記録します。最大4096バイトで、ファイル全体を読み込む前に上限を検査します。
 - 文脈は和音か単音か、直前の打鍵からの間隔が150ms以下か（最初の打鍵は常にnormal）で決まります。
 - 入力は最大4096音です。既定の探索上限は遷移1000万回、層あたり状態10000、trace 100万行です。遷移上限はCPU時間やRSSの上限ではなく、検証・テンポ表・replay・メモリ確保は含みません。上限超過や実行不能時は理由とtickを報告します。
-- 4文脈の重みが同じ定数なら BEM-1 と同じ結果になります。実曲での精度改善は未検証です。BEM-2 の学習CLIは未実装です。
+- 4文脈の重みが同じ定数なら BEM-1 と同じ結果になります。実曲での精度改善は未検証です。
+
+### BEM-2 文脈依存モデルの学習
+
+```powershell
+cargo run --release -- train-context model.bem2 teacher.musicxml
+cargo run --release -- train-context model.bem2 partial.musicxml
+cargo run --release -- train-context model.bem2 teacher.musicxml alternate.musicxml
+cargo run --release -- train-context model.bem2 piece1.musicxml --next piece2.musicxml
+```
+
+- 入力は MusicXML/MXL で、既定の譜表割り当て（第1譜表右手、第2譜表左手、左手は反射）を使います。`--left`、`--split-midi`、`--two-parts`、`--bpm` は学習では未対応です。出力先は新規ファイルで、既存ファイルは上書きしません。モデルは同一ディレクトリの一時ファイルへ書き込み・同期してから、同じファイルシステム上のハードリンクで公開します。ハードリンク非対応のファイルシステムでは失敗し、既存ファイルは変更しません。公開の成否はハードリンク成功時点で決まり、一時ファイルの削除失敗は警告のみで成功を返します（削除はベストエフォートで、残った一時ファイルは手動で削除できます）。
+- 1つの学習譜（グループ）の先頭に出力モデル、続けて参照譜を指定します。`--next` で複数の曲を区切ります。1曲に参照譜が1つなら、少なくとも1つの指番号を指定した部分ラベル学習で、指番号のない音は自由ラベルになります。固定指が1つもない曲は拒否します。同じ曲の参照譜が複数ある場合は、音符とテンポが一致し、すべての音に指番号がある完全ラベルが必要です。複数参照の完全性は重複除去前に検証するため、同じ部分ラベル参照を2つ指定した場合も拒否します。同一の完全ラベル参照は重複除去します。
+- 目的関数は、曲全体の参照（複数参照は音単位ではなく曲全体の選択肢）に対する厳密な前向き期待値セミリングDP（状態ごとに log-sum-exp で統合し、後ろ向きパスは使わない）から求める部分ラベル負対数尤度と、L2 正則化 0.005 w²（こう配 0.01 w）です。左手と右手は曲全体のスコアで結合されます。部分ラベル NLL は非凸であり、大域最適性は保証しません。
+- 最適化は研究時の設定を踏襲します。初期重みは既定値の 1/10、各重みは 0〜10 に制限し、最大30回の外側反復でこう配方向のステップを最大24回半減して改善を探索します。更新後は重みを 0〜1000 の整数（scale=100）に量子化し、量子化後の目的関数を再評価します。
+- 学習の遷移上限は既定で 20,000,000 回です。初期目的関数と候補・更新の評価で共有し、1回の分配計算ごとの局所上限は 1,000,000 回、層あたり状態数上限は 10,000 です。`resources` は学習予算で試行した遷移数、生成した一意状態の総数、層あたり最大状態数を表します。量子化後目的関数は新しい 20,000,000 回の予算で評価し、その消費量を `quantized_resources` に別記します。入力検証、テンポ解析、割り当ては資源数に含みません。停止理由 `stop` は `iteration_limit`、`no_improving_step`、`budget` のいずれかです。
+- 学習結果は標準エラーへ `CONTEXT {JSON}` の1行で出力します。`initial_objective`（初期）、`final_objective`（最終）、`quantized_objective`（量子化後）、`updates`（更新回数）、`stop`（停止理由）、`projected_residual`（射影残差）、`resources`（学習消費資源）、`quantized_resources`（量子化後評価の消費資源）、`data_id`（学習データ識別子）、`model_version`（`BEM-2-context-v1`）、`binary_version` と `binary_commit`（バイナリのパッケージ版とビルド時の Git コミット）、`weights` を含みます。`data_id` は検証・重複除去・整列後のデータ（音符、テンポ、参照）の FNV-1a 64 ビット値です。コミットはビルド時に取得し、追跡ファイルに未コミットの変更があれば `-dirty` を付けます。Git の状態確認に失敗した場合は clean とみなさず `-dirty-unknown` を付けます。`BCNO_GIT_COMMIT` 環境変数で上書きでき、Git 情報を取得できない場合は `unknown` です。インクリメンタルビルドでも worktree を含む Git の HEAD・ブランチ参照・reflog・追跡ファイル変更を追跡して再埋め込みします。
+- 学習入力は最大4096音/手で、文脈依存の入力検証と同じ制約で検証します。この学習CLIは PIG などの外部データを自動取得せず、実曲での精度改善は未検証です。
 
 ## 指番号付き楽譜から重みを学習する
 
@@ -93,7 +110,7 @@ cargo run --release -- bench > results-v020.csv
 
 | 実装 | 方式 | 入出力・特徴 | ライセンス |
 |---|---|---|---|
-| BCNO-APF | Rust・BEM-1イベントDP / Beam、classic、実験的BEM-2文脈依存 | 非圧縮MusicXML、固定指、保持音、テンポ、重み学習、BEM-2モデル読み込み | リポジトリのライセンスを参照 |
+| BCNO-APF | Rust・BEM-1イベントDP / Beam、classic、実験的BEM-2文脈依存 | 非圧縮MusicXML、固定指、保持音、テンポ、重み学習、BEM-2モデル読み込み・学習 | リポジトリのライセンスを参照 |
 | [PianoPlayer](https://github.com/marcomusy/pianoplayer) | 身体移動コスト・先読み探索 | MusicXML/MXL/MIDI/PIG、GUI、手サイズ、固定指 | 要確認 |
 | [autofingering](https://github.com/thegreatkwanghyeon/autofingering) | HMM | MusicXML、PIG学習、CLI | MIT |
 | [ArGNN / ArLSTM](https://github.com/PRamoneda/Automatic-Piano-Fingering) | 自己回帰GNN/LSTM | PIG/ThumbSet、学習済みモデル、研究用コード | 要確認 |
@@ -124,6 +141,7 @@ cargo run --release -- bench > results-v020.csv
     bcno-apf input.musicxml output.mxl
     bcno-apf train model.weights annotated.mxl
     bcno-apf train-crf model.weights annotated.mxl
+    bcno-apf train-context model.bem2 annotated.mxl
 
 MXL input uses the first rootfile in META-INF/container.xml. Output is a new
 single-score MXL archive, not a copy of the input archive: ancillary images,

@@ -1,6 +1,6 @@
 //! BEM-2 score-only contextual model.
 //!
-//! Production MAP inference API plus research-only exact enumeration and training.
+//! Exact MAP inference and CRF training with diagnostics.
 //! Finger indices are zero based. Weights are quantized integers in `0..=1000`.
 use super::*;
 
@@ -8,7 +8,7 @@ use super::*;
 pub type ContextWeights = [Features; 4];
 
 pub const MODEL_MAX_BYTES: usize = 4096;
-/// Production input length cap. Research-only training keeps its own 128-note cap.
+/// Production input length cap for inference and training.
 pub const MAX_NOTES: usize = 4096;
 /// Default attempted-transition budget used by `solve`. These are solver defaults,
 /// not hard caps; `solve_limited` uses caller limits verbatim.
@@ -24,8 +24,9 @@ pub const DEFAULT_TRACE: usize = 1_000_000;
 pub const IOI_SHORT_MS: i64 = 150;
 /// Model weight scale: file values are `round(weight * WEIGHT_SCALE)`.
 pub const WEIGHT_SCALE: i64 = 100;
+// Test-only exhaustive-enumeration reference decoder cap.
 #[cfg(test)]
-const RESEARCH_MAX_NOTES: usize = 128;
+const REFERENCE_MAX_NOTES: usize = 128;
 
 // Two binary score-only attributes: chord and short inter-onset interval.
 // First attack has no preceding interval.
@@ -131,7 +132,7 @@ fn valid_weights(weights: ContextWeights) -> bool {
 
 #[cfg(test)]
 fn valid_input(notes: &[Note], pins: &[Option<usize>], clock: &Clock) -> bool {
-    valid_schedule(notes, pins, clock, RESEARCH_MAX_NOTES)
+    valid_schedule(notes, pins, clock, REFERENCE_MAX_NOTES)
 }
 
 fn map_failure(failure: SearchFailure, width: Option<usize>) -> ContextError {
@@ -212,8 +213,10 @@ pub fn solve_limited(
         .map_err(|failure| map_failure(failure, width))
 }
 
+pub const MODEL_FORMAT: &str = "BEM-2-context-v1";
+
 fn model_header() -> String {
-    format!("BEM-2-context-v1 BEM-1-semitone-v2 scale={WEIGHT_SCALE} ioi_ms={IOI_SHORT_MS}")
+    format!("{MODEL_FORMAT} BEM-1-semitone-v2 scale={WEIGHT_SCALE} ioi_ms={IOI_SHORT_MS}")
 }
 const MODEL_FEATURES: &str = "span displacement non_thumb_crossing thumb_pass short_black rapid_repetition three_note speed_excess same_finger_pitch";
 const MODEL_CONTEXTS: [&str; 4] = [
@@ -276,301 +279,59 @@ pub fn decode_model(input: &str) -> Result<ContextWeights, ContextError> {
     Ok(weights)
 }
 
+mod training;
 #[cfg(test)]
-mod research {
-    use super::*;
+use training::test_support::*;
+#[allow(unused_imports)]
+pub use training::{
+    quantize, train, train_with_budget, StopReason, TrainingError, TrainingOutcome,
+    TrainingResources, TrainingScore, DEFAULT_TRAINING_BUDGET,
+};
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub(super) enum ResearchError {
-        InvalidInput,
-        Infeasible,
-        TransitionLimit,
-        StateLimit,
-        NumericalError,
+#[cfg(test)]
+fn decode(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: ContextWeights,
+) -> Option<(i64, Vec<usize>)> {
+    if !valid_input(notes, pins, clock) || !valid_weights(weights) {
+        return None;
     }
-
-    // Research reference MAP: keeps complete paths and performs no resource limits.
-    pub(super) fn decode(
-        notes: &[Note],
-        pins: &[Option<usize>],
-        clock: &Clock,
-        weights: ContextWeights,
-    ) -> Option<(i64, Vec<usize>)> {
-        if !valid_input(notes, pins, clock) || !valid_weights(weights) {
+    let mut layer = HashMap::from([(State::default(), (0i64, Vec::<usize>::new()))]);
+    let (mut start, mut prev) = (0, 0);
+    while start < notes.len() {
+        let on = notes[start].on;
+        let end = start + notes[start..].partition_point(|n| n.on == on);
+        let attack = Attack {
+            notes: &notes[start..end],
+            ms: clock.ms(prev, on),
+            next: notes.get(end).map_or(i32::MAX, |n| n.on),
+        };
+        let w = weights[context(&attack, start == 0)];
+        let mut next = HashMap::new();
+        for (old, (total, path)) in layer {
+            for fs in choices(&pins[start..end]) {
+                if let Some((state, phi)) = attack.advance(old, fs) {
+                    let mut path = path.clone();
+                    path.extend_from_slice(&fs[..end - start]);
+                    let item = (total + cost(phi, w), path);
+                    let entry = next.entry(state).or_insert_with(|| item.clone());
+                    if item < *entry {
+                        *entry = item;
+                    }
+                }
+            }
+        }
+        if next.is_empty() {
             return None;
         }
-        let mut layer = HashMap::from([(State::default(), (0i64, Vec::<usize>::new()))]);
-        let (mut start, mut prev) = (0, 0);
-        while start < notes.len() {
-            let on = notes[start].on;
-            let end = start + notes[start..].partition_point(|n| n.on == on);
-            let attack = Attack {
-                notes: &notes[start..end],
-                ms: clock.ms(prev, on),
-                next: notes.get(end).map_or(i32::MAX, |n| n.on),
-            };
-            let w = weights[context(&attack, start == 0)];
-            let mut next = HashMap::new();
-            for (old, (total, path)) in layer {
-                for fs in choices(&pins[start..end]) {
-                    if let Some((state, phi)) = attack.advance(old, fs) {
-                        let mut path = path.clone();
-                        path.extend_from_slice(&fs[..end - start]);
-                        let item = (total + cost(phi, w), path);
-                        let entry = next.entry(state).or_insert_with(|| item.clone());
-                        if item < *entry {
-                            *entry = item;
-                        }
-                    }
-                }
-            }
-            if next.is_empty() {
-                return None;
-            }
-            layer = next;
-            prev = on;
-            start = end;
-        }
-        layer.into_values().min()
+        layer = next;
+        prev = on;
+        start = end;
     }
-
-    pub(super) fn partition(
-        notes: &[Note],
-        pins: &[Option<usize>],
-        clock: &Clock,
-        weights: [[f64; 9]; 4],
-    ) -> Option<(f64, [[f64; 9]; 4])> {
-        partition_limited(notes, pins, clock, weights, &mut 1_000_000).ok()
-    }
-
-    pub(super) fn partition_limited(
-        notes: &[Note],
-        pins: &[Option<usize>],
-        clock: &Clock,
-        weights: [[f64; 9]; 4],
-        remaining: &mut usize,
-    ) -> Result<(f64, [[f64; 9]; 4]), ResearchError> {
-        if !valid_input(notes, pins, clock)
-            || weights
-                .iter()
-                .flatten()
-                .any(|w| !w.is_finite() || w.abs() > 1000.)
-        {
-            return Err(ResearchError::InvalidInput);
-        }
-        let mut local = 1_000_000usize;
-        let mut layer = vec![(State::default(), (0., [[0.; 9]; 4]))];
-        let (mut start, mut prev) = (0, 0);
-        fn merge(a: &mut (f64, [[f64; 9]; 4]), b: (f64, [[f64; 9]; 4])) {
-            let peak = a.0.max(b.0);
-            let x = (a.0 - peak).exp();
-            let y = (b.0 - peak).exp();
-            for c in 0..4 {
-                for j in 0..9 {
-                    a.1[c][j] = (x * a.1[c][j] + y * b.1[c][j]) / (x + y);
-                }
-            }
-            a.0 = peak + (x + y).ln();
-        }
-        while start < notes.len() {
-            let on = notes[start].on;
-            let end = start + notes[start..].partition_point(|n| n.on == on);
-            let attack = Attack {
-                notes: &notes[start..end],
-                ms: clock.ms(prev, on),
-                next: notes.get(end).map_or(i32::MAX, |n| n.on),
-            };
-            let c = context(&attack, start == 0);
-            let candidates = choices(&pins[start..end]);
-            let mut indices = HashMap::new();
-            let mut next: Vec<(State, (f64, [[f64; 9]; 4]))> = Vec::new();
-            for (old, (z, mean)) in layer {
-                for &fs in &candidates {
-                    if *remaining == 0 || local == 0 {
-                        return Err(ResearchError::TransitionLimit);
-                    }
-                    *remaining -= 1;
-                    local -= 1;
-                    if let Some((state, phi)) = attack.advance(old, fs) {
-                        let mut m = mean;
-                        for j in 0..9 {
-                            m[c][j] += phi[j] as f64;
-                        }
-                        let item = (
-                            z - phi
-                                .iter()
-                                .zip(weights[c])
-                                .map(|(&v, w)| v as f64 * w)
-                                .sum::<f64>(),
-                            m,
-                        );
-                        if let Some(&i) = indices.get(&state) {
-                            let i: usize = i;
-                            merge(&mut next[i].1, item);
-                        } else {
-                            if next.len() >= 10000 {
-                                return Err(ResearchError::StateLimit);
-                            }
-                            indices.insert(state, next.len());
-                            next.push((state, item));
-                        }
-                    }
-                }
-            }
-            if next.is_empty() {
-                return Err(ResearchError::Infeasible);
-            }
-            layer = next;
-            prev = on;
-            start = end;
-        }
-        let mut values = layer.into_iter().map(|(_, v)| v);
-        let mut result = values.next().ok_or(ResearchError::Infeasible)?;
-        for v in values {
-            merge(&mut result, v);
-        }
-        Ok(result)
-    }
-
-    pub(super) type Sample<'a> = (&'a [Note], &'a [Option<usize>], &'a Clock);
-    pub(super) type Parameters = [[f64; 9]; 4];
-
-    pub(super) fn objective(data: &[Sample<'_>], w: Parameters) -> Option<(f64, Parameters)> {
-        objective_limited(data, w, &mut 20_000_000).ok()
-    }
-
-    pub(super) fn objective_limited(
-        data: &[Sample<'_>],
-        w: Parameters,
-        remaining: &mut usize,
-    ) -> Result<(f64, Parameters), ResearchError> {
-        if data.is_empty() {
-            return Err(ResearchError::InvalidInput);
-        }
-        let mut loss = 0.;
-        let mut grad = [[0.; 9]; 4];
-        for &(notes, pins, clock) in data {
-            if !valid_input(notes, pins, clock) || !pins.iter().any(Option::is_some) {
-                return Err(ResearchError::InvalidInput);
-            }
-            let (z, a) = partition_limited(notes, &vec![None; notes.len()], clock, w, remaining)?;
-            let (q, b) = partition_limited(notes, pins, clock, w, remaining)?;
-            loss += (z - q) / data.len() as f64;
-            for c in 0..4 {
-                for j in 0..9 {
-                    grad[c][j] += (b[c][j] - a[c][j]) / data.len() as f64;
-                }
-            }
-        }
-        for c in 0..4 {
-            for j in 0..9 {
-                loss += 0.005 * w[c][j] * w[c][j];
-                grad[c][j] += 0.01 * w[c][j];
-            }
-        }
-        if !loss.is_finite() || grad.iter().flatten().any(|v| !v.is_finite()) {
-            return Err(ResearchError::NumericalError);
-        }
-        Ok((loss, grad))
-    }
-
-    #[derive(Debug, PartialEq, Eq)]
-    pub(super) enum Stop {
-        IterationLimit,
-        NoImprovement,
-        Budget,
-    }
-    #[derive(Debug)]
-    pub(super) struct TrainingResult {
-        pub(super) weights: Parameters,
-        pub(super) initial: f64,
-        pub(super) objective: f64,
-        pub(super) updates: usize,
-        pub(super) stop: Stop,
-        pub(super) projected_residual: f64,
-    }
-    pub(super) fn train_context(data: &[Sample<'_>]) -> Option<(Parameters, f64, f64)> {
-        let r = train_limited(data, 20_000_000).ok()?;
-        Some((r.weights, r.initial, r.objective))
-    }
-    pub(super) fn train_limited(
-        data: &[Sample<'_>],
-        mut remaining: usize,
-    ) -> Result<TrainingResult, ResearchError> {
-        let mut w = [DEFAULT.map(|v| v as f64 / 10.); 4];
-        let mut current = objective_limited(data, w, &mut remaining)?;
-        let initial = current.0;
-        let mut updates = 0;
-        let mut stop = Stop::IterationLimit;
-        'outer: for _ in 0..30 {
-            let mut step = 1.;
-            let mut improved = false;
-            for _ in 0..24 {
-                let candidate = std::array::from_fn(|c| {
-                    std::array::from_fn(|j| (w[c][j] - step * current.1[c][j]).clamp(0., 10.))
-                });
-                let next = match objective_limited(data, candidate, &mut remaining) {
-                    Ok(v) => v,
-                    Err(ResearchError::TransitionLimit) => {
-                        stop = Stop::Budget;
-                        break 'outer;
-                    }
-                    Err(e) => return Err(e),
-                };
-                if next.0 < current.0 {
-                    w = candidate;
-                    current = next;
-                    updates += 1;
-                    improved = true;
-                    break;
-                }
-                step *= 0.5;
-            }
-            if !improved {
-                stop = Stop::NoImprovement;
-                break;
-            }
-        }
-        let mut residual = 0f64;
-        for c in 0..4 {
-            for j in 0..9 {
-                residual =
-                    residual.max((w[c][j] - (w[c][j] - current.1[c][j]).clamp(0., 10.)).abs());
-            }
-        }
-        Ok(TrainingResult {
-            weights: w,
-            initial,
-            objective: current.0,
-            updates,
-            stop,
-            projected_residual: residual,
-        })
-    }
-
-    pub(super) const QUANT_SCALE: f64 = WEIGHT_SCALE as f64;
-    pub(super) fn quantize(w: Parameters) -> Result<ContextWeights, ResearchError> {
-        if w.iter()
-            .flatten()
-            .any(|v| !v.is_finite() || !(0. ..=10.).contains(v))
-        {
-            return Err(ResearchError::InvalidInput);
-        }
-        Ok(w.map(|row| row.map(|v| (v * QUANT_SCALE).round() as i64)))
-    }
-    pub(super) fn quantized_objective(
-        data: &[Sample<'_>],
-        w: ContextWeights,
-    ) -> Result<f64, ResearchError> {
-        if !valid_weights(w) {
-            return Err(ResearchError::InvalidInput);
-        }
-        let dequantized = w.map(|row| row.map(|v| v as f64 / QUANT_SCALE));
-        Ok(objective_limited(data, dequantized, &mut 20_000_000)?.0)
-    }
+    layer.into_values().min()
 }
-#[cfg(test)]
-use research::*;
 
 #[test]
 fn contextual_exact_matches_enumeration() {
@@ -836,12 +597,22 @@ fn contextual_training_objective() {
             assert!((d - g[c][j]).abs() < 1e-6);
         }
     }
-    let (trained, initial, final_loss) = train_context(&data).unwrap();
-    assert!(final_loss < initial);
-    assert!(trained.iter().flatten().all(|v| (0. ..=10.).contains(v)));
+    let score = TrainingScore {
+        notes: [notes.to_vec(), vec![]],
+        clock: clock.clone(),
+        references: vec![[pins.to_vec(), vec![]]],
+    };
+    let r = train(std::slice::from_ref(&score)).unwrap();
+    assert!(r.quantized_objective < r.initial_objective);
+    assert!(r.final_objective <= r.initial_objective);
+    assert!(r.weights.iter().flatten().all(|v| (0..=1000).contains(v)));
     assert!(objective(&[], w).is_none());
     assert!(objective(&[(&notes, &[None; 7], &clock)], w).is_none());
-    eprintln!("context training NLL+L2: {initial} -> {final_loss}");
+    assert!(train(&[]).is_err());
+    eprintln!(
+        "context training NLL+L2: {} -> {} -> quantized {}",
+        r.initial_objective, r.final_objective, r.quantized_objective
+    );
 }
 
 #[test]
@@ -955,31 +726,34 @@ fn contextual_training_budget_result() {
         divisions: 4,
         ..Default::default()
     };
-    let data = [(&notes[..], &[Some(0)][..], &clock)];
+    let score = TrainingScore {
+        notes: [notes.to_vec(), vec![]],
+        clock: clock.clone(),
+        references: vec![[vec![Some(0)], vec![]]],
+    };
+    let data = std::slice::from_ref(&score);
     assert!(matches!(
-        train_limited(&data, 5),
-        Err(ResearchError::TransitionLimit)
+        train_with_budget(data, 5),
+        Err(TrainingError::TransitionLimit)
     ));
-    let r = train_limited(&data, 6).unwrap();
-    assert_eq!(r.stop, Stop::Budget);
+    let r = train_with_budget(data, 6).unwrap();
+    assert_eq!(r.stop, StopReason::Budget);
     assert_eq!(r.updates, 0);
-    assert_eq!(r.initial.to_bits(), r.objective.to_bits());
-    assert_eq!(r.weights, [DEFAULT.map(|v| v as f64 / 10.); 4]);
+    assert_eq!(r.initial_objective.to_bits(), r.final_objective.to_bits());
+    assert_eq!(r.weights, [DEFAULT.map(|v| v * 10); 4]);
     assert!(r.projected_residual.is_finite());
-    let a = train_limited(&data, 20_000_000).unwrap();
-    let b = train_limited(&data, 20_000_000).unwrap();
+    let a = train_with_budget(data, 20_000_000).unwrap();
+    let b = train_with_budget(data, 20_000_000).unwrap();
     assert_eq!(a.stop, b.stop);
     assert_eq!(a.updates, b.updates);
-    assert_eq!(a.objective.to_bits(), b.objective.to_bits());
+    assert_eq!(a.final_objective.to_bits(), b.final_objective.to_bits());
     assert_eq!(
         a.projected_residual.to_bits(),
         b.projected_residual.to_bits()
     );
-    for c in 0..4 {
-        for j in 0..9 {
-            assert_eq!(a.weights[c][j].to_bits(), b.weights[c][j].to_bits());
-        }
-    }
+    assert_eq!(a.weights, b.weights);
+    assert_eq!(a.resources, b.resources);
+    assert_eq!(a.data_id, b.data_id);
 }
 
 #[test]
@@ -1038,12 +812,16 @@ fn contextual_quantization_contract() {
         divisions: 4,
         ..Default::default()
     };
-    let data = [(&notes[..], &pins[..], &clock)];
-    let r = train_limited(&data, 20_000_000).unwrap();
-    let q = quantize(r.weights).unwrap();
-    let loss = quantized_objective(&data, q).unwrap();
+    let score = TrainingScore {
+        notes: [notes.to_vec(), vec![]],
+        clock: clock.clone(),
+        references: vec![[pins.to_vec(), vec![]]],
+    };
+    let r = train(std::slice::from_ref(&score)).unwrap();
+    let q = r.weights;
+    let loss = r.quantized_objective;
     assert!(loss.is_finite());
-    assert!(loss < r.initial);
+    assert!(loss < r.initial_objective);
     let (cost, path) = decode(&notes, &[None; 7], &clock, q).unwrap();
     assert!(valid(&notes, &[None; 7], &path));
     assert_eq!(
@@ -1129,7 +907,7 @@ fn contextual_quantization_contract() {
     assert!((float_cost * QUANT_SCALE - integer_cost as f64).abs() < 1e-6);
     eprintln!(
         "context quantization: initial={} trained={} quantized={} integer_cost={} path={:?}",
-        r.initial, r.objective, loss, cost, path
+        r.initial_objective, r.final_objective, loss, cost, path
     );
 }
 

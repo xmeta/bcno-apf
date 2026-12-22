@@ -383,3 +383,272 @@ fn context_model_cli_context_selection_and_paths() {
     assert_eq!(fingerings("two-parts-out.xml").len(), 2);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn context_training_cli_contract() {
+    let root = std::env::temp_dir().join(format!(
+        "apf-context-train-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_bcno-apf"))
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let xml_score = |fingers: &[Option<&str>], tempo: Option<&str>| -> String {
+        let mut body = String::from("<attributes><divisions>4</divisions></attributes>");
+        if let Some(tempo) = tempo {
+            body.push_str(&format!(
+                "<direction><sound tempo=\"{tempo}\"/></direction>"
+            ));
+        }
+        for (i, step) in ["C", "D", "E"].iter().enumerate() {
+            let fingering = fingers
+                .get(i)
+                .copied()
+                .flatten()
+                .map(|f| {
+                    format!(
+                        "<notations><technical><fingering>{f}</fingering></technical></notations>"
+                    )
+                })
+                .unwrap_or_default();
+            body.push_str(&format!(
+                "<note><pitch><step>{step}</step><octave>4</octave></pitch><duration>1</duration>{fingering}</note>"
+            ));
+        }
+        format!("<score-partwise><part><measure>{body}</measure></part></score-partwise>")
+    };
+    fs::write(
+        root.join("partial.xml"),
+        xml_score(&[Some("1"), None, None], None),
+    )
+    .unwrap();
+    fs::write(
+        root.join("complete.xml"),
+        xml_score(&[Some("1"), Some("2"), Some("3")], None),
+    )
+    .unwrap();
+    fs::write(
+        root.join("complete2.xml"),
+        xml_score(&[Some("2"), Some("3"), Some("4")], None),
+    )
+    .unwrap();
+    fs::write(
+        root.join("fast.xml"),
+        xml_score(&[Some("1"), Some("2"), Some("3")], Some("60")),
+    )
+    .unwrap();
+    fs::write(root.join("free.xml"), xml_score(&[None, None, None], None)).unwrap();
+    fs::write(
+        root.join("score2.xml"),
+        r#"<score-partwise><part><measure><attributes><divisions>4</divisions></attributes><note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration><notations><technical><fingering>1</fingering></technical></notations></note></measure></part></score-partwise>"#,
+    )
+    .unwrap();
+    let diag = |out: &std::process::Output| -> String {
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        err.lines()
+            .find(|line| line.starts_with("CONTEXT "))
+            .unwrap_or_else(|| panic!("missing CONTEXT diagnostic: {err}"))
+            .to_string()
+    };
+
+    let out = run(&["train-context", "partial.bem2", "partial.xml"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let line = diag(&out);
+    assert!(line.ends_with('}'));
+    for field in [
+        "\"model_version\":\"BEM-2-context-v1\"",
+        "\"binary\":\"bcno-apf\"",
+        "\"initial_objective\":",
+        "\"final_objective\":",
+        "\"quantized_objective\":",
+        "\"updates\":",
+        "\"stop\":\"",
+        "\"projected_residual\":",
+        "\"resources\":{\"transitions\":",
+        "\"quantized_resources\":{\"transitions\":",
+        "\"data_id\":\"fnv1a64:",
+        "\"scores\":1",
+        "\"weights\":[[",
+    ] {
+        assert!(line.contains(field), "missing {field}: {line}");
+    }
+    assert!(line.contains(&format!(
+        "\"binary_version\":\"{}\"",
+        env!("CARGO_PKG_VERSION")
+    )));
+    assert!(line.contains(&format!(
+        "\"binary_commit\":\"{}\"",
+        env!("BCNO_GIT_COMMIT")
+    )));
+    let model = fs::read_to_string(root.join("partial.bem2")).unwrap();
+    assert!(model.starts_with("BEM-2-context-v1 "), "{model}");
+    let single_data_id = line
+        .split("\"data_id\":\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string();
+
+    let out = run(&[
+        "partial.xml",
+        "inferred.xml",
+        "--context-model",
+        "partial.bem2",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("inferred.xml"))
+            .unwrap()
+            .matches("<fingering>")
+            .count(),
+        3
+    );
+    assert!(!run(&["train-context", "partial.bem2", "partial.xml"])
+        .status
+        .success());
+    assert_eq!(
+        fs::read_to_string(root.join("partial.bem2")).unwrap(),
+        model
+    );
+
+    for args in [
+        vec![
+            "train-context",
+            "bad-partial.bem2",
+            "partial.xml",
+            "complete.xml",
+        ],
+        vec![
+            "train-context",
+            "bad-tempo.bem2",
+            "complete.xml",
+            "fast.xml",
+        ],
+        vec!["train-context", "bad-free.bem2", "free.xml"],
+        vec![
+            "train-context",
+            "bad-dup-partial.bem2",
+            "partial.xml",
+            "partial.xml",
+        ],
+        vec!["train-context", "bad-missing.bem2", "missing.xml"],
+        vec!["train-context", "bad-group.bem2", "--next", "partial.xml"],
+    ] {
+        let out = run(&args);
+        assert!(!out.status.success(), "unexpected success: {args:?}");
+        assert!(!root.join(args[1]).exists(), "created output: {args:?}");
+    }
+
+    let out = run(&[
+        "train-context",
+        "multi.bem2",
+        "complete.xml",
+        "complete2.xml",
+        "complete2.xml",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let multi_line = diag(&out);
+    assert!(multi_line.contains("\"scores\":1"));
+    assert_ne!(multi_line, line);
+    assert!(run(&[
+        "train-context",
+        "multi-reversed.bem2",
+        "complete2.xml",
+        "complete.xml",
+    ])
+    .status
+    .success());
+    assert_eq!(
+        fs::read(root.join("multi.bem2")).unwrap(),
+        fs::read(root.join("multi-reversed.bem2")).unwrap()
+    );
+    let single_out = run(&["train-context", "single-complete.bem2", "complete.xml"]);
+    assert!(
+        single_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&single_out.stderr)
+    );
+    let dedup_out = run(&[
+        "train-context",
+        "multi-dedup.bem2",
+        "complete.xml",
+        "complete.xml",
+    ]);
+    assert!(
+        dedup_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dedup_out.stderr)
+    );
+    let data_id = |line: &str| -> String {
+        line.split("\"data_id\":\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(data_id(&diag(&dedup_out)), data_id(&diag(&single_out)));
+    assert_eq!(
+        fs::read(root.join("multi-dedup.bem2")).unwrap(),
+        fs::read(root.join("single-complete.bem2")).unwrap()
+    );
+
+    let out = run(&[
+        "train-context",
+        "two.bem2",
+        "partial.xml",
+        "--next",
+        "score2.xml",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let two_line = diag(&out);
+    assert!(two_line.contains("\"scores\":2"));
+    let two_data_id = two_line
+        .split("\"data_id\":\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    assert_ne!(two_data_id, single_data_id);
+    let out = run(&[
+        "partial.xml",
+        "two-inferred.xml",
+        "--context-model",
+        "two.bem2",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
