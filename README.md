@@ -46,6 +46,21 @@ cargo run --release -- examples/repeat.musicxml old.musicxml --classic
 - 鍵盤位置から指の基準位置を引いた値の平均を手の位置とみなし、各指のずれとイベント間の移動を評価します。移動1単位あたり20 msを下回る場合と150 ms未満の同指連打には追加コストがあります。連続する単音では直前2音を記憶し、上行・下行中の親指への連続した戻りや3–5–4、4–5–3を評価します。和音で単音履歴をリセットします。
 - 身体寸法、速度閾値、重みは人体計測や演奏者評価で校正していません。鍵盤の奥行きや手の個人差は未対応です。旧モデルで解けた広い和音が新しい制約で解けない場合は `--classic` で比較できます。
 
+## BEM-2 文脈依存モデル（実験的）
+
+既定は BEM-1 のままです。`--context-model FILE` でオプトインします。
+
+```powershell
+cargo run --release -- input.musicxml output.musicxml --context-model model.bem2
+```
+
+- 対応する入力は MusicXML/MXL の固定手推論です。既定の譜表割り当て、`--left`、`--split-midi N`、`--two-parts` に加えて `--beam N` と `--bpm N` を使えます。
+- 未対応の組み合わせはエラーになります。`--classic`、`--weights`、`--auto-hands`、`--allow-reattack`、`--cross-weight`、`--adaptive-beam`、MIDI入力は `--context-model` と併用できません。
+- モデルファイルは UTF-8 のテキストです。1行目は `BEM-2-context-v1 BEM-1-semitone-v2 scale=100 ioi_ms=150`、2行目は特徴量9個の名前、続いて `single_normal`、`chord_normal`、`single_short`、`chord_short` の各文脈に0〜1000の整数重み9個を記録します。最大4096バイトで、ファイル全体を読み込む前に上限を検査します。
+- 文脈は和音か単音か、直前の打鍵からの間隔が150ms以下か（最初の打鍵は常にnormal）で決まります。
+- 入力は最大4096音です。既定の探索上限は遷移1000万回、層あたり状態10000、trace 100万行です。遷移上限はCPU時間やRSSの上限ではなく、検証・テンポ表・replay・メモリ確保は含みません。上限超過や実行不能時は理由とtickを報告します。
+- 4文脈の重みが同じ定数なら BEM-1 と同じ結果になります。実曲での精度改善は未検証です。BEM-2 の学習CLIは未実装です。
+
 ## 指番号付き楽譜から重みを学習する
 
 ```powershell
@@ -78,7 +93,7 @@ cargo run --release -- bench > results-v020.csv
 
 | 実装 | 方式 | 入出力・特徴 | ライセンス |
 |---|---|---|---|
-| BCNO-APF | Rust・BEM-1イベントDP / Beam、classic | 非圧縮MusicXML、固定指、保持音、テンポ、重み学習 | リポジトリのライセンスを参照 |
+| BCNO-APF | Rust・BEM-1イベントDP / Beam、classic、実験的BEM-2文脈依存 | 非圧縮MusicXML、固定指、保持音、テンポ、重み学習、BEM-2モデル読み込み | リポジトリのライセンスを参照 |
 | [PianoPlayer](https://github.com/marcomusy/pianoplayer) | 身体移動コスト・先読み探索 | MusicXML/MXL/MIDI/PIG、GUI、手サイズ、固定指 | 要確認 |
 | [autofingering](https://github.com/thegreatkwanghyeon/autofingering) | HMM | MusicXML、PIG学習、CLI | MIT |
 | [ArGNN / ArLSTM](https://github.com/PRamoneda/Automatic-Piano-Fingering) | 自己回帰GNN/LSTM | PIG/ThumbSet、学習済みモデル、研究用コード | 要確認 |

@@ -8,6 +8,8 @@ mod mxl;
 type Result<T> = std::result::Result<T, String>;
 const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts] [--beam N] [--bpm N] [--weights FILE | --classic]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
+bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} --context-model FILE [--left | --split-midi N | --two-parts] [--beam N] [--bpm N]
+  --context-model は BEM-2 文脈依存モデル（MusicXML/MXL の固定手のみ）。
 bcno-apf INPUT.mid OUTPUT.json --split-midi N [--beam N]
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam] [--beam 1..128] [--bpm N] [--weights FILE]
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
@@ -52,6 +54,12 @@ pub fn run() -> Result<()> {
         match a.as_str() {
             "--classic" => model.classic = true,
             "--weights" => model.weights = Some(load_weights(opts.next().ok_or(HELP)?)?),
+            "--context-model" => {
+                if model.context_model.is_some() {
+                    return Err("duplicate --context-model".into());
+                }
+                model.context_model = Some(load_context_model(opts.next().ok_or(HELP)?)?);
+            }
             "--bpm" => model.bpm = Some(bpm(opts.next().ok_or(HELP)?)?),
             "--left" => left = true,
             "--auto-hands" => auto_hands = true,
@@ -105,6 +113,20 @@ pub fn run() -> Result<()> {
     }
     if adaptive && (!auto_hands || width.is_some()) {
         return Err("--adaptive-beam requires --auto-hands without --beam".into());
+    }
+    if model.context_model.is_some() {
+        if model.classic {
+            return Err("--context-model cannot be combined with --classic".into());
+        }
+        if model.weights.is_some() {
+            return Err("--context-model cannot be combined with --weights".into());
+        }
+        if auto_hands {
+            return Err("--context-model does not support --auto-hands".into());
+        }
+        if midi::is_midi(&args[0]) {
+            return Err("--context-model supports MusicXML/MXL input only".into());
+        }
     }
     if auto_hands {
         if left || model.split.is_some() || model.classic || midi::is_midi(&args[0]) {
@@ -591,6 +613,7 @@ struct Model {
     split: Option<i32>,
     bpm: Option<f64>,
     weights: Option<bem::Features>,
+    context_model: Option<bem::context::ContextWeights>,
 }
 // Collapse only simultaneous attacks on the same key within one assigned hand.
 fn normalize_attacks(
@@ -659,6 +682,8 @@ fn generate(
     } else {
         extract(&doc, left, &mut clock, model.split)?
     };
+    // MusicXML without an explicit divisions element defaults to 1 quarter note/unit.
+    clock.divisions = clock.divisions.max(1);
     let mut edits = Vec::new();
     for (hand, events) in hands.iter().enumerate() {
         let (notes, fixed, mapping) = normalize_attacks(events)?;
@@ -666,6 +691,15 @@ fn generate(
             super::search(&notes, width, Some(&fixed))
                 .filter(|s| super::check(&notes, &s.path, true) == Some(s.cost))
                 .map(|s| s.path)
+        } else if let Some(weights) = model.context_model {
+            bem::context::solve(&notes, &fixed, &clock, width, weights)
+                .map(|plan| Some(plan.path))
+                .map_err(|e| {
+                    format!(
+                        "hand={}: BEM-2: {e} (left-hand model pitches are reflected: MIDI=124-p)",
+                        ["right", "left"][hand]
+                    )
+                })?
         } else {
             bem::solve_diagnostic(
                 &notes,
@@ -758,6 +792,24 @@ fn load_weights(file: &str) -> Result<bem::Features> {
         return Err("重みが不正です".into());
     }
     Ok(w)
+}
+
+fn load_context_model(file: &str) -> Result<bem::context::ContextWeights> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    fs::File::open(file)
+        .map_err(|e| format!("{file}: {e}"))?
+        .take(bem::context::MODEL_MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("{file}: {e}"))?;
+    if bytes.len() > bem::context::MODEL_MAX_BYTES {
+        return Err(format!(
+            "{file}: contextual model exceeds {} bytes",
+            bem::context::MODEL_MAX_BYTES
+        ));
+    }
+    let text = String::from_utf8(bytes).map_err(|e| format!("{file}: {e}"))?;
+    bem::context::decode_model(&text).map_err(|e| format!("{file}: {e}"))
 }
 
 fn train_crf(args: &[String]) -> Result<()> {
@@ -1010,6 +1062,35 @@ mod tests {
             let (xml, _) = annotate(&simple(&chord), false, Some(1)).unwrap();
             assert_eq!(marks(&xml), expected);
         }
+    }
+
+    #[test]
+    fn context_model_matches_bem1_for_constant_weights() {
+        let model = Model {
+            context_model: Some([bem::DEFAULT; 4]),
+            ..Default::default()
+        };
+        assert_eq!(
+            generate(SCORE, false, None, model).unwrap(),
+            annotate(SCORE, false, None).unwrap()
+        );
+        let model = Model {
+            context_model: Some([bem::DEFAULT; 4]),
+            ..Default::default()
+        };
+        assert_eq!(
+            generate(SCORE, false, Some(8), model).unwrap(),
+            annotate(SCORE, false, Some(8)).unwrap()
+        );
+        let xml = simple(&(note("C", "") + &note("D", "")));
+        let model = Model {
+            context_model: Some([bem::DEFAULT; 4]),
+            ..Default::default()
+        };
+        assert_eq!(
+            generate(&xml, true, None, model).unwrap(),
+            annotate(&xml, true, None).unwrap()
+        );
     }
 
     #[test]
