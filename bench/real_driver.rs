@@ -153,13 +153,45 @@ fn wait_for_parent() {
     std::io::stdin().read_line(&mut line).unwrap();
 }
 
-fn hash_path(path: &[usize], hash: &mut u64) {
-    for &finger in path {
-        *hash ^= finger as u64;
-        *hash = hash.wrapping_mul(0x100000001b3);
+fn bem1_failure(failure: &bem::SearchFailure) -> (&'static str, i32) {
+    match failure {
+        bem::SearchFailure::TransitionLimit { tick, .. } => ("transition_limit", *tick),
+        bem::SearchFailure::StateLimit { tick, .. } => ("state_limit", *tick),
+        bem::SearchFailure::TraceLimit { tick, .. } => ("trace_limit", *tick),
+        bem::SearchFailure::NoFeasibleState { tick, .. } => ("no_feasible", *tick),
+        bem::SearchFailure::VerificationFailed => ("verification_failed", -1),
     }
-    *hash ^= u64::MAX;
-    *hash = hash.wrapping_mul(0x100000001b3);
+}
+
+fn bem2_failure(error: &bem::context::ContextError) -> (&'static str, i32) {
+    match error {
+        bem::context::ContextError::InvalidInput => ("invalid_input", -1),
+        bem::context::ContextError::Infeasible { tick, .. } => ("no_feasible", *tick),
+        bem::context::ContextError::TransitionLimit { tick } => ("transition_limit", *tick),
+        bem::context::ContextError::StateLimit { tick } => ("state_limit", *tick),
+        bem::context::ContextError::TraceLimit { tick } => ("trace_limit", *tick),
+        bem::context::ContextError::NumericalError => ("verification_failed", -1),
+        bem::context::ContextError::BeamExhausted { tick, .. } => ("beam_exhausted", *tick),
+    }
+}
+
+fn path_digits(path: &[usize]) -> String {
+    let mut output = String::with_capacity(path.len());
+    for &finger in path {
+        output.push(char::from(b'0' + finger as u8));
+    }
+    output
+}
+
+fn clean_detail(detail: &str) -> String {
+    detail.replace(['\t', '\n', '\r'], " ")
+}
+
+struct Failure {
+    hand: usize,
+    reason: &'static str,
+    tick: i32,
+    detail: String,
 }
 
 fn run_solver(data: &str, model: &str) -> Result<(), String> {
@@ -172,39 +204,73 @@ fn run_solver(data: &str, model: &str) -> Result<(), String> {
     wait_for_parent();
     let start = Instant::now();
     let mut solutions = Vec::with_capacity(2);
+    let mut failure = None;
     for hand in 0..2 {
-        let solved = if model == "bem" {
-            bem::solve_diagnostic(&notes[hand], &pins[hand], &clock, None, bem::DEFAULT)
-                .map(|plan| (plan.path, plan.total_cost))
+        let solved: Result<(Vec<usize>, i64), Failure> = if model == "bem" {
+            match bem::solve_detailed(&notes[hand], &pins[hand], &clock, None, bem::DEFAULT) {
+                Ok(plan) => Ok((plan.path, plan.total_cost)),
+                Err(error) => {
+                    let (reason, tick) = bem1_failure(&error);
+                    Err(Failure {
+                        hand,
+                        reason,
+                        tick,
+                        detail: error.to_string(),
+                    })
+                }
+            }
         } else {
-            bem::context::solve(
+            match bem::context::solve(
                 &notes[hand],
                 &pins[hand],
                 &clock,
                 None,
                 [bem::DEFAULT; 4],
-            )
-            .map(|plan| (plan.path, plan.total_cost))
-            .map_err(|e| e.to_string())
+            ) {
+                Ok(plan) => Ok((plan.path, plan.total_cost)),
+                Err(error) => {
+                    let (reason, tick) = bem2_failure(&error);
+                    Err(Failure {
+                        hand,
+                        reason,
+                        tick,
+                        detail: error.to_string(),
+                    })
+                }
+            }
         };
         match solved {
             Ok(solution) => solutions.push(solution),
             Err(error) => {
-                let us = start.elapsed().as_micros();
-                announce(&format!("error\t{us}\t{}", error.replace(['\t', '\n'], " ")));
-                wait_for_parent();
-                return Ok(());
+                failure = Some(error);
+                break;
             }
         }
     }
     let us = start.elapsed().as_micros();
-    let total_cost: i64 = solutions.iter().map(|(_, cost)| cost).sum();
-    let mut hash = 0xcbf29ce484222325u64;
-    for (path, _) in &solutions {
-        hash_path(path, &mut hash);
-    }
-    announce(&format!("ok\t{us}\t{total_cost}\t{hash:016x}"));
+    // Tell the parent that solving stopped so it samples peak working set
+    // before result formatting and path serialization allocate memory.
+    announce("SOLVED");
     wait_for_parent();
+    if let Some(error) = failure {
+        announce(&format!(
+            "error\t{us}\t{}\t{}\t{}\t{}",
+            error.hand,
+            error.reason,
+            error.tick,
+            clean_detail(&error.detail)
+        ));
+        return Ok(());
+    }
+    // Exact per-hand paths and costs are serialized outside the timed interval
+    // and after the peak working set sample.
+    announce(&format!(
+        "ok\t{us}\t{}\t{}\t{}\t{}",
+        solutions[0].1,
+        solutions[1].1,
+        path_digits(&solutions[0].0),
+        path_digits(&solutions[1].0)
+    ));
     Ok(())
 }
 
