@@ -1,0 +1,139 @@
+"""Label-aware fixed-hand constraint audit. Never used by inference."""
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+from compare import load_manifest
+from pig import read
+from predict import score
+
+# Practical maxima in src/bem.rs, indexed by one-based finger pair.
+LIMITS = {(1, 2): 10, (1, 3): 12, (1, 4): 14, (1, 5): 15,
+          (2, 3): 5, (2, 4): 7, (2, 5): 9, (3, 4): 4, (3, 5): 7, (4, 5): 5}
+
+
+def position(pitch, hand):
+    midi = (12 * (int(pitch[-1]) + 1) + "C D EF G A B".index(pitch[0])
+            + pitch.count("#") - pitch.count("b"))
+    if not 21 <= midi <= 108:
+        raise ValueError("outside keyboard")
+    p = 124 - midi if hand == "1" else midi
+    return 14 * (p // 12) + (0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12)[p % 12]
+
+
+def conflict(x, f, y, g, rule):
+    if f == g:
+        return "occupancy"
+    if (x - y) * (f - g) <= 0:
+        return "ordering"
+    if rule == "classic":
+        limit = 4 + 3 * abs(f - g)
+    else:
+        limit = LIMITS[min(f, g), max(f, g)] + (2 if rule == "relaxed" else 0)
+    if abs(x - y) > limit:
+        return "span"
+    return None
+
+
+def diagnose(notes, path, rule):
+    held, counts = [], Counter()
+    for on, off, x, i in notes:
+        held = [(end, y, g) for end, y, g in held if end > on]
+        for _, y, g in held:
+            reason = conflict(x, path[i], y, g, rule)
+            if reason:
+                counts[reason] += 1
+        held.append((off, x, path[i]))
+    return counts
+
+
+def solve(notes, votes, rule):
+    # State retains only held notes. Each layer is ordered by prefix rank.
+    layer = [((), 0, -1)]
+    trace = []
+    for t, (on, off, x, i) in enumerate(notes):
+        next_on = notes[t+1][0] if t+1 < len(notes) else float("inf")
+        best = {}
+        for rank, (held, total, parent) in enumerate(layer):
+            for f in range(1, 6):
+                if any(conflict(x, f, y, g, rule) for _, y, g in held):
+                    continue
+                state = tuple(h for h in held + ((off, x, f),) if h[0] > next_on)
+                row = (total - votes[i][f], rank, f, parent)
+                if state not in best or row < best[state]:
+                    best[state] = row
+        if not best:
+            return None
+        layer = []
+        for state, (cost, _, f, parent) in sorted(best.items(), key=lambda kv: kv[1][1:3]):
+            layer.append((state, cost, len(trace)))
+            trace.append((parent, i, f))
+    _, cost, node = layer[0]
+    path = {}
+    while node != -1:
+        node, i, f = trace[node]
+        path[i] = f
+    if diagnose(notes, path, rule) or sum(votes[i][f] for i, f in path.items()) != -cost:
+        raise RuntimeError("oracle replay failed")
+    return -cost, path
+
+
+def audit(refs):
+    keys = read(refs[0])[0]
+    labels = []
+    for ref in refs:
+        other, fingers = read(ref)
+        if other != keys:
+            raise ValueError("unaligned notes or fixed hands")
+        labels.append(fingers)
+    n = len(keys)
+    result = dict(notes=n, references=len(labels),
+                  substitutions=[sum("_" in f for f in row) for row in labels])
+    try:
+        score(keys)  # enforce adapter time range and precision
+    except ValueError:
+        return dict(result, unsupported="timing")
+    try:
+        hands = [sorted((on, off, position(p, h), i)
+                        for i, (_, on, off, p, h) in enumerate(keys) if h == hand)
+                 for hand in ("0", "1")]
+    except ValueError:
+        return dict(result, unsupported="keyboard")
+    for rule in ("bem", "classic", "relaxed"):
+        def maximum(rows):
+            # General uses whole signed strings. Substitutions cannot match.
+            votes = [Counter(abs(int(f)) for f in column if "_" not in f)
+                     for column in zip(*rows)]
+            solved = [solve(hand, votes, rule) for hand in hands]
+            if None in solved:
+                return None
+            return sum(item[0] for item in solved) / (n * len(rows))
+
+        violations = []
+        for row in labels:
+            presses = [abs(int(f.split("_")[0])) for f in row]
+            violations.append(sum((diagnose(hand, presses, rule) for hand in hands), Counter()))
+        result[rule] = dict(general=maximum(labels),
+                            individual=[maximum([r]) for r in labels],
+                            press_conflicts=violations)
+    return result
+
+
+def report(manifest):
+    dataset, digest, train, validation = load_manifest(manifest, development=True)
+    out = dict(protocol="constraint-v1", dataset=dataset, manifest_sha256=digest)
+    for split, entries in (("train", train), ("validation", validation)):
+        pieces = {name: audit(refs) for name, refs in entries.items()}
+        summary = {}
+        for rule in ("bem", "classic", "relaxed"):
+            feasible = [p for p in pieces.values() if rule in p and p[rule]["general"] is not None]
+            summary[rule] = dict(feasible_pieces=len(feasible),
+                                 feasible_notes=sum(p["notes"] for p in feasible))
+        out[split] = dict(pieces=pieces, total=len(pieces),
+                          notes=sum(p["notes"] for p in pieces.values()), coverage=summary)
+    return out
+
+
+if __name__ == "__main__":
+    print(json.dumps(report(Path(sys.argv[1])), indent=2))

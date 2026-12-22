@@ -58,3 +58,9 @@ class Development(unittest.TestCase):
             path.write_text(json.dumps(data))
             second = develop(path, binary, root/"other")
             self.assertEqual(report["weights_sha256"], second["weights_sha256"])
+
+if __name__ == "__main__":
+    import sys
+    destination = Path(sys.argv[1])
+    destination.mkdir()
+    print(fixture(destination))
