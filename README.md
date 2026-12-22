@@ -165,3 +165,25 @@ fingerings are rejected. Different-onset overlaps, cross-hand duplicates and
 training/MIDI normalization are not covered by this rule.
 
 Legacy BEM-1 weights are incompatible. Retrain with train or train-crf; do not simply rename the header. Use the original commit and weights to reproduce historical results.
+
+### Experimental joint hand assignment
+
+```sh
+bcno-apf input.mxl output.json --auto-hands --beam 16
+bcno-apf input.musicxml output.json --auto-hands --allow-reattack
+```
+
+The JSON export leaves the source score unchanged. Both hands are assigned dynamically,
+including with `--two-parts` (which selects the two-part parser, not fixed hands).
+Existing finger numbers remain constraints but do not fix the hand.
+The default beam is 16 (allowed 1..128), with at most 4096 normalized attacks
+and 20 million transition attempts; additional state/trace caps apply.
+Budget failure does not prove infeasibility. This is a heuristic, not an exact optimum.
+Simultaneous same-key attacks share one physical attack. Different-onset overlapping
+keys are rejected unless `--allow-reattack` explicitly permits shortening the earlier
+physical hold. No notation is changed. Ties are merged; rows describe attack notes,
+not tie continuations. Byte offsets refer to the decoded UTF-8 MusicXML string
+(including the extracted root score for MXL), not ZIP offsets.
+The JSON includes divisions, score tempo changes, default/override BPM, weights,
+physical attack count, and per-row original and physical end ticks.
+No inter-hand geometric collision or human accuracy guarantee is provided.
