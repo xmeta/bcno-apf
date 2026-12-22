@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import math
 import subprocess
 import tempfile
 import time
@@ -40,19 +41,30 @@ def evaluate_window(segment, targets, binary, model, timeout):
             rows = ET.parse(dst).findall(".//note")
             if len(rows) != len(keys):
                 raise ValueError("note count")
+            original = ET.parse(src).findall(".//note")
             predictions = []
             for i,(row, key) in enumerate(zip(rows,keys)):
                 marks = row.findall("notations/technical/fingering")
                 if row.get("id") != f"n{i}" or len(marks) != 1 or marks[0].text not in ("1","2","3","4","5"):
                     raise ValueError("invalid prediction")
+                for field in ("pitch/step", "pitch/alter", "pitch/octave", "duration", "staff"):
+                    if row.findtext(field) != original[i].findtext(field):
+                        raise ValueError("changed note identity")
                 predictions.append(int(marks[0].text)*(-1 if key[4]=="1" else 1))
             return dict(status="ok", correct=sum(p==t for p,t in zip(predictions,targets) if t is not None),
                         seconds=time.perf_counter()-start)
-        except (subprocess.SubprocessError, OSError, ET.ParseError, ValueError):
-            return dict(status="failed", correct=0, seconds=time.perf_counter()-start)
+        except subprocess.TimeoutExpired:
+            status = "timeout"
+        except subprocess.CalledProcessError:
+            status = "nonzero_exit"
+        except OSError:
+            status = "io_error"
+        except (ET.ParseError, ValueError):
+            status = "invalid_output"
+        return dict(status=status, correct=0, seconds=time.perf_counter()-start)
 
 def evaluate(root, binary, models, timeout=30):
-    if timeout <= 0:
+    if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("positive timeout required")
     report = audit(root)
     verify_upstream(root, report)
@@ -80,6 +92,11 @@ def evaluate(root, binary, models, timeout=30):
             rows.append(row)
     if digest(binary)!=binary_hash or any(digest(v)!=hashes[k] for k,v in models.items() if v is not None):
         raise ValueError("binary or model changed")
+    summary = summarize(rows, models, total)
+    return dict(protocol="pianovam-human-fixed-hand-v1", revision=REVISION, binary_sha256=binary_hash,
+                training_provenance_verified=False, model_sha256=hashes, source_sha256=report["sha256"], summary=summary, windows=rows)
+
+def summarize(rows, models, total):
     retained = sum(r["labels"] for r in rows)
     summary = {}
     for name in models:
@@ -89,8 +106,7 @@ def evaluate(root, binary, models, timeout=30):
                              total_labels=total, conditional_accuracy=correct/covered if covered else None,
                              all_label_accuracy=correct/total if total else None,
                              seconds=sum(r["models"][name]["seconds"] for r in rows))
-    return dict(protocol="pianovam-human-fixed-hand-v1", revision=REVISION, binary_sha256=binary_hash,
-                model_sha256=hashes, source_sha256=report["sha256"], summary=summary, windows=rows)
+    return summary
 
 if __name__ == "__main__":
     p=argparse.ArgumentParser(description=__doc__)
