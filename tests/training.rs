@@ -55,7 +55,26 @@ fn train_and_apply_on_synthetic_repetitions() {
         "--next",
         "default.xml"
     ]));
+    assert!(run(&["input.xml", "default.mxl"]));
+    assert!(run(&["default.mxl", "roundtrip.xml"]));
+    assert_eq!(read("default.xml"), read("roundtrip.xml"));
+    assert!(run(&["default.mxl", "again.mxl"]));
+    assert!(run(&["again.mxl", "again.xml"]));
+    assert_eq!(read("default.xml"), read("again.xml"));
+    assert!(run(&["train", "mxl-model", "default.mxl"]));
+    assert!(run(&["train-crf", "mxl-crf", "default.mxl"]));
+    assert!(!run(&["input.xml", "default.mxl"]));
+    fs::write(root.join("bad.mxl"), b"invalid zip").unwrap();
+    assert!(!run(&["bad.mxl", "bad.xml"]));
+    assert!(!root.join("bad.xml").exists());
     for name in [
+        "default.mxl",
+        "roundtrip.xml",
+        "again.mxl",
+        "again.xml",
+        "mxl-model",
+        "mxl-crf",
+        "bad.mxl",
         "multi",
         "dedup",
         "crf.xml",

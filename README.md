@@ -101,3 +101,18 @@ cargo run --release -- bench > results-v020.csv
 | PianoFingering.jl | 未測定 | 未測定 | 未測定 | 未測定 |
 
 比較は [#3](https://github.com/xmeta/bcno-apf/issues/3) の研究目標および [#2](https://github.com/xmeta/bcno-apf/issues/2) の高速化と連動させます。各実装のコミット・依存関係・ライセンス・モデル/データ利用条件を固定し、同一PIG分割、[APF_eval](https://github.com/PRamoneda/APF_eval)、同一CPU/スレッド数で比較します。ソルバー単体と読み込み・推論・書き出しを含む時間は分離し、失敗・タイムアウト・非対応入力を除外せず報告します。共通対応範囲と全入力でのカバレッジを別集計します。合成楽譜の最適化コストは異なる目的関数間で直接比較しません。生データ、再現手順、信頼区間を公開可能な範囲で添付し、実証前にSOTAを主張しません。
+
+### Compressed MusicXML (.mxl)
+
+    bcno-apf input.mxl output.mxl
+    bcno-apf input.mxl output.musicxml
+    bcno-apf input.musicxml output.mxl
+    bcno-apf train model.weights annotated.mxl
+    bcno-apf train-crf model.weights annotated.mxl
+
+MXL input uses the first rootfile in META-INF/container.xml. Output is a new
+single-score MXL archive, not a copy of the input archive: ancillary images,
+other rootfiles and embedded assets are not preserved. UTF-8 score XML is
+required, as for uncompressed input. Container XML is limited to 1 MiB and
+score XML to 64 MiB when decompressed; these are not total process memory caps.
+Existing output files are never overwritten.
