@@ -7,4 +7,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -B -m unittest discover -s evaluation
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked --release
+      - run: BCNO_BIN="$PWD/target/release/bcno-apf" python3 -B -m unittest discover -s evaluation
