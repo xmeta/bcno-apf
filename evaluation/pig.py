@@ -22,7 +22,9 @@ def read(path):
                 and hand in ("0", "1")
                 and re.fullmatch(r"-?[1-5](_-?[1-5])?", finger)):
             raise ValueError(f"{path}:{i}: invalid note or fingering")
-        keys.append((ident, start, end, pitch))
+        if (hand == "1") != finger.startswith("-"):
+            raise ValueError(f"{path}:{i}: channel and press sign disagree")
+        keys.append((ident, start, end, pitch, hand))
         labels.append(finger)
     if not keys or len({key[0] for key in keys}) != len(keys):
         raise ValueError(f"{path}: empty score or duplicate IDs")
@@ -56,14 +58,18 @@ def errors(pred, refs, soft, hard):
     return total
 
 
-def evaluate(estimate, references):
+def evaluate(estimate, references, *, predict_hands=False):
     keys, labels = read(estimate)
     refs = []
     if not references:
         raise ValueError("missing reference")
     for path in references:
         other, fingers = read(path)
-        if keys != other:
+        if predict_hands:
+            aligned = [k[:-1] for k in keys] == [k[:-1] for k in other]
+        else:
+            aligned = keys == other
+        if not aligned:
             raise ValueError(f"{path}: note identity or order mismatch")
         refs.append(fingers)
     n = len(labels)
@@ -85,5 +91,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("estimate")
     parser.add_argument("references", nargs="+")
+    parser.add_argument("--predict-hands", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(evaluate(args.estimate, args.references)))
+    print(json.dumps(evaluate(args.estimate, args.references, predict_hands=args.predict_hands)))

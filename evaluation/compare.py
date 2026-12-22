@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from statistics import mean
 
-from pig import evaluate
+from pig import evaluate, read
 
 
 def compare(manifest, base, candidate, seed=42, trials=10000):
@@ -15,6 +15,7 @@ def compare(manifest, base, candidate, seed=42, trials=10000):
     if data["version"] != 1 or not data["dataset"]:
         raise ValueError("unknown manifest")
     seen, hashes, rows = set(), set(), {}
+    scores = {}
     for entry in data["pieces"]:
         piece = entry["id"]
         if not piece or piece in seen or Path(piece).name != piece:
@@ -29,6 +30,10 @@ def compare(manifest, base, candidate, seed=42, trials=10000):
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
             if digest != item["sha256"] or digest in hashes:
                 raise ValueError(f"{piece}: changed or duplicated reference")
+            notes, _ = read(path)
+            score = tuple(sorted((on, off, pitch) for _, on, off, pitch, _ in notes))
+            if scores.setdefault(score, piece) != piece:
+                raise ValueError(f"{piece}: note sequence also in {scores[score]}")
             hashes.add(digest)
             refs.append(path)
         if not refs:

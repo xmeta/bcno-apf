@@ -13,7 +13,7 @@ def write(path, labels):
         print("//Version: PianoFingering_v170101", file=out)
         for i, label in enumerate(labels):
             pitch = ("C4", "E3", "D4", "G3", "E4", "F3")[i % 6]
-            print(i, i/4, (i+1)/4, pitch, 80, 64, i % 2, label, file=out, sep="\t")
+            print(i, i/4, (i+1)/4, pitch, 80, 64, int(label.startswith("-")), label, file=out, sep="\t")
     return path
 
 
@@ -31,6 +31,17 @@ class Metrics(unittest.TestCase):
         write(b, ["1"])
         with self.assertRaises(ValueError):
             evaluate(pred, [b])
+
+    def test_hand_policy(self):
+        pred = write(self.root/"p", ["1", "-2"])
+        ref = write(self.root/"r", ["-1", "-2"])
+        with self.assertRaises(ValueError):
+            evaluate(pred, [ref])
+        self.assertEqual(evaluate(pred, [ref], predict_hands=True)["general"], .5)
+        ref.write_text(ref.read_text().replace("-1", "1"))
+        for mode in (True, False):
+            with self.assertRaisesRegex(ValueError, "press sign"):
+                evaluate(pred, [ref], predict_hands=mode)
 
     def test_switch(self):
         pred = write(self.root/"p", ["1","1","3","2","2"])

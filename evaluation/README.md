@@ -50,3 +50,19 @@ per-piece scores in baseline, candidate order and unweighted mean differences
 resamples, seed 42. Repeat for each training seed. Hashes detect identical
 files and changes relative to the manifest. They cannot detect different
 editions of the same composition or guarantee ThumbSet disjointness.
+
+## Hand and split policy
+
+We require channel 0 for a positive press (right), 1 for a negative press
+(left), matching the sign-to-channel conversion in the published
+PianoFingering_v170101_2.hpp. This input check is stricter than the official
+scorer. Only the first finger determines the press hand for substitutions.
+By default both commands require the same hand on every aligned note.
+For hand prediction use pig.py --predict-hands. This permits channel differences
+between files, retaining signed labels and grouping by the predicted hand
+as in FingeringEvaluation_v190306.hpp. Report these tasks separately.
+
+The manifest rejects the same sorted multiset of numeric onset, offset and
+spelled pitch under different piece IDs across or within splits. This ignores
+IDs, row order, velocities, hands and finger labels. Different timing,
+enharmonic spelling or editions can evade this check. Audit aliases separately.
