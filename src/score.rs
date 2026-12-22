@@ -478,6 +478,7 @@ fn load_weights(file: &str) -> Result<bem::Features> {
 fn train_crf(args: &[String]) -> Result<()> {
     let (output, inputs) = args.split_first().ok_or(HELP)?;
     let mut data = Vec::new();
+    let (mut nodes, mut edges) = (bem::crf::MAX_NODES, bem::crf::MAX_EDGES);
     for group in inputs.split(|s| s == "--next") {
         let first = group.first().ok_or(HELP)?;
         let mut piece = None;
@@ -503,9 +504,12 @@ fn train_crf(args: &[String]) -> Result<()> {
             refs.insert(pins);
         }
         let (notes, clock) = piece.ok_or(HELP)?;
-        data.push(
-            bem::crf::Example::new(&notes, &clock, refs).map_err(|e| format!("{first}: {e}"))?,
-        );
+        let example = bem::crf::Example::new_limited(&notes, &clock, refs, nodes, edges)
+            .map_err(|e| format!("{first}: {e}"))?;
+        let (n, e) = example.size();
+        nodes -= n;
+        edges -= e;
+        data.push(example);
     }
     let weights = bem::crf::train(&data)?;
     let values = weights.map(|v| v.to_string()).join(" ");

@@ -4,6 +4,8 @@ use std::collections::{BTreeSet, HashMap};
 
 type Vector = [f64; 9];
 pub type Pins = [Vec<Option<usize>>; 2];
+pub const MAX_NODES: usize = 1_000_000;
+pub const MAX_EDGES: usize = 5_000_000;
 const ZERO: f64 = f64::NEG_INFINITY;
 
 fn add(a: f64, b: f64) -> f64 {
@@ -28,8 +30,9 @@ struct Graph {
 }
 
 impl Graph {
+    #[cfg(test)]
     fn build(hands: &[Vec<Note>; 2], clock: &Clock, pins: &Pins) -> Result<Self, String> {
-        Self::build_limited(hands, clock, pins, 1_000_000, 5_000_000)
+        Self::build_limited(hands, clock, pins, MAX_NODES, MAX_EDGES)
     }
 
     fn build_limited(
@@ -135,20 +138,43 @@ pub struct Example {
 }
 
 impl Example {
+    #[cfg(test)]
     pub fn new(
         hands: &[Vec<Note>; 2],
         clock: &Clock,
         refs: BTreeSet<Pins>,
     ) -> Result<Self, String> {
+        Self::new_limited(hands, clock, refs, MAX_NODES, MAX_EDGES)
+    }
+
+    pub fn size(&self) -> (usize, usize) {
+        (
+            self.all.nodes + self.observed.nodes,
+            self.all.edges.len() + self.observed.edges.len(),
+        )
+    }
+
+    pub fn new_limited(
+        hands: &[Vec<Note>; 2],
+        clock: &Clock,
+        refs: BTreeSet<Pins>,
+        max_nodes: usize,
+        max_edges: usize,
+    ) -> Result<Self, String> {
         let free = hands.each_ref().map(|ns| vec![None; ns.len()]);
         if refs.is_empty() || refs.contains(&free) {
             return Err("missing annotations".into());
         }
-        let all = Graph::build(hands, clock, &free)?;
+        let all = Graph::build_limited(hands, clock, &free, max_nodes, max_edges)?;
+        let nodes = max_nodes - all.nodes;
+        let edges_left = max_edges - all.edges.len();
         let observed = if refs.len() == 1 {
-            Graph::build(hands, clock, refs.first().unwrap())?
+            Graph::build_limited(hands, clock, refs.first().unwrap(), nodes, edges_left)?
         } else {
             // Whole-piece alternatives, never a Cartesian product of hand labels.
+            if nodes < 2 || refs.len() > edges_left {
+                return Err("CRF observed graph resource limit".into());
+            }
             let mut edges = vec![];
             for (i, pins) in refs.iter().enumerate() {
                 if pins.iter().flatten().any(Option::is_none) {
@@ -196,6 +222,7 @@ pub fn train(data: &[Example]) -> Result<Features, String> {
     }
     let mut w = DEFAULT.map(|v| v as f64 / 10.);
     let mut current = objective(data, w);
+    let initial = current.0;
     let mut iterations = 0;
     let mut reason = "iteration_limit";
     for _ in 0..30 {
@@ -223,10 +250,11 @@ pub fn train(data: &[Example]) -> Result<Features, String> {
         return Err("invalid or zero CRF export".into());
     }
     let quantized = objective(data, export.map(|v| v as f64 / 100.)).0;
-    eprintln!(
-        "CRF iterations={iterations} stop={reason} objective={} quantized_objective={quantized}",
-        current.0
-    );
+    let (nodes, edges) = data
+        .iter()
+        .map(Example::size)
+        .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    eprintln!("CRF {{\"iterations\":{iterations},\"stop\":\"{reason}\",\"initial_objective\":{initial},\"objective\":{},\"quantized_objective\":{quantized},\"nodes\":{nodes},\"edges\":{edges}}}", current.0);
     Ok(export)
 }
 
@@ -395,6 +423,35 @@ mod tests {
         assert!(
             objective(&data, fitted.map(|x| x as f64 / 100.)).0
                 < objective(&data, DEFAULT.map(|x| x as f64 / 10.)).0
+        );
+    }
+
+    #[test]
+    fn combined_graph_budget() {
+        let hands = [
+            vec![Note {
+                p: 60,
+                on: 0,
+                off: 1,
+            }],
+            vec![Note {
+                p: 64,
+                on: 0,
+                off: 1,
+            }],
+        ];
+        let refs = BTreeSet::from([
+            [vec![Some(0)], vec![Some(0)]],
+            [vec![Some(1)], vec![Some(1)]],
+        ]);
+        let clock = Clock::default();
+        assert!(Example::new_limited(&hands, &clock, refs.clone(), 4, 12).is_err());
+        assert!(Example::new_limited(&hands, &clock, refs.clone(), 5, 11).is_err());
+        assert_eq!(
+            Example::new_limited(&hands, &clock, refs, 5, 12)
+                .unwrap()
+                .size(),
+            (5, 12)
         );
     }
 
