@@ -297,3 +297,25 @@ model-relative incompatibility, not proof of annotation error.
 ### Partial context teacher export
 
 `bcno-apf export-partial-context REF.xml OUTPUT.xml` writes a new plain XML file, never overwriting an existing destination. It removes only technical fingering elements selected by the minimum-release witness; normalized same-key attacks can map to multiple XML marks, so mark counts need not equal normalized release counts. Ties are rejected. Invalid input, infeasible schedules, resource limits and references with no retained labels fail without publishing output. This is model-relative masking, not correction of human fingering.
+
+
+### Full PianoVAM minimum-release recovery (private research corpus)
+
+The pinned 11,551-window export (89,130 notes) was rechecked after the reflected-keyboard fix: 9,993 feasible windows (64,523 notes), 1,018 reference-infeasible (15,104), and 540 free-infeasible (9,503). The v3 audit agrees with v2 on every window status and note count. First reference rejection classes: 586 occupied-only, 316 geometry-only, 116 zero candidates. Free rejection classes: 6 occupied-only, 4 geometry-only, 530 mixed. These are first-rejection diagnostics, not causal attribution.
+
+Minimum-release witness audit at revision `45fb3c1fe67f6b3f637e09486693b878bd46a112`: all 1,018 reference-infeasible windows completed in 20.288 s, releasing 1,596 of 15,104 labels and retaining 13,508. Export at revision `df5db3291c3ca2226ceb49c766dc5bcf71491b44` recovered 996 windows (15,031 notes, 13,508 retained labels) in 47.536 s including separate check-context subprocesses and XML structural comparison after removing fingering elements. All 22 rejected windows (73 notes) had zero retained labels. Source hashes were checked against the manifest and source bytes remained unchanged. Output files and reports are private.
+
+| Candidate training set | Windows | Notes | Observed labels |
+|---|---:|---:|---:|
+| Fully feasible | 9993 | 64523 | 64523 |
+| Added partial teachers | 996 | 15031 | 13508 |
+| Combined | 10989 | 79554 | 78031 |
+
+SHA-256 provenance:
+- Original manifest: `51685f7b8314d4cf39c59b400afe36da7a4b2284f50310d7aea692f684867ed5`
+- Feasibility v3 report: `652bd1edcb7fe8aa1b5a1e806f4483ccdb40196778a750eb7f929b89dc906eb5`
+- Minimum-release report: `0b35d5f9889e3a9b9de30cee60ee0c7acf89555b7061827379f099c1a0af7e7f`
+- Partial export binary: `a6bddc0fa77399a9ffc24b289376c88b169e0e2b204b0e1aa04420267d3d7e02`
+- Partial export manifest: `13d8c4ed7fc7fb2cad432657b1179a6385ba68bfe3bdd3f1d44e6ab3757f94e5`
+
+The 20.94% increase in observed training labels is not a measured accuracy improvement. No full-corpus training or held-out comparison has yet been performed. Timings are single Windows runs, not comparative benchmarks. No corpus or derived weights are redistributed.
