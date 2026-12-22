@@ -14,6 +14,8 @@ bcno-apf INPUT.mid OUTPUT.json --split-midi N [--beam N]
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam] [--beam 1..128] [--bpm N] [--weights FILE]
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
+bcno-apf train-context OUTPUT.model REF.xml [REF2.xml ...] [--next REF.xml ...]
+  文脈依存CRF学習。単一REFは未指定指を自由ラベル、複数REFは同曲の完全な代替。
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
   既定は厳密探索。--beam N で探索幅を制限。出力先は新規ファイル。
 bcno-apf bench    合成データのベンチマーク";
@@ -38,6 +40,9 @@ pub fn run() -> Result<()> {
     }
     if args[0] == "train-crf" {
         return train_crf(&args[1..]);
+    }
+    if args[0] == "train-context" {
+        return train_context(&args[1..]);
     }
     if args[0] == "train" {
         return train(&args[1..]);
@@ -883,6 +888,146 @@ fn train_crf(args: &[String]) -> Result<()> {
     writeln!(file, "BEM-1-semitone-v2 {values}").map_err(|e| e.to_string())
 }
 
+fn publish_with_cleanup(
+    temporary: &std::path::Path,
+    path: &std::path::Path,
+    output: &str,
+    cleanup: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+) -> Result<()> {
+    // Publication commits when the hard link succeeds: the final path now
+    // references the complete, synced file. Removing the temporary name is
+    // best effort and must not turn a successful publication into an error.
+    if let Err(error) = fs::hard_link(temporary, path) {
+        let _ = cleanup(temporary);
+        return Err(error.to_string());
+    }
+    if let Err(error) = cleanup(temporary) {
+        eprintln!(
+            "warning: published {output}, but could not remove temporary file {}: {error}",
+            temporary.display()
+        );
+    }
+    Ok(())
+}
+
+fn write_new_atomic(output: &str, bytes: &[u8]) -> Result<()> {
+    use std::ffi::OsString;
+    use std::path::Path;
+    let path = Path::new(output);
+    let name = path.file_name().ok_or("出力先が不正です")?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_nanos();
+    let mut attempt = 0u32;
+    let (temporary, mut file) = loop {
+        let mut temporary_name = OsString::from(".");
+        temporary_name.push(name);
+        temporary_name.push(format!(".{}.{}.{}.tmp", std::process::id(), stamp, attempt));
+        let temporary = parent.join(temporary_name);
+        match fs::File::create_new(&temporary) {
+            Ok(file) => break (temporary, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < 100 => {
+                attempt += 1;
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    let written = (|| -> std::io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()
+    })();
+    drop(file);
+    if let Err(e) = written {
+        let _ = fs::remove_file(&temporary);
+        return Err(e.to_string());
+    }
+    publish_with_cleanup(&temporary, path, output, |path| fs::remove_file(path))
+}
+
+fn train_context(args: &[String]) -> Result<()> {
+    let (output, inputs) = args.split_first().ok_or(HELP)?;
+    if inputs.is_empty() {
+        return Err(HELP.into());
+    }
+    let mut data = Vec::new();
+    for group in inputs.split(|s| s == "--next") {
+        let first = group.first().ok_or(HELP)?;
+        let mut piece: Option<([Vec<Note>; 2], bem::Clock)> = None;
+        let mut refs = Vec::new();
+        for file in group {
+            let input = mxl::read(file)?;
+            let doc = parse_xml(&input)?;
+            let mut clock = bem::Clock::default();
+            let events = extract(&doc, false, &mut clock, None)?;
+            clock.divisions = clock.divisions.max(1);
+            let mut notes = [vec![], vec![]];
+            let mut pins = [vec![], vec![]];
+            for hand in 0..2 {
+                let (ns, ps, _) =
+                    normalize_attacks(&events[hand]).map_err(|e| format!("{file}: {e}"))?;
+                notes[hand] = ns;
+                pins[hand] = ps;
+            }
+            if let Some((piece_notes, piece_clock)) = &piece {
+                if *piece_notes != notes || *piece_clock != clock {
+                    return Err(format!("{file}: notes or tempo differ from {first}"));
+                }
+            } else {
+                piece = Some((notes, clock));
+            }
+            refs.push(pins);
+        }
+        let (notes, clock) = piece.ok_or(HELP)?;
+        data.push(bem::context::TrainingScore {
+            notes,
+            clock,
+            references: refs,
+        });
+    }
+    let outcome = bem::context::train(&data).map_err(|e| format!("train-context: {e}"))?;
+    let model =
+        bem::context::encode_model(outcome.weights).map_err(|e| format!("train-context: {e}"))?;
+    write_new_atomic(output, model.as_bytes())?;
+    let rows = outcome
+        .weights
+        .iter()
+        .map(|row| {
+            format!(
+                "[{}]",
+                row.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    eprintln!(
+        "CONTEXT {{\"model_version\":\"{}\",\"binary\":\"bcno-apf\",\"binary_version\":\"{}\",\"binary_commit\":\"{}\",\"data_id\":\"{}\",\"scores\":{},\"initial_objective\":{},\"final_objective\":{},\"quantized_objective\":{},\"updates\":{},\"stop\":\"{}\",\"projected_residual\":{},\"resources\":{{\"transitions\":{},\"states\":{},\"peak_states\":{}}},\"quantized_resources\":{{\"transitions\":{},\"states\":{},\"peak_states\":{}}},\"weights\":[{}]}}",
+        bem::context::MODEL_FORMAT,
+        env!("CARGO_PKG_VERSION"),
+        env!("BCNO_GIT_COMMIT"),
+        outcome.data_id,
+        outcome.scores,
+        outcome.initial_objective,
+        outcome.final_objective,
+        outcome.quantized_objective,
+        outcome.updates,
+        outcome.stop.as_str(),
+        outcome.projected_residual,
+        outcome.resources.transitions,
+        outcome.resources.states,
+        outcome.resources.peak_states,
+        outcome.quantized_resources.transitions,
+        outcome.quantized_resources.states,
+        outcome.quantized_resources.peak_states,
+        rows
+    );
+    Ok(())
+}
+
 // Projected structured perceptron. Gold paths must satisfy the same hard constraints.
 fn train(args: &[String]) -> Result<()> {
     if args.len() < 2 {
@@ -1091,6 +1236,44 @@ mod tests {
             let (xml, _) = annotate(&simple(&chord), false, Some(1)).unwrap();
             assert_eq!(marks(&xml), expected);
         }
+    }
+
+    #[test]
+    fn context_model_atomic_publication() {
+        let dir = std::env::temp_dir().join(format!(
+            "bcno-atomic-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let output = dir.join("model.bem2");
+        let output_text = output.to_str().unwrap();
+        write_new_atomic(output_text, b"first").unwrap();
+        assert_eq!(fs::read(&output).unwrap(), b"first");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        assert!(write_new_atomic(output_text, b"second").is_err());
+        assert_eq!(fs::read(&output).unwrap(), b"first");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        let missing = dir.join("missing").join("model.bem2");
+        assert!(write_new_atomic(missing.to_str().unwrap(), b"x").is_err());
+        assert!(!dir.join("missing").exists());
+        let target_dir = dir.join("target");
+        fs::create_dir(&target_dir).unwrap();
+        assert!(write_new_atomic(target_dir.to_str().unwrap(), b"x").is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        let temporary = dir.join("leftover.tmp");
+        let published = dir.join("published.bem2");
+        fs::write(&temporary, b"published").unwrap();
+        publish_with_cleanup(&temporary, &published, published.to_str().unwrap(), |_| {
+            Err(std::io::Error::other("cleanup failed"))
+        })
+        .unwrap();
+        assert_eq!(fs::read(&published).unwrap(), b"published");
+        assert!(temporary.exists());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
