@@ -80,8 +80,10 @@ def audit(root):
     held = {composition(records[k]) for k in gt}
     held.update(composition(r) for r in records.values() if r["split"] != "train")
     counts = Counter()
+    splits = {}
     files = {}
     for k in sorted(source_ids-auto_ids):
+        splits[k] = {"official": records[k]["split"], "role": "missing_auto"}
         f = root/"TSV"/(k+".tsv")
         read(f, False)
         files[f.relative_to(root).as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
@@ -91,6 +93,7 @@ def audit(root):
         notes = read(source, False)
         aligned = align(notes, read(p, True))
         split = "train" if r["split"] == "train" and composition(r) not in held and r["performance_method"] == "Solo" else "excluded"
+        splits[p.stem] = {"official": r["split"], "role": split, "human": p.stem in gt, "notes": len(aligned), "labelled": sum(v is not None for _,v in aligned)}
         counts[split+"_recordings"] += 1
         counts[split+"_notes"] += len(aligned)
         counts[split+"_labelled"] += sum(v is not None for _,v in aligned)
@@ -106,7 +109,9 @@ def audit(root):
             counts["human_auto_correct"] += sum(v is not None and auto[k] == v for k,v in human)
             files[f.relative_to(root).as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
     files["metadata.json"] = hashlib.sha256((root/"metadata.json").read_bytes()).hexdigest()
-    return dict(expected_revision=REVISION, provenance_verified=False, inventory_verification="count-only", missing_auto=sorted(source_ids-auto_ids), license="CC-BY-NC-4.0", counts=dict(counts), sha256=files)
+    if not counts["train_labelled"]:
+        raise ValueError("empty labelled training cohort")
+    return dict(splits=splits, expected_revision=REVISION, provenance_verified=False, inventory_verification="count-only", missing_auto=sorted(source_ids-auto_ids), license="CC-BY-NC-4.0", counts=dict(counts), sha256=files)
 
 
 if __name__ == "__main__":
