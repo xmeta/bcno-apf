@@ -177,7 +177,7 @@ official press-label evaluator penalties (including finite 10000 switches).
 The product DP follows original per-hand row order, retaining prior assignments
 until their last overlapping future row. This also handles unsorted attacks.
 The product audit uses quadratic overlap preprocessing and may grow
-exponentially with frontier width; it is not a production inference path. Null denotes an empty feasible set. Check timing
+exponentially with frontier width; it is not a production inference path. Null denotes an empty feasible set or a resource-limited product metric; consult the metric resource status to distinguish them. Check timing
 and keyboard exclusions before interpreting coverage. Bad labels and hand
 misalignment reject the input. Press conflicts count overlapping pairs,
 with occupancy checked before order and span. Counts can overlap across

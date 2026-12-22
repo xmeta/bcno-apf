@@ -94,6 +94,35 @@ class Oracle(unittest.TestCase):
         with self.assertRaises(ResourceLimit):
             press_oracle(notes, [["1"]*6, ["2"]*6], "bem", 1, 1, max_states=1)
 
+    def test_oracle_optimal_switch(self):
+        notes = [(i//2, i//2+1, 4*(i%2), i) for i in range(8)]
+        refs = [[1,3]*2+[3,1]*2, [3,1]*2+[1,3]*2]
+        labels = [[str(f) for f in row] for row in refs]
+        paths = itertools.product([(a,b) for a in range(1,6)
+                                   for b in range(a+1,6)], repeat=4)
+        paths = [tuple(f for pair in path for f in pair) for path in paths]
+        for penalty, expected in ((1,1),(10000,2)):
+            self.assertEqual(min(errors(path, refs, penalty, penalty)
+                                 for path in paths), expected)
+            self.assertEqual(press_oracle(notes, labels, "bem", penalty, penalty),
+                             expected)
+
+    def test_frontier_limit_propagates(self):
+        notes = [(0,1,0,0),(0,1,4,1)]
+        stats = {}
+        with self.assertRaises(ResourceLimit):
+            press_oracle(notes, [["1","3"]], "bem", 1, 10000,
+                         max_states=2, stats=stats)
+        self.assertEqual(stats["peak_states"], 3)
+        with tempfile.TemporaryDirectory() as tmp:
+            ref = Path(tmp)/"ref"
+            ref.write_text("1 0 1 C4 80 64 0 1\n2 0 1 E4 80 64 0 3\n")
+            row = audit([ref], max_states=2)["bem"]
+            self.assertEqual(row["general"], 1)
+            for name in ("highest","soft","recombination"):
+                self.assertIsNone(row[name])
+                self.assertEqual(row["resources"][name]["status"], "resource_limit")
+
     def test_mixed_hand_integration(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
