@@ -319,3 +319,5 @@ SHA-256 provenance:
 - Partial export manifest: `13d8c4ed7fc7fb2cad432657b1179a6385ba68bfe3bdd3f1d44e6ab3757f94e5`
 
 The 20.94% increase in observed training labels is not a measured accuracy improvement. No full-corpus training or held-out comparison has yet been performed. Timings are single Windows runs, not comparative benchmarks. No corpus or derived weights are redistributed.
+
+Context training accepts `train-context OUTPUT.model --budget TRANSITIONS --score-list FILE` (or explicit reference paths). The positive integer budget limits optimization transitions; default 20,000,000. Local state/transition caps and separate quantized evaluation budget remain unchanged. The CONTEXT diagnostic reports training_budget. Budget exhaustion is not convergence.

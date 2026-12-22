@@ -806,6 +806,58 @@ fn release_context_cli_contract() {
         .status
         .success());
     assert!(!root.join("tie-out.xml").exists());
+    let out = run(&[
+        "train-context",
+        "budget.model",
+        "--budget",
+        "20000000",
+        "zero.xml",
+    ]);
+    assert!(out.status.success(), "{:?}", out);
+    assert!(String::from_utf8_lossy(&out.stderr).contains(r#""training_budget":20000000"#));
+    assert!(run(&["train-context", "default.model", "zero.xml"])
+        .status
+        .success());
+    assert_eq!(
+        fs::read(root.join("budget.model")).unwrap(),
+        fs::read(root.join("default.model")).unwrap()
+    );
+    for args in [
+        &[
+            "train-context",
+            "bad-budget.model",
+            "--budget",
+            "0",
+            "zero.xml",
+        ][..],
+        &[
+            "train-context",
+            "bad-budget.model",
+            "--budget",
+            "-1",
+            "zero.xml",
+        ],
+        &[
+            "train-context",
+            "bad-budget.model",
+            "--budget",
+            "1",
+            "zero.xml",
+        ],
+        &["train-context", "bad-budget.model", "--budget"],
+        &[
+            "train-context",
+            "bad-budget.model",
+            "--budget",
+            "200",
+            "--budget",
+            "200",
+            "zero.xml",
+        ],
+    ] {
+        assert!(!run(args).status.success());
+        assert!(!root.join("bad-budget.model").exists());
+    }
     let impossible = xml(7);
     fs::write(root.join("bad.xml"), &impossible).unwrap();
     assert!(!run(&["export-partial-context", "bad.xml", "bad-out.xml"])
