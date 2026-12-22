@@ -197,3 +197,5 @@ Experimental option: --auto-hands --cross-weight 20. Integer 0..1000, default 0.
 Joint beam failures distinguish BeamExhausted (tick and original MIDI pitches), TransitionLimit, StateLimit and TraceLimit (tick). BeamExhausted does not prove global infeasibility.
 
 Experimental --adaptive-beam (requires --auto-hands, incompatible with --beam) retries widths 16,32,64,128 only on BeamExhausted. Each attempt is capped at 5 million transitions, at most 20 million total; resource errors stop immediately. JSON records attempted_beams and successful beam. This is not an exact solver.
+
+Joint preflight rejects an intrinsically infeasible simultaneous attack before beam search, reporting tick and MIDI pitches. Passing preflight is necessary, not sufficient: held notes and transitions are ignored. Adaptive attempts have a smaller per-attempt cap than fixed width; success and quality need not be monotonic in width. The transition cap is not a CPU or RSS cap.

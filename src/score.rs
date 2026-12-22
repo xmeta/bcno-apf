@@ -1154,6 +1154,13 @@ fn joint_output(
         }
     }
     let (physical, fixed, map) = normalize_joint(&notes, &pins, reattack)?;
+    bem::joint::preflight_attacks(
+        &physical,
+        &fixed,
+        &clock,
+        model.weights.unwrap_or(bem::DEFAULT),
+    )
+    .map_err(|e| format!("joint preflight: {e:?}"))?;
     let widths = if adaptive {
         vec![16, 32, 64, 128]
     } else {
