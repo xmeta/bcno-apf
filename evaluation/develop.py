@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import math
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
@@ -14,6 +15,29 @@ from pig import read
 from predict import score
 
 METRICS = ("general", "highest", "soft", "recombination")
+
+
+def parse_crf_diagnostics(stderr):
+    rows = [line[4:] for line in stderr.splitlines() if line.startswith("CRF ")]
+    if len(rows) != 1:
+        raise ValueError("expected exactly one CRF diagnostic")
+    row = json.loads(rows[0])
+    counts = {"iterations": (0, 30), "nodes": (1, 1_000_000),
+              "edges": (0, 5_000_000)}
+    objectives = ("initial_objective", "objective", "quantized_objective")
+    if not isinstance(row, dict) or set(row) != set(counts) | set(objectives) | {"stop"}:
+        raise ValueError("invalid CRF diagnostic schema")
+    for key, (lo, hi) in counts.items():
+        if type(row[key]) is not int or not lo <= row[key] <= hi:
+            raise ValueError("invalid CRF diagnostic count")
+    for key in objectives:
+        if type(row[key]) not in (int, float) or not math.isfinite(row[key]):
+            raise ValueError("invalid CRF objective")
+    if row["stop"] not in ("iteration_limit", "no_improving_step"):
+        raise ValueError("invalid CRF stop reason")
+    if row["objective"] > row["initial_objective"]:
+        raise ValueError("CRF objective increased")
+    return row
 
 
 def train_model(train, binary, model, crf=False):
@@ -34,7 +58,11 @@ def train_model(train, binary, model, crf=False):
                 path = Path(tmp)/f"{len(files)}.xml"
                 ET.ElementTree(root).write(path)
                 files.append(path)
-        subprocess.run([binary, "train-crf" if crf else "train", model, *files], check=True, stdout=subprocess.DEVNULL)
+        result = subprocess.run([binary, "train-crf" if crf else "train", model, *files],
+                                check=True, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE if crf else None,
+                                encoding="utf-8", errors="replace")
+        return parse_crf_diagnostics(result.stderr) if crf else None
 
 
 def develop(manifest, binary, model, crf_model=None):
@@ -44,9 +72,11 @@ def develop(manifest, binary, model, crf_model=None):
     train_model(train, binary, model)
     configs = {"classic": None, "bem": None, "perceptron": model}
     if crf_model is not None:
-        train_model(train, binary, crf_model, crf=True)
+        diagnostics = train_model(train, binary, crf_model, crf=True)
         configs["crf"] = crf_model
     report = measure(validation, binary, configs)
+    if crf_model is not None:
+        report["crf_training"] = diagnostics
     if before != report["binary_sha256"]:
         raise ValueError("binary changed during training")
     if load_manifest(manifest, development=True)[:2] != (dataset, digest):
