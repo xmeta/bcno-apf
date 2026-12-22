@@ -357,6 +357,9 @@ fn search_with_incumbent(
     beam: Option<usize>,
     cross_weight: i64,
 ) -> Result<(i64, Vec<(usize, usize)>), Failure> {
+    if cross_weight != 0 && upper.is_some() {
+        return Err(Failure::Invalid);
+    }
     if let Some((0, path)) = upper {
         return Ok((0, path.clone()));
     }

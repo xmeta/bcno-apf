@@ -9,7 +9,7 @@ type Result<T> = std::result::Result<T, String>;
 const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts] [--beam N] [--bpm N] [--weights FILE | --classic]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
 bcno-apf INPUT.mid OUTPUT.json --split-midi N [--beam N]
-bcno-apf INPUT.{musicxml,mxl} OUTPUT.json --auto-hands [--two-parts] [--allow-reattack] [--beam 1..128] [--bpm N] [--weights FILE]
+bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts] [--allow-reattack] [--cross-weight 0..1000] [--beam 1..128] [--bpm N] [--weights FILE]
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
@@ -45,6 +45,7 @@ pub fn run() -> Result<()> {
     let mut left = false;
     let mut auto_hands = false;
     let mut reattack = false;
+    let mut cross_weight = None;
     let mut width = None;
     while let Some(a) = opts.next() {
         match a.as_str() {
@@ -54,6 +55,17 @@ pub fn run() -> Result<()> {
             "--left" => left = true,
             "--auto-hands" => auto_hands = true,
             "--allow-reattack" => reattack = true,
+            "--cross-weight" => {
+                if cross_weight.is_some() {
+                    return Err("duplicate --cross-weight".into());
+                }
+                cross_weight = Some(
+                    opts.next()
+                        .and_then(|v| v.parse::<i64>().ok())
+                        .filter(|v| (0..=1000).contains(v))
+                        .ok_or("--cross-weight requires integer 0..1000")?,
+                );
+            }
             "--two-parts" => model.two_parts = true,
             "--split-midi" => {
                 model.split = Some(
@@ -86,6 +98,9 @@ pub fn run() -> Result<()> {
     if reattack && !auto_hands {
         return Err("--allow-reattack requires --auto-hands".into());
     }
+    if cross_weight.is_some() && !auto_hands {
+        return Err("--cross-weight requires --auto-hands".into());
+    }
     if auto_hands {
         if left || model.split.is_some() || model.classic || midi::is_midi(&args[0]) {
             return Err("--auto-hands requires MusicXML/MXL input, without --left, --split-midi or --classic".into());
@@ -98,10 +113,24 @@ pub fn run() -> Result<()> {
             {
                 return Err("joint output requires JSON, MusicXML or MXL".into());
             }
-            let output = joint_output(&input, model, width.unwrap_or(16), reattack, true)?;
+            let output = joint_output(
+                &input,
+                model,
+                width.unwrap_or(16),
+                reattack,
+                true,
+                cross_weight.unwrap_or(0),
+            )?;
             return mxl::write(&args[1], &output);
         }
-        let output = joint_json(&input, model, width.unwrap_or(16), reattack)?;
+        let output = joint_output(
+            &input,
+            model,
+            width.unwrap_or(16),
+            reattack,
+            false,
+            cross_weight.unwrap_or(0),
+        )?;
         let mut file = fs::File::create_new(&args[1]).map_err(|e| e.to_string())?;
         return file.write_all(output.as_bytes()).map_err(|e| e.to_string());
     }
@@ -1078,8 +1107,9 @@ fn joint_normalization_contract() {
     assert_eq!(notes[2].off, 6);
 }
 
+#[cfg(test)]
 fn joint_json(input: &str, model: Model, width: usize, reattack: bool) -> Result<String> {
-    joint_output(input, model, width, reattack, false)
+    joint_output(input, model, width, reattack, false, 0)
 }
 fn joint_output(
     input: &str,
@@ -1087,6 +1117,7 @@ fn joint_output(
     width: usize,
     reattack: bool,
     xml_output: bool,
+    cross_weight: i64,
 ) -> Result<String> {
     let doc = parse_xml(input)?;
     let mut clock = bem::Clock {
@@ -1122,7 +1153,7 @@ fn joint_output(
         model.weights.unwrap_or(bem::DEFAULT),
         width,
         20_000_000,
-        0,
+        cross_weight,
     )
     .map_err(|e| format!("joint search: {e:?}"))?;
     if xml_output {
@@ -1174,10 +1205,14 @@ fn joint_output(
     }
     rows.sort_by_key(|r| r.0);
     Ok(format!(
-        r#"{{"schema":"joint-attack-v1","status":"feasible","beam":{},"reattack":{},"cost":{},"divisions":{},"default_bpm":120,"override_bpm":{},"tempo_changes":[{}],"weights":{:?},"physical_attacks":{},"inverted_key_pairs":{},"notes":[{}]}}"#,
+        r#"{{"schema":"joint-attack-v1","status":"feasible","beam":{},"reattack":{},"cost":{},"cross_weight":{},"base_bem_cost":{},"divisions":{},"default_bpm":120,"override_bpm":{},"tempo_changes":[{}],"weights":{:?},"physical_attacks":{},"inverted_key_pairs":{},"notes":[{}]}}"#,
         width,
         reattack,
         cost,
+        cross_weight,
+        cost - cross_weight
+            * bem::joint::inverted_pairs(&physical, &path).ok_or("invalid joint diagnostic")?
+                as i64,
         clock.divisions,
         clock
             .override_bpm
@@ -1201,8 +1236,8 @@ fn joint_json_wide_chord() {
     assert!(out.contains(r#""hand":"left""#));
     assert!(out.contains(r#""hand":"right""#));
     assert_eq!(out.matches("xml_byte_offset").count(), 2);
-    let marked = joint_output(xml, Model::default(), 16, false, true).unwrap();
+    let marked = joint_output(xml, Model::default(), 16, false, true, 0).unwrap();
     assert!(marked.contains("bcno-apf:hand=left") && marked.contains("bcno-apf:hand=right"));
     assert_eq!(marked.matches("<fingering>").count(), 2);
-    assert!(joint_output(&marked, Model::default(), 16, false, true).is_err());
+    assert!(joint_output(&marked, Model::default(), 16, false, true, 0).is_err());
 }
