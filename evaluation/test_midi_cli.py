@@ -1,0 +1,46 @@
+import json
+import os
+import pathlib
+import struct
+import subprocess
+import tempfile
+import unittest
+
+BIN = os.environ.get("BCNO_BIN")
+EOT = bytes.fromhex("00 ff 2f 00")
+NOTES = bytes.fromhex("00 90 30 40 60 80 30 00 00 91 3c 50 60 91 3c 00")
+
+def smf(fmt, *tracks):
+    return b"MThd" + struct.pack(">IHHH", 6, fmt, len(tracks), 96) + b"".join(
+        b"MTrk" + struct.pack(">I", len(t)) + t for t in tracks)
+
+@unittest.skipUnless(BIN, "BCNO_BIN not set")
+class MidiCLI(unittest.TestCase):
+    def test_formats_and_no_overwrite(self):
+        for fmt, tracks in [(0, [NOTES + EOT]), (1, [bytes.fromhex("00 ff 51 03 07 a1 20 60 ff 51 03 0f 42 40") + EOT, NOTES + EOT])]:
+            with self.subTest(fmt=fmt), tempfile.TemporaryDirectory() as tmp:
+                src = pathlib.Path(tmp) / "input.mid"
+                dst = pathlib.Path(tmp) / "output.json"
+                src.write_bytes(smf(fmt, *tracks))
+                cmd = [BIN, str(src), str(dst), "--split-midi", "60"]
+                subprocess.run(cmd, check=True, capture_output=True)
+                raw = dst.read_bytes()
+                data = json.loads(raw)
+                self.assertEqual(set(data), {"ppqn", "notes"})
+                self.assertEqual(data["ppqn"], 96)
+                self.assertEqual(len(data["notes"]), 2)
+                for row, expected in zip(data["notes"], [(48, 0, 96, fmt, 0, 64, "left"), (60, 96, 192, fmt, 1, 80, "right")]):
+                    self.assertEqual(set(row), {"pitch", "onset_tick", "end_tick", "track", "channel", "velocity", "hand", "finger"})
+                    self.assertEqual(tuple(row[k] for k in ("pitch", "onset_tick", "end_tick", "track", "channel", "velocity", "hand")), expected)
+                    self.assertIn(row["finger"], range(1, 6))
+                self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+                self.assertEqual(dst.read_bytes(), raw)
+
+    def test_malformed_after_complete_notes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = pathlib.Path(tmp) / "bad.mid"
+            dst = pathlib.Path(tmp) / "output.json"
+            src.write_bytes(smf(0, NOTES + bytes.fromhex("00 ff 51 03 07")))
+            result = subprocess.run([BIN, str(src), str(dst), "--split-midi", "60"], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(dst.exists())
