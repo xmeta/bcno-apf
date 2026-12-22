@@ -60,9 +60,18 @@ fn main() {
     ] {
         rerun_if_exists(&manifest, path);
     }
+    if manifest.join(".git").is_file() {
+        rerun_if_exists(&manifest, ".git");
+    }
+    if let Some(tracked) = git(&manifest, &["ls-files", "-z"]) {
+        for path in tracked.split('\0').filter(|path| !path.is_empty()) {
+            rerun_if_exists(&manifest, path);
+        }
+    }
     // Track Git state so incremental builds refresh the embedded commit and
-    // dirty suffix after commits, checkouts and branch updates.
-    for name in ["HEAD", "index", "packed-refs"] {
+    // dirty suffix after commits, checkouts, branch updates and packed-ref
+    // changes, including linked worktrees and restored Cargo caches.
+    for name in ["HEAD", "index", "packed-refs", "logs/HEAD", "refs/heads"] {
         if let Some(path) = git(&manifest, &["rev-parse", "--git-path", name]) {
             rerun_if_exists(&manifest, &path);
         }

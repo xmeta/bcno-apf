@@ -489,7 +489,10 @@ fn context_training_cli_contract() {
         "\"binary_version\":\"{}\"",
         env!("CARGO_PKG_VERSION")
     )));
-    assert!(!line.contains("\"binary_commit\":\"\""));
+    assert!(line.contains(&format!(
+        "\"binary_commit\":\"{}\"",
+        env!("BCNO_GIT_COMMIT")
+    )));
     let model = fs::read_to_string(root.join("partial.bem2")).unwrap();
     assert!(model.starts_with("BEM-2-context-v1 "), "{model}");
     let single_data_id = line
