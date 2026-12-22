@@ -132,7 +132,7 @@ fn partition(
     {
         return None;
     }
-    let mut layer = HashMap::from([(State::default(), (0., [[0.; 9]; 4]))]);
+    let mut layer = vec![(State::default(), (0., [[0.; 9]; 4]))];
     let (mut start, mut prev, mut attempts) = (0, 0, 0usize);
     fn merge(a: &mut (f64, [[f64; 9]; 4]), b: (f64, [[f64; 9]; 4])) {
         let peak = a.0.max(b.0);
@@ -155,7 +155,8 @@ fn partition(
         };
         let c = context(&attack, start == 0);
         let candidates = choices(&pins[start..end]);
-        let mut next = HashMap::new();
+        let mut indices = HashMap::new();
+        let mut next: Vec<(State, (f64, [[f64; 9]; 4]))> = Vec::new();
         for (old, (z, mean)) in layer {
             for &fs in &candidates {
                 attempts += 1;
@@ -175,13 +176,15 @@ fn partition(
                             .sum::<f64>(),
                         m,
                     );
-                    match next.entry(state) {
-                        std::collections::hash_map::Entry::Occupied(mut e) => {
-                            merge(e.get_mut(), item)
+                    if let Some(&i) = indices.get(&state) {
+                        let i: usize = i;
+                        merge(&mut next[i].1, item);
+                    } else {
+                        if next.len() >= 10000 {
+                            return None;
                         }
-                        std::collections::hash_map::Entry::Vacant(e) => {
-                            e.insert(item);
-                        }
+                        indices.insert(state, next.len());
+                        next.push((state, item));
                     }
                 }
             }
@@ -193,7 +196,7 @@ fn partition(
         prev = on;
         start = end;
     }
-    let mut values = layer.into_values();
+    let mut values = layer.into_iter().map(|(_, v)| v);
     let mut result = values.next()?;
     for v in values {
         merge(&mut result, v);
@@ -461,4 +464,45 @@ fn contextual_training_objective() {
     assert!(objective(&[], w).is_none());
     assert!(objective(&[(&notes, &[None; 7], &clock)], w).is_none());
     eprintln!("context training NLL+L2: {initial} -> {final_loss}");
+}
+
+#[test]
+fn contextual_partition_repeatable() {
+    let notes = [
+        Note {
+            p: 60,
+            on: 0,
+            off: 1,
+        },
+        Note {
+            p: 62,
+            on: 1,
+            off: 2,
+        },
+        Note {
+            p: 65,
+            on: 1,
+            off: 2,
+        },
+        Note {
+            p: 67,
+            on: 3,
+            off: 4,
+        },
+    ];
+    let clock = Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    let w = [[0.13; 9]; 4];
+    let first = partition(&notes, &[None; 4], &clock, w).unwrap();
+    for _ in 0..32 {
+        let next = partition(&notes, &[None; 4], &clock, w).unwrap();
+        assert_eq!(first.0.to_bits(), next.0.to_bits());
+        for c in 0..4 {
+            for j in 0..9 {
+                assert_eq!(first.1[c][j].to_bits(), next.1[c][j].to_bits());
+            }
+        }
+    }
 }
