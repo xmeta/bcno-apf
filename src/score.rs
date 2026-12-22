@@ -18,6 +18,7 @@ bcno-apf train-context OUTPUT.model REF.xml [REF2.xml ...] [--next REF.xml ...]
 bcno-apf train-context OUTPUT.model --score-list FILE
 bcno-apf check-context REF.xml
 bcno-apf release-context REF.xml
+bcno-apf export-partial-context REF.xml OUTPUT.xml
   文脈依存CRF学習。単一REFは未指定指を自由ラベル、複数REFは同曲の完全な代替。
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
   既定は厳密探索。--beam N で探索幅を制限。出力先は新規ファイル。
@@ -43,6 +44,15 @@ pub fn run() -> Result<()> {
     }
     if args[0] == "train-crf" {
         return train_crf(&args[1..]);
+    }
+    if args[0] == "export-partial-context" {
+        if args.len() != 3 || args[1..].iter().any(|a| a.starts_with("--")) {
+            return Err(HELP.into());
+        }
+        let input = mxl::read(&args[1])?;
+        let output = partial_context_xml(&input)?;
+        write_new_atomic(&args[2], output.as_bytes())?;
+        return Ok(());
     }
     if args[0] == "release-context" {
         if args.len() != 2 || args[1].starts_with("--") {
@@ -1269,6 +1279,73 @@ fn write_new_atomic(output: &str, bytes: &[u8]) -> Result<()> {
         return Err(e.to_string());
     }
     publish_with_cleanup(&temporary, path, output, |path| fs::remove_file(path))
+}
+
+fn partial_context_xml(input: &str) -> Result<String> {
+    let doc = parse_xml(input)?;
+    // Restrict the export to untied notes until tie-chain mapping is verified.
+    if doc
+        .descendants()
+        .any(|n| n.has_tag_name("tie") || n.has_tag_name("tied"))
+    {
+        return Err("partial export does not support ties".into());
+    }
+    let mut clock = bem::Clock::default();
+    let events = extract(&doc, false, &mut clock, None)?;
+    clock.divisions = clock.divisions.max(1);
+    let mut notes = [vec![], vec![]];
+    let mut pins = [vec![], vec![]];
+    let mut edits = Vec::new();
+    for hand in 0..2 {
+        let (ns, mut ps, mapping) = normalize_attacks(&events[hand])?;
+        let (_, path) = bem::context::minimum_label_release_witness(&ns, &ps, &clock, 1_000_000)
+            .map_err(|e| format!("partial export hand {}: {e}", hand + 1))?;
+        for (e, &i) in events[hand].iter().zip(&mapping) {
+            if ps[i].is_some_and(|f| f != path[i]) {
+                for mark in e.xml.descendants().filter(|v| {
+                    v.has_tag_name("fingering")
+                        && v.parent().is_some_and(|a| a.has_tag_name("technical"))
+                }) {
+                    edits.push(mark.range());
+                }
+            }
+        }
+        for (p, f) in ps.iter_mut().zip(path) {
+            if p.is_some_and(|v| v != f) {
+                *p = None;
+            }
+        }
+        notes[hand] = ns;
+        pins[hand] = ps;
+    }
+    edits.sort_by_key(|r| r.start);
+    edits.dedup();
+    if edits.windows(2).any(|w| w[0].end > w[1].start) {
+        return Err("overlapping release edits".into());
+    }
+    let mut output = input.to_owned();
+    for r in edits.into_iter().rev() {
+        output.replace_range(r, "");
+    }
+    let doc = parse_xml(&output)?;
+    let mut new_clock = bem::Clock::default();
+    let events = extract(&doc, false, &mut new_clock, None)?;
+    new_clock.divisions = new_clock.divisions.max(1);
+    if clock != new_clock {
+        return Err("partial export changed tempo".into());
+    }
+    for hand in 0..2 {
+        let (ns, ps, _) = normalize_attacks(&events[hand])?;
+        if ns != notes[hand] || ps != pins[hand] {
+            return Err("partial export changed notes or retained labels".into());
+        }
+    }
+    bem::context::check_score(&bem::context::TrainingScore {
+        notes,
+        clock,
+        references: vec![pins],
+    })?;
+    Ok(output)
 }
 
 fn read_context_scores(inputs: &[String]) -> Result<Vec<bem::context::TrainingScore>> {

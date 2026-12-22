@@ -745,8 +745,73 @@ fn release_context_cli_contract() {
         r#"CONTEXT_RELEASE {"version":1,"hands":[{"hand":1,"notes":2,"labelled":2,"released":1,"indices":[1]},{"hand":2,"notes":1,"labelled":1,"released":0,"indices":[]}]}"#
     );
     assert_eq!(fs::read_to_string(root.join("ref.xml")).unwrap(), input);
+    assert!(run(&["export-partial-context", "ref.xml", "partial.xml"])
+        .status
+        .success());
+    let partial = fs::read_to_string(root.join("partial.xml")).unwrap();
+    assert_eq!(partial.matches("<fingering>").count(), 2);
+    assert!(run(&["check-context", "partial.xml"]).status.success());
+    assert!(!run(&["export-partial-context", "ref.xml", "partial.xml"])
+        .status
+        .success());
+    assert_eq!(
+        fs::read_to_string(root.join("partial.xml")).unwrap(),
+        partial
+    );
+    assert_eq!(fs::read_to_string(root.join("ref.xml")).unwrap(), input);
+    let mark = "<fingering>1</fingering>";
+    let second = input.match_indices(mark).nth(1).unwrap().0;
+    let mut expected = input.clone();
+    expected.replace_range(second..second + mark.len(), "");
+    assert_eq!(partial, expected);
+    // Left-hand normalized pitch order reverses the physical chord order.
+    let left = input
+        .replace("<staff>1</staff>", "<staff>2</staff>")
+        .replace(
+            "<step>A</step><octave>0</octave>",
+            "<step>A</step><octave>5</octave>",
+        )
+        .replace(
+            "<staff>2</staff><notations><technical><fingering>5",
+            "<staff>1</staff><notations><technical><fingering>5",
+        )
+        .replace(
+            "<fingering>1</fingering>",
+            "<fingering>1</fingering><up-bow/>",
+        );
+    fs::write(root.join("left.xml"), &left).unwrap();
+    assert!(run(&["export-partial-context", "left.xml", "left-out.xml"])
+        .status
+        .success());
+    assert_eq!(
+        fs::read_to_string(root.join("left-out.xml")).unwrap(),
+        left.replacen(mark, "", 1)
+    );
+    let zero = input.replacen(mark, "<fingering>2</fingering>", 1);
+    let zero = zero.replacen("<fingering>2</fingering>", "<fingering>1</fingering>", 1);
+    let mut zero = zero;
+    zero.replace_range(second..second + mark.len(), "<fingering>2</fingering>");
+    fs::write(root.join("zero.xml"), &zero).unwrap();
+    assert!(run(&["export-partial-context", "zero.xml", "zero-out.xml"])
+        .status
+        .success());
+    assert_eq!(fs::read_to_string(root.join("zero-out.xml")).unwrap(), zero);
+    let tied = input.replacen(
+        "<duration>4</duration><staff>",
+        "<duration>4</duration><tie type=\"start\"/><staff>",
+        1,
+    );
+    fs::write(root.join("tie.xml"), &tied).unwrap();
+    assert!(!run(&["export-partial-context", "tie.xml", "tie-out.xml"])
+        .status
+        .success());
+    assert!(!root.join("tie-out.xml").exists());
     let impossible = xml(7);
     fs::write(root.join("bad.xml"), &impossible).unwrap();
+    assert!(!run(&["export-partial-context", "bad.xml", "bad-out.xml"])
+        .status
+        .success());
+    assert!(!root.join("bad-out.xml").exists());
     let out = run(&["release-context", "bad.xml"]);
     assert!(!out.status.success());
     assert!(out.stdout.is_empty());
