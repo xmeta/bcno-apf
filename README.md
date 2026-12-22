@@ -195,3 +195,5 @@ The joint JSON diagnostic inverted_key_pairs counts overlapping physical note pa
 Experimental option: --auto-hands --cross-weight 20. Integer 0..1000, default 0. JSON cost = base_bem_cost + cross_weight * inverted_key_pairs. Pilot calibration only; intentional hand crossings may be penalized.
 
 Joint beam failures distinguish BeamExhausted (tick and original MIDI pitches), TransitionLimit, StateLimit and TraceLimit (tick). BeamExhausted does not prove global infeasibility.
+
+Experimental --adaptive-beam (requires --auto-hands, incompatible with --beam) retries widths 16,32,64,128 only on BeamExhausted. Each attempt is capped at 5 million transitions, at most 20 million total; resource errors stop immediately. JSON records attempted_beams and successful beam. This is not an exact solver.
