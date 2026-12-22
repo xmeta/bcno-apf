@@ -49,3 +49,18 @@ class ProvenanceTests(unittest.TestCase):
                 verify_windows(root,dest,report,manifest)
             with self.assertRaisesRegex(ValueError,"source hashes"):
                 verify_windows(root,dest,audit(root),manifest)
+
+
+class PartialTests(unittest.TestCase):
+    def test_deletion_only(self):
+        from pianovam_provenance import verify_partial_xml
+        note = b"<note><pitch>60</pitch><notations><technical><fingering>1</fingering></technical></notations></note>"
+        original = b"<score>"+note+note+b"</score>"
+        partial = original.replace(b"<fingering>1</fingering>",b"",1)
+        self.assertEqual(verify_partial_xml(original,partial),(2,1))
+        for changed in (partial.replace(b">60<",b">61<",1),
+                        partial.replace(b">1<",b">2<"),
+                        partial.replace(note,b""),
+                        partial.replace(b"<fingering>1</fingering>",b"")):
+            with self.assertRaises(ValueError):
+                verify_partial_xml(original,changed)
