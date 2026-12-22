@@ -1,0 +1,89 @@
+"""Score aligned PIG-format predictions against one or more references."""
+import argparse
+import json
+import math
+import re
+from pathlib import Path
+
+
+def read(path):
+    keys, labels = [], []
+    for i, line in enumerate(Path(path).read_text(encoding="utf-8-sig").splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith(("//", "#")):
+            continue
+        fields = line.split()
+        if len(fields) != 8:
+            raise ValueError(f"{path}:{i}: expected eight fields")
+        ident, on, off, pitch, attack, release, hand, finger = fields
+        start, end = float(on), float(off)
+        if not (math.isfinite(start) and math.isfinite(end) and start < end
+                and re.fullmatch(r"[A-G][#b]*[0-9]", pitch)
+                and all(0 <= int(v) <= 127 for v in (attack, release))
+                and hand in ("0", "1")
+                and re.fullmatch(r"-?[1-5](_-?[1-5])?", finger)):
+            raise ValueError(f"{path}:{i}: invalid note or fingering")
+        keys.append((ident, start, end, pitch))
+        labels.append(finger)
+    if not keys or len({key[0] for key in keys}) != len(keys):
+        raise ValueError(f"{path}: empty score or duplicate IDs")
+    return keys, labels
+
+
+def errors(pred, refs, soft, hard):
+    # Official protocol partitions by predicted hand, then allows a change
+    # of reference at a penalty determined by agreement on the preceding note.
+    total = 0
+    for left in [False, True]:
+        previous = None
+        costs = [0] * len(refs)
+        for i, finger in enumerate(pred):
+            if (finger < 0) != left:
+                continue
+            best = min(costs)
+            groups = {}
+            if previous is not None:
+                for ref, value in zip(refs, costs):
+                    key = ref[previous]
+                    groups[key] = min(groups.get(key, value), value)
+            costs = [
+                min(value, best + hard,
+                    groups[ref[previous]] + soft if previous is not None else value)
+                + (ref[i] != finger)
+                for ref, value in zip(refs, costs)
+            ]
+            previous = i
+        total += min(costs)
+    return total
+
+
+def evaluate(estimate, references):
+    keys, labels = read(estimate)
+    refs = []
+    if not references:
+        raise ValueError("missing reference")
+    for path in references:
+        other, fingers = read(path)
+        if keys != other:
+            raise ValueError(f"{path}: note identity or order mismatch")
+        refs.append(fingers)
+    n = len(labels)
+    general = sum(a == b for r in refs for a, b in zip(labels, r)) / (n * len(refs))
+
+    def presses(row):
+        return [int(f.split("_")[0]) for f in row]
+
+    pred = presses(labels)
+    actual = [presses(r) for r in refs]
+    result = {"general": general}
+    for name, soft, hard in [("highest", 10000, 10000), ("soft", 0, 0),
+                              ("recombination", 1, 10000)]:
+        result[name] = (n - errors(pred, actual, soft, hard)) / n
+    return result
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("estimate")
+    parser.add_argument("references", nargs="+")
+    args = parser.parse_args()
+    print(json.dumps(evaluate(args.estimate, args.references)))
