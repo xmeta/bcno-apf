@@ -13,13 +13,19 @@ from pathlib import Path
 
 def failure_event(diagnostic):
     """Parse the optional normalized first-empty-frontier suffix."""
-    match = re.search(r"no feasible training path; start=([0-9]+) end=([0-9]+) onset=([0-9]+) prior_states=([0-9]+) candidates=([0-9]+)\s*$", diagnostic)
+    match = re.search(r"no feasible training path; start=([0-9]+) end=([0-9]+) onset=([0-9]+) prior_states=([0-9]+) candidates=([0-9]+)(?: occupied=([0-9]+) geometry=([0-9]+))?\s*$", diagnostic)
     if match is None:
         return None
-    start, end, onset, prior, candidates = map(int, match.groups())
+    start, end, onset, prior, candidates = map(int, match.groups()[:5])
     if end <= start or prior == 0:
         return None
-    return dict(start=start, end=end, onset=onset, prior_states=prior, candidates=candidates)
+    result = dict(start=start, end=end, onset=onset, prior_states=prior, candidates=candidates)
+    if match[6] is not None:
+        occupied, geometry = int(match[6]), int(match[7])
+        if occupied + geometry != prior * candidates:
+            return None
+        result.update(occupied=occupied, geometry=geometry)
+    return result
 
 
 def summarize(results):

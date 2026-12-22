@@ -1,7 +1,7 @@
 //! BEM-2 contextual CRF training: exact forward expectation-semiring DP
 //! (log-sum-exp merging), partial labels, shared budget, resource accounting
 //! and deterministic diagnostics.
-use super::super::{choices, Attack, Clock, State, DEFAULT};
+use super::super::{choices, Attack, AttackRejection, Clock, State, DEFAULT};
 use super::{context, valid_schedule, valid_weights, ContextWeights, MAX_NOTES, WEIGHT_SCALE};
 use crate::Note;
 use std::collections::HashMap;
@@ -220,6 +220,8 @@ struct FailureEvent {
     onset: i32,
     prior_states: usize,
     candidates: usize,
+    occupied: usize,
+    geometry: usize,
 }
 
 fn partition_diagnostic(
@@ -266,6 +268,7 @@ fn partition_diagnostic(
         let mut indices = HashMap::new();
         let mut next: Vec<(State, (f64, [[f64; 9]; 4]))> = Vec::new();
         let prior_states = layer.len();
+        let (mut occupied, mut geometry) = (0, 0);
         for (old, (z, mean)) in layer {
             for &fs in &candidates {
                 if budget.remaining == 0 || local == 0 {
@@ -274,7 +277,18 @@ fn partition_diagnostic(
                 budget.remaining -= 1;
                 budget.transitions += 1;
                 local -= 1;
-                if let Some((state, phi)) = attack.advance(old, fs) {
+                let (state, phi) = match attack.advance_checked(old, fs) {
+                    Ok(value) => value,
+                    Err(AttackRejection::OccupiedFinger) => {
+                        occupied += 1;
+                        continue;
+                    }
+                    Err(AttackRejection::PairGeometry) => {
+                        geometry += 1;
+                        continue;
+                    }
+                };
+                {
                     let mut m = mean;
                     for j in 0..9 {
                         m[c][j] += phi[j] as f64;
@@ -309,6 +323,8 @@ fn partition_diagnostic(
                 onset: on,
                 prior_states,
                 candidates: candidates.len(),
+                occupied,
+                geometry,
             });
             return Err(TrainingError::Infeasible);
         }
@@ -469,8 +485,8 @@ fn check_score_with_budget(score: &TrainingScore, limit: usize) -> Result<(), St
             let prefix = format!("{stage} hand {}: {e}", hand + 1);
             match failure {
                 Some(f) => format!(
-                    "{prefix}; start={} end={} onset={} prior_states={} candidates={}",
-                    f.start, f.end, f.onset, f.prior_states, f.candidates
+                    "{prefix}; start={} end={} onset={} prior_states={} candidates={} occupied={} geometry={}",
+                    f.start, f.end, f.onset, f.prior_states, f.candidates, f.occupied, f.geometry
                 ),
                 None => prefix,
             }
@@ -682,7 +698,7 @@ mod tests {
                 let data = score(notes, &clock, vec![pins]);
                 assert_eq!(
                     check_score(&data).unwrap_err(),
-                    format!("{stage} hand {}: no feasible training path; start=0 end=2 onset=0 prior_states=1 candidates={}", hand + 1, if stage == "free" {10} else {0})
+                    format!("{stage} hand {}: no feasible training path; start=0 end=2 onset=0 prior_states=1 candidates={} occupied=0 geometry={}", hand + 1, if stage == "free" {10} else {0}, if stage == "free" {10} else {0})
                 );
                 assert_eq!(
                     check_score_with_budget(&data, 0).unwrap_err(),

@@ -85,21 +85,35 @@ struct Attack<'a> {
     ms: i64,
     next: i32,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AttackRejection {
+    OccupiedFinger,
+    PairGeometry,
+}
+
 impl Attack<'_> {
     fn advance(&self, old: State, fs: Fingers) -> Option<(State, Features)> {
+        self.advance_checked(old, fs).ok()
+    }
+
+    fn advance_checked(
+        &self,
+        old: State,
+        fs: Fingers,
+    ) -> Result<(State, Features), AttackRejection> {
         let mut s = old;
         let mut a = [0; 9];
         for (&n, f) in self.notes.iter().zip(fs) {
             if s.held[f].is_some() {
-                return None;
+                return Err(AttackRejection::OccupiedFinger);
             }
             for (j, h) in s.held.iter().enumerate() {
                 if let Some(v) = h {
                     let d = n.p - v.p;
                     a[0] += if j < f {
-                        span(j, f, d)?
+                        span(j, f, d).ok_or(AttackRejection::PairGeometry)?
                     } else {
-                        span(f, j, -d)?
+                        span(f, j, -d).ok_or(AttackRejection::PairGeometry)?
                     };
                 }
             }
@@ -160,7 +174,7 @@ impl Attack<'_> {
                 *h = None
             }
         }
-        Some((s, a))
+        Ok((s, a))
     }
 }
 
