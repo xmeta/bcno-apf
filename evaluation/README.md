@@ -30,3 +30,23 @@ both hands are populated. No dataset or external code is bundled. The
 [PIG dataset](https://beam.kisarazu.ac.jp/saito/research/PianoFingeringDataset/)
 is restricted to nonprofit academic use. These tests establish no held-out
 accuracy, training split, or pianist preference.
+
+## Frozen paired comparison
+
+    python evaluation/compare.py split.json baseline/ candidate/ > result.json
+
+Example manifest structure (supply actual hashes and at least two test pieces):
+
+    {"version":1, "dataset":"name-and-version", "pieces":[
+      {"id":"001", "split":"test", "references":[{"file":"001-1.txt","sha256":"..."}]}
+    ]}
+
+List all train, validation and test pieces once, with every reference grouped
+by piece. Freeze and record the manifest hash before evaluating. Both prediction
+folders must contain ID.txt for every test piece. Missing or misaligned files
+stop the comparison. Report inference failures separately. Output includes
+per-piece scores in baseline, candidate order and unweighted mean differences
+(candidate minus baseline) with paired percentile intervals from 10000 piece
+resamples, seed 42. Repeat for each training seed. Hashes detect identical
+files and changes relative to the manifest. They cannot detect different
+editions of the same composition or guarantee ThumbSet disjointness.
