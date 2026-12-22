@@ -1,0 +1,23 @@
+# 既定の改行コードを LF に統一（Windows の core.autocrlf 差を吸収）
+* text=auto eol=lf
+
+# Rust ソースと diff ドライバ
+*.rs text diff=rust
+*.toml text diff=toml
+
+# ロックファイル（GitHub の diff 折りたたみ・生成物扱いなど必要に応じて）
+Cargo.lock linguist-generated=false
+
+# スクリプト類を OS に合わせて固定したい場合
+*.sh text eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 画像・フォントなどのバイナリ保護
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.woff binary
+*.woff2 binary

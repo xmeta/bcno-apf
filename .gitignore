@@ -1,0 +1,15 @@
+# Cargo ビルド成果物
+/target
+debug/
+
+# rustfmt のバックアップ
+**/*.rs.bk
+
+# MSVC (Windows) デバッグ情報
+*.pdb
+
+# cargo-mutants の出力
+**/mutants.out*/
+
+# rustc の ICE スタックトレース
+rustc-ice-*.txt
