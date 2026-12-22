@@ -745,6 +745,20 @@ fn release_context_cli_contract() {
         r#"CONTEXT_RELEASE {"version":1,"hands":[{"hand":1,"notes":2,"labelled":2,"released":1,"indices":[1]},{"hand":2,"notes":1,"labelled":1,"released":0,"indices":[]}]}"#
     );
     assert_eq!(fs::read_to_string(root.join("ref.xml")).unwrap(), input);
+    assert!(run(&["export-partial-context", "ref.xml", "partial.xml"])
+        .status
+        .success());
+    let partial = fs::read_to_string(root.join("partial.xml")).unwrap();
+    assert_eq!(partial.matches("<fingering>").count(), 2);
+    assert!(run(&["check-context", "partial.xml"]).status.success());
+    assert!(!run(&["export-partial-context", "ref.xml", "partial.xml"])
+        .status
+        .success());
+    assert_eq!(
+        fs::read_to_string(root.join("partial.xml")).unwrap(),
+        partial
+    );
+    assert_eq!(fs::read_to_string(root.join("ref.xml")).unwrap(), input);
     let impossible = xml(7);
     fs::write(root.join("bad.xml"), &impossible).unwrap();
     let out = run(&["release-context", "bad.xml"]);
