@@ -1173,7 +1173,7 @@ fn joint_output(
     }
     rows.sort_by_key(|r| r.0);
     Ok(format!(
-        r#"{{"schema":"joint-attack-v1","status":"feasible","beam":{},"reattack":{},"cost":{},"divisions":{},"default_bpm":120,"override_bpm":{},"tempo_changes":[{}],"weights":{:?},"physical_attacks":{},"notes":[{}]}}"#,
+        r#"{{"schema":"joint-attack-v1","status":"feasible","beam":{},"reattack":{},"cost":{},"divisions":{},"default_bpm":120,"override_bpm":{},"tempo_changes":[{}],"weights":{:?},"physical_attacks":{},"inverted_key_pairs":{},"notes":[{}]}}"#,
         width,
         reattack,
         cost,
@@ -1189,6 +1189,7 @@ fn joint_output(
             .join(","),
         model.weights.unwrap_or(bem::DEFAULT),
         physical.len(),
+        bem::joint::inverted_pairs(&physical, &path).ok_or("invalid joint diagnostic")?,
         rows.into_iter().map(|r| r.1).collect::<Vec<_>>().join(",")
     ))
 }

@@ -1445,3 +1445,56 @@ fn wide_final_chord_intrinsic_infeasibility() {
         Err(Failure::Infeasible)
     );
 }
+
+// Diagnostic only: count inverted simultaneous key pairs, not anatomical collisions.
+// Endpoints are half-open; each pair is counted once.
+pub(crate) fn inverted_pairs(notes: &[Note], path: &[(usize, usize)]) -> Option<usize> {
+    if notes.len() != path.len()
+        || notes.len() > 4096
+        || notes
+            .iter()
+            .any(|n| n.on < 0 || n.off <= n.on || !(21..=108).contains(&n.p))
+        || path.iter().any(|&(h, f)| h > 1 || f > 4)
+    {
+        return None;
+    }
+    let mut order: Vec<_> = (0..notes.len()).collect();
+    order.sort_by_key(|&i| (notes[i].on, i));
+    let mut active: Vec<usize> = vec![];
+    let mut count = 0;
+    for i in order {
+        let n = notes[i];
+        active.retain(|&j| notes[j].off > n.on);
+        for &j in &active {
+            let (a, b) = (path[i].0, path[j].0);
+            if (a == 0 && b == 1 && n.p < notes[j].p) || (a == 1 && b == 0 && n.p > notes[j].p) {
+                count += 1;
+            }
+        }
+        active.push(i);
+    }
+    Some(count)
+}
+#[test]
+fn inverted_pairs_contract() {
+    let notes = [
+        Note {
+            p: 72,
+            on: 0,
+            off: 4,
+        },
+        Note {
+            p: 60,
+            on: 2,
+            off: 6,
+        },
+        Note {
+            p: 50,
+            on: 4,
+            off: 8,
+        },
+    ];
+    assert_eq!(inverted_pairs(&notes, &[(1, 0), (0, 0), (0, 1)]), Some(1));
+    assert_eq!(inverted_pairs(&notes, &[(0, 0), (1, 0), (1, 1)]), Some(0));
+    assert_eq!(inverted_pairs(&notes, &[(0, 0)]), None);
+}

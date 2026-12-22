@@ -189,3 +189,5 @@ physical attack count, and per-row original and physical end ticks.
 No inter-hand geometric collision or human accuracy guarantee is provided.
 
 Joint assignment also accepts MusicXML/MXL output. It preserves staff and voice, adds fingering and a custom other-technical marker (bcno-apf:hand=left/right). Viewer rendering of the marker is not guaranteed. Use the original score for reruns; existing BCNO hand markers are rejected for joint XML export.
+
+The joint JSON diagnostic inverted_key_pairs counts overlapping physical note pairs where the left-hand key is higher than the right-hand key (half-open intervals). It is not an anatomical collision detector or a penalty in the current objective.
