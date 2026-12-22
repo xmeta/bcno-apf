@@ -610,6 +610,17 @@ fn physical_event_dp(
     weights: Features,
     budget: usize,
 ) -> Result<(i64, Vec<(usize, usize)>), Failure> {
+    validate_physical(notes, pins, clock, weights, budget)?;
+    event_dp(notes, pins, clock, weights, budget)
+}
+
+fn validate_physical(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+    budget: usize,
+) -> Result<(), Failure> {
     if notes.len() != pins.len()
         || notes
             .iter()
@@ -638,7 +649,7 @@ fn physical_event_dp(
     {
         return Err(Failure::Infeasible);
     }
-    event_dp(notes, pins, clock, weights, budget)
+    Ok(())
 }
 
 #[test]
@@ -995,4 +1006,88 @@ fn joint_benchmark() {
             times[0], times[1]
         );
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum JointOutcome {
+    Exact(i64, Vec<(usize, usize)>),
+    FeasibleBudget(i64, Vec<(usize, usize)>),
+}
+
+// A budget failure is not an infeasibility proof. Return a replayed witness
+// only after validating the physical shared-key constraint.
+fn physical_anytime(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+    budget: usize,
+) -> Result<JointOutcome, Failure> {
+    validate_physical(notes, pins, clock, weights, budget)?;
+    match event_dp_impl(notes, pins, clock, weights, budget, true) {
+        Ok((c, path)) => Ok(JointOutcome::Exact(c, path)),
+        Err(Failure::Budget) => incumbent(notes, pins, clock, weights)
+            .map(|(c, path)| JointOutcome::FeasibleBudget(c, path))
+            .ok_or(Failure::Budget),
+        Err(e) => Err(e),
+    }
+}
+
+#[test]
+fn anytime_status_and_witness() {
+    let clock = Clock {
+        divisions: 8,
+        ..Clock::default()
+    };
+    let notes: Vec<_> = (0..32)
+        .map(|i| Note {
+            p: 48 + (i * 7) % 25,
+            on: i * 4,
+            off: i * 4 + 3,
+        })
+        .collect();
+    let pins = vec![None; notes.len()];
+    let result = physical_anytime(&notes, &pins, &clock, DEFAULT, 1).unwrap();
+    let JointOutcome::FeasibleBudget(c, path) = result else {
+        panic!("expected budget witness");
+    };
+    assert!(c > 0);
+    assert_eq!(replay_joint(&notes, &pins, &path, &clock, DEFAULT), Some(c));
+    assert_eq!(
+        physical_anytime(&notes, &pins, &clock, DEFAULT, 0),
+        Err(Failure::Budget)
+    );
+    assert_eq!(
+        physical_anytime(&notes, &[], &clock, DEFAULT, 1),
+        Err(Failure::Invalid)
+    );
+    assert_eq!(
+        physical_anytime(&[notes[0], notes[0]], &[None; 2], &clock, DEFAULT, 1),
+        Err(Failure::Infeasible)
+    );
+    assert!(matches!(
+        physical_anytime(&notes[..4], &pins[..4], &clock, DEFAULT, 1_000_000),
+        Ok(JointOutcome::Exact(0, _))
+    ));
+    let impossible = [
+        Note {
+            p: 21,
+            on: 0,
+            off: 4,
+        },
+        Note {
+            p: 60,
+            on: 0,
+            off: 4,
+        },
+        Note {
+            p: 108,
+            on: 0,
+            off: 4,
+        },
+    ];
+    assert_eq!(
+        physical_anytime(&impossible, &[None; 3], &clock, DEFAULT, 1_000_000),
+        Err(Failure::Infeasible)
+    );
 }
