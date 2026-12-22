@@ -616,7 +616,7 @@ fn bpm(v: &str) -> Result<f64> {
 fn load_weights(file: &str) -> Result<bem::Features> {
     let text = fs::read_to_string(file).map_err(|e| e.to_string())?;
     let mut fields = text.split_whitespace();
-    if fields.next() != Some("BEM-1") {
+    if fields.next() != Some("BEM-1-semitone-v2") {
         return Err("BEM-1 の重みファイルが必要です".into());
     }
     let mut w = [0; 9];
@@ -672,7 +672,7 @@ fn train_crf(args: &[String]) -> Result<()> {
     let weights = bem::crf::train(&data)?;
     let values = weights.map(|v| v.to_string()).join(" ");
     let mut file = fs::File::create_new(output).map_err(|e| e.to_string())?;
-    writeln!(file, "BEM-1 {values}").map_err(|e| e.to_string())
+    writeln!(file, "BEM-1-semitone-v2 {values}").map_err(|e| e.to_string())
 }
 
 // Projected structured perceptron. Gold paths must satisfy the same hard constraints.
@@ -724,7 +724,7 @@ fn train(args: &[String]) -> Result<()> {
     }
     let values = weights.map(|v| v.to_string()).join(" ");
     let mut file = fs::File::create_new(&args[0]).map_err(|e| e.to_string())?;
-    writeln!(file, "BEM-1 {values}").map_err(|e| e.to_string())?;
+    writeln!(file, "BEM-1-semitone-v2 {values}").map_err(|e| e.to_string())?;
     println!("教師譜 {} 件、重み更新 {updates} 回", data.len());
     Ok(())
 }

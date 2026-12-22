@@ -33,6 +33,11 @@ fn train_and_apply_on_synthetic_repetitions() {
     assert!(!run(&["train", "model", "teacher.xml"]));
     assert!(run(&["input.xml", "result.xml", "--weights", "model"]));
     let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
+    assert!(read("model").starts_with("BEM-1-semitone-v2 "));
+    fs::write(root.join("legacy"), "BEM-1 2 2 16 3 5 12 6 2 10").unwrap();
+    assert!(!run(&["input.xml", "legacy.xml", "--weights", "legacy"]));
+    assert!(!root.join("legacy.xml").exists());
+    fs::remove_file(root.join("legacy")).unwrap();
     assert_ne!(read("default.xml"), read("teacher.xml"));
     assert_eq!(read("teacher.xml"), read("result.xml"));
     assert!(!run(&["train-crf", "missing", "input.xml"]));
@@ -45,6 +50,7 @@ fn train_and_apply_on_synthetic_repetitions() {
         "default.xml",
         "teacher.xml"
     ]));
+    assert!(read("multi").starts_with("BEM-1-semitone-v2 "));
     assert_eq!(read("multi"), read("dedup"));
     assert!(run(&["input.xml", "crf.xml", "--weights", "multi"]));
     assert!(!run(&["train-crf", "multi", "teacher.xml"]));
