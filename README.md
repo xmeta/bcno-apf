@@ -138,3 +138,13 @@ finger. Tempo changes affect BEM costs; pedal and program changes are ignored.
 All tracks are treated as piano; percussion notes are rejected. Use a piano-only MIDI file. Note-on/off pairs must occur in the same track and channel.
 No automatic hand assignment, MIDI training, or MIDI output yet.
 Input limit 16 MiB; this is not a bound on solver memory or runtime.
+
+### Two single-staff parts (experimental)
+
+    bcno-apf input.musicxml output.musicxml --two-parts
+
+Explicitly assigns the first part to the right hand and the second to the left.
+Use only for two parts of the same piano performance with matching divisions
+and aligned timelines. Conflicting tempo events and multi-staff parts are rejected.
+The original part structure is preserved. Not automatic hand assignment; training
+and MIDI input do not support this option.
