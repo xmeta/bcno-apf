@@ -2,9 +2,10 @@ use super::Note;
 use crate::bem;
 use roxmltree::{Document, Node};
 use std::{collections::HashMap, fs, io::Write};
+mod mxl;
 
 type Result<T> = std::result::Result<T, String>;
-const HELP: &str = "bcno-apf INPUT.musicxml OUTPUT.musicxml [--left] [--beam N] [--bpm N] [--weights FILE | --classic]
+const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left] [--beam N] [--bpm N] [--weights FILE | --classic]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
@@ -60,11 +61,9 @@ pub fn run() -> Result<()> {
     if model.classic && (model.weights.is_some() || model.bpm.is_some()) {
         return Err("--classic は --weights や --bpm と併用できません".into());
     }
-    let input = fs::read_to_string(&args[0]).map_err(|e| format!("{}: {e}", args[0]))?;
+    let input = mxl::read(&args[0])?;
     let (output, count) = generate(&input, left, width, model)?;
-    let mut file = fs::File::create_new(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
-    file.write_all(output.as_bytes())
-        .map_err(|e| e.to_string())?;
+    mxl::write(&args[1], &output)?;
     println!("指番号を{count}個追加しました → {}", args[1]);
     Ok(())
 }
@@ -484,7 +483,7 @@ fn train_crf(args: &[String]) -> Result<()> {
         let mut piece = None;
         let mut refs = std::collections::BTreeSet::new();
         for file in group {
-            let input = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+            let input = mxl::read(file)?;
             let doc = parse_xml(&input)?;
             let mut clock = bem::Clock::default();
             let events = extract(&doc, false, &mut clock)?;
@@ -524,7 +523,7 @@ fn train(args: &[String]) -> Result<()> {
     }
     let mut data = Vec::new();
     for file in &args[1..] {
-        let input = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+        let input = mxl::read(file)?;
         let doc = parse_xml(&input)?;
         let mut clock = bem::Clock::default();
         let hands = extract(&doc, false, &mut clock)?;
