@@ -217,7 +217,12 @@ fn turn(before: i32, p: i32, pitch: i32, i: usize, j: usize, f: usize) -> i64 {
 
 // Single attacks with no overlapping holds. Wrist and last pitch are determined
 // by the current note and finger. Only the turn feature reads one finger further back.
-fn mono(notes: &[Note], pins: &[Option<usize>], clock: &Clock, weights: Features) -> Option<Plan> {
+fn mono(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    model: impl Fn(&Attack, bool) -> Features,
+) -> Option<Plan> {
     let mut parents = Vec::with_capacity(notes.len());
     let mut costs = [0i64; 25];
     let mut order = vec![0usize];
@@ -229,6 +234,7 @@ fn mono(notes: &[Note], pins: &[Option<usize>], clock: &Clock, weights: Features
             ms: clock.ms(prev, n.on),
             next: i32::MAX,
         };
+        let weights = model(&attack, t == 0);
         let mut next = [State::default(); 5];
         let mut edges = [[None; 5]; 5];
         let mut back = [u8::MAX; 25];
@@ -282,21 +288,22 @@ fn mono(notes: &[Note], pins: &[Option<usize>], clock: &Clock, weights: Features
     let mut features = [0; 9];
     let mut state = State::default();
     let mut prev = 0;
-    for (n, &f) in notes.iter().zip(&path) {
+    let mut replay = 0;
+    for (t, (n, &f)) in notes.iter().zip(&path).enumerate() {
         let attack = Attack {
             notes: std::slice::from_ref(n),
             ms: clock.ms(prev, n.on),
             next: i32::MAX,
         };
         let (new, a) = attack.advance(state, [f; 5])?;
+        replay += cost(a, model(&attack, t == 0));
         state = new;
         prev = n.on;
         for (x, y) in features.iter_mut().zip(a) {
             *x += y;
         }
     }
-    (cost(features, weights) == total && valid(notes, pins, &path))
-        .then_some(Plan { path, features })
+    (replay == total && valid(notes, pins, &path)).then_some(Plan { path, features })
 }
 
 pub fn solve(
@@ -324,11 +331,11 @@ pub fn solve_diagnostic(
             .windows(2)
             .all(|w| w[0].on < w[1].on && w[0].off <= w[1].on)
     {
-        return mono(notes, pins, clock, weights)
+        return mono(notes, pins, clock, |_, _| weights)
             .ok_or_else(|| "monophonic search or path validation failed".into());
     }
     let mut failure = None;
-    sparse(notes, pins, clock, width, weights, &mut failure)
+    sparse(notes, pins, clock, width, |_, _| weights, &mut failure)
         .ok_or_else(|| failure.unwrap_or_else(|| "search or path validation failed".into()))
 }
 
@@ -337,7 +344,7 @@ fn sparse(
     pins: &[Option<usize>],
     clock: &Clock,
     width: Option<usize>,
-    weights: Features,
+    model: impl Fn(&Attack, bool) -> Features,
     failure: &mut Option<String>,
 ) -> Option<Plan> {
     let mut layer = vec![(State::default(), 0i64, usize::MAX)];
@@ -355,6 +362,7 @@ fn sparse(
             ms: clock.ms(prev, on),
             next: notes.get(end).map_or(i32::MAX, |n| n.on),
         };
+        let weights = model(&attack, start == 0);
         let candidates = choices(&pins[start..end]);
         for (rank, &(old, total, parent)) in layer.iter().enumerate() {
             for &fs in &candidates {
@@ -395,15 +403,17 @@ fn sparse(
     let mut path = Vec::new();
     let mut features = [0; 9];
     let mut state = State::default();
-    for (attack, fs) in attacks.iter().zip(seq.into_iter().rev()) {
+    let mut replay = 0;
+    for (t, (attack, fs)) in attacks.iter().zip(seq.into_iter().rev()).enumerate() {
         let (next, a) = attack.advance(state, fs)?;
+        replay += cost(a, model(attack, t == 0));
         state = next;
         for (v, t) in features.iter_mut().zip(a) {
             *v += t
         }
         path.extend_from_slice(&fs[..attack.notes.len()]);
     }
-    if cost(features, weights) != total || !valid(notes, pins, &path) {
+    if replay != total || !valid(notes, pins, &path) {
         return None;
     }
     Some(Plan { path, features })
@@ -662,7 +672,7 @@ mod differential {
             );
             for plan in [
                 solve(&notes, &pins, &clock, None, weights),
-                sparse(&notes, &pins, &clock, None, weights, &mut None),
+                sparse(&notes, &pins, &clock, None, |_, _| weights, &mut None),
             ] {
                 assert_eq!(
                     best,

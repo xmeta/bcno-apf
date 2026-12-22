@@ -871,3 +871,31 @@ fn contextual_model_format_contract() {
         Err(ContextError::InvalidInput)
     );
 }
+
+#[test]
+fn contextual_fast_dp_parity() {
+    let clock = Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    for tuples in [
+        [(60, 0, 1), (62, 1, 2), (64, 2, 3), (65, 6, 7)],
+        [(60, 0, 3), (64, 0, 1), (67, 1, 2), (69, 3, 4)],
+    ] {
+        let notes = tuples.map(|(p, on, off)| Note { p, on, off });
+        for pins in [[None; 4], [Some(0), None, None, None]] {
+            for w in [[DEFAULT; 4], [[0; 9], [1; 9], [3; 9], [7; 9]]] {
+                let expected = decode(&notes, &pins, &clock, w).unwrap();
+                let model = |a: &Attack, first| w[context(a, first)];
+                let plan = sparse(&notes, &pins, &clock, None, model, &mut None).unwrap();
+                assert_eq!(plan.path, expected.1);
+                if notes
+                    .windows(2)
+                    .all(|v| v[0].on < v[1].on && v[0].off <= v[1].on)
+                {
+                    assert_eq!(mono(&notes, &pins, &clock, model).unwrap().path, expected.1);
+                }
+            }
+        }
+    }
+}
