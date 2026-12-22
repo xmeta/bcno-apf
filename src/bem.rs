@@ -324,6 +324,8 @@ fn sparse(
     let mut attacks = vec![];
     let mut start = 0;
     let mut prev = 0;
+    let mut best = HashMap::new();
+    let mut rows = Vec::new();
     while start < notes.len() {
         let on = notes[start].on;
         let end = start + notes[start..].partition_point(|n| n.on == on);
@@ -333,7 +335,6 @@ fn sparse(
             next: notes.get(end).map_or(i32::MAX, |n| n.on),
         };
         let candidates = choices(&pins[start..end]);
-        let mut best = HashMap::new();
         for (rank, &(old, total, parent)) in layer.iter().enumerate() {
             for &fs in &candidates {
                 if let Some((s, a)) = attack.advance(old, fs) {
@@ -346,7 +347,7 @@ fn sparse(
         if best.is_empty() {
             return None;
         }
-        let mut rows: Vec<_> = best.into_iter().collect();
+        rows.extend(best.drain());
         if let Some(w) = width {
             rows.sort_unstable_by_key(|r| r.1);
             rows.truncate(w);
@@ -354,7 +355,7 @@ fn sparse(
         // Layer index is the lexicographic rank of the complete prefix.
         rows.sort_unstable_by_key(|(_, (_, rank, fs, _))| (*rank, *fs));
         layer.clear();
-        for (s, (total, _, fs, parent)) in rows {
+        for (s, (total, _, fs, parent)) in rows.drain(..) {
             layer.push((s, total, trace.len()));
             trace.push((parent, fs.map(|f| f as u8)));
         }

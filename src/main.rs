@@ -101,8 +101,9 @@ fn search(ns: &[Note], width: Option<usize>, fixed: Option<&[Option<usize>]>) ->
         rank: 0,
     }];
     let (mut peak, mut merged) = (1, 0);
+    let mut map: HashMap<Key, (i64, usize, usize, usize)> = HashMap::new();
+    let mut next = Vec::new();
     for (i, &n) in ns.iter().enumerate() {
-        let mut map: HashMap<Key, (i64, usize, usize, usize)> = HashMap::new();
         for s in &layer {
             for f in 0..5 {
                 if fixed.and_then(|pins| pins[i]).is_some_and(|pin| pin != f) {
@@ -133,7 +134,7 @@ fn search(ns: &[Note], width: Option<usize>, fixed: Option<&[Option<usize>]>) ->
                 }
             }
         }
-        let mut next: Vec<_> = map.into_iter().collect();
+        next.extend(map.drain());
         if next.is_empty() {
             return None;
         }
@@ -145,21 +146,22 @@ fn search(ns: &[Note], width: Option<usize>, fixed: Option<&[Option<usize>]>) ->
             }
         }
         next.sort_unstable_by_key(|(_, v)| (v.1, v.2));
-        layer = next
-            .into_iter()
-            .enumerate()
-            .map(|(rank, (key, (cost, _, f, parent)))| {
-                let id = parents.len();
-                parents.push(parent);
-                fingers.push(f as u8);
-                Node {
-                    key,
-                    cost,
-                    parent: id,
-                    rank,
-                }
-            })
-            .collect();
+        layer.clear();
+        layer.extend(
+            next.drain(..)
+                .enumerate()
+                .map(|(rank, (key, (cost, _, f, parent)))| {
+                    let id = parents.len();
+                    parents.push(parent);
+                    fingers.push(f as u8);
+                    Node {
+                        key,
+                        cost,
+                        parent: id,
+                        rank,
+                    }
+                }),
+        );
         peak = peak.max(layer.len());
     }
     let best = layer.iter().min_by_key(|s| (s.cost, s.rank))?;
