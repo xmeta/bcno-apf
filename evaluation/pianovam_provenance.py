@@ -45,6 +45,14 @@ def verify_partial_xml(original, partial):
     an, bn = a.findall(".//note"), b.findall(".//note")
     if not an or len(an) != len(bn):
         raise ValueError("partial note count mismatch")
+    def location(note, target):
+        for i, notation in enumerate(note):
+            for j, technical in enumerate(notation):
+                for k, child in enumerate(technical):
+                    if child is target:
+                        return i, j, k
+        raise ValueError("invalid fingering location")
+
     retained = 0
     for x, y in zip(an, bn):
         xf = x.findall("notations/technical/fingering")
@@ -52,7 +60,8 @@ def verify_partial_xml(original, partial):
         if len(xf) != 1 or len(yf) > 1:
             raise ValueError("invalid fingering count")
         if yf:
-            if ET.tostring(xf[0]) != ET.tostring(yf[0]):
+            if (ET.tostring(xf[0]) != ET.tostring(yf[0])
+                    or location(x, xf[0]) != location(y, yf[0])):
                 raise ValueError("retained fingering changed")
             retained += 1
         for note in (x, y):
