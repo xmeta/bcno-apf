@@ -509,12 +509,34 @@ pub fn minimum_label_release(
     notes: &[Note],
     pins: &[Option<usize>],
     clock: &Clock,
-    mut limit: usize,
+    limit: usize,
 ) -> Result<usize, TrainingError> {
+    minimum_label_release_impl(notes, pins, clock, limit, false).map(|v| v.0)
+}
+
+/// Return an optimal feasible witness, with bounded backpointer storage.
+pub fn minimum_label_release_witness(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    limit: usize,
+) -> Result<(usize, Vec<usize>), TrainingError> {
+    minimum_label_release_impl(notes, pins, clock, limit, true)
+}
+
+fn minimum_label_release_impl(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    mut limit: usize,
+    witness: bool,
+) -> Result<(usize, Vec<usize>), TrainingError> {
     if !valid_schedule(notes, pins, clock, MAX_NOTES) {
         return Err(TrainingError::InvalidInput);
     }
     let mut layer = vec![(State::default(), 0usize)];
+    let mut trace: Vec<Vec<(usize, [usize; 5], usize)>> = Vec::new();
+    let mut trace_count = 0usize;
     let (mut start, mut prev) = (0, 0);
     while start < notes.len() {
         let on = notes[start].on;
@@ -527,7 +549,8 @@ pub fn minimum_label_release(
         let candidates = choices(&vec![None; end - start]);
         let mut indices = HashMap::new();
         let mut next: Vec<(State, usize)> = Vec::new();
-        for (old, cost) in layer {
+        let mut parents = Vec::new();
+        for (parent, (old, cost)) in layer.into_iter().enumerate() {
             for &fs in &candidates {
                 if limit == 0 {
                     return Err(TrainingError::TransitionLimit);
@@ -542,13 +565,25 @@ pub fn minimum_label_release(
                             .count();
                     if let Some(&i) = indices.get(&state) {
                         let i: usize = i;
-                        next[i].1 = next[i].1.min(value);
+                        if value < next[i].1 {
+                            next[i].1 = value;
+                            if witness {
+                                parents[i] = (parent, fs, end - start);
+                            }
+                        }
                     } else {
                         if next.len() >= PARTITION_STATE_CAP {
                             return Err(TrainingError::StateLimit);
                         }
                         indices.insert(state, next.len());
                         next.push((state, value));
+                        if witness {
+                            if trace_count >= LOCAL_TRANSITION_BUDGET {
+                                return Err(TrainingError::StateLimit);
+                            }
+                            trace_count += 1;
+                            parents.push((parent, fs, end - start));
+                        }
                     }
                 }
             }
@@ -556,11 +591,38 @@ pub fn minimum_label_release(
         if next.is_empty() {
             return Err(TrainingError::Infeasible);
         }
+        if witness {
+            trace.push(parents);
+        }
         layer = next;
         start = end;
         prev = on;
     }
-    Ok(layer.into_iter().map(|(_, cost)| cost).min().unwrap_or(0))
+    let (mut index, (_, cost)) = layer
+        .into_iter()
+        .enumerate()
+        .min_by_key(|(_, (_, cost))| *cost)
+        .unwrap();
+    let mut path = vec![0; if witness { notes.len() } else { 0 }];
+    let mut end = path.len();
+    for parents in trace.iter().rev() {
+        let (parent, fs, len) = parents[index];
+        path[end - len..end].copy_from_slice(&fs[..len]);
+        end -= len;
+        index = parent;
+    }
+    if witness
+        && (!super::super::valid(notes, &vec![None; notes.len()], &path)
+            || pins
+                .iter()
+                .zip(&path)
+                .filter(|(p, f)| p.is_some_and(|v| v != **f))
+                .count()
+                != cost)
+    {
+        return Err(TrainingError::NumericalError);
+    }
+    Ok((cost, path))
 }
 
 pub fn train(scores: &[TrainingScore]) -> Result<TrainingOutcome, TrainingError> {
@@ -729,6 +791,54 @@ mod tests {
             clock: clock.clone(),
             references,
         }
+    }
+
+    #[test]
+    fn minimum_release_witness_chord_and_partial_pins() {
+        let clock = Clock {
+            divisions: 4,
+            ..Default::default()
+        };
+        let notes = [
+            Note {
+                p: 60,
+                on: 0,
+                off: 4,
+            },
+            Note {
+                p: 64,
+                on: 0,
+                off: 4,
+            },
+        ];
+        let pins = [Some(0), Some(0)];
+        let (count, path) = minimum_label_release_witness(&notes, &pins, &clock, 100).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(path[0], 0);
+        assert_eq!(
+            minimum_label_release_witness(&notes, &pins, &clock, 100),
+            Ok((count, path))
+        );
+        assert_eq!(
+            minimum_label_release_witness(&notes, &[Some(0), None], &clock, 100)
+                .unwrap()
+                .0,
+            0
+        );
+        assert_eq!(
+            minimum_label_release_witness(&[], &[], &clock, 0),
+            Ok((0, vec![]))
+        );
+        assert_eq!(
+            minimum_label_release_witness(&notes, &pins, &clock, 9),
+            Err(TrainingError::TransitionLimit)
+        );
+        assert_eq!(
+            minimum_label_release_witness(&notes, &pins, &clock, 10)
+                .unwrap()
+                .0,
+            1
+        );
     }
 
     #[test]
