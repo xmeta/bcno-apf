@@ -58,10 +58,25 @@ def align(notes, labels, subset=False):
 
 def audit(root):
     metadata = json.loads((root/"metadata.json").read_text(encoding="utf-8"))
-    records = {r["record_time"]: r for r in metadata.values()}
+    records = {}
+    for r in metadata.values():
+        k = r["record_time"]
+        if k in records or r["split"] not in ("train", "valid", "test"):
+            raise ValueError("duplicate recording or invalid split")
+        if not all(isinstance(r[x], str) and r[x].strip() for x in ("record_time", "composer", "piece", "performance_method")):
+            raise ValueError("invalid metadata")
+        records[k] = r
+    source_ids = {p.stem for p in (root/"TSV").glob("*.tsv")}
+    auto_ids = {p.stem for p in (root/"Fingering").glob("*.tsv")}
+    if not auto_ids or source_ids != set(records) or not auto_ids <= source_ids:
+        raise ValueError("invalid or incomplete source inventory")
+    if len(source_ids) != 107 or len(auto_ids) != 106:
+        raise ValueError("unexpected release inventory")
     def composition(r):
         return tuple(" ".join(r[k].casefold().split()) for k in ("composer","piece"))
     gt = {p.stem for p in (root/"Fingering_GT").glob("*.tsv")}
+    if len(gt) != 11 or not gt <= auto_ids:
+        raise ValueError("invalid human annotation inventory")
     held = {composition(records[k]) for k in gt}
     held.update(composition(r) for r in records.values() if r["split"] != "train")
     counts = Counter()
@@ -87,7 +102,7 @@ def audit(root):
             counts["human_auto_correct"] += sum(v is not None and auto[k] == v for k,v in human)
             files[f.relative_to(root).as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
     files["metadata.json"] = hashlib.sha256((root/"metadata.json").read_bytes()).hexdigest()
-    return dict(revision=REVISION, license="CC-BY-NC-4.0", counts=dict(counts), sha256=files)
+    return dict(expected_revision=REVISION, provenance_verified=False, missing_auto=sorted(source_ids-auto_ids), license="CC-BY-NC-4.0", counts=dict(counts), sha256=files)
 
 
 if __name__ == "__main__":
