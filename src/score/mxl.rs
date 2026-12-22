@@ -67,7 +67,10 @@ pub fn read(path: &str) -> Result<String> {
     }
     .map_err(|e| format!("{path}: {e}"))
 }
-fn encode(xml: &str) -> Result<Vec<u8>> {
+fn encode(xml: &str, limit: u64) -> Result<Vec<u8>> {
+    if xml.len() as u64 > limit {
+        return Err("MXL output exceeds size limit".into());
+    }
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let compressed = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -81,8 +84,11 @@ fn encode(xml: &str) -> Result<Vec<u8>> {
     Ok(zip.finish().map_err(err)?.into_inner())
 }
 pub fn write(path: &str, xml: &str) -> Result<()> {
+    write_limited(path, xml, LIMIT)
+}
+fn write_limited(path: &str, xml: &str, limit: u64) -> Result<()> {
     let bytes = if is_mxl(path) {
-        encode(xml)?
+        encode(xml, limit)?
     } else {
         xml.as_bytes().to_vec()
     };
@@ -94,9 +100,38 @@ pub fn write(path: &str, xml: &str) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn output_limit_before_creation() {
+        let path = std::env::temp_dir().join(format!(
+            "bcno-limit-{}-{}.mxl",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let name = path.to_str().unwrap();
+        let xml = "<score-partwise/>";
+        assert!(write_limited(name, xml, xml.len() as u64 - 1).is_err());
+        assert!(!path.exists());
+        write_limited(name, xml, xml.len() as u64).unwrap();
+        assert_eq!(read(name).unwrap(), xml);
+        fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn entry_negative_cases() {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("bad", SimpleFileOptions::default()).unwrap();
+        zip.write_all(&[255, 255]).unwrap();
+        let mut archive = ZipArchive::new(zip.finish().unwrap()).unwrap();
+        assert!(entry(&mut archive, "bad", 1).is_err());
+        assert!(entry(&mut archive, "bad", 2).is_err());
+        assert!(entry(&mut archive, "missing", 2).is_err());
+        assert!(decode(archive.into_inner()).is_err());
+    }
+    #[test]
     fn roundtrip() {
         let xml = "<score-partwise version=\"4.0\"/>";
-        let bytes = encode(xml).unwrap();
+        let bytes = encode(xml, LIMIT).unwrap();
         assert_eq!(decode(Cursor::new(bytes)).unwrap(), xml);
         assert!(decode(Cursor::new(b"not zip")).is_err());
     }
