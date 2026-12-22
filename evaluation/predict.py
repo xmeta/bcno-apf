@@ -57,7 +57,10 @@ def predict(source, dest, binary, classic=False, weights=None):
         if weights is not None:
             cmd.extend(["--weights", weights])
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
-        notes = ET.parse(out).findall(".//note")
+        try:
+            notes = ET.parse(out).findall(".//note")
+        except ET.ParseError as exc:
+            raise ValueError(f"invalid prediction XML: {exc}") from exc
     if len(notes) != len(keys):
         raise ValueError("unexpected note count")
     rows = []
