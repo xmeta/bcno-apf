@@ -673,6 +673,46 @@ mod tests {
     }
 
     #[test]
+    fn held_finger_failure_and_conservation() {
+        let notes = [
+            Note {
+                p: 60,
+                on: 0,
+                off: 4,
+            },
+            Note {
+                p: 64,
+                on: 1,
+                off: 3,
+            },
+        ];
+        let clock = Clock {
+            divisions: 4,
+            ..Default::default()
+        };
+        let w = [DEFAULT.map(|v| v as f64 / 10.); 4];
+        let mut budget = Budget {
+            remaining: 1000,
+            ..Default::default()
+        };
+        let mut failure = None;
+        let result = partition_diagnostic(
+            &notes,
+            &[None, Some(0)],
+            &clock,
+            w,
+            &mut budget,
+            &mut failure,
+        );
+        assert_eq!(result.unwrap_err(), TrainingError::Infeasible);
+        let f = failure.unwrap();
+        assert_eq!((f.start, f.end, f.onset), (1, 2, 1));
+        assert_eq!((f.prior_states, f.candidates), (5, 1));
+        assert_eq!((f.occupied, f.geometry), (1, 4));
+        assert_eq!(f.occupied + f.geometry, f.prior_states * f.candidates);
+    }
+
+    #[test]
     fn feasibility_stage_and_budget() {
         let clock = Clock {
             divisions: 4,

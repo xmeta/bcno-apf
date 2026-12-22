@@ -86,3 +86,12 @@ class PilotTests(unittest.TestCase):
                          dict(start=3,end=5,onset=12,prior_states=10,candidates=0))
         for bad in (prefix, prefix+"; start=3 end=3 onset=12 prior_states=10 candidates=0", prefix+"; start=3 end=5 onset=12 prior_states=0 candidates=0"):
             self.assertIsNone(failure_event(bad))
+
+    def test_rejection_counts(self):
+        from pianovam_pilot import failure_event
+        prefix = "free hand 1: no feasible training path; start=1 end=2 onset=1 prior_states=5 candidates=1"
+        self.assertEqual(failure_event(prefix+" occupied=1 geometry=4"),
+                         dict(start=1,end=2,onset=1,prior_states=5,candidates=1,occupied=1,geometry=4))
+        self.assertIsNone(failure_event(prefix+" occupied=1 geometry=3"))
+        self.assertIsNone(failure_event(prefix+" occupied=-1 geometry=6"))
+        self.assertIsNotNone(failure_event(prefix))

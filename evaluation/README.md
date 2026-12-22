@@ -279,3 +279,5 @@ Next: diagnose free failures and test partial-label recovery on training only;
 freeze validation before tuning. No accuracy or SOTA claim.
 
 The optional failure_event records the first empty frontier: zero-based half-open normalized hand-note indices [start,end), onset in score ticks, prior reachable states and candidate assignments before transition filtering. Missing diagnostics remain null; this is not a root-cause classification.
+
+Rejection counts classify the first failed predicate per attempted transition, in evaluation order. Occupied means a finger is already held; geometry includes pitch ordering and pair span. Counts are not independent root causes. At an empty frontier their sum equals prior states times candidates.
