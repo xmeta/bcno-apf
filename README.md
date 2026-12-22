@@ -149,8 +149,19 @@ and matching cumulative measure boundaries (including pickups). Conflicting temp
 The original part structure is preserved. Not automatic hand assignment; training
 and MIDI input do not support this option.
 
+### Parncutt span units
+
+BEM-1 tests simultaneous and held-note finger spans against Parncutt
+practical limits in **semitones** (MIDI pitch differences). The separate
+keyboard metric x(p) has 14 positions per octave and is used for wrist
+location and movement costs; it must not be compared to semitone thresholds.
+The 2-5 span row follows Parncutt's published 2/2/5/6/8/10 values.
+These are model assumptions, not validated personal hand-size limits.
+
 Simultaneous same-pitch notes assigned to the same hand are treated as one
 physical attack during MusicXML/MXL generation, held until the latest release.
 The chosen finger is written to each original attack note; conflicting existing
 fingerings are rejected. Different-onset overlaps, cross-hand duplicates and
 training/MIDI normalization are not covered by this rule.
+
+Legacy BEM-1 weights are incompatible. Retrain with train or train-crf; do not simply rename the header. Use the original commit and weights to reproduce historical results.

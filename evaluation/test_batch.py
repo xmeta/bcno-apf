@@ -67,7 +67,7 @@ class Batch(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             weights = root/"model"
-            weights.write_text("BEM-1 2 2 16 3 5 12 6 2 10")
+            weights.write_text("BEM-1-semitone-v2 2 2 16 3 5 12 6 2 10")
             pieces = []
             for name, text in [
                 ("left", "1 0 1 C3 80 64 1 -5\n2 0 1 E3 80 64 1 -3\n"),

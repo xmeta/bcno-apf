@@ -216,7 +216,9 @@ partially annotated reference uses a constrained partition. Multiple partial
 references and infeasible annotations are rejected. Forward-backward retains
 parallel edges after state merging. Training uses mean negative log likelihood
 with L2 coefficient 0.01, projected weights in [0,10], and at most 30 descent
-iterations. Export rounds weights multiplied by 100 to legacy BEM-1 integers;
+iterations. Export rounds weights multiplied by 100 to BEM-1-semitone-v2 integers;
 this preserves the intended MAP scale approximately, not calibrated probabilities.
 The training graph is materialized; memory and runtime on real scores remain
 unverified. No PIG corpus or SOTA result is claimed.
+
+Weight files now require the BEM-1-semitone-v2 header. Retrain using the original training-only references (train or train-crf); do not relabel old weights. Use the original binary/commit for historical results.
