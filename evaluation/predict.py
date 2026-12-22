@@ -44,9 +44,9 @@ def score(keys):
     return ET.tostring(root, encoding="utf-8")
 
 
-def predict(source, dest, binary, classic=False, weights=None):
-    if classic and weights is not None:
-        raise ValueError("classic cannot use weights")
+def predict(source, dest, binary, classic=False, weights=None, context_model=None):
+    if sum((classic, weights is not None, context_model is not None)) > 1:
+        raise ValueError("classic, weights and context model are mutually exclusive")
     keys, _ = read(source)
     with tempfile.TemporaryDirectory() as tmp:
         src, out = Path(tmp)/"input.xml", Path(tmp)/"output.xml"
@@ -56,6 +56,8 @@ def predict(source, dest, binary, classic=False, weights=None):
             cmd.append("--classic")
         if weights is not None:
             cmd.extend(["--weights", weights])
+        if context_model is not None:
+            cmd.extend(["--context-model", context_model])
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
         try:
             notes = ET.parse(out).findall(".//note")
@@ -84,5 +86,6 @@ if __name__ == "__main__":
     model = parser.add_mutually_exclusive_group()
     model.add_argument("--classic", action="store_true")
     model.add_argument("--weights", type=Path)
+    model.add_argument("--context-model", type=Path)
     args = parser.parse_args()
-    predict(args.source, args.dest, args.binary, args.classic, args.weights)
+    predict(args.source, args.dest, args.binary, args.classic, args.weights, args.context_model)
