@@ -17,6 +17,7 @@ bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
 bcno-apf train-context OUTPUT.model REF.xml [REF2.xml ...] [--next REF.xml ...]
 bcno-apf train-context OUTPUT.model --score-list FILE
 bcno-apf check-context REF.xml
+bcno-apf release-context REF.xml
   文脈依存CRF学習。単一REFは未指定指を自由ラベル、複数REFは同曲の完全な代替。
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
   既定は厳密探索。--beam N で探索幅を制限。出力先は新規ファイル。
@@ -42,6 +43,44 @@ pub fn run() -> Result<()> {
     }
     if args[0] == "train-crf" {
         return train_crf(&args[1..]);
+    }
+    if args[0] == "release-context" {
+        if args.len() != 2 || args[1].starts_with("--") {
+            return Err(HELP.into());
+        }
+        let scores = read_context_scores(&args[1..])?;
+        let score = &scores[0];
+        let mut rows = Vec::new();
+        for hand in 0..2 {
+            let pins = &score.references[0][hand];
+            let (count, path) = bem::context::minimum_label_release_witness(
+                &score.notes[hand],
+                pins,
+                &score.clock,
+                1_000_000,
+            )
+            .map_err(|e| format!("release-context hand {}: {e}", hand + 1))?;
+            let indices: Vec<_> = pins
+                .iter()
+                .zip(&path)
+                .enumerate()
+                .filter_map(|(i, (p, f))| p.is_some_and(|v| v != *f).then_some(i))
+                .collect();
+            let labelled = pins.iter().filter(|p| p.is_some()).count();
+            rows.push(format!(
+                r#"{{"hand":{},"notes":{},"labelled":{},"released":{},"indices":{:?}}}"#,
+                hand + 1,
+                pins.len(),
+                labelled,
+                count,
+                indices
+            ));
+        }
+        println!(
+            r#"CONTEXT_RELEASE {{"version":1,"hands":[{}]}}"#,
+            rows.join(",")
+        );
+        return Ok(());
     }
     if args[0] == "check-context" {
         if args.len() != 2 || args[1] == "--next" {

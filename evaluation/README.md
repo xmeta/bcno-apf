@@ -281,3 +281,15 @@ freeze validation before tuning. No accuracy or SOTA claim.
 The optional failure_event records the first empty frontier: zero-based half-open normalized hand-note indices [start,end), onset in score ticks, prior reachable states and candidate assignments before transition filtering. Missing diagnostics remain null; this is not a root-cause classification.
 
 Rejection counts classify the first failed predicate per attempted transition, in evaluation order. Occupied means a finger is already held; geometry includes pitch ordering and pair span. Counts are not independent root causes. At an empty frontier their sum equals prior states times candidates.
+
+
+### Minimum label release diagnostic
+
+Run `bcno-apf release-context REF.xml` for one reference. The input is
+unchanged. The version-1 CONTEXT_RELEASE JSON contains both hands (1=right,
+2=left), normalized attack-note counts, observed labels, minimum release
+counts and zero-based indices within each normalized hand, not XML node
+indices. Ties retain the first minimum in deterministic traversal order.
+Each hand has a one-million attempted-transition budget and a bounded trace;
+resource failures are errors, not approximate results. A release is a
+model-relative incompatibility, not proof of annotation error.
