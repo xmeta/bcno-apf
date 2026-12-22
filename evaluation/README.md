@@ -277,3 +277,5 @@ subset is 72.39% of exported notes, not a representative sample or a
 final filtering policy. Raw corpus, per-record reports and weights remain private.
 Next: diagnose free failures and test partial-label recovery on training only;
 freeze validation before tuning. No accuracy or SOTA claim.
+
+The optional failure_event records the first empty frontier: zero-based half-open normalized hand-note indices [start,end), onset in score ticks, prior reachable states and candidate assignments before transition filtering. Missing diagnostics remain null; this is not a root-cause classification.

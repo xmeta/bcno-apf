@@ -11,6 +11,17 @@ import time
 from pathlib import Path
 
 
+def failure_event(diagnostic):
+    """Parse the optional normalized first-empty-frontier suffix."""
+    match = re.search(r"no feasible training path; start=([0-9]+) end=([0-9]+) onset=([0-9]+) prior_states=([0-9]+) candidates=([0-9]+)\s*$", diagnostic)
+    if match is None:
+        return None
+    start, end, onset, prior, candidates = map(int, match.groups())
+    if end <= start or prior == 0:
+        return None
+    return dict(start=start, end=end, onset=onset, prior_states=prior, candidates=candidates)
+
+
 def summarize(results):
     """Account for every selected window and note, including failures."""
     totals = defaultdict(lambda: dict(windows=0, notes=0))
@@ -80,6 +91,7 @@ def pilot(root, binary, count=32, timeout=30, check_only=False):
                 status, diagnostic = "timeout", ""
             results.append(dict(file=name, recording=row.get("recording","unknown"), notes=row["notes"], status=status,
                                 stage=stage, hand=hand, reason=reason,
+                                failure_event=failure_event(diagnostic) if status in ("free_infeasible","reference_infeasible") else None,
                                 seconds=time.monotonic()-start, returncode=returncode, diagnostic=diagnostic))
             model.unlink(missing_ok=True)
     if hashlib.sha256(binary.read_bytes()).hexdigest() != binary_hash:
