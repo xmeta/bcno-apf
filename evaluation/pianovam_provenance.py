@@ -9,6 +9,8 @@ from pianovam import audit, verify_upstream, read, align, labelled_segments, seg
 def verify_windows(root, directory, report, manifest):
     if manifest["revision"] != REVISION or manifest["counts"] != report["training_windows"]:
         raise ValueError("manifest revision or counts mismatch")
+    if manifest.get("source_sha256") != report["sha256"] or manifest.get("license") != report["license"]:
+        raise ValueError("manifest source hashes or license mismatch")
     rows = manifest["windows"]
     index = 0
     for recording, entry in sorted(report["splits"].items()):
