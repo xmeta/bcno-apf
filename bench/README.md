@@ -41,7 +41,7 @@ directory, appends `bench/real_driver.rs` to `src/main.rs`, and builds with
 `-worktree` and `-dirty` when tracked files differ. The raw CSV records that
 revision, input file names/SHA-256/sizes, OS, CPU, rustc, cargo and Python
 versions on every row. The revision tested for the results below is
-`cf6f7ace9b87eca52b33884163e4622e381c1a11`; the full 172-row raw evidence,
+`67a24b525582d41d2e2d1b3af0f41d2a03aef4f1` (main including #76); the full 172-row raw evidence,
 including exact per-hand paths and costs, is in `bench/real_results.csv`.
 
 A separate `prepare` process parses each MusicXML/MXL piece and writes a compact
@@ -70,27 +70,28 @@ measurement. Models alternated order across 21 fresh-process trials per piece
 and model. Paired dispersion below is BEM-2 minus BEM-1 per trial (median and
 inclusive quartiles).
 
-Medians at `cf6f7ace9b87eca52b33884163e4622e381c1a11`:
+Medians at `67a24b525582d41d2e2d1b3af0f41d2a03aef4f1`:
 
 | piece | mode | notes | model | median ms | peak after MiB | pre-solve peak MiB | peak growth MiB |
 |---|---|---:|---|---:|---:|---:|---:|
-| bach_prelude | staff | 533 | BEM-1 | 13.141 | 5.328 | 4.781 | 0.547 |
-| bach_prelude | staff | 533 | BEM-2 | 13.480 | 5.332 | 4.781 | 0.551 |
-| mozart_sonfacile | two-parts | 1288 | BEM-1 | 33.236 | 5.336 | 4.805 | 0.531 |
-| mozart_sonfacile | two-parts | 1288 | BEM-2 | 33.261 | 5.336 | 4.801 | 0.535 |
-| bach_invention4 | two-parts | 443 | BEM-1 | 1.195 | 4.816 | 4.773 | 0.043 |
-| bach_invention4 | two-parts | 443 | BEM-2 | 1.178 | 4.816 | 4.773 | 0.043 |
-| mozart_fantasia | two-parts | 878 | BEM-1 | 13.609 | 5.102 | 4.773 | 0.328 |
-| mozart_fantasia | two-parts | 878 | BEM-2 | 13.739 | 5.109 | 4.777 | 0.332 |
+| bach_prelude | staff | 533 | BEM-1 | 12.851 | 5.324 | 4.777 | 0.547 |
+| bach_prelude | staff | 533 | BEM-2 | 13.810 | 5.324 | 4.781 | 0.547 |
+| mozart_sonfacile | two-parts | 1288 | BEM-1 | 32.895 | 5.336 | 4.805 | 0.531 |
+| mozart_sonfacile | two-parts | 1288 | BEM-2 | 33.496 | 5.336 | 4.805 | 0.531 |
+| bach_invention4 | two-parts | 443 | BEM-1 | 1.202 | 4.812 | 4.773 | 0.039 |
+| bach_invention4 | two-parts | 443 | BEM-2 | 1.175 | 4.812 | 4.773 | 0.039 |
+| mozart_fantasia | two-parts | 878 | BEM-1 | 13.384 | 5.105 | 4.777 | 0.328 |
+| mozart_fantasia | two-parts | 878 | BEM-2 | 13.889 | 5.105 | 4.777 | 0.328 |
 
 | piece | trials | paired ms diff median [Q1, Q3] | paired peak-growth diff MiB median [Q1, Q3] |
 |---|---:|---:|---:|
-| bach_prelude | 21 | +0.327 [-0.449, +0.881] | +0.004 [+0.004, +0.004] |
-| mozart_sonfacile | 21 | -0.028 [-1.582, +1.161] | +0.004 [+0.004, +0.004] |
-| bach_invention4 | 21 | -0.038 [-0.100, +0.033] | 0.000 [0.000, 0.000] |
-| mozart_fantasia | 21 | -0.075 [-0.841, +0.364] | +0.004 [+0.004, +0.004] |
+| bach_prelude | 21 | +0.686 [-0.321, +1.419] | 0.000 [0.000, +0.004] |
+| mozart_sonfacile | 21 | +0.782 [-0.787, +2.077] | 0.000 [0.000, 0.000] |
+| bach_invention4 | 21 | +0.026 [-0.059, +0.061] | 0.000 [0.000, 0.000] |
+| mozart_fantasia | 21 | +0.200 [-0.091, +0.937] | 0.000 [0.000, 0.000] |
 
 The solver-only medians exclude startup, parsing and output. Paired time
-differences span zero in this sample, and the small growth differences are at
-4 KiB page granularity; no speed or memory advantage is established. Inspect
-the raw CSV before drawing conclusions from individual trials.
+difference quartiles include zero in all four pieces, and the small growth
+differences are at 4 KiB page granularity; no speed or memory advantage is
+established. Inspect the raw CSV before drawing conclusions from individual
+trials.
