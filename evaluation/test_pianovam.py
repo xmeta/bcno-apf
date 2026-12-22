@@ -101,3 +101,18 @@ class ProvenanceTests(unittest.TestCase):
             manifest["siblings"] = []
             with self.assertRaises(ValueError):
                 verify_manifest(root,report,manifest)
+
+class PerformerTests(unittest.TestCase):
+    def test_overlap(self):
+        from pianovam import performer_overlap
+        records = {"a":dict(split="train",P1_name=" A "),
+                   "b":dict(split="train",P1_name="B"),
+                   "c":dict(split="train"),
+                   "d":dict(split="test",P1_name="a")}
+        splits = {k:dict(role="train" if k!="d" else "excluded",human=False,labelled=3) for k in records}
+        result = performer_overlap(records,splits)
+        self.assertEqual(result["overlap_recordings"],1)
+        self.assertEqual(result["disjoint_recordings"],1)
+        self.assertEqual(result["unknown_recordings"],1)
+        self.assertEqual(result["shared_identities"],1)
+        self.assertEqual(result["overlap_labelled"],3)
