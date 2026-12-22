@@ -336,3 +336,129 @@ fn contextual_partition_exhaustive() {
         }
     }
 }
+
+type Sample<'a> = (&'a [Note], &'a [Option<usize>], &'a Clock);
+type Parameters = [[f64; 9]; 4];
+
+fn objective(data: &[Sample<'_>], w: Parameters) -> Option<(f64, Parameters)> {
+    if data.is_empty() {
+        return None;
+    }
+    let mut loss = 0.;
+    let mut grad = [[0.; 9]; 4];
+    for &(notes, pins, clock) in data {
+        if !pins.iter().any(Option::is_some) {
+            return None;
+        }
+        let (z, a) = partition(notes, &vec![None; notes.len()], clock, w)?;
+        let (q, b) = partition(notes, pins, clock, w)?;
+        loss += (z - q) / data.len() as f64;
+        for c in 0..4 {
+            for j in 0..9 {
+                grad[c][j] += (b[c][j] - a[c][j]) / data.len() as f64;
+            }
+        }
+    }
+    for c in 0..4 {
+        for j in 0..9 {
+            loss += 0.005 * w[c][j] * w[c][j];
+            grad[c][j] += 0.01 * w[c][j];
+        }
+    }
+    if !loss.is_finite() || grad.iter().flatten().any(|v| !v.is_finite()) {
+        return None;
+    }
+    Some((loss, grad))
+}
+
+fn train_context(data: &[Sample<'_>]) -> Option<(Parameters, f64, f64)> {
+    let mut w = [DEFAULT.map(|v| v as f64 / 10.); 4];
+    let mut current = objective(data, w)?;
+    let initial = current.0;
+    for _ in 0..30 {
+        let mut step = 1.;
+        let mut improved = false;
+        for _ in 0..24 {
+            let candidate = std::array::from_fn(|c| {
+                std::array::from_fn(|j| (w[c][j] - step * current.1[c][j]).clamp(0., 10.))
+            });
+            let next = objective(data, candidate)?;
+            if next.0 < current.0 {
+                w = candidate;
+                current = next;
+                improved = true;
+                break;
+            }
+            step *= 0.5;
+        }
+        if !improved {
+            break;
+        }
+    }
+    Some((w, initial, current.0))
+}
+
+#[test]
+fn contextual_training_objective() {
+    let notes = [
+        Note {
+            p: 60,
+            on: 0,
+            off: 1,
+        },
+        Note {
+            p: 62,
+            on: 1,
+            off: 2,
+        },
+        Note {
+            p: 64,
+            on: 2,
+            off: 3,
+        },
+        Note {
+            p: 65,
+            on: 2,
+            off: 3,
+        },
+        Note {
+            p: 67,
+            on: 6,
+            off: 7,
+        },
+        Note {
+            p: 69,
+            on: 10,
+            off: 11,
+        },
+        Note {
+            p: 72,
+            on: 10,
+            off: 11,
+        },
+    ];
+    let clock = Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    let pins = [Some(0), Some(1), Some(2), Some(3), None, None, None];
+    let data = [(&notes[..], &pins[..], &clock)];
+    let w = [[0.2; 9]; 4];
+    let (_, g) = objective(&data, w).unwrap();
+    for c in 0..4 {
+        for j in 0..9 {
+            let mut a = w;
+            let mut b = w;
+            a[c][j] += 1e-5;
+            b[c][j] -= 1e-5;
+            let d = (objective(&data, a).unwrap().0 - objective(&data, b).unwrap().0) / 2e-5;
+            assert!((d - g[c][j]).abs() < 1e-6);
+        }
+    }
+    let (trained, initial, final_loss) = train_context(&data).unwrap();
+    assert!(final_loss < initial);
+    assert!(trained.iter().flatten().all(|v| (0. ..=10.).contains(v)));
+    assert!(objective(&[], w).is_none());
+    assert!(objective(&[(&notes, &[None; 7], &clock)], w).is_none());
+    eprintln!("context training NLL+L2: {initial} -> {final_loss}");
+}
