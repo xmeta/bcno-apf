@@ -250,3 +250,24 @@ pub(super) fn export_timeline(input: &str, output: &str) -> Result<()> {
     );
     super::write_new_atomic(output, json.as_bytes())
 }
+
+#[test]
+fn timeline_integrates_multiple_fractional_tempo_intervals() {
+    let mut clock = bem::Clock {
+        divisions: 480,
+        ..Default::default()
+    };
+    clock.changes.insert(0, 90.);
+    clock.changes.insert(120, 120.);
+    clock.changes.insert(240, 60.);
+    let actual = timeline_seconds(&clock, &[0, 60, 360, 480]);
+    let expected = [
+        0.,
+        1. / 12.,
+        1. / 6. + 1. / 8. + 1. / 4.,
+        1. / 6. + 1. / 8. + 1. / 2.,
+    ];
+    for (a, b) in actual.iter().zip(expected) {
+        assert!((a - b).abs() < 1e-12);
+    }
+}
