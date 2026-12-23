@@ -35,6 +35,25 @@ fn span(i: usize, j: usize, d: i32) -> Option<i64> {
 // span, displacement, non-thumb crossing, thumb pass, short finger on black,
 // rapid repetition, three-note pattern, speed excess, changed pitch on same finger.
 pub type Features = [i64; 9];
+
+// Legacy BEM-1 wrist displacement excess; preserve integer truncation.
+fn speed_excess(shift: i64, ms: i64) -> i64 {
+    (shift * 20 - ms).max(0) / 20
+}
+
+#[cfg(test)]
+#[test]
+fn speed_excess_legacy_contract() {
+    for shift in 0..=128 {
+        for ms in 1..=3000 {
+            let expected = (shift - (ms + 19) / 20).max(0);
+            assert_eq!(speed_excess(shift, ms), expected);
+        }
+    }
+    assert_eq!(speed_excess(2, 19), 1);
+    assert_eq!(speed_excess(2, 20), 1);
+    assert_eq!(speed_excess(2, 21), 0);
+}
 pub const DEFAULT: Features = [2, 2, 16, 3, 5, 12, 6, 2, 10];
 fn cost(a: Features, b: Features) -> i64 {
     a.into_iter().zip(b).map(|(x, y)| x * y).sum()
@@ -142,7 +161,7 @@ impl Attack<'_> {
         if let Some(q) = old.wrist {
             let shift = i64::from((wrist - q).abs());
             a[1] = shift;
-            a[7] = (shift * 20 - self.ms).max(0) / 20;
+            a[7] = speed_excess(shift, self.ms);
         }
         s.last = None;
         s.prior = None;
