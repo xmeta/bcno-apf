@@ -1,0 +1,21 @@
+{
+  "protocol": "exploratory work-grouped fixed candidate contrast v1",
+  "source_commit": "da2dc93",
+  "binary_sha256": "fa6e3f2ec415030f13bab9548a9e65c4a822776c26447d6dd145289882e12994",
+  "groups": 13,
+  "notes": 64523,
+  "baseline_matches": 40767,
+  "candidate_matches": 41210,
+  "macro_delta_pp": 0.44000780766343717,
+  "micro_delta_pp": 0.6865768795623266,
+  "wins": 10,
+  "losses": 3,
+  "ties": 0,
+  "bootstrap_seed": 42,
+  "bootstrap_replicates": 10000,
+  "descriptive_interval_pp": [
+    0.09955498923648705,
+    0.8206544984339256
+  ],
+  "cross_work_identical_xml_groups": 32
+}
