@@ -2361,10 +2361,12 @@ fn motion_training_sweep() {
         (1, 2),
         (1, 4),
         (1, 8),
+        (2, 0),
         (2, 1),
         (2, 2),
         (2, 4),
         (2, 8),
+        (3, 0),
         (3, 1),
         (3, 2),
         (3, 4),
@@ -2372,7 +2374,12 @@ fn motion_training_sweep() {
     ];
     let mut totals = vec![[0u64; 6]; variants.len()];
     let mut windows = 0;
+    let mut seen = std::collections::HashSet::new();
     for file in files.lines().filter(|s| !s.trim().is_empty()) {
+        assert!(
+            seen.insert(std::fs::canonicalize(file).unwrap()),
+            "duplicate input"
+        );
         let scores = read_context_scores(&[file.to_owned()]).unwrap();
         let score = &scores[0];
         windows += 1;
@@ -2393,6 +2400,7 @@ fn motion_training_sweep() {
                 row[5] += start.elapsed().as_nanos() as u64;
                 match result {
                     Ok(plan) => {
+                        assert_eq!(plan.path.len(), labels.len());
                         row[2] += notes.len() as u64;
                         row[3] += labels
                             .iter()
