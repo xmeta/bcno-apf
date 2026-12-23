@@ -222,7 +222,12 @@ results derived from restricted files.
 Product metrics report peak frontier states and exact/infeasible/resource_limit
 status separately. The default cap is 100000 states per hand; audit callers
 can override max_states. This cap does not cover overlap preprocessing or
-the legacy General solver. Runtime and RSS profiling remain follow-up work.
+the legacy General solver. In a synthetic 80-note comparison of monophonic
+and two-note chord streams with 2, 5 and 20 references (Python 3.12.16,
+Linux; seven alternating trials, baseline 906aa457 and grouped candidate
+bb166a52), the grouped version was faster but traced Python allocations
+had a slightly larger peak. This is not real-piece latency or process RSS;
+real-corpus runtime and RSS profiling remain follow-up work.
 
 ## Exact CRF training (Issue #13)
 
