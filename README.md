@@ -86,10 +86,21 @@ MXLの入力は `META-INF/container.xml` の最初の rootfile を使います�
 
 - PPQN の時間単位を使う SMF タイプ0/1 に対応します。拡張子 `.mid` または `.midi` で判定します。`--split-midi N` か `--left` のどちらかが必要です。
 - 出力はJSONで、tick単位の発音区間、PPQN、元のトラックとチャンネル、ベロシティ、手、指番号を含みます。制約を緩めた場合は `relaxation` も含みます。
-- テンポ変更はBEMのコストに反映します。ペダルとプログラムチェンジは無視します。`--beam`、`--bpm`、`--weights`、`--history-model`、`--strict`、`--relaxation-report` も使えます。
-- すべてのトラックをピアノとして扱い、打楽器の音は拒否します。ピアノだけのMIDIファイルを使ってください。ノートオンとノートオフは同じトラック・同じチャンネルで対になっている必要があります。
+- テンポ変更はBEMのコストに反映します。ペダルとプログラムチェンジは無視します。`--beam`、`--bpm`、`--weights`、`--history-model`、`--strict`、`--relaxation-report`、`--repair-midi` も使えます。
+- すべてのトラックをピアノとして扱い、打楽器の音は拒否します（`--repair-midi` では捨てます）。ピアノだけのMIDIファイルを使ってください。ノートオンとノートオフは同じトラック・同じチャンネルで対になっている必要があります。
 - 両手の自動割り当て、MIDIでの学習、MIDIの出力にはまだ対応していません。
 - 入力は16 MiBまでです。ソルバーのメモリや実行時間の上限ではありません。
+
+`--repair-midi` を付けると、既定では拒否する次の入力を直して読みます（`midi-timeline` でも使えます）。直した件数は出力JSONの `midi_repairs` に書きます。付けない場合の動作と出力は変わりません。
+
+- 同じトラック・チャンネルで同じ鍵がまだ鳴っているうちの再打鍵: note-off は古い打鍵から順に対応づけ、前の音は次の打鍵の時刻で切ります。同じ時刻の重複打鍵は、いちばん遅い終わりと最大のベロシティを持つ1音にまとめます。古い打鍵から対応づけるのは決めごとの一つで、元の演奏の意図と一致するとは限りません。
+- 別のトラックや別のチャンネルで同じ鍵が重なる場合は直しません（既定と同じく、そのまま読みます）。
+- 対応する note-on のない note-off は無視し、長さ0の音は捨てます。
+- トラックの終わりまで閉じていない音は、そのトラックの最後のイベントの時刻で閉じます。
+- 同じ時刻に違うテンポがある場合は、後に読んだもの（後のトラック、同じトラックでは後の出現）を使います。
+- 打楽器チャンネル（チャンネル10）と音域（MIDI 21〜108）外の音は捨てます。
+
+タイプ2形式とSMPTEの時間指定は、`--repair-midi` を付けても拒否します。
 
 ## 手の割り当て
 
@@ -267,7 +278,7 @@ cargo run --release -- input.musicxml output.musicxml --weights personal.weights
     bcno-apf check-context REF.xml
     bcno-apf release-context REF.xml
     bcno-apf export-partial-context REF.xml OUTPUT.xml
-    bcno-apf midi-timeline INPUT.mid OUTPUT.json
+    bcno-apf midi-timeline INPUT.mid OUTPUT.json [--repair-midi]
 
 - `check-context` は、参照譜が BEM-2 の制約の中で解けるかを、まず指番号を外した状態で、次に指番号を付けた状態で確かめ、最初の失敗だけを報告します。
 - `release-context` は、参照譜を制約の中で実現するために外す必要のある指番号の最小数と位置を、手ごとにJSONで出力します。入力は変えません。
