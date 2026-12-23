@@ -375,3 +375,14 @@ note timestamps in seconds and ticks without fingering inference.
 The timeline integrates tempo changes from tick zero (default 120 BPM).
 End times represent MIDI Note Off, not pedal-extended acoustic duration.
 These timestamps alone do not establish synchronization with video or pose data.
+
+### Exact onset-group pitch fingerprint
+
+The dependency-free pitch_fingerprint helper accepts MIDI timeline notes.
+It hashes sorted unique pitches at each distinct onset tick, in onset order.
+It ignores timing distances, duration, velocity, track and channel. This
+detects exact pitch-group sequence matches, not composition identity.
+Use alongside byte hashes to exclude cross-split matches before training;
+reject unparseable records and retain a private exclusion manifest.
+Transposition, ornamentation and changed onset grouping can evade detection.
+Do not use held-out notes to tune models. Keep record-level hashes private.
