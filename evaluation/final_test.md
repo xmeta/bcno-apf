@@ -40,8 +40,8 @@ needs a clean checkout and records its commit. The private files are kept outsid
 - Every window of consecutive labelled notes is scored, with no sampling. Hands and
   timing are the same for all systems. Labels outside every window are not scored, and
   their number is reported for each recording. A recording with no such window
-  contributes nothing and is visible in that report. It is not grounds to change the
-  windows or replace the recording.
+  contributes nothing and is named in the result, together with the numbers of works and
+  pianists that were scored. It is not grounds to change the windows or replace it.
 - Agreement is correct notes divided by scored notes. A window a system fails on
   counts as incorrect, as does output of the wrong length or with an invalid finger.
 - Differences get a 95% paired bootstrap interval over the scored works (10,000 draws,
@@ -67,7 +67,9 @@ like-for-like comparison of methods. The labels come from hand tracking: they eq
 checks, reads the list of test recordings, and opens none of them.
 
 Before it opens a test recording, the run creates a log next to the list, and it will not
-start if there is one. If a run stops before its scores are recorded, the fault may be
-fixed and the run repeated with `--repeat REASON`. The log keeps every start, and any
-repeat is stated with the result. The scores go into the log before they are shown, and
-after that no run starts. Nothing is changed and scored again on these recordings.
+start if there is one. The log stays locked while the run lasts, so two runs cannot
+overlap. If a run stops before its scores are recorded, the fault may be fixed and the
+run repeated with `--repeat REASON`. The log keeps every start and failure, and any repeat
+is stated with the result. The scores go into the log before they are shown and before
+the files are checked again. After that no run starts: if that check fails, the outcome is
+published as an invalid test. Nothing is changed and scored again on these recordings.
