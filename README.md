@@ -130,7 +130,7 @@ bcno-apf input.mid output.json --auto-hands --beam 64 --cross-weight 20 --repair
 - `--history-model` を付けると、まずBEMで両手を割り当て、その手を固定して左右別に学習モデルとBEMで運指を解き直します。BiLSTMは各手の全音列を参照します。ビーム幅は最初の割り当てだけに適用します。再計算では制約を緩めず、失敗時はエラーにします。交差の減点がないと左右が逆になることがあります。
 - `--auto-hands --history-model model.recurrent --hand-candidates 8` で、BiLSTMの評価を手の選択にも使えます（実験的、1〜8、既定1）。2以上では、探索中に同じ両手の状態に達しても、それまでの左右手の割り当てが異なる経路を複数残します。指だけが異なる経路は各状態で最も低コストのものを残します。最終的に割り当てが異なる候補をBEMと交差の合計コスト順に最大指定数だけ取り出し、各候補で両手の運指を解き直します。
 - 状態ごとの履歴数は指定数を上限とし、記録が100万件に収まるよう `100万 ÷ (ビーム幅 × 発音時刻の数)` の整数部分までに制限します。ビームから外れた状態は復元できず、候補が1つしか残らない場合もあります。履歴の比較と再計算の時間は候補数に応じて増えます。
-- 指定時のJSONで `hand_candidate_scores` は各候補の再計算コストに交差の減点（学習モデル単位に換算した `10 × cross_weight × inverted_key_pairs`）を加えた値です。`selected_hand_candidate` は最小値を取る最初の候補の番号（1始まり）です。これは運指の推定コストによる比較で、手の正解確率ではありません。
+- 指定時のJSONで、追加オプションを使わない場合の `hand_candidate_scores` は各候補の再計算コストに交差の減点（学習モデル単位に換算した `10 × cross_weight × inverted_key_pairs`）を加えた値です。`selected_hand_candidate` は最小値を取る最初の候補の番号（1始まり）です。これは運指の推定コストによる比較で、手の正解確率ではありません。
 - 学習モデル併用時のJSONでは、`assignment_cost` が初回の探索コスト、`refingering_cost` が左右の再計算コストの合計（学習モデルの単位、交差分を除く）、`cost` が最終運指のBEMと交差分の合計です。
 - MIDIで保持音のため探索が行き詰まる場合、`--release-on-block` を付けると最初の BeamExhausted の時刻をまたぐ全保持音をそこで離し、同じ幅で1度だけ再試行します。各試行は遷移1,000万回までです。`--adaptive-beam` とは併用できません。探索幅の不足でも起こり得るため、JSONの `early_releases` を確認してください。`end_tick` はMIDI読み込み後の値を残し、実際の離鍵は `physical_end_tick` に記録します。
 
@@ -144,6 +144,28 @@ bcno-apf input.mid output.json --auto-hands --beam 64 --cross-weight 20 --repair
 - ビーム探索の失敗は、BeamExhausted（tickと元のMIDI音高）、TransitionLimit、StateLimit、TraceLimit（tick）を区別して報告します。BeamExhausted は大域的に解がないことの証明ではありません。
 - `--adaptive-beam`（`--auto-hands` が必要で、`--beam` とは併用不可）は、BeamExhausted のときだけ幅16、32、64、128で試し直します。各試行は遷移500万回、合計2,000万回までで、資源の上限に達したらすぐ止めます。JSONには試した幅と成功した幅を記録します。厳密なソルバーではありません。
 - 探索の前に、同時打鍵だけで解けないものを見つけ、tickとMIDI音高を報告して拒否します。この事前検査を通ることは必要条件にすぎず、保持音や遷移は見ていません。適応的な試行は固定幅より試行ごとの上限が小さく、幅を広げても成功や品質が単調に良くなるとは限りません。遷移の上限はCPU時間やRSSの上限ではありません。
+
+#### 候補の比較と診断（実験的）
+
+```sh
+bcno-apf input.mid result.json --auto-hands --beam 64 --cross-weight 20 --repair-midi --release-on-block --history-model model.recurrent --hand-candidates 8 --repeat-hand-weight 250 --candidate-details
+bcno-apf midi-timeline input.mid timeline.json --repair-midi
+python evaluation/candidate_diagnostics.py result.json timeline.json fingering_events.csv
+```
+
+- `--repeat-hand-weight N`（0〜1000、既定0、`--hand-candidates` が必要）は同じ鍵の離鍵から次の打鍵までが四分音符4個分以内で手が替わるたび、候補の評価値に N を加えます。手の交替が望ましい曲では不利です。`repeat_hand_switches` に各候補の件数を記録します。最初の探索と従来の `cost` は変わりません。
+- `--finger-bem-scale N`（0〜10、既定10）は各手の運指を解き直すときのBEMの倍率です。0でも保持や開きの制約は有効です。交差の減点と持ち替えの減点の倍率は変わりません。
+- `--candidate-details` は `--hand-candidates` とJSON出力で使えます。各音の `candidate_fingers` は候補順の指番号で、右手が正、左手が負です。BiLSTMでは同じ手と固定指を保ち、元の指を使うたびに250を加算して解き直した `alternative_fingers` も出力します。代案は元の候補と一致する場合もあります。診断専用で採用順位には影響しません。
+- 比較用CSVの列は `onset`（秒）、`pitch`（MIDI）、`hand`（R/L）、`finger`（1〜5）です。CSV順に同じ音高で未使用の最も近い発音（既定10 ms以内、同距離はMIDIの先の行）を対応付けます。ラベルのない行も照合し、集計には対応付いたラベルだけを使います。予測と同じMIDI、同じ修復設定のタイムラインを使ってください。
+- `selected` は採用した候補の手と指が一致した音数、`best_path` は正解を見て曲全体で1候補だけ選んだ場合の最大数、`any_path` は音ごとに少なくとも1候補が一致した数です。後二者は診断用です。音単位の組み合わせが演奏可能とは限りません。`missing_hand` と `missing_finger` はそれぞれ正しい手がない音数、手はあるが正しい指がない音数です。`extra_covered` は代案で初めて一致した音数です。
+
+#### 楽譜の補正
+
+```sh
+bcno-apf input.mxl output.mxl --auto-hands --repair-score --allow-reattack --beam 64 --cross-weight 20 --history-model model.recurrent --hand-candidates 8 --repeat-hand-weight 250
+```
+
+`--repair-score` は1パートのMusicXML/MXLでだけ使えます。開始音の終了より後にタイの終了音が始まる場合は別の打鍵として扱い、出力譜では該当するタイの両端を取り除きます。アルペジオ記号のある和音は、四分音符の1/24を切り捨てた間隔（最低1 tick）で順に打鍵し、最後の音以外は次の打鍵までに離すと仮定します。既定は上行、下行指定にも従います。記譜上の音価は変えません。修正件数は標準エラーと出力譜のコメント、JSONでは `score_repairs` に記録します。JSONの `physical_onset_tick` と `physical_end_tick` が探索に用いた時刻です。
 
 ### 譜表の重なりの修復
 

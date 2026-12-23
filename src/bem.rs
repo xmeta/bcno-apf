@@ -722,6 +722,25 @@ pub fn solve_with(
     solve_history(notes, pins, clock, width, weights, relaxed, None)
 }
 
+fn solve_learned(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    width: Option<usize>,
+    weights: Features,
+    relaxed: bool,
+    costs: &history::Potentials,
+) -> Result<Plan, String> {
+    let history = Some(costs);
+
+    let model = |_: &Attack, _| weights;
+    if width.is_none() && monophonic(notes) {
+        return mono_limited(notes, pins, clock, model, None, history).map_err(|e| e.to_string());
+    }
+    sparse_or_relaxed(notes, pins, clock, width, model, None, relaxed, history)
+        .map_err(|e| e.to_string())
+}
+
 /// `solve_with` plus learned costs from the fingers of the last two notes.
 /// `total_cost` is then in history units, with BEM weights scaled to match.
 pub fn solve_history(
@@ -737,16 +756,15 @@ pub fn solve_history(
         return Err("note/pin length mismatch".into());
     }
     if let Some(learned) = history {
-        let costs = learned.potentials(notes, pins, clock)?;
-        let history = Some(&costs);
-        let weights = weights.map(|w| w * history::WEIGHT_FACTOR);
-        let model = |_: &Attack, _| weights;
-        if width.is_none() && monophonic(notes) {
-            return mono_limited(notes, pins, clock, model, None, history)
-                .map_err(|e| e.to_string());
-        }
-        return sparse_or_relaxed(notes, pins, clock, width, model, None, relaxed, history)
-            .map_err(|e| e.to_string());
+        return solve_learned(
+            notes,
+            pins,
+            clock,
+            width,
+            weights.map(|w| w * history::WEIGHT_FACTOR),
+            relaxed,
+            &learned.potentials(notes, pins, clock)?,
+        );
     }
     if width.is_none() && monophonic(notes) {
         return mono_limited(notes, pins, clock, |_, _| weights, None, None)
