@@ -452,6 +452,6 @@ subset uses fit margin >=0.05 and empirical circular-shift fraction <=0.1
 with at least 10 shifts; thresholds are exploratory, not calibrated p-values.
 Recording bootstrap ignores composition/performer dependence.
 Generate aggregate with python evaluation/pianomotion_sync_summary.py PRIVATE_V7.json
-(NumPy required). No raw observations or record identifiers are published.
+(Python standard library only; seeded MT19937 bootstrap). No raw observations or record identifiers are published.
 Source: PianoMotion10M v1, https://zenodo.org/records/13297386.
 The exporter does not reproduce the private raw-corpus pipeline.

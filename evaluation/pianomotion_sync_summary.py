@@ -3,7 +3,8 @@ import json
 import math
 import sys
 from pathlib import Path
-import numpy as np
+import random
+from statistics import median, mean
 
 KEYS = ("final", "final_zero", "final_v5", "final_fixed")
 
@@ -22,18 +23,22 @@ def summarize(source):
                 raise ValueError("invalid correlation")
         if all(row.get(k) is not None for k in KEYS):
             complete.append(row)
-    rng = np.random.default_rng(42)
-    out = {"recordings":len(rows),"bootstrap_replicates":10000,"seed":42}
+    rng = random.Random(42)
+    out = {"recordings":len(rows),"bootstrap_replicates":10000,"seed":42,"bootstrap_rng":"Python random.Random (MT19937)"}
     for label, subset in (("all",complete),("screened",[r for r in complete if r["margin"]>=.05 and r["null_n"]>=10 and (1+r["null_exceed"])/(1+r["null_n"])<=.1])):
         if not subset:
             out[label] = {"count":0}
             continue
-        a = np.array([[r[k] for k in KEYS] for r in subset])
-        result = {"count":len(a),"mean_correlation":dict(zip(KEYS,a.mean(axis=0).tolist())),"comparisons":{}}
-        for i,k in enumerate(KEYS[1:],1):
-            d = a[:,0]-a[:,i]
-            boot = d[rng.integers(0,len(d),size=(10000,len(d)))].mean(axis=1)
-            result["comparisons"][k] = {"mean":float(d.mean()),"median":float(np.median(d)),"wins":int((d>0).sum()),"ties":int((d==0).sum()),"losses":int((d<0).sum()),"ci95":np.quantile(boot,[.025,.975]).tolist()}
+        n = len(subset)
+        result = {"count":n,"mean_correlation":{k:mean(r[k] for r in subset) for k in KEYS},"comparisons":{}}
+        for k in KEYS[1:]:
+            d = [r["final"]-r[k] for r in subset]
+            boot = sorted(sum(d[rng.randrange(n)] for _ in range(n))/n for _ in range(10000))
+            def quantile(q):
+                pos = q*(len(boot)-1)
+                lo = int(pos)
+                return boot[lo]+(pos-lo)*(boot[min(lo+1,len(boot)-1)]-boot[lo])
+            result["comparisons"][k] = {"mean":mean(d),"median":median(d),"wins":sum(v>0 for v in d),"ties":sum(v==0 for v in d),"losses":sum(v<0 for v in d),"ci95":[quantile(.025),quantile(.975)]}
         out[label]=result
     return out
 
