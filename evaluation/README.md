@@ -551,3 +551,28 @@ fixed its split, was lifted the same day for that reason.
 
 The rules of `elise_labels.py` are set on pieces 5, 81, 146, 147 and 148 only. The other
 pieces serve to compare its labels with those of #171, without changing the rules.
+
+### Check of the FürElise finger labels (research, #165)
+
+    python evaluation/elise_compare.py COMPACT out.json
+
+[for_elise.py](for_elise.py), behind the second test, and [elise_labels.py](elise_labels.py)
+were written separately. The second also uses the recorded key presses, gives struck and
+held keys different fingers, and measures from the frames after the onset. Its constants
+were fixed on five pieces before this comparison. On the same fingertips:
+
+| Pieces | Labelled by `for_elise.py` | Labelled by both | Same finger | Same finger where `sure` |
+|---|---:|---:|---:|---:|
+| All 153 | 81.9% of 339,987 notes | 275,279 | 98.9% | 99.7% |
+| 52 of the second test | 80.1% of 101,204 | 80,212 | 98.9% | 99.7% |
+| 5 development pieces | 83.0% of 18,767 | 15,447 | 98.9% | 99.7% |
+
+By pianist, agreement is 97.9% to 99.5%. Another 6.5% of all notes get a sure label only
+from `elise_labels.py`. Counts are in
+[elise_compare_aggregate.json](elise_compare_aggregate.json).
+
+- The labels hardly depend on the rule that reads them from the motion.
+- This is not accuracy. Both rules read the same fitted hands, so an error of the motion
+  is shared, and no human has checked these labels.
+- The unlabelled fifth of the notes may be harder, and is not scored in the second test.
+- No system was scored again.
