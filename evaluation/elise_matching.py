@@ -1,0 +1,48 @@
+"""Research-only ordered matching on integer microsecond timestamps.
+
+Maximize cardinality, then minimize total absolute offset. Inputs are sorted
+within one pitch. The cell budget bounds quadratic traceback storage.
+"""
+def optimal_match(left, right, tolerance=50000, max_cells=1000000):
+    if type(tolerance) is not int or tolerance <= 0:
+        raise ValueError("invalid tolerance")
+    if type(max_cells) is not int or max_cells <= 0:
+        raise ValueError("invalid cell budget")
+    for seq in (left, right):
+        if any(type(t) is not int or t < 0 for t in seq):
+            raise ValueError("invalid timestamp")
+        if any(a > b for a, b in zip(seq, seq[1:])):
+            raise ValueError("unsorted timestamps")
+    n, m = len(left), len(right)
+    if (n + 1) * (m + 1) > max_cells:
+        raise ValueError("cell budget exceeded")
+    trace = bytearray((n + 1) * (m + 1))
+    prev = [(0, 0)] * (m + 1)
+    for i, t in enumerate(left, 1):
+        cur = [(0, 0)]
+        for j, u in enumerate(right, 1):
+            best, action = prev[j], 1
+            if cur[j-1] > best:
+                best, action = cur[j-1], 2
+            d = abs(t-u)
+            if d < tolerance:
+                k, neg = prev[j-1]
+                candidate = (k+1, neg-d)
+                if candidate >= best:
+                    best, action = candidate, 3
+            cur.append(best)
+            trace[i*(m+1)+j] = action
+        prev = cur
+    pairs = []
+    i, j = n, m
+    while i and j:
+        action = trace[i*(m+1)+j]
+        if action == 3:
+            pairs.append((i-1,j-1))
+            i -= 1
+            j -= 1
+        elif action == 1:
+            i -= 1
+        else:
+            j -= 1
+    return list(reversed(pairs))
