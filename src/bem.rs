@@ -189,6 +189,41 @@ struct Posture {
     last: Option<u8>,
     recent: history::Recent,
 }
+// Every index counts items that are held in memory, each larger than one byte.
+fn index(i: usize) -> u32 {
+    i.try_into().expect("more than 2^32 search states")
+}
+
+// Hand positions by held notes and candidate, worked out when first needed. Room is
+// made only for held notes that a state of the layer reaches, so a narrow beam or a
+// small transition budget also bounds this memory.
+#[derive(Default)]
+struct Grips {
+    choices: usize,
+    // Row of each entry of the layer's list of held notes.
+    rows: Vec<Option<u32>>,
+    slots: Vec<Option<Reached>>,
+}
+// Posture, its wrist, and the part of the cost that no earlier finger changes.
+type Reached = Result<(u32, i32, i64), AttackRejection>;
+impl Grips {
+    fn reset(&mut self, held: usize, choices: usize) {
+        self.choices = choices;
+        self.slots.clear();
+        self.rows.clear();
+        self.rows.resize(held, None);
+    }
+
+    fn slot(&mut self, held: usize, choice: usize) -> &mut Option<Reached> {
+        let row = *self.rows[held].get_or_insert_with(|| {
+            let row = index(self.slots.len() / self.choices);
+            self.slots.resize(self.slots.len() + self.choices, None);
+            row
+        });
+        &mut self.slots[row as usize * self.choices + choice]
+    }
+}
+
 // Best way found to reach a state. `rank` and `choice` index the previous layer and the
 // attack's fingerings; visiting them in order makes ties go to the first.
 #[derive(Clone, Copy)]
@@ -957,7 +992,7 @@ fn sparse_objective(
     let mut attacks: Vec<Attack> = vec![];
     let mut start = 0;
     let mut prev = 0;
-    let mut grips = Vec::new();
+    let mut grips = Grips::default();
     let mut best: Vec<Option<Arrival>> = Vec::new();
     let mut rows: Vec<Arrival> = Vec::new();
     while start < notes.len() {
@@ -975,9 +1010,7 @@ fn sparse_objective(
         let mut occupied = 0;
         let mut geometry = 0;
         let mut found = 0;
-        // Outcome by held notes and candidate, worked out when first needed.
-        grips.clear();
-        grips.resize(held.len() * candidates.len(), None);
+        grips.reset(held.len(), candidates.len());
         next_postures.clear();
         next_held.clear();
         held_ids.clear();
@@ -1005,7 +1038,7 @@ fn sparse_objective(
                     }
                     l.transitions -= 1;
                 }
-                let slot = &mut grips[from.held as usize * candidates.len() + c];
+                let slot = grips.slot(from.held as usize, c);
                 let grip = *slot.get_or_insert_with(|| {
                     let before = held[from.held as usize];
                     let (grip, extra) = if let Some(relax) = relax {
@@ -1016,7 +1049,7 @@ fn sparse_objective(
                     };
                     let held = *held_ids.entry(grip.held).or_insert_with(|| {
                         next_held.push(grip.held);
-                        next_held.len() as u32 - 1
+                        index(next_held.len() - 1)
                     });
                     let mut posture = Posture {
                         held,
@@ -1032,7 +1065,7 @@ fn sparse_objective(
                     let id = *ids.entry(posture).or_insert_with(|| {
                         next_postures.push(posture);
                         best.resize(best.len() + ORIGINS, None);
-                        next_postures.len() as u32 - 1
+                        index(next_postures.len() - 1)
                     });
                     let fixed = grip.strain * weights[0] + grip.black * weights[4] + extra;
                     Ok((id, grip.wrist, fixed))
@@ -1071,7 +1104,7 @@ fn sparse_objective(
                 if entry.is_none_or(|e| total < e.total) {
                     *entry = Some(Arrival {
                         total,
-                        rank: rank as u32,
+                        rank: index(rank),
                         choice: c as u8,
                         node,
                     });
@@ -1771,6 +1804,185 @@ mod relaxed {
         assert_eq!(
             relaxations(&line, &[None; 3], &[0, 1, 2]),
             Some(vec![Relaxed::Released { note: 0, tick: 1 }])
+        );
+    }
+
+    #[test]
+    fn grips_make_room_only_for_visited_notes() {
+        let mut grips = Grips::default();
+        grips.reset(1_000_000, 10);
+        assert!(grips.slots.is_empty());
+        *grips.slot(999_999, 9) = Some(Ok((7, 0, 0)));
+        *grips.slot(5, 0) = Some(Err(AttackRejection::OccupiedFinger));
+        assert_eq!(grips.slots.len(), 20);
+        assert_eq!(*grips.slot(999_999, 9), Some(Ok((7, 0, 0))));
+        assert_eq!(*grips.slot(999_999, 0), None);
+        grips.reset(3, 5);
+        assert_eq!((grips.slot(2, 4).take(), grips.slots.len()), (None, 5));
+    }
+
+    // The same search written plainly: whole states as keys, nothing shared or numbered.
+    #[allow(clippy::too_many_arguments)]
+    fn reference(
+        notes: &[Note],
+        pins: &[Option<usize>],
+        width: Option<usize>,
+        mut limits: Option<SearchLimits>,
+        relax: Option<Relaxation>,
+        history: Option<&history::Potentials>,
+    ) -> Result<(i64, Vec<usize>), SearchFailure> {
+        let mono = false;
+        let (mut truncated, mut kept) = (false, 0);
+        let mut layer = vec![(State::default(), 0i64, vec![])];
+        let (mut start, mut prev) = (0, 0);
+        while start < notes.len() {
+            let tick = notes[start].on;
+            let end = notes.partition_point(|n| n.on <= tick);
+            let attack = Attack {
+                notes: &notes[start..end],
+                ms: Clock::default().ms(prev, tick),
+                next: notes.get(end).map_or(i32::MAX, |n| n.on),
+            };
+            let candidates = choices(&pins[start..end]);
+            let (mut occupied, mut geometry) = (0, 0);
+            let mut best: HashMap<State, (i64, usize, Fingers)> = HashMap::new();
+            for (rank, (old, total, _)) in layer.iter().enumerate() {
+                for &fs in &candidates {
+                    if let Some(l) = &mut limits {
+                        if l.transitions == 0 {
+                            return Err(SearchFailure::TransitionLimit { tick, mono });
+                        }
+                        l.transitions -= 1;
+                    }
+                    let (mut state, a, mut extra) = if relax.is_some() {
+                        let (state, a, counts) = attack.advance_relaxed(*old, fs);
+                        (state, a, 58 * (4 * counts[0] + counts[1]))
+                    } else {
+                        match attack.advance_checked(*old, fs) {
+                            Ok((state, a)) => (state, a, 0),
+                            Err(AttackRejection::OccupiedFinger) => {
+                                occupied += 1;
+                                continue;
+                            }
+                            Err(AttackRejection::PairGeometry) => {
+                                geometry += 1;
+                                continue;
+                            }
+                        }
+                    };
+                    if let Some(h) = history {
+                        extra += h.advance(&mut state.recent, start, &fs[..end - start]);
+                    }
+                    let item = (total + cost(a, DEFAULT) + extra, rank, fs);
+                    if limits.is_some_and(|l| best.len() >= l.states) && !best.contains_key(&state)
+                    {
+                        return Err(SearchFailure::StateLimit { tick, mono });
+                    }
+                    let entry = best.entry(state).or_insert(item);
+                    *entry = (*entry).min(item);
+                }
+            }
+            if best.is_empty() {
+                return Err(SearchFailure::NoFeasibleState {
+                    tick,
+                    pitches: attack.notes.iter().map(|n| n.p).collect(),
+                    pins: pins[start..end].to_vec(),
+                    previous_states: layer.len(),
+                    choices: candidates.len(),
+                    occupied,
+                    geometry,
+                    beam: width,
+                    truncated,
+                });
+            }
+            let mut rows: Vec<_> = best.into_iter().collect();
+            rows.sort_by_key(|r| r.1);
+            truncated |= width.is_some_and(|w| rows.len() > w);
+            rows.truncate(width.unwrap_or(usize::MAX));
+            if limits.is_some_and(|l| rows.len() > l.trace - kept) {
+                return Err(SearchFailure::TraceLimit { tick, mono });
+            }
+            kept += rows.len();
+            rows.sort_by_key(|&(_, (_, rank, fs))| (rank, fs));
+            layer = rows
+                .into_iter()
+                .map(|(state, (total, rank, fs))| {
+                    let path = [&layer[rank].2[..], &fs[..end - start]].concat();
+                    (state, total, path)
+                })
+                .collect();
+            (start, prev) = (end, tick);
+        }
+        let (_, total, path) = layer.into_iter().min_by_key(|r| r.1).unwrap();
+        Ok((total, path))
+    }
+
+    #[test]
+    fn matches_the_plain_search() {
+        let mut seed = 23u32;
+        let mut draw = |n: u32| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            ((seed >> 12) % n) as i32
+        };
+        let mut seen = std::collections::BTreeMap::<String, usize>::new();
+        for case in 0..1500 {
+            // One to four notes at a time, some held over the next attacks.
+            let mut notes = vec![];
+            for i in 0..8 {
+                let low = 50 + draw(20);
+                for _ in 0..[1, 1, 1, 2, 3, 4][draw(6) as usize] {
+                    notes.push(n(low + draw(14), i, i + 1 + draw(6) / 3));
+                }
+            }
+            notes.sort_by_key(|n| (n.on, n.p));
+            notes.dedup_by_key(|n| (n.on, n.p));
+            let pins: Vec<_> = notes
+                .iter()
+                .map(|_| (draw(12) == 0).then(|| draw(5) as usize))
+                .collect();
+            // Small costs make ties common.
+            let mut table = |len: usize| (0..len).map(|_| draw(4) as i16).collect::<Vec<_>>();
+            let triple = table(history::STEPS * 125);
+            let potentials = history::Potentials {
+                notes: &notes,
+                source: history::Source::Network {
+                    pair: notes
+                        .iter()
+                        .map(|_| table(25).try_into().unwrap())
+                        .collect(),
+                    triple: &triple,
+                },
+            };
+            let history = (case % 2 == 0).then_some(&potentials);
+            let width = [None, Some(1), Some(2), Some(5), Some(20)][draw(5) as usize];
+            let relax = (draw(3) > 0).then_some(RELAXATION);
+            let limits = (draw(2) == 0).then(|| SearchLimits {
+                transitions: 1 + draw(1500) as usize,
+                states: 1 + draw(80) as usize,
+                trace: 1 + draw(300) as usize,
+            });
+            let expected = reference(&notes, &pins, width, limits, relax, history);
+            let found = sparse_search(
+                &notes,
+                &pins,
+                &Clock::default(),
+                width,
+                |_, _| DEFAULT,
+                &mut limits.clone(),
+                relax,
+                history,
+            )
+            .map(|p| (p.total_cost, p.path));
+            let kind = match &expected {
+                Ok(_) => format!("solved, history {}", history.is_some()),
+                Err(e) => format!("{e:?}").split([' ', '{']).next().unwrap().into(),
+            };
+            *seen.entry(kind).or_default() += 1;
+            assert_eq!(found, expected, "case {case}");
+        }
+        assert!(
+            seen.len() == 6 && seen.values().all(|&v| v > 30),
+            "{seen:?}"
         );
     }
 
