@@ -19,6 +19,13 @@ const MAX_NOTES: usize = 100_000;
 const MAX_MEMBERS: usize = 16;
 const MAX_HIDDEN: usize = 512;
 const MAX_LAYERS: usize = 4;
+/// Largest memory one hand may take, in bytes, counted before anything is
+/// computed. The usual model (two networks, 128 hidden units, two layers)
+/// needs about 3 kB per note, so `MAX_NOTES` notes fit.
+const MAX_MEMORY: usize = 1 << 29;
+/// Largest number of multiply-adds for one hand. The usual model needs about
+/// 1.3 million per note, so `MAX_NOTES` notes fit, in about a minute.
+const MAX_WORK: u64 = 2 * 10u64.pow(11);
 /// Score of fingers that do not rise within one attack, as in training.
 const CROSSED: f64 = 6.;
 /// Cost of a finger whose probability is zero, in table units. BEM-1's terms
@@ -71,6 +78,15 @@ fn accumulate(rows: &[f32], input: &[f32], out: &mut [f32]) {
     }
 }
 
+/// `len` copies of `value`, or an error if the memory cannot be had.
+fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>, String> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(len)
+        .map_err(|e| format!("recurrent model: {e}"))?;
+    v.resize(len, value);
+    Ok(v)
+}
+
 fn sigmoid(x: f32) -> f32 {
     1. / (1. + (-x).exp())
 }
@@ -112,15 +128,20 @@ impl Lstm {
 
 impl Member {
     /// Add this network's scores for each note to `scores`.
-    fn score(&self, x: &[[f32; INPUTS]], hidden: usize, scores: &mut [[f32; OUTPUTS]]) {
+    fn score(
+        &self,
+        x: &[[f32; INPUTS]],
+        hidden: usize,
+        scores: &mut [[f32; OUTPUTS]],
+    ) -> Result<(), String> {
         let mut width = INNER;
-        let mut rows = vec![0.; x.len() * INNER];
+        let mut rows = filled(x.len() * INNER, 0.)?;
         for (row, x) in rows.chunks_exact_mut(INNER).zip(x) {
             self.inner.apply(x, row);
             row.iter_mut().for_each(|v| *v = v.max(0.));
         }
         for [forward, backward] in &self.layers {
-            let mut next = vec![0.; x.len() * 2 * hidden];
+            let mut next = filled(x.len() * 2 * hidden, 0.)?;
             forward.run(&rows, width, &mut next, 0, 0..x.len());
             backward.run(&rows, width, &mut next, hidden, (0..x.len()).rev());
             (rows, width) = (next, 2 * hidden);
@@ -132,6 +153,7 @@ impl Member {
                 *t += o;
             }
         }
+        Ok(())
     }
 }
 
@@ -159,11 +181,14 @@ impl Chain<'_> {
     }
 
     /// Probability of each finger on each note.
-    fn marginals(&self) -> Vec<[f64; 5]> {
+    fn marginals(&self) -> Result<Vec<[f64; 5]>, String> {
         let n = self.pair.len();
         // before[t][5 g + f]: all paths up to note t that end in g, f.
         // The first note has no previous finger, so only g = 0 is open there.
-        let mut before: Vec<[f64; 25]> = Vec::with_capacity(n);
+        let mut before: Vec<[f64; 25]> = Vec::new();
+        before
+            .try_reserve_exact(n)
+            .map_err(|e| format!("recurrent model: {e}"))?;
         for t in 0..n {
             let row = std::array::from_fn(|k| {
                 let (g, f) = (k / 5, k % 5);
@@ -178,7 +203,7 @@ impl Chain<'_> {
             before.push(row);
         }
         let mut after = [0.; 25];
-        let mut result = vec![[0.; 5]; n];
+        let mut result = filled(n, [0.; 5])?;
         for t in (0..n).rev() {
             let total: [f64; 25] = std::array::from_fn(|k| before[t][k] + after[k]);
             let all = log_sum(total.iter().copied());
@@ -202,7 +227,7 @@ impl Chain<'_> {
                 });
             }
         }
-        result
+        Ok(result)
     }
 }
 
@@ -213,45 +238,89 @@ impl Recurrent {
         pins: &[Option<usize>],
         clock: &Clock,
     ) -> Result<Chain<'a>, String> {
-        if notes.len() > MAX_NOTES {
-            return Err(format!(
-                "recurrent model: more than {MAX_NOTES} notes in one hand"
-            ));
-        }
-        let ms = times(notes, clock);
-        let x: Vec<_> = (0..notes.len()).map(|t| inputs(notes, &ms, t)).collect();
-        let mut scores = vec![[0.; OUTPUTS]; notes.len()];
+        self.check_resources(notes.len())?;
+        let ms = times(notes, clock)?;
+        let mut x = Vec::new();
+        x.try_reserve_exact(notes.len())
+            .map_err(|e| format!("recurrent model: {e}"))?;
+        x.extend((0..notes.len()).map(|t| inputs(notes, &ms, t)));
+        let mut scores = filled(notes.len(), [0.; OUTPUTS])?;
         for member in &self.members {
-            member.score(&x, self.hidden, &mut scores);
+            member.score(&x, self.hidden, &mut scores)?;
         }
         let members = self.members.len() as f64;
-        let pair = (0..notes.len())
-            .map(|t| {
-                let score = |i: usize| f64::from(scores[t][i]) / members;
-                let link = t.checked_sub(1).map(|i| {
-                    let (v, n) = (notes[i], notes[t]);
-                    let row = usize::from(v.on == n.on) * STEPS + step(v.p, n.p);
-                    let table = &self.pair[(row * 4 + colours(v.p, n.p)) * 25..][..25];
-                    (table, v.on == n.on)
-                });
-                std::array::from_fn(|k| {
-                    let (g, f) = (k / 5, k % 5);
-                    if pins[t].is_some_and(|pin| pin != f) {
-                        return f64::NEG_INFINITY;
-                    }
-                    score(f)
-                        + link.map_or(0., |(table, same)| {
-                            let crossed = if same && f <= g { CROSSED } else { 0. };
-                            score(5 + k) + f64::from(table[k]) - crossed
-                        })
-                })
+        let mut pair = Vec::new();
+        pair.try_reserve_exact(notes.len())
+            .map_err(|e| format!("recurrent model: {e}"))?;
+        pair.extend((0..notes.len()).map(|t| {
+            let score = |i: usize| f64::from(scores[t][i]) / members;
+            let link = t.checked_sub(1).map(|i| {
+                let (v, n) = (notes[i], notes[t]);
+                let row = usize::from(v.on == n.on) * STEPS + step(v.p, n.p);
+                let table = &self.pair[(row * 4 + colours(v.p, n.p)) * 25..][..25];
+                (table, v.on == n.on)
+            });
+            std::array::from_fn(|k| {
+                let (g, f) = (k / 5, k % 5);
+                if pins[t].is_some_and(|pin| pin != f) {
+                    return f64::NEG_INFINITY;
+                }
+                score(f)
+                    + link.map_or(0., |(table, same)| {
+                        let crossed = if same && f <= g { CROSSED } else { 0. };
+                        score(5 + k) + f64::from(table[k]) - crossed
+                    })
             })
-            .collect();
+        }));
         Ok(Chain {
             pair,
             notes,
             triple: &self.triple,
         })
+    }
+
+    /// Bytes and multiply-adds one hand of `notes` notes needs, at most.
+    /// Every buffer is counted as if all were held at once.
+    fn needs(&self, notes: usize) -> Option<(usize, u64)> {
+        let hidden = self.hidden;
+        let widest = INNER.max(2 * hidden);
+        let floats = widest.checked_add(2 * hidden)? + INPUTS + OUTPUTS;
+        // ms; pair and before of the chain; marginals; the costs handed on.
+        let other = 8 + 2 * 25 * 8 + 5 * 8 + 25 * 2;
+        let per_note = floats * 4 + other;
+        let memory = per_note.checked_mul(notes)?;
+        let mut work = (INPUTS * INNER + 2 * hidden * OUTPUTS) as u64;
+        for layer in 0..self.members.first().map_or(0, |m| m.layers.len()) {
+            let width = if layer == 0 { INNER } else { 2 * hidden };
+            work += 2 * (4 * hidden * (width + hidden)) as u64;
+        }
+        let work = work
+            .checked_mul(self.members.len() as u64)?
+            .checked_mul(notes as u64)?;
+        Some((memory, work))
+    }
+
+    /// Refuse a hand that would take too much memory or time, before any of
+    /// it is allocated or computed.
+    fn check_resources(&self, notes: usize) -> Result<(), String> {
+        if notes > MAX_NOTES {
+            return Err(format!(
+                "recurrent model: more than {MAX_NOTES} notes in one hand"
+            ));
+        }
+        match self.needs(notes) {
+            Some((memory, _)) if memory > MAX_MEMORY => Err(format!(
+                "recurrent model: {notes} notes in one hand need {} MiB, more than {} MiB",
+                memory >> 20,
+                MAX_MEMORY >> 20
+            )),
+            Some((_, work)) if work > MAX_WORK => Err(format!(
+                "recurrent model: {notes} notes in one hand need {work} multiply-adds, \
+                 more than {MAX_WORK}"
+            )),
+            Some(_) => Ok(()),
+            None => Err("recurrent model: resource count overflows".into()),
+        }
     }
 
     /// Costs of every note, given the fixed fingers.
@@ -261,15 +330,14 @@ impl Recurrent {
         pins: &[Option<usize>],
         clock: &Clock,
     ) -> Result<Source<'static>, String> {
-        let pair = self
-            .chain(notes, pins, clock)?
-            .marginals()
-            .iter()
-            .map(|row| {
-                let units = row.map(|p| (DOUBT * (1. - p)).round() as i64);
-                std::array::from_fn(|k| units[k % 5].clamp(0, MAX_COST) as i16)
-            })
-            .collect();
+        let marginals = self.chain(notes, pins, clock)?.marginals()?;
+        let mut pair = Vec::new();
+        pair.try_reserve_exact(marginals.len())
+            .map_err(|e| format!("recurrent model: {e}"))?;
+        pair.extend(marginals.iter().map(|row| {
+            let units = row.map(|p| (DOUBT * (1. - p)).round() as i64);
+            std::array::from_fn(|k| units[k % 5].clamp(0, MAX_COST) as i16)
+        }));
         Ok(Source::Network {
             pair,
             triple: &NO_TRIPLE,
@@ -338,5 +406,65 @@ impl Recurrent {
             triple: row(TRIPLE)?,
         };
         lines.next().is_none().then_some(model)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A model with the given sizes. Only the sizes matter to the checks.
+    fn sized(members: usize, hidden: usize, depth: usize) -> Recurrent {
+        let empty = || Dense {
+            weights: Vec::new(),
+            bias: Vec::new(),
+        };
+        let lstm = || Lstm {
+            from_input: Vec::new(),
+            from_state: Vec::new(),
+            bias: Vec::new(),
+        };
+        let member = || Member {
+            inner: empty(),
+            layers: (0..depth).map(|_| [lstm(), lstm()]).collect(),
+            output: empty(),
+        };
+        Recurrent {
+            hidden,
+            members: (0..members).map(|_| member()).collect(),
+            pair: Vec::new(),
+            triple: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn usual_model_fits_the_longest_hand() {
+        let model = sized(2, 128, 2);
+        assert_eq!(model.check_resources(MAX_NOTES), Ok(()));
+        let (memory, work) = model.needs(1).unwrap();
+        assert!((2_500..3_500).contains(&memory), "{memory}");
+        assert!((1_200_000..1_400_000).contains(&work), "{work}");
+    }
+
+    #[test]
+    fn large_models_are_refused_before_allocation() {
+        // About 820 MB of layers: refused by the count, not by an allocation.
+        let model = sized(1, MAX_HIDDEN, 2);
+        let refused = model.check_resources(MAX_NOTES).unwrap_err();
+        assert!(refused.contains("MiB"), "{refused}");
+        let model = sized(MAX_MEMBERS, MAX_HIDDEN, MAX_LAYERS);
+        assert!(model.check_resources(10_000).is_err());
+        assert!(model.check_resources(MAX_NOTES + 1).is_err());
+        assert_eq!(model.check_resources(0), Ok(()));
+    }
+
+    #[test]
+    fn work_is_bounded_by_model_dimensions() {
+        // Small enough in memory, too slow in arithmetic.
+        let model = sized(MAX_MEMBERS, 256, MAX_LAYERS);
+        let (memory, _) = model.needs(20_000).unwrap();
+        assert!(memory <= MAX_MEMORY);
+        let refused = model.check_resources(20_000).unwrap_err();
+        assert!(refused.contains("multiply-adds"), "{refused}");
     }
 }

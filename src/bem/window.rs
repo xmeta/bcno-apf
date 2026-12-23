@@ -91,19 +91,21 @@ pub(super) fn inputs(notes: &[Note], ms: &[i64], t: usize) -> [f32; INPUTS] {
 }
 
 /// Onset of each note in ms. Separate attacks are at least 1 ms apart.
-pub(super) fn times(notes: &[Note], clock: &Clock) -> Vec<i64> {
+/// A failed allocation is reported as an error.
+pub(super) fn times(notes: &[Note], clock: &Clock) -> Result<Vec<i64>, String> {
+    let mut ms = Vec::new();
+    ms.try_reserve_exact(notes.len())
+        .map_err(|e| format!("network model: {e}"))?;
     let mut now = 0;
     let mut last = notes.first().map_or(0, |n| n.on);
-    notes
-        .iter()
-        .map(|n| {
-            if n.on != last {
-                now += clock.ms(last, n.on);
-                last = n.on;
-            }
-            now
-        })
-        .collect()
+    for n in notes {
+        if n.on != last {
+            now += clock.ms(last, n.on);
+            last = n.on;
+        }
+        ms.push(now);
+    }
+    Ok(ms)
 }
 
 /// Table units, rounded and bounded like the statistics' costs.
@@ -121,10 +123,10 @@ impl Window {
                 "network model: more than {MAX_NOTES} notes in one hand"
             ));
         }
+        let ms = times(notes, clock)?;
         let mut pair = Vec::new();
         pair.try_reserve_exact(notes.len())
             .map_err(|e| format!("network model: {e}"))?;
-        let ms = times(notes, clock);
         let (mut wide, mut narrow, mut out) = ([0.; WIDE], [0.; NARROW], [0.; OUTPUTS]);
         for (t, n) in notes.iter().enumerate() {
             self.layers[0].apply(&inputs(notes, &ms, t), &mut wide);
