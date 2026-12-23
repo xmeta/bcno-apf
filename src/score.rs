@@ -14,7 +14,8 @@ bcno-apf INPUT.{mid,midi} OUTPUT.json (--left | --split-midi N) [--beam N] [--bp
   MIDI 入力は実験的。指番号を JSON で出力する。
 bcno-apf midi-timeline INPUT.mid OUTPUT.json [--repair-midi]
   --repair-midi は同じ鍵の重なりや閉じていない音などを直し、直した件数を JSON の midi_repairs に書く。
-bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE]
+bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE]
+bcno-apf INPUT.{mid,midi} OUTPUT.json --auto-hands [--repair-midi] [--release-on-block] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE]
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
 bcno-apf train-context OUTPUT.model [--budget TRANSITIONS] [--iterations COUNT] REF.xml [REF2.xml ...] [--next REF.xml ...]
@@ -171,6 +172,7 @@ pub fn run() -> Result<()> {
             }
             "--two-parts" => model.two_parts = true,
             "--repair-staff-overlaps" => model.repair_staff_overlaps = true,
+            "--release-on-block" => model.release_on_block = true,
             "--repair-midi" => model.repair_midi = true,
             "--split-midi" => {
                 model.split = Some(
@@ -203,11 +205,8 @@ pub fn run() -> Result<()> {
                 .into(),
         );
     }
-    if model.history.is_some() && (model.classic || model.context_model.is_some() || auto_hands) {
-        return Err(
-            "--history-model cannot be combined with --classic, --context-model or --auto-hands"
-                .into(),
-        );
+    if model.history.is_some() && (model.classic || model.context_model.is_some()) {
+        return Err("--history-model cannot be combined with --classic or --context-model".into());
     }
     if left && model.split.is_some() {
         return Err("--left and --split-midi are mutually exclusive".into());
@@ -224,6 +223,9 @@ pub fn run() -> Result<()> {
             || midi::is_midi(&args[0]))
     {
         return Err("--repair-staff-overlaps requires staff-based MusicXML/MXL without --left, --split-midi, --two-parts, --auto-hands or --classic".into());
+    }
+    if model.release_on_block && (!auto_hands || !midi::is_midi(&args[0]) || adaptive) {
+        return Err("--release-on-block requires MIDI --auto-hands without --adaptive-beam".into());
     }
     if model.repair_midi && !midi::is_midi(&args[0]) {
         return Err("--repair-midi requires MIDI input".into());
@@ -252,8 +254,21 @@ pub fn run() -> Result<()> {
         }
     }
     if auto_hands {
-        if left || model.split.is_some() || model.classic || midi::is_midi(&args[0]) {
-            return Err("--auto-hands requires MusicXML/MXL input, without --left, --split-midi or --classic".into());
+        if left || model.split.is_some() || model.classic {
+            return Err(
+                "--auto-hands cannot be combined with --left, --split-midi or --classic".into(),
+            );
+        }
+        if midi::is_midi(&args[0]) {
+            return midi::joint(
+                &args[0],
+                &args[1],
+                model,
+                width.unwrap_or(16),
+                reattack,
+                cross_weight.unwrap_or(0),
+                adaptive,
+            );
         }
         let input = mxl::read(&args[0])?;
         if !args[1].to_ascii_lowercase().ends_with(".json") {
@@ -773,6 +788,7 @@ struct Model {
     history: Option<&'static bem::history::Learned>,
     // Opt-in: normalize common malformed MIDI (#181). Default rejects it.
     repair_midi: bool,
+    release_on_block: bool,
 }
 // A fixed staff split can put two voices of one staff in the same hand. If
 // their intervals overlap beyond the playable span, move the later voice to
@@ -2166,41 +2182,21 @@ fn joint_output(
             nodes.push(e.xml);
         }
     }
-    let (physical, fixed, map) = normalize_joint(&notes, &pins, reattack)?;
-    bem::joint::preflight_attacks(
-        &physical,
-        &fixed,
+    let JointPlan {
+        physical,
+        map,
+        path,
+        fields,
+    } = solve_joint(
+        &notes,
+        &pins,
         &clock,
-        model.weights.unwrap_or(bem::DEFAULT),
-    )
-    .map_err(|e| format!("joint preflight: {e:?}"))?;
-    let widths = if adaptive {
-        vec![16, 32, 64, 128]
-    } else {
-        vec![width]
-    };
-    let mut attempts = vec![];
-    let mut result = None;
-    for w in widths {
-        attempts.push(w);
-        match bem::joint::joint_beam_cross(
-            &physical,
-            &fixed,
-            &clock,
-            model.weights.unwrap_or(bem::DEFAULT),
-            w,
-            if adaptive { 5_000_000 } else { 20_000_000 },
-            cross_weight,
-        ) {
-            Ok((cost, path)) => {
-                result = Some((cost, path, w));
-                break;
-            }
-            Err(bem::joint::Failure::BeamExhausted { .. }) if adaptive && w < 128 => continue,
-            Err(e) => return Err(format!("joint search: {e:?}; attempted beams {attempts:?}")),
-        }
-    }
-    let (cost, path, width) = result.ok_or("joint search exhausted")?;
+        &model,
+        width,
+        reattack,
+        cross_weight,
+        adaptive,
+    )?;
     if xml_output {
         let mut edits = vec![];
         for (i, &j) in map.iter().enumerate() {
@@ -2249,16 +2245,122 @@ fn joint_output(
         rows.push((offsets[i],format!(r#"{{"xml_byte_offset":{},"pitch":{},"onset_tick":{},"end_tick":{},"physical_end_tick":{},"hand":"{}","finger":{}}}"#,offsets[i],n.p,n.on,n.off,physical[j].off,["right","left"][h],f+1)));
     }
     rows.sort_by_key(|r| r.0);
-    Ok(format!(
-        r#"{{"schema":"joint-attack-v1","status":"feasible","beam":{},"attempted_beams":{:?},"reattack":{},"cost":{},"cross_weight":{},"base_bem_cost":{},"divisions":{},"default_bpm":120,"override_bpm":{},"tempo_changes":[{}],"weights":{:?},"physical_attacks":{},"inverted_key_pairs":{},"notes":[{}]}}"#,
+    let rows = rows.into_iter().map(|r| r.1).collect::<Vec<_>>().join(",");
+    Ok(format!(r#"{{{fields},"notes":[{rows}]}}"#))
+}
+
+struct JointPlan {
+    physical: Vec<Note>,
+    map: Vec<usize>,
+    path: Vec<(usize, usize)>,
+    fields: String,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_joint(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &bem::Clock,
+    model: &Model,
+    width: usize,
+    reattack: bool,
+    cross_weight: i64,
+    adaptive: bool,
+) -> Result<JointPlan> {
+    let (mut physical, fixed, map) = normalize_joint(notes, pins, reattack)?;
+    bem::joint::preflight_attacks(
+        &physical,
+        &fixed,
+        clock,
+        model.weights.unwrap_or(bem::DEFAULT),
+    )
+    .map_err(|e| format!("joint preflight: {e:?}"))?;
+    let mut releases = Vec::new();
+    let widths = if model.release_on_block {
+        vec![width, width]
+    } else if adaptive {
+        vec![16, 32, 64, 128]
+    } else {
+        vec![width]
+    };
+    let mut attempts = vec![];
+    let mut result = None;
+    for w in widths {
+        attempts.push(w);
+        match bem::joint::joint_beam_cross(
+            &physical,
+            &fixed,
+            clock,
+            model.weights.unwrap_or(bem::DEFAULT),
+            w,
+            if adaptive {
+                5_000_000
+            } else if model.release_on_block {
+                10_000_000
+            } else {
+                20_000_000
+            },
+            cross_weight,
+        ) {
+            Ok((cost, path)) => {
+                result = Some((cost, path, w));
+                break;
+            }
+            Err(e @ bem::joint::Failure::BeamExhausted { tick, .. })
+                if model.release_on_block && attempts.len() == 1 =>
+            {
+                // Only retry a blocked attack, never a resource or validation failure.
+                for n in &mut physical {
+                    if n.on < tick && tick < n.off {
+                        releases.push(format!(r#"{{"pitch":{},"onset_tick":{},"previous_end_tick":{},"release_tick":{tick}}}"#,n.p,n.on,n.off));
+                        n.off = tick;
+                    }
+                }
+                if releases.is_empty() {
+                    return Err(format!("joint search: {e:?}; attempted beams {attempts:?}"));
+                }
+            }
+            Err(bem::joint::Failure::BeamExhausted { .. }) if adaptive && w < 128 => continue,
+            Err(e) => return Err(format!("joint search: {e:?}; attempted beams {attempts:?}")),
+        }
+    }
+    let (seed_cost, mut path, width) = result.ok_or("joint search exhausted")?;
+    let inversions =
+        bem::joint::inverted_pairs(&physical, &path).ok_or("invalid joint diagnostic")?;
+    let penalty = cross_weight * inversions as i64;
+    let mut fields = String::new();
+    let base = if let Some(learned) = model.history {
+        let (base, total) = bem::joint::refinger(
+            &physical,
+            &fixed,
+            &mut path,
+            clock,
+            model.weights.unwrap_or(bem::DEFAULT),
+            learned,
+        )?;
+        fields = format!(r#""assignment_cost":{seed_cost},"refingering_cost":{total},"#);
+        base
+    } else {
+        seed_cost - penalty
+    };
+    if model.release_on_block {
+        if !releases.is_empty() {
+            eprintln!(
+                "注意: 自動割り当ての再試行で{}音を早めに離しました",
+                releases.len()
+            );
+        }
+        fields.push_str(&format!(r#""early_releases":[{}],"#, releases.join(",")));
+    }
+    let cost = base + penalty;
+    fields.push_str(&format!(
+        r#""schema":"joint-attack-v1","status":"feasible","beam":{},"attempted_beams":{:?},"reattack":{},"cost":{},"cross_weight":{},"base_bem_cost":{},"divisions":{},"default_bpm":120,"override_bpm":{},"tempo_changes":[{}],"weights":{:?},"physical_attacks":{},"inverted_key_pairs":{}"#,
         width,
         attempts,
         reattack,
         cost,
         cross_weight,
-        cost - cross_weight
-            * bem::joint::inverted_pairs(&physical, &path).ok_or("invalid joint diagnostic")?
-                as i64,
+        base,
         clock.divisions,
         clock
             .override_bpm
@@ -2271,9 +2373,14 @@ fn joint_output(
             .join(","),
         model.weights.unwrap_or(bem::DEFAULT),
         physical.len(),
-        bem::joint::inverted_pairs(&physical, &path).ok_or("invalid joint diagnostic")?,
-        rows.into_iter().map(|r| r.1).collect::<Vec<_>>().join(",")
-    ))
+        inversions,
+    ));
+    Ok(JointPlan {
+        physical,
+        map,
+        path,
+        fields,
+    })
 }
 #[test]
 fn joint_json_wide_chord() {

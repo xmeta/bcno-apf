@@ -225,23 +225,7 @@ fn parse(bytes: &[u8], repair: bool) -> Result<(Vec<Event>, bem::Clock, Repairs)
     Ok((events, clock, repairs))
 }
 
-pub(super) fn run(
-    input: &str,
-    output: &str,
-    left: bool,
-    width: Option<usize>,
-    model: Model,
-    report_file: Option<&String>,
-) -> Result<()> {
-    if !output.to_ascii_lowercase().ends_with(".json") {
-        return Err("MIDI output must be JSON".into());
-    }
-    if !left && model.split.is_none() {
-        return Err("MIDI requires --left or --split-midi N".into());
-    }
-    if model.classic {
-        return Err("MIDI supports BEM only".into());
-    }
+fn read_events(input: &str, model: &Model) -> Result<(Vec<Event>, bem::Clock, Repairs)> {
     use std::io::Read;
     let mut bytes = vec![];
     fs::File::open(input)
@@ -254,6 +238,73 @@ pub(super) fn run(
     }
     let (events, mut clock, repairs) = parse(&bytes, model.repair_midi)?;
     clock.override_bpm = model.bpm;
+    Ok((events, clock, repairs))
+}
+
+pub(super) fn joint(
+    input: &str,
+    output: &str,
+    model: Model,
+    width: usize,
+    reattack: bool,
+    cross_weight: i64,
+    adaptive: bool,
+) -> Result<()> {
+    if !output.to_ascii_lowercase().ends_with(".json") {
+        return Err("MIDI output must be JSON".into());
+    }
+    let (events, clock, repairs) = read_events(input, &model)?;
+    let notes: Vec<_> = events.iter().map(|e| e.note).collect();
+    let JointPlan {
+        physical,
+        map,
+        path,
+        fields,
+    } = solve_joint(
+        &notes,
+        &vec![None; notes.len()],
+        &clock,
+        &model,
+        width,
+        reattack,
+        cross_weight,
+        adaptive,
+    )?;
+    let rows = events.iter().zip(map).map(|(e,j)| {
+        let (h,f)=path[j];
+        format!(r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"physical_end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}}}"#,
+            e.note.p,e.note.on,e.note.off,physical[j].off,e.track,e.channel,e.velocity,["right","left"][h],f+1)
+    }).collect::<Vec<_>>().join(",");
+    let repair = if model.repair_midi {
+        format!(r#""midi_repairs":{},"#, repairs.json())
+    } else {
+        String::new()
+    };
+    let json = format!(
+        r#"{{{fields},"ppqn":{},{repair}"notes":[{rows}]}}"#,
+        clock.divisions
+    );
+    write_new_atomic(output, json.as_bytes())
+}
+
+pub(super) fn run(
+    input: &str,
+    output: &str,
+    left: bool,
+    width: Option<usize>,
+    model: Model,
+    report_file: Option<&String>,
+) -> Result<()> {
+    if !output.to_ascii_lowercase().ends_with(".json") {
+        return Err("MIDI output must be JSON".into());
+    }
+    if !left && model.split.is_none() {
+        return Err("MIDI requires --left, --split-midi N or --auto-hands".into());
+    }
+    if model.classic {
+        return Err("MIDI supports BEM only".into());
+    }
+    let (events, clock, repairs) = read_events(input, &model)?;
     let mut report = super::RelaxationReport {
         divisions: clock.divisions,
         ..Default::default()

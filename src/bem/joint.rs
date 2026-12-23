@@ -642,6 +642,52 @@ fn event_dp_matches_oracle() {
     assert_ne!(path[0].0, path[1].0);
 }
 
+fn hand_notes(notes: &[Note], path: &[(usize, usize)], hand: usize) -> Vec<(usize, Note)> {
+    let mut group: Vec<_> = notes
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(i, _)| path[*i].0 == hand)
+        .map(|(i, mut n)| {
+            if hand == 1 {
+                n.p = 124 - n.p;
+            }
+            (i, n)
+        })
+        .collect();
+    group.sort_by_key(|(i, n)| (n.on, n.p, *i));
+    group
+}
+
+// A bidirectional network needs a complete, ordered sequence for each hand.
+// Keep the beam's hand decisions and solve each finger sequence under hard constraints.
+pub(crate) fn refinger(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    path: &mut [(usize, usize)],
+    clock: &Clock,
+    weights: Features,
+    learned: &history::Learned,
+) -> Result<(i64, i64), String> {
+    let mut total = 0;
+    for hand in 0..2 {
+        let group = hand_notes(notes, path, hand);
+        if group.is_empty() {
+            continue;
+        }
+        let ns: Vec<_> = group.iter().map(|(_, n)| *n).collect();
+        let ps: Vec<_> = group.iter().map(|(i, _)| pins[*i]).collect();
+        let plan = solve_history(&ns, &ps, clock, None, weights, false, Some(learned))
+            .map_err(|e| format!("joint history hand {hand}: {e}"))?;
+        total += plan.total_cost;
+        for ((i, _), f) in group.into_iter().zip(plan.path) {
+            path[i].1 = f;
+        }
+    }
+    let base = replay_joint(notes, pins, path, clock, weights).ok_or("invalid history path")?;
+    Ok((base, total))
+}
+
 // Replay each hand independently, without joint-state merging or traceback.
 fn replay_joint(
     notes: &[Note],
@@ -658,19 +704,7 @@ fn replay_joint(
     }
     let mut total = 0;
     for hand in 0..2 {
-        let mut group: Vec<_> = notes
-            .iter()
-            .copied()
-            .enumerate()
-            .filter(|(i, _)| path[*i].0 == hand)
-            .map(|(i, mut n)| {
-                if hand == 1 {
-                    n.p = 124 - n.p;
-                }
-                (i, n)
-            })
-            .collect();
-        group.sort_by_key(|(i, n)| (n.on, n.p, *i));
+        let group = hand_notes(notes, path, hand);
         let ns: Vec<_> = group.iter().map(|(_, n)| *n).collect();
         let ps: Vec<_> = group.iter().map(|(i, _)| pins[*i]).collect();
         let fs: Vec<_> = group.iter().map(|(i, _)| path[*i].1).collect();
