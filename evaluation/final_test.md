@@ -29,6 +29,13 @@ a missing label nearby breaks the window. Those passages may differ from the sco
 
 - The lead over BEM-1 comes from pianists A and B. It is slight on C, and on D, the
   smallest set, BEM-1 and ArGNN are ahead of the network.
+- The rule weights every note equally, so long recordings count most. Weighting every
+  work equally, a check added after the result, gives a smaller lead: +1.8 points over
+  BEM-1 (-1.2 to +4.4) and +2.6 over ArGNN (-1.3 to +6.0), where zero is not excluded. It
+  stays above zero for the statistics (+3.9, +0.5 to +7.7), the HMM (+6.3, +2.6 to +9.7)
+  and ArLSTM (+6.2, +3.6 to +8.7). The mean over works is 63.7% for the network and 61.9%
+  for BEM-1.
+- Coverage differs by pianist: 72% of the labels for A, 28% for B, 89% for C, 95% for D.
 - Every system agrees less than on the cross-validation folds ([history.md](history.md)),
   where the network had 79.2%. These recordings may be harder, or their labels noisier.
 - This shows agreement with automatic labels. It does not show that the fingerings are
@@ -37,8 +44,9 @@ a missing label nearby breaks the window. Those passages may differ from the sco
 The run was started twice. The first start stopped before scoring anything, because the
 shared folder that held the binary does not allow execution. The second used the same
 binary, checked by its hash, from a local disk. No code, model or rule changed in
-between. It ran from commit `000e8cf`. Figures and hashes are in
-[final_test_aggregate.json](final_test_aggregate.json).
+between. It ran from commit `000e8cf`. Figures and hashes, including those of the private
+result and run log, are in [final_test_aggregate.json](final_test_aggregate.json). Its
+counts per work, in the order the bootstrap uses, reproduce every interval in the table.
 
 These recordings are now used, and cannot serve as a final test again.
 
