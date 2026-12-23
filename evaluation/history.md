@@ -8,24 +8,32 @@ the BEM-1 weights multiplied by 10.
     python evaluation/history_cv.py ROOT split-audit.json target/release/bcno-apf out.json --chirality CLONE
 
 The data are the 30 PianoVAM training recordings with automatic labels, split
-into five folds by recording. Up to 12 random windows of at least 25 notes are
-scored per recording: 28 recordings have such windows, 11,904 notes in total.
+into five folds by composition. Up to 12 random windows of at least 25 notes are
+scored per recording: 28 recordings of 13 compositions have such windows, 11,970
+notes in total.
 
-Results are exploratory (see Limits). "Relaxed" is the CLI default: a hand with
-no fingering inside the hard limits is solved again with penalties. "Strict"
-keeps the limits, and its failed windows count as incorrect.
+**Correction.** Until this version the folds split recordings, not compositions.
+Pieces recorded several times, such as one with six recordings, were then in both
+training and scoring. That protocol gave 76.9% for BEM-1 + history, 74.4% for
+BEM-1 and 73.5% for the HMM, and a gain of +2.5 points that is not a gain on new
+pieces. Do not cite those figures.
+
+"Relaxed" is the CLI default: a hand with no fingering inside the hard limits is
+solved again with penalties. "Strict" keeps the limits, and its failed windows
+count as incorrect.
 
 | System | Agreement | Notes covered | Agreement where covered | Released notes / stretched pairs |
 |---|---:|---:|---:|---:|
-| BEM-1 strict | 63.4% | 10,058 | 75.0% | 0 / 0 |
-| BEM-1 + history strict | 65.4% | 10,058 | 77.5% | 0 / 0 |
-| BEM-1 relaxed | 74.4% | 11,904 | 74.4% | 107 / 1 (1 semitone) |
-| BEM-1 + history relaxed | 76.9% | 11,904 | 76.9% | 108 / 0 |
-| Nakamura HMM order 2 | 73.5% | 11,904 | 73.5% | not reported |
+| BEM-1 strict | 60.5% | 9,631 | 75.2% | 0 / 0 |
+| BEM-1 + history strict | 60.8% | 9,631 | 75.6% | 0 / 0 |
+| BEM-1 relaxed | 74.2% | 11,970 | 74.2% | 129 / 0 |
+| BEM-1 + history relaxed | 74.6% | 11,970 | 74.6% | 130 / 0 |
+| Nakamura HMM order 2 | 70.7% | 11,970 | 70.7% | not reported |
 
-BEM-1 + history relaxed is +2.5 points over BEM-1 relaxed (95% paired recording
-bootstrap +0.04 to +4.8, ahead on 20 of 28 recordings) and +3.4 over the HMM
-(+0.1 to +6.4, 19 of 28). The HMM has no hand limits.
+No gain is shown on new compositions: BEM-1 + history relaxed is +0.4 points over
+BEM-1 relaxed (95% paired composition bootstrap -2.0 to +2.9, ahead on 7 of 13
+compositions). Against the HMM it is +3.9 (-0.8 to +7.1, ahead on 8 of 13). The
+HMM has no hand limits.
 
 What is minimized: the BEM-1 cost times 10, plus the history cost, plus, only in
 a relaxed solve, 10 times the BEM-1 penalty for each broken limit. The model
@@ -35,15 +43,12 @@ Python enumeration of every path that reads the model file directly and covers
 chords, held notes, both hands and relaxed cases. A second enumeration does the
 same with all nine BEM-1 weights nonzero, using its own cost function.
 
-Why combine them: on the same windows, BEM-1 is ahead on chords (80.3% against
-74.6%) and the HMM on fast single notes (74.5% against 69.1%). One of the two is
-right for 87.2% of notes.
-
 Limits:
 
-- The form of the model was chosen on these same folds, from about 20 variants
-  and scales, without nested selection. The gain is therefore optimistic and the
-  lower bounds are close to zero. Most history variants scored 76-77%.
+- The form of the model was chosen among about 20 variants on the earlier
+  recording folds, which favoured memorizing pieces.
+- Performers are not separated: one pianist plays 21 of the 30 recordings, so the
+  results say little about other pianists.
 - Labels are automatic. The 1,800 human labels have not been scored with this
   model, but they are not an untouched test: earlier systems were compared on
   them in [external.md](external.md). A final claim needs unused recordings
@@ -61,17 +66,18 @@ Limits:
 The default weights were set by hand before the history model existed. A nested
 search tests whether they should change: in each outer fold, coordinate search
 over the nine weights, scored on inner folds, then one score on the outer fold.
-Refitted weights reach 77.1% against 76.9% (95% -0.5 to +0.9 points; ahead on 13
-recordings, behind on 14, 11,904 notes), and the folds picked these weights:
+Inner and outer folds both split compositions. Refitted weights reach 74.7%
+against 74.6% (95% paired composition bootstrap -1.2 to +1.2 points; ahead on 8
+compositions, behind on 5; 11,970 notes). The folds picked these weights:
 
-    4 2 16 3  2 24  0 4 20
-    8 4 32 6  0 24 12 4 40
-    4 4  0 0 20 12  6 0  0
-    2 1  8 2  2  6  3 2  5
-    4 2  0 3  2 12  6 2 10
+    2 1  8  2  0 12 0 2 20
+    4 4 16  3  5 12 0 2 10
+    4 0  0  0 10 24 0 4 10
+    8 4 32  6  4 24 0 4 20
+    8 8 32 12 10  0 6 4 20
 
-The defaults stay. The outer folds are the same ones used to choose the history
-model, so this is exploratory too.
+The defaults stay. This is exploratory: the same recordings served to
+choose the history model.
 
 ## Agreement of automatic with human labels
 
@@ -94,16 +100,20 @@ stay outside the repository with the corpus.
     python evaluation/speed.py BASELINE CANDIDATE out.json --history-model MODEL
 
 Baseline is commit 79ef9b2 (binary `a44b916908d8...`), candidate the version that
-adds this section (binary `d1d355530905...`). CPU time includes process start and
-XML: median of 40 alternating runs on one shared machine. Peak memory is the
-largest of 5 runs. The driver stops if any pair of outputs is not byte-identical.
+added this section (binary `d1d355530905...`). CPU time includes process start and
+XML: median of 40 alternating runs on one shared 4-CPU Xeon 2.8 GHz machine. Peak
+memory is the largest value sampled in 5 runs, so a lower bound. The driver stops
+if any pair of outputs is not byte-identical.
 
-| Synthetic right-hand score | Model | CPU before | CPU now | Peak memory before / now |
+| Synthetic right-hand score | Model | CPU before | CPU now | Sampled peak before / now |
 |---|---|---:|---:|---:|
-| 1,509 notes, chords and overlaps | none | 45.8 ms | 33.6 ms | 8.6 / 8.6 MiB |
-| 1,509 notes, chords and overlaps | history | 78.7 ms | 54.1 ms | 8.8 / 8.7 MiB |
-| 3,000 notes, single line | none | 28.4 ms | 29.1 ms | 11.4 / 11.4 MiB |
-| 3,000 notes, single line | history | 153.4 ms | 32.9 ms | 11.6 / 11.5 MiB |
+| 1,509 notes, chords and overlaps | none | 47.3 ms | 35.1 ms | 8.6 / 8.6 MiB |
+| 1,509 notes, chords and overlaps | history | 51.3 ms | 37.5 ms | 8.8 / 8.7 MiB |
+| 3,000 notes, single line | none | 30.4 ms | 28.5 ms | 11.4 / 11.4 MiB |
+| 3,000 notes, single line | history | 143.3 ms | 32.8 ms | 11.6 / 11.6 MiB |
+
+Absolute times vary with the load on the machine: an earlier session measured 78.7
+and 54.1 ms for the second row. Compare only times from the same session.
 
 Search states now use a cheaper hash, and single lines with a model use the
 dedicated monophonic search. The hash does not resist inputs crafted to collide,

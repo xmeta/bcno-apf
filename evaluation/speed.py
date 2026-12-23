@@ -6,7 +6,9 @@ output pair must be byte-identical. Linux only (os.wait4 and /proc).
 import argparse
 import json
 import os
+import platform
 import random
+import statistics
 import subprocess
 import tempfile
 from pathlib import Path
@@ -47,7 +49,8 @@ def cpu_ms(command):
 
 
 def peak_kib(command):
-    """Highest VmHWM seen while polling. ru_maxrss would include this process."""
+    """Largest VmHWM seen while polling: a lower bound on the true peak, since
+    growth after the last poll is missed. ru_maxrss would include this process."""
     process, peak = subprocess.Popen(command, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL), 0
     while process.poll() is None:
@@ -63,11 +66,15 @@ def peak_kib(command):
                 peak = max(peak, int(row.split()[1]))
     if process.returncode:
         raise subprocess.CalledProcessError(process.returncode, command)
+    if not peak:
+        raise ValueError("the process ended before its memory was read")
     return peak
 
 
 def compare(binaries, source, options, runs, directory, memory_runs=5):
-    """Median CPU ms and peak resident KiB for each binary."""
+    """Median CPU ms and sampled peak resident KiB for each binary."""
+    if runs < 1 or memory_runs < 1:
+        raise ValueError("runs must be positive")
     times = [[], []]
     for run in range(runs):
         outputs = [directory/"0.xml", directory/"1.xml"]
@@ -82,7 +89,12 @@ def compare(binaries, source, options, runs, directory, memory_runs=5):
         for i in (0, 1):
             peaks[i].append(peak_kib([binaries[i], source, directory/"0.xml", *options]))
             (directory/"0.xml").unlink()
-    return [dict(cpu_ms=sorted(t)[runs//2], peak_kib=max(p)) for t, p in zip(times, peaks)]
+    return [dict(cpu_ms=statistics.median(t), sampled_peak_kib=max(p)) for t, p in zip(times, peaks)]
+
+
+def cpu_model():
+    rows = Path("/proc/cpuinfo").read_text().splitlines()
+    return next((r.split(":")[1].strip() for r in rows if r.startswith("model name")), None)
 
 
 def main():
@@ -97,6 +109,8 @@ def main():
     options = {"none": []}
     if args.history_model:
         options["history"] = ["--history-model", args.history_model.resolve()]
+    inputs = binaries + ([args.history_model.resolve()] if args.history_model else [])
+    before_run = [digest(p) for p in inputs]
     rows = []
     with tempfile.TemporaryDirectory() as tmp:
         for label, notes in (("chords", chords()), ("line", line())):
@@ -107,9 +121,13 @@ def main():
                 before, after = compare(binaries, source, extra, args.runs, Path(tmp))
                 rows.append(dict(score=label, notes=len(notes), model=model,
                                  baseline=before, candidate=after))
-    result = dict(protocol="bcno-speed-v1", runs=args.runs, outputs_identical=True,
-                  baseline_sha256=digest(binaries[0]), candidate_sha256=digest(binaries[1]),
-                  model_sha256=digest(args.history_model) if args.history_model else None,
+    if [digest(p) for p in inputs] != before_run:
+        raise ValueError("a binary or the model changed during the run")
+    result = dict(protocol="bcno-speed-v2", runs=args.runs, outputs_identical=True,
+                  baseline_sha256=before_run[0], candidate_sha256=before_run[1],
+                  model_sha256=before_run[2] if args.history_model else None,
+                  environment=dict(system=platform.platform(), python=platform.python_version(),
+                                   cpu=cpu_model(), cpus=os.cpu_count()),
                   rows=rows)
     with args.output.open("x", encoding="utf-8") as f:
         json.dump(result, f, indent=2)

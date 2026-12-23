@@ -1,7 +1,8 @@
 """Cross-validate the finger-history model on PianoVAM training recordings.
 
-Folds split recordings, so no recording is in both training and scoring. Labels
-are PianoVAM's automatic ones; human-labelled recordings are never read.
+Folds split compositions, so no piece is in both training and scoring, even in
+another recording. Performers do overlap. Labels are PianoVAM's automatic ones;
+human-labelled recordings are never read.
 "strict" keeps the hard limits; "relaxed" is the CLI default, which penalizes
 broken limits when a hand has no other solution. Needs a platform with fork.
 """
@@ -9,6 +10,7 @@ import argparse
 import hashlib
 import json
 import random
+import re
 import subprocess
 import tempfile
 from multiprocessing import get_context
@@ -24,10 +26,34 @@ MIN_NOTES = 25
 WINDOWS = 12
 
 
-def split(recordings, folds=FOLDS, seed=3):
-    order = sorted(recordings)
+def composition(row):
+    """Name of a piece that survives the spelling variants in PianoVAM's metadata."""
+    composer, piece = (re.sub(r"^n/a \[(.*)\]$", r"\1", " ".join(row[k].casefold().split()))
+                       for k in ("composer", "piece"))
+    composer = re.sub(r"\s*\(.*\)", "", composer).split()[-1]
+    catalogue = re.search(r"\bk\. ?(\d+)", piece)
+    return f"{composer}: {'k.' + catalogue[1] if catalogue else piece}"
+
+
+def compositions(root, audit, keys):
+    data = (root/"metadata.json").read_bytes()
+    if hashlib.sha256(data).hexdigest() != audit["sha256"]["metadata.json"]:
+        raise ValueError("metadata differs from audit")
+    rows = {r["record_time"]: r for r in json.loads(data).values()}
+    return {k: composition(rows[k]) for k in keys}
+
+
+def split(groups, folds=FOLDS, seed=3):
+    """Fold recordings, given each one's composition, with similar fold sizes."""
+    members = {}
+    for key in sorted(groups):
+        members.setdefault(groups[key], []).append(key)
+    order = sorted(members)
     random.Random(seed).shuffle(order)
-    return [order[i::folds] for i in range(folds)]
+    result = [[] for _ in range(folds)]
+    for name in sorted(order, key=lambda n: -len(members[n])):
+        min(result, key=len).extend(members[name])
+    return result
 
 
 def window_id(segment):
@@ -73,11 +99,12 @@ def run_fold(task):
                           training_windows=len(fitting), scored_windows=len(sample))
 
 
-def summarize(rows, system="BEM-1 + history relaxed"):
+def summarize(rows, groups, system="BEM-1 + history relaxed"):
     """Rows: system, recording, window, labels, failed, correct, broken limits.
 
     A window is the digest of its notes and labels. Broken limits are
     (releases, stretched pairs, excess semitones), or None if not reported.
+    Intervals resample compositions, given for each recording in groups.
     """
     recordings = sorted({r[1] for r in rows})
     per, windows, broken = {}, {}, {}
@@ -89,11 +116,14 @@ def summarize(rows, system="BEM-1 + history relaxed"):
         broken.setdefault(name, []).append((failed, limits))
     if any(sorted(w) != sorted(windows[system]) for w in windows.values()):
         raise ValueError("systems were scored on different windows")
-    labels = [per[system][k][0] for k in recordings]
-    mine = [per[system][k][1] for k in recordings]
+    pieces = sorted({groups[k] for k in recordings})
+
+    def by_piece(name, i):
+        return [sum(per[name][k][i] for k in recordings if groups[k] == g) for g in pieces]
+    labels, mine = by_piece(system, 0), by_piece(system, 1)
     result = {}
     for name, cells in per.items():
-        other = [cells[k][1] for k in recordings]
+        other = by_piece(name, 1)
         total = [sum(cells[k][i] for k in recordings) for i in range(4)]
         # Failed windows report nothing; without any output the counts are unknown.
         limits = [b for failed, b in broken[name] if not failed]
@@ -104,8 +134,8 @@ def summarize(rows, system="BEM-1 + history relaxed"):
                             failed_windows=total[2], released=known[0],
                             stretched_pairs=known[1], excess_semitones=known[2],
                             gain_ci95=bootstrap(mine, other, labels),
-                            recordings_behind=sum(a > b for a, b in zip(mine, other)),
-                            recordings=len(recordings))
+                            compositions_behind=sum(a > b for a, b in zip(mine, other)),
+                            compositions=len(pieces), recordings=len(recordings))
     return result
 
 
@@ -123,18 +153,19 @@ def main():
         verify_clone("chirality", args.chirality.resolve())
     data = {key: list(labelled_segments(align(notes, auto)))
             for key, notes, auto, _ in load(args.root, audit, "train")}
+    groups = compositions(args.root, audit, data)
     binary = args.binary.resolve()
     before = digest(binary)
     tasks = [(i, held, data, binary, args.chirality and args.chirality.resolve())
-             for i, held in enumerate(split(data))]
+             for i, held in enumerate(split(groups))]
     with get_context("fork").Pool(FOLDS) as pool:
         parts = pool.map(run_fold, tasks, chunksize=1)
     rows = [row for part, _ in parts for row in part]
     if digest(binary) != before:
         raise ValueError("binary changed during the run")
-    result = dict(protocol="pianovam-history-cv-v4", binary_sha256=before,
+    result = dict(protocol="pianovam-history-cv-v5", binary_sha256=before,
                   audit_sha256=digest(args.audit),
-                  folds=[fold for _, fold in parts], systems=summarize(rows))
+                  folds=[fold for _, fold in parts], systems=summarize(rows, groups))
     with args.output.open("x", encoding="utf-8") as f:
         json.dump(result, f, indent=2)
     print(json.dumps(result["systems"], indent=2))

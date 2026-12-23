@@ -10,7 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from history_checks import DEFAULT, compare_labels, moves, search
-from history_cv import split, summarize, train, window_id
+from history_cv import composition, split, summarize, train, window_id
 from pianovam import segment_xml
 from speed import compare
 
@@ -25,15 +25,31 @@ def segment(fingers):
 
 class HistoryCV(unittest.TestCase):
     def test_folds_partition_recordings(self):
-        folds = split([str(i) for i in range(28)])
-        self.assertEqual(sorted(k for f in folds for k in f), sorted(map(str, range(28))))
-        self.assertEqual(folds, split([str(i) for i in reversed(range(28))]))
+        groups = {str(i): f"piece {i//3}" for i in range(28)}
+        folds = split(groups)
+        self.assertEqual(sorted(k for f in folds for k in f), sorted(groups))
+        self.assertEqual(folds, split(dict(reversed(groups.items()))))
+        self.assertLessEqual(max(map(len, folds)) - min(map(len, folds)), 3)
+        for piece in set(groups.values()):
+            self.assertEqual(sum(any(groups[k] == piece for k in f) for f in folds), 1)
+
+    def test_composition_spellings(self):
+        def name(composer, piece):
+            return composition(dict(composer=composer, piece=piece))
+        self.assertEqual(name("L. Beethoven", "Piano  Concerto No.5"),
+                         name("Beethoven", "Piano Concerto No.5"))
+        self.assertEqual(name("W. A. Mozart", "Sonata K.545"), name(
+            "N/A [Mozart]", "N/A [Piano Sonata No. 16 in C Major, K.545 (1st Mvt)]"))
+        self.assertEqual(name("Harold Arlen (arr. Rupert Austin)", "Over The Rainbow"),
+                         "arlen: over the rainbow")
+        self.assertNotEqual(name("M. Ravel", "Piano Concerto in G Major"),
+                            name("M. Ravel", "Piano Concerto for the Left Hand"))
 
     def test_summary_counts_failures_as_incorrect(self):
         rows = [("BEM-1 + history relaxed", "a", "w", 10, False, 8, (2, 1, 3)),
                 ("BEM-1", "a", "w", 10, True, 0, None),
                 ("HMM", "a", "w", 10, False, 5, None)]
-        result = summarize(rows)
+        result = summarize(rows, {"a": "piece"})
         learned = result["BEM-1 + history relaxed"]
         self.assertEqual([learned[k] for k in ("covered", "released", "stretched_pairs",
                                                     "excess_semitones")], [10, 2, 1, 3])
@@ -44,7 +60,8 @@ class HistoryCV(unittest.TestCase):
         self.assertEqual(result["BEM-1"]["failed_windows"], 1)
         self.assertEqual(result["BEM-1"]["gain_ci95"], (0.8, 0.8))
         with self.assertRaises(ValueError):
-            summarize(rows[:1] + [("BEM-1", "a", "other", 10, False, 5, (0, 0, 0))])
+            summarize(rows[:1] + [("BEM-1", "a", "other", 10, False, 5, (0, 0, 0))],
+                      {"a": "piece"})
 
     def test_window_id_covers_every_note_and_label(self):
         base = segment([1, 2, 3, 4, 5])
@@ -77,6 +94,8 @@ class HistoryCV(unittest.TestCase):
             fake.chmod(0o755)
             with self.assertRaises(ValueError):
                 compare([BIN, fake], root/"in.xml", [], 1, root)
+            with self.assertRaises(ValueError):
+                compare([BIN, BIN], root/"in.xml", [], 0, root)
 
     @unittest.skipUnless(BIN, "BCNO_BIN not set")
     def test_smoothing_matches_direct_formula(self):
