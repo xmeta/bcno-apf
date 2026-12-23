@@ -396,3 +396,9 @@ force and a fixed pivot. These are not calibrated piano action dynamics.
 Negative upweight and reversed readings are outside this helper's domain.
 No instrument defaults or BEM cost changes are introduced. A key-only
 additive cost cannot distinguish fingerings of a fixed note sequence.
+
+The touchweight decomposition assumes symmetric quasi-static friction.
+Inputs are converted to finite binary64 scalars; unrepresentable inputs,
+overflow and positive results rounded to zero are rejected with ValueError.
+Subnormal results may have reduced relative precision. These numerical
+checks are not physical calibration or a validated instrument range.
