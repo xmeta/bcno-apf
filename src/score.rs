@@ -13,7 +13,7 @@ bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} --context-model FILE [--left
 bcno-apf INPUT.{mid,midi} OUTPUT.json (--left | --split-midi N) [--beam N] [--bpm N] [--weights FILE] [--strict | --relaxation-report FILE.json] [--history-model FILE]
   MIDI 入力は実験的。指番号を JSON で出力する。
 bcno-apf midi-timeline INPUT.mid OUTPUT.json
-bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam] [--beam 1..128] [--bpm N] [--weights FILE]
+bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE]
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
 bcno-apf train-context OUTPUT.model [--budget TRANSITIONS] [--iterations COUNT] REF.xml [REF2.xml ...] [--next REF.xml ...]

@@ -14,19 +14,42 @@ cargo run --release -- examples/scale.musicxml scale-fingered.musicxml
 
 ## 対応範囲
 
-| 使い方 | 入力 | 出力 | 手の割り当て | 位置づけ |
-|---|---|---|---|---|
-| 運指の付加（BEM-1、既定） | MusicXML、MXL | MusicXML、MXL | 譜表（既定）、`--left`、`--split-midi N`、`--two-parts` | 標準 |
-| 旧モデル（`--classic`） | MusicXML、MXL | MusicXML、MXL | 同上 | 比較用 |
-| BEM-2 文脈依存モデル（`--context-model`） | MusicXML、MXL | MusicXML、MXL | 同上 | 実験的 |
-| MIDI入力 | MIDI（SMF タイプ0/1） | JSON | `--left` か `--split-midi N`（どちらか必須） | 実験的 |
-| 両手の同時割り当て（`--auto-hands`） | MusicXML、MXL | JSON、MusicXML、MXL | 音ごとに両手から選ぶ | 実験的 |
-| 学習（`train`、`train-crf`、`train-context`、`train-history`） | MusicXML、MXL | 重み・モデルのファイル | 譜表のみ | `train-context` は実験的 |
+### 運指の推論
 
-- MusicXML の出力は、出力ファイル名が `.mxl` で終わると圧縮MXL、それ以外では非圧縮で書き出します。MIDI入力の出力は `.json` だけです。`--auto-hands` は `.json` ならJSON、`.musicxml`・`.xml`・`.mxl` なら楽譜を書き出します。既存ファイルは上書きしません。
+| 使い方 | 入力 | 出力 | 手の割り当て | 併用できないもの | 位置づけ |
+|---|---|---|---|---|---|
+| BEM-1（既定） | MusicXML、MXL、MIDI | MusicXML、MXL（MIDIはJSON） | 譜表（既定）、`--left`、`--split-midi N`、`--two-parts` | — | 標準 |
+| BEM-1＋学習モデル（`--history-model FILE`） | MusicXML、MXL、MIDI | 同上 | 同上 | `--classic`、`--context-model`、`--auto-hands` | 実験的 |
+| 旧モデル（`--classic`） | MusicXML、MXL | MusicXML、MXL | 譜表、`--left`、`--split-midi N`、`--two-parts` | `--weights`、`--bpm`、`--strict`、`--relaxation-report`、`--history-model`、`--context-model`、`--auto-hands`、`--repair-staff-overlaps`、MIDI入力 | 比較用 |
+| BEM-2 文脈依存モデル（`--context-model FILE`） | MusicXML、MXL | MusicXML、MXL | 譜表、`--left`、`--split-midi N`、`--two-parts` | `--classic`、`--weights`、`--history-model`、`--auto-hands`、MIDI入力 | 実験的 |
+| 両手の同時割り当て（`--auto-hands`） | MusicXML、MXL | JSON、MusicXML、MXL | 音ごとに両手から選ぶ（`--two-parts` 可） | `--left`、`--split-midi`、`--classic`、`--strict`、`--relaxation-report`、`--history-model`、`--context-model`、`--repair-staff-overlaps`、MIDI入力 | 実験的 |
+
+- MIDI入力（実験的）は BEM-1 だけで、`--left` か `--split-midi N` のどちらかが必要です。出力は `.json` だけです。
+- `--history-model` に渡せるのは、`train-history` で学習した指の移り方の統計、`evaluation/window_model.py` で学習した前後4音のネット、`evaluation/recurrent_model.py` で学習した曲全体の再帰型ネットです。
+- `--allow-reattack`、`--cross-weight`、`--adaptive-beam` は `--auto-hands` が必要です。`--adaptive-beam` と `--beam` は併用できません。
 - 譜表の重なりの修復（`--repair-staff-overlaps`）は譜表による割り当てでだけ使えます。`--left`、`--split-midi`、`--two-parts`、`--auto-hands`、`--classic`、MIDI入力とは併用できません。
-- 未対応: MIDIの出力、MIDIでの学習、MIDI入力での `--auto-hands`・`--two-parts`・`--context-model`・`--classic`、装飾音、指替え、ペダルや反復の演奏展開。
-- 各形式の詳細は[圧縮MusicXML](#圧縮musicxmlmxl)、[MIDI入力](#midi入力実験的)、[手の割り当て](#手の割り当て)を参照してください。
+- MusicXML の出力は、出力ファイル名が `.mxl` で終わると圧縮MXL、それ以外では非圧縮で書き出します。`--auto-hands` は `.json` ならJSON、`.musicxml`・`.xml`・`.mxl` なら楽譜を書き出します。既存ファイルは上書きしません。
+
+### 学習
+
+| コマンド | 入力 | 出力 | 手の割り当て | 使い道 |
+|---|---|---|---|---|
+| `train` | 全音に指番号のある MusicXML、MXL | BEM-1 の重み | 譜表のみ | `--weights` |
+| `train-crf` | 指番号付きの MusicXML、MXL | BEM-1 の重み | 譜表のみ | `--weights` |
+| `train-context` | 指番号付きの MusicXML、MXL | BEM-2 のモデル | 譜表のみ | `--context-model`（実験的） |
+| `train-history` | 指番号付きの MusicXML、MXL | 指の移り方の統計 | 譜表のみ | `--history-model`（実験的） |
+| `evaluation/window_model.py`、`evaluation/recurrent_model.py` | 評価用データ（Python、numpy と torch が必要） | ニューラルネット | — | `--history-model`（実験的） |
+
+### 補助
+
+| コマンド | 入力 | 出力 |
+|---|---|---|
+| `check-context`、`release-context` | MusicXML、MXL | 標準出力 |
+| `export-partial-context` | MusicXML、MXL | 非圧縮XML |
+| `midi-timeline` | MIDI | JSON（指番号なし） |
+
+- 未対応: MIDIの出力、MIDIでの学習、装飾音、指替え、ペダルや反復の演奏展開。
+- 各形式の詳細は[圧縮MusicXML](#圧縮musicxmlmxl)、[MIDI入力](#midi入力実験的)、[手の割り当て](#手の割り当て)、[補助のコマンド](#補助のコマンド)を参照してください。
 
 ## 自分の楽譜を使う
 
