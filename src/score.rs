@@ -10,7 +10,9 @@ const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left 
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} --context-model FILE [--left | --split-midi N | --two-parts] [--beam N] [--bpm N]
   --context-model は BEM-2 文脈依存モデル（MusicXML/MXL の固定手のみ）。
-bcno-apf INPUT.mid OUTPUT.json --split-midi N [--beam N]
+bcno-apf INPUT.mid OUTPUT.json --split-midi N [--beam N] [--repair-midi]
+bcno-apf midi-timeline INPUT.mid OUTPUT.json [--repair-midi]
+  --repair-midi は同じ鍵の重なりや閉じていない音などを直し、直した件数を JSON の midi_repairs に書く。
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam] [--beam 1..128] [--bpm N] [--weights FILE]
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
@@ -49,10 +51,11 @@ pub fn run() -> Result<()> {
         _ => return Err(HELP.into()),
     }
     if args[0] == "midi-timeline" {
-        if args.len() != 3 || args[1..].iter().any(|a| a.starts_with("--")) {
-            return Err("midi-timeline INPUT.mid OUTPUT.json".into());
+        let repair = args.len() == 4 && args[3] == "--repair-midi";
+        if !(args.len() == 3 || repair) || args[1..3].iter().any(|a| a.starts_with("--")) {
+            return Err("midi-timeline INPUT.mid OUTPUT.json [--repair-midi]".into());
         }
-        return midi::export_timeline(&args[1], &args[2]);
+        return midi::export_timeline(&args[1], &args[2], repair);
     }
     if args[0] == "train-crf" {
         return train_crf(&args[1..]);
@@ -167,6 +170,7 @@ pub fn run() -> Result<()> {
             }
             "--two-parts" => model.two_parts = true,
             "--repair-staff-overlaps" => model.repair_staff_overlaps = true,
+            "--repair-midi" => model.repair_midi = true,
             "--split-midi" => {
                 model.split = Some(
                     opts.next()
@@ -219,6 +223,9 @@ pub fn run() -> Result<()> {
             || midi::is_midi(&args[0]))
     {
         return Err("--repair-staff-overlaps requires staff-based MusicXML/MXL without --left, --split-midi, --two-parts, --auto-hands or --classic".into());
+    }
+    if model.repair_midi && !midi::is_midi(&args[0]) {
+        return Err("--repair-midi requires MIDI input".into());
     }
     if reattack && !auto_hands {
         return Err("--allow-reattack requires --auto-hands".into());
@@ -763,6 +770,8 @@ struct Model {
     relaxed: bool,
     // Learned finger-history costs added to BEM-1.
     history: Option<&'static bem::history::Learned>,
+    // Opt-in: normalize common malformed MIDI (#181). Default rejects it.
+    repair_midi: bool,
 }
 // A fixed staff split can put two voices of one staff in the same hand. If
 // their intervals overlap beyond the playable span, move the later voice to

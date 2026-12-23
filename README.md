@@ -237,6 +237,16 @@ All tracks are treated as piano; percussion notes are rejected. Use a piano-only
 No automatic hand assignment, MIDI training, or MIDI output yet.
 Input limit 16 MiB; this is not a bound on solver memory or runtime.
 
+`--repair-midi` を付けると、既定では拒否する次の入力を直して読みます（`midi-timeline` でも使えます）。直した件数は出力JSONの `midi_repairs` に書きます。付けない場合の動作と出力は変わりません。
+
+- 同じトラック・チャンネルで同じ鍵がまだ鳴っているうちの再打鍵: note-off は古い打鍵から順に対応づけ、前の音は次の打鍵の時刻で切ります。同じ時刻の重複打鍵は1音にまとめます。
+- 対応する note-on のない note-off は無視し、長さ0の音は捨てます。
+- トラックの終わりまで閉じていない音は、そのトラックの最後のイベントの時刻で閉じます。
+- 同じ時刻に違うテンポがある場合は、後に読んだもの（後のトラック、同じトラックでは後の出現）を使います。
+- 打楽器チャンネル（チャンネル10）と音域（MIDI 21〜108）外の音は捨てます。
+
+タイプ2形式とSMPTEの時間指定は、`--repair-midi` を付けても拒否します。
+
 ### Two single-staff parts (experimental)
 
     bcno-apf input.musicxml output.musicxml --two-parts
