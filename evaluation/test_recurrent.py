@@ -221,6 +221,13 @@ class Recurrent(unittest.TestCase):
                 x, index = (torch.from_numpy(v)[None] for v in encode(notes))
                 with torch.no_grad():
                     got = [sum(v)/2 for v in zip(*(m(x, index) for m in models))]
+                    padded_x = torch.cat((x, torch.zeros(1, 3, x.shape[-1])), dim=1)
+                    padded_index = torch.cat((index, torch.zeros(1, 3, 4, dtype=index.dtype)), dim=1)
+                    mask = torch.arange(padded_x.shape[1])[None, :] < len(notes)
+                    packed = [sum(v)/2 for v in zip(*(m(padded_x, padded_index, mask)
+                                                      for m in models))]
+                    for a, b in zip(packed, got):
+                        torch.testing.assert_close(a[:, :len(notes)], b, rtol=1e-4, atol=1e-5)
                 plain = [tuple(map(int, n)) for n in notes]
                 want = chain(rows, sizes, plain, [n[0]/1000 for n in plain])
                 for f, g, e in itertools.product(range(5), repeat=3):
@@ -231,10 +238,105 @@ class Recurrent(unittest.TestCase):
                             self.assertAlmostEqual(got[2][0, t, e, g, f].item(),
                                                    want[2][t][e][g][f], 3)
             self.assertEqual(sorted(covered), list(range(len(played))))
-        # Training is repeatable.
-        a, b = (dump([train([played]*4, epochs=2)]) for _ in range(2))
-        self.assertEqual(a, b)
-        self.assertNotEqual(a, dump([train([played]*4, seed=1, epochs=2)]))
+        # Training is repeatable and supplies the mask to the network.
+        from unittest.mock import patch
+        original = Network.forward
+
+        def masked_forward(network, x, index, mask=None):
+            self.assertIsNotNone(mask)
+            return original(network, x, index, mask)
+
+        with patch.object(Network, "forward", masked_forward):
+            a, b = (dump([train([played]*4, epochs=2)]) for _ in range(2))
+            self.assertEqual(a, b)
+            self.assertNotEqual(a, dump([train([played]*4, seed=1, epochs=2)]))
+
+    @unittest.skipUnless(HAS_TORCH, "requires torch")
+    def test_recurrent_padding_invariance(self):
+        import torch
+        from recurrent_model import HIDDEN, INPUTS, LAYERS, Network, loss
+
+        # A deterministic, valid two-layer network with one active hidden
+        # coordinate in each direction. Nonzero bias makes an artificial
+        # trailing step observable even if its input is exactly zero.
+        model = Network().eval()
+        with torch.no_grad():
+            for parameter in model.parameters():
+                parameter.zero_()
+            model.inner.bias[0] = .2
+            model.inner.weight[0, 0] = 1
+            for layer in range(LAYERS):
+                for suffix in ("", "_reverse"):
+                    name = f"_l{layer}{suffix}"
+                    weights = getattr(model.lstm, "weight_ih" + name)
+                    weights[2*HIDDEN, 0] = .3
+                    if layer:
+                        weights[2*HIDDEN, HIDDEN] = .3
+                    getattr(model.lstm, "weight_hh" + name)[2*HIDDEN, 0] = .2
+                    getattr(model.lstm, "bias_ih" + name)[2*HIDDEN] = .4
+            model.outer.weight[0, 0] = 1
+            model.outer.weight[0, HIDDEN] = 2
+
+        lengths = [2, 5, 3]  # deliberately unsorted
+        mask = torch.arange(5)[None, :] < torch.tensor(lengths)[:, None]
+        x = torch.zeros(3, 5, INPUTS)
+        x[0, :2, 0] = torch.tensor([.7, 1.2])
+        x[1, :, 0] = torch.tensor([.1, .2, .3, .4, .5])
+        x[2, :3, 0] = torch.tensor([.8, .3, .2])
+        index = torch.zeros(3, 5, 4, dtype=torch.long)
+
+        def close(a, b):
+            torch.testing.assert_close(a, b, rtol=1e-4, atol=1e-5)
+
+        with torch.no_grad():
+            actual = model(x, index, mask)
+            legacy = model(x, index)
+            for i, n in enumerate(lengths):
+                plain = model(x[i:i+1, :n], index[i:i+1, :n])
+                for got, want in zip(actual, plain):
+                    close(got[i:i+1, :n], want)
+            # Independent scalar LSTM calculation for the shortest sequence.
+            close(actual[0][0, :2, 0], torch.tensor([.46234619, .40760156]))
+            self.assertGreater((legacy[0][0, :2, 0] - actual[0][0, :2, 0]).abs().max().item(), .1)
+            perm = torch.tensor([2, 0, 1])
+            shuffled = model(x[perm], index[perm], mask[perm])
+            for got, want in zip(shuffled, actual):
+                close(got[torch.argsort(perm)][mask], want[mask])
+            noisy = x.clone()
+            noisy[~mask] = 100
+            for got, want in zip(model(noisy, index, mask), actual):
+                close(got[mask], want[mask])
+            equal = torch.ones((2, 2), dtype=torch.bool)
+            for got, want in zip(model(x[:2, :2], index[:2, :2], equal),
+                                 model(x[:2, :2], index[:2, :2])):
+                close(got, want)
+
+        # Masked CRF likelihood equals the label-weighted independent
+        # sequence losses. Evaluation mode disables stochastic dropout but
+        # still allows autograd; no gradient may flow through padded inputs.
+        y = torch.tensor([[0, 1, -1, -1, -1], [1, 2, -1, 3, 4], [0, -1, 2, -1, -1]])
+        x.requires_grad_(True)
+        value = loss(*model(x, index, mask), y, mask)
+        expected, labels = 0., 0
+        for i, n in enumerate(lengths):
+            target = y[i:i+1, :n]
+            count = (target >= 0).sum().item()
+            expected += loss(*model(x[i:i+1, :n], index[i:i+1, :n]),
+                             target, mask[i:i+1, :n]).item()*count
+            labels += count
+        self.assertAlmostEqual(value.item(), expected/labels, places=4)
+        value.backward()
+        self.assertTrue(torch.isfinite(x.grad).all())
+        self.assertGreater(x.grad[mask].abs().max().item(), 0.)
+        self.assertEqual(x.grad[~mask].abs().max().item(), 0.)
+        for parameter in model.parameters():
+            self.assertTrue(parameter.grad is not None and torch.isfinite(parameter.grad).all())
+
+        for invalid in (mask[:, :4], mask.to(torch.int64), torch.zeros_like(mask),
+                        torch.tensor([[True, False, True, False, False],
+                                      [True]*5, [True, True, True, False, False]])):
+            with self.assertRaises(ValueError):
+                model(x, index, invalid)
 
     @unittest.skipUnless(HAS_TORCH, "requires torch")
     def test_loss_sums_over_unknown_fingers(self):
