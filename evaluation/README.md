@@ -67,6 +67,15 @@ spelled pitch under different piece IDs across or within splits. This ignores
 IDs, row order, velocities, hands and finger labels. Different timing,
 enharmonic spelling or editions can evade this check. Audit aliases separately.
 
+    python evaluation/compare.py --audit-aliases split.json
+
+This optional diagnostic reports matching relative parsed-float decimal times
+and MIDI pitches under distinct IDs, ignoring row order, hand and labels but
+retaining note multiplicity. It separates all matching groups from the
+cross-split subset and count. It does not identify compositions, detect
+all editions, tempo changes or transpositions, or establish split disjointness.
+Times have already been parsed as floats, not exact source decimals.
+
 ## Fixed-hand inference
 
 From the repository root, with a PIG file you may use:
@@ -119,6 +128,10 @@ conditional intervals. Each model's p50 and p95 are nearest-rank wall times
 over its own successful pieces, one process per piece, alternating model
 order. Timing includes parsing, conversion, process startup, weight loading,
 inference and output, excluding scoring. These populations can differ.
+`paired_timing_ms` additionally reports the same p50/p95 summaries for each
+model on the intersection of all models' successful pieces (`paired_count`).
+No common pieces produce empty timing maps; one produces equal percentiles.
+These are marginal latency summaries, not paired differences or speed ratios.
 The run records binary, manifest and optional weight hashes. Keep the inputs
 immutable. This is a single-pass diagnostic without warmup, peak RSS or
 matched-quality controls. It cannot establish a speed ranking.
@@ -176,7 +189,10 @@ bounds are both 1 and General is 0.5. Highest, Soft and Recombination are indepe
 official press-label evaluator penalties (including finite 10000 switches).
 The product DP follows original per-hand row order, retaining prior assignments
 until their last overlapping future row. This also handles unsorted attacks.
-The product audit uses quadratic overlap preprocessing and may grow
+Overlap preprocessing sweeps valid finite positive-duration intervals and
+stores their overlaps, which can still be quadratic for dense input. Ordinary
+nonnegative integer reference-switch penalties use grouped minima per held
+state rather than all reference pairs. The product audit may still grow
 exponentially with frontier width; it is not a production inference path. Null denotes an empty feasible set or a resource-limited product metric; consult the metric resource status to distinguish them. Check timing
 and keyboard exclusions before interpreting coverage. Bad labels and hand
 misalignment reject the input. Press conflicts count overlapping pairs,
@@ -190,8 +206,8 @@ and the positive minimum. This sensitivity check never changes inference.
 For right-hand fingers 1/5, a C4/D5 chord spans 14 semitones (16 classic
 units) and passes all three rules. C4/E5 spans 16 semitones (18 classic
 units) and exceeds both the BEM maximum of 15 and the classic maximum of
-16; relaxed allows it. A0/C8 is infeasible under all three. Inspect wide
-chords before tuning weights.
+16; relaxed allows it. A single-hand A0/C8 chord is infeasible under all
+three diagnostic rules. Inspect wide chords before tuning weights.
 
 Reproduce the synthetic case with a new destination directory:
 
