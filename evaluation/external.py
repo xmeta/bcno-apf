@@ -122,54 +122,89 @@ def without_fingering(root):
     return [(e.tag, sorted(e.attrib.items()), (e.text or "").strip()) for e in root.iter()]
 
 
+def unique(pairs):
+    """object_pairs_hook that refuses repeated JSON keys."""
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("repeated JSON key")
+    return result
+
+
+def path_breaks(notes, path):
+    """Releases and stretches of a path from intervals alone, or None if illegal.
+
+    Written separately from the solver, which it checks.
+    notes: (on, off, pitch) sorted by onset and pitch, right hand, fingers 1-5.
+    """
+    maxima = ((0,10,12,14,15), (0,0,5,7,10), (0,0,0,4,7),
+              (0,0,0,0,5), (0,0,0,0,0))
+    ends = [n[1] for n in notes]
+    released, stretched, sounding = [], [], []
+    for i, (on, _, pitch) in enumerate(notes):
+        sounding = [j for j in sounding if ends[j] > on]
+        for j in sounding:
+            step, rise = path[i] - path[j], pitch - notes[j][2]
+            lo, hi = sorted((path[i], path[j]))
+            low = 2 if (lo, hi) == (2, 5) else 1
+            same_order = step * rise > 0
+            if notes[j][0] == on:
+                if step <= 0:
+                    return None
+                excess = max(low - rise, rise - maxima[lo-1][hi-1], 0)
+                if excess:
+                    stretched.append((on, notes[j][2], pitch, excess))
+            elif not same_order or not low <= abs(rise) <= maxima[lo-1][hi-1]:
+                ends[j] = on
+                released.append((notes[j][0], notes[j][2], on))
+        sounding.append(i)
+    return sorted(released), sorted(stretched)
+
+
 def broken_limits(text, notes, fingers):
     """Check the relaxation record in an output score against its notes.
 
     notes are the (onset tick, end tick, pitch, hand) rows that were sent, and
-    fingers their unsigned predictions. Returns released notes, stretched pairs
-    and total excess semitones.
+    fingers their unsigned predictions. The record must equal the one recomputed
+    from them, so missing, extra and wrong entries all fail. Returns released
+    notes, stretched pairs and total excess semitones.
     """
+    released, stretched, excess = [], [], 0
+    for hand, label in enumerate(("right", "left")):
+        # The left hand is mirrored; 124 keeps black keys black.
+        def mirror(p):
+            return 124 - p if hand else p
+        rows = sorted((on, off, mirror(p), f)
+                      for (on, off, p, h), f in zip(notes, fingers) if h == hand)
+        rows.sort(key=lambda r: (r[0], r[2]))
+        breaks = path_breaks([r[:3] for r in rows], [r[3] for r in rows])
+        if breaks is None:
+            raise ValueError("crossed fingers in a chord")
+        known = {(on, p): (off, f) for on, off, p, f in rows}
+        for on, p, tick in breaks[0]:
+            off, f = known[on, p]
+            released.append(dict(hand=label, pitch=mirror(p), finger=f, onset_tick=on,
+                                 written_end_tick=off, release_tick=tick))
+        for on, low, high, amount in breaks[1]:
+            pair = sorted((mirror(p), known[on, p][1]) for p in (low, high))
+            stretched.append(dict(hand=label, onset_tick=on, pitches=[p for p, _ in pair],
+                                  fingers=[f for _, f in pair], excess_semitones=amount))
+            excess += amount
+
+    def canonical(rows):
+        # Text comparison, because True == 1 == 1.0 in Python.
+        return sorted(json.dumps(r, sort_keys=True) for r in rows)
     marks = re.findall(r"<!--\s*bcno-apf-relaxation(.*?)-->", text, re.DOTALL)
-    if not marks:
+    if not marks and not released and not stretched:
         return 0, 0, 0
-    match = re.fullmatch(r"-v1 (\{.*\}) ", marks[0])
-    if len(marks) != 1 or not match:
+    match = re.fullmatch(r"-v1 (\{.*\}) ", marks[0]) if len(marks) == 1 else None
+    record = json.loads(match[1], object_pairs_hook=unique) if match else None
+    if (not released + stretched or type(record) is not dict
+            or set(record) != {"ticks_per_quarter", "released", "stretched"}
+            or json.dumps(record["ticks_per_quarter"]) != str(TICKS_PER_QUARTER)
+            or type(record["released"]) is not list or type(record["stretched"]) is not list
+            or canonical(record["released"]) != canonical(released)
+            or canonical(record["stretched"]) != canonical(stretched)):
         raise ValueError("invalid relaxation record")
-    record = json.loads(match[1])
-    known = {}
-    for (on, off, pitch, hand), finger in zip(notes, fingers):
-        known.setdefault((("right", "left")[hand], on, pitch, finger), set()).add(off)
-
-    def require(condition):
-        if not condition:
-            raise ValueError("invalid relaxation record")
-
-    def fields(row, names):
-        require(type(row) is dict and set(row) == set(names.split()))
-        values = [row[k] for k in names.split()]
-        flat = [v for x in values for v in (x if type(x) is list else [x])]
-        # type() rather than isinstance: bool is an int, and floats are never valid.
-        require(all(type(v) is int or v in ("right", "left") for v in flat))
-        return values
-    ticks, released, stretched = (record.get(k) for k in (
-        "ticks_per_quarter", "released", "stretched"))
-    require(len(record) == 3 and type(ticks) is int and ticks == TICKS_PER_QUARTER)
-    require(type(released) is list and type(stretched) is list and released + stretched)
-    seen, excess = set(), 0
-    for row in released:
-        hand, pitch, finger, on, end, tick = fields(
-            row, "hand pitch finger onset_tick written_end_tick release_tick")
-        require(end in known.get((hand, on, pitch, finger), ()) and on < tick < end)
-        require(any(h == hand and o == tick for h, o, _, _ in known))
-        seen.add((hand, on, pitch))
-    for row in stretched:
-        hand, on, pitches, pair, amount = fields(
-            row, "hand onset_tick pitches fingers excess_semitones")
-        require(len(pitches) == len(pair) == 2 and pitches[0] < pitches[1] and amount > 0)
-        require(all((hand, on, p, f) in known for p, f in zip(pitches, pair)))
-        seen.add((hand, on, *pitches))
-        excess += amount
-    require(len(seen) == len(released) + len(stretched))
     return len(released), len(stretched), excess
 
 

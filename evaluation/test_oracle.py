@@ -10,6 +10,7 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
+from external import path_breaks
 from predict import score
 from pig import read, errors, evaluate
 from oracle import audit, position, conflict, report, solve, press_oracle, ResourceLimit
@@ -43,35 +44,6 @@ def exhaustive(notes, votes, rule):
     return -best[0], {n[3]: f for n, f in zip(notes, best[1])}
 
 
-def broken_limits(notes, path):
-    """Releases and stretches of a path from intervals alone, or None if illegal.
-
-    notes: (on, off, pitch) sorted by onset and pitch, right hand, fingers 1-5.
-    """
-    maxima = ((0,10,12,14,15), (0,0,5,7,10), (0,0,0,4,7),
-              (0,0,0,0,5), (0,0,0,0,0))
-    ends = [n[1] for n in notes]
-    released, stretched = [], []
-    for i, (on, _, pitch) in enumerate(notes):
-        for j in range(i):
-            if ends[j] <= on:
-                continue
-            step, rise = path[i] - path[j], pitch - notes[j][2]
-            lo, hi = sorted((path[i], path[j]))
-            low = 2 if (lo, hi) == (2, 5) else 1
-            same_order = step * rise > 0
-            if notes[j][0] == on:
-                if step <= 0:
-                    return None
-                excess = max(low - rise, rise - maxima[lo-1][hi-1], 0)
-                if excess:
-                    stretched.append((on, notes[j][2], pitch, excess))
-            elif not same_order or not low <= abs(rise) <= maxima[lo-1][hi-1]:
-                ends[j] = on
-                released.append((notes[j][0], notes[j][2], on))
-    return sorted(released), sorted(stretched)
-
-
 # Practical min, comfortable min, relaxed min and max, comfortable max, practical max.
 SPANS = {(1,2): (1,1,1,5,8,10), (1,3): (1,1,3,7,10,12), (1,4): (1,1,5,9,12,14),
          (1,5): (1,1,7,10,13,15), (2,3): (1,1,1,2,3,5), (2,4): (1,1,3,4,5,7),
@@ -85,7 +57,7 @@ def bem_cost(notes, path, weights, unit_ms):
     notes: (on, off, pitch) in units of unit_ms, sorted. Broken limits are not
     priced here, but notes they release stop sounding.
     """
-    released, _ = broken_limits(notes, path)
+    released, _ = path_breaks(notes, path)
     ends = {(on, p): off for on, off, p in notes}
     ends.update({(on, p): tick for on, p, tick in released})
     total = [0]*9
@@ -338,11 +310,11 @@ class Oracle(unittest.TestCase):
                                  for r in data["released"]),
                           sorted((r["onset_tick"]//second, *sorted(map(hand, r["pitches"])), r["excess_semitones"])
                                  for r in data["stretched"]))
-                self.assertEqual(actual, broken_limits(notes, path))
+                self.assertEqual(actual, path_breaks(notes, path))
 
                 def penalty(found):
                     return 4 * len(found[0]) + sum(s[3] for s in found[1])
-                options = (broken_limits(notes, p)
+                options = (path_breaks(notes, p)
                            for p in itertools.product(range(1, 6), repeat=len(notes)))
                 self.assertEqual(penalty(actual), min(penalty(o) for o in options if o))
                 relaxed += bool(penalty(actual))
@@ -394,7 +366,7 @@ class Oracle(unittest.TestCase):
                 path = tuple(int(n.text) for n in ET.parse(out).findall(".//fingering"))
                 costs = {}
                 for p in itertools.product(range(1, 6), repeat=len(notes)):
-                    broken = broken_limits(notes, p)
+                    broken = path_breaks(notes, p)
                     if broken is not None:
                         penalty = 4*len(broken[0]) + sum(s[3] for s in broken[1])
                         costs[p] = (penalty, history_cost(notes, p) + 10*penalty)
@@ -445,7 +417,7 @@ class Oracle(unittest.TestCase):
                 path = tuple(int(n.text) for n in ET.parse(out).findall(".//fingering"))
                 costs = {}
                 for p in itertools.product(range(1, 6), repeat=len(notes)):
-                    broken = broken_limits(notes, p)
+                    broken = path_breaks(notes, p)
                     if broken is None:
                         continue
                     penalty = 4*len(broken[0]) + sum(s[3] for s in broken[1])

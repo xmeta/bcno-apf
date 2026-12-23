@@ -1,4 +1,5 @@
 import itertools
+import json
 import math
 import os
 import random
@@ -9,10 +10,11 @@ from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 
-from history_checks import DEFAULT, compare_labels, moves, search
-from history_cv import split, summarize, train, window_id
-from pianovam import segment_xml
-from speed import compare
+from history_checks import DEFAULT, compare_labels, moves, search, shared_sequences
+from external import digest, name
+from history_cv import check_folds, load_works, split, summarize, train, window_id
+from predict import score
+from speed import compare, line
 
 BIN = os.environ.get("BCNO_BIN")
 
@@ -25,15 +27,50 @@ def segment(fingers):
 
 class HistoryCV(unittest.TestCase):
     def test_folds_partition_recordings(self):
-        folds = split([str(i) for i in range(28)])
-        self.assertEqual(sorted(k for f in folds for k in f), sorted(map(str, range(28))))
-        self.assertEqual(folds, split([str(i) for i in reversed(range(28))]))
+        groups = {str(i): f"piece {i//3}" for i in range(28)}
+        folds = split(groups)
+        self.assertEqual(sorted(k for f in folds for k in f), sorted(groups))
+        self.assertEqual(folds, split(dict(reversed(groups.items()))))
+        self.assertLessEqual(max(map(len, folds)) - min(map(len, folds)), 3)
+        for piece in set(groups.values()):
+            self.assertEqual(sum(any(groups[k] == piece for k in f) for f in folds), 1)
+
+        with self.assertRaises(ValueError):
+            split({"a": "x", "b": "x"}, 2)
+        for folds in ([["a"], ["b"]], [["a", "b"]], [["a", "b"], ["b", "c"]]):
+            with self.assertRaises(ValueError):
+                check_folds(folds, {"a": "x", "b": "x", "c": "y"})
+
+    def test_work_manifest_fails_closed(self):
+        rows = {"0": dict(record_time="a", composer="W. A. Mozart", piece="K. 545"),
+                "1": dict(record_time="b", composer="Mozart", piece="Sonata K.545")}
+        good = {r["record_time"]: dict(composer=r["composer"], piece=r["piece"],
+                                       work="mozart: k.545") for r in rows.values()}
+
+        def check(manifest, metadata=rows):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root/"metadata.json").write_text(json.dumps(metadata))
+                (root/"works").write_text(
+                    manifest if isinstance(manifest, str) else json.dumps(manifest))
+                audit = dict(sha256={"metadata.json": digest(root/"metadata.json")})
+                return load_works(root, audit, root/"works", ["a", "b"])
+        self.assertEqual(check(good), {"a": "mozart: k.545", "b": "mozart: k.545"})
+        for bad in ({"a": good["a"]}, dict(good, c=good["a"]),
+                    dict(good, a=dict(good["a"], piece="K 545")),
+                    dict(good, a=dict(good["a"], work="")),
+                    dict(good, a=dict(good["a"], work="Mozart: K.545")),
+                    json.dumps(good)[:-1] + ', "a": ' + json.dumps(good["a"]) + "}"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                check(bad)
+        with self.assertRaises(ValueError):
+            check(good, dict(rows, **{"2": rows["0"]}))
 
     def test_summary_counts_failures_as_incorrect(self):
         rows = [("BEM-1 + history relaxed", "a", "w", 10, False, 8, (2, 1, 3)),
                 ("BEM-1", "a", "w", 10, True, 0, None),
                 ("HMM", "a", "w", 10, False, 5, None)]
-        result = summarize(rows)
+        result = summarize(rows, {"a": "piece"})
         learned = result["BEM-1 + history relaxed"]
         self.assertEqual([learned[k] for k in ("covered", "released", "stretched_pairs",
                                                     "excess_semitones")], [10, 2, 1, 3])
@@ -44,7 +81,8 @@ class HistoryCV(unittest.TestCase):
         self.assertEqual(result["BEM-1"]["failed_windows"], 1)
         self.assertEqual(result["BEM-1"]["gain_ci95"], (0.8, 0.8))
         with self.assertRaises(ValueError):
-            summarize(rows[:1] + [("BEM-1", "a", "other", 10, False, 5, (0, 0, 0))])
+            summarize(rows[:1] + [("BEM-1", "a", "other", 10, False, 5, (0, 0, 0))],
+                      {"a": "piece"})
 
     def test_window_id_covers_every_note_and_label(self):
         base = segment([1, 2, 3, 4, 5])
@@ -61,6 +99,13 @@ class HistoryCV(unittest.TestCase):
         self.assertEqual((weights, first, best), (target, -18, 0))
         self.assertEqual(len(list(moves(DEFAULT))), 29)
 
+    def test_shared_sequences(self):
+        scale = list(range(60, 72))
+        rows = shared_sequences(dict(a=scale, b=[50] + scale, c=[60, 61]*6),
+                                dict(a="x", b="x", c="y"))
+        self.assertEqual(rows[0], (1, 5, True, "a", "b"))
+        self.assertEqual([r[0] for r in rows[1:]], [0, 0])
+
     def test_label_comparison(self):
         rows = [(1, 1), (-2, -3), (4, None), (None, 5), (3, -3)]
         self.assertEqual(compare_labels(rows), dict(human=4, both=3, equal=1, same_hand=2))
@@ -69,7 +114,9 @@ class HistoryCV(unittest.TestCase):
     def test_speed_driver_checks_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root/"in.xml").write_bytes(segment_xml(segment([1] * 5)))
+            # Long enough to be polled: a five-note run can end before one reading.
+            (root/"in.xml").write_bytes(score([
+                (str(i), on, off, name(p), "0") for i, (on, off, p) in enumerate(line())]))
             rows = compare([BIN, BIN], root/"in.xml", [], 2, root)
             self.assertTrue(all(r["cpu_ms"] >= 0 for r in rows))
             fake = root/"fake"
@@ -77,6 +124,8 @@ class HistoryCV(unittest.TestCase):
             fake.chmod(0o755)
             with self.assertRaises(ValueError):
                 compare([BIN, fake], root/"in.xml", [], 1, root)
+            with self.assertRaises(ValueError):
+                compare([BIN, BIN], root/"in.xml", [], 0, root)
 
     @unittest.skipUnless(BIN, "BCNO_BIN not set")
     def test_smoothing_matches_direct_formula(self):

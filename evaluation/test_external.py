@@ -137,16 +137,22 @@ class ExternalTests(unittest.TestCase):
         def check(value, copies=1):
             mark = f"<!--bcno-apf-relaxation-v1 {json.dumps(value)} -->"
             return broken_limits(mark*copies + "<score/>", notes, fingers)
-        self.assertEqual(broken_limits("<score/>", notes, fingers), (0, 0, 0))
+        self.assertEqual(broken_limits("<score/>", notes[:1] + notes[2:3], [1, 5]), (0, 0, 0))
+        with self.assertRaises(ValueError):  # a missing record hides broken limits
+            broken_limits("<score/>", notes, fingers)
+        with self.assertRaises(ValueError):  # crossed fingers inside a chord
+            broken_limits("<score/>", notes[2:], [1, 5])
         self.assertEqual(check(record), (1, 1, 5))
         bad = [dict(record, extra=1), dict(record, released=[], stretched=[]),
+               dict(record, released=[]), dict(record, stretched=[]), [], None,
                dict(record, released=[release]*2), dict(record, stretched=[stretch]*2)]
         bad += [dict(record, ticks_per_quarter=v) for v in (0, True, 500000.0, 1)]
         bad += [dict(record, released=[dict(release, **{k: v})]) for k, v in (
             ("hand", "left"), ("hand", 0), ("pitch", 61), ("finger", 2), ("finger", True),
             ("onset_tick", 1), ("written_end_tick", 8), ("release_tick", 9), ("release_tick", 5))]
         bad += [dict(record, stretched=[dict(stretch, **{k: v})]) for k, v in (
-            ("excess_semitones", 0), ("excess_semitones", 1.5), ("excess_semitones", True),
+            ("excess_semitones", 0), ("excess_semitones", 4), ("excess_semitones", "right"),
+            ("excess_semitones", 1.5), ("excess_semitones", True),
             ("excess_semitones", float("nan")), ("pitches", [60, 40]), ("pitches", [40]),
             ("fingers", [4, 1]), ("onset_tick", 4))]
         for value in bad:
@@ -154,6 +160,16 @@ class ExternalTests(unittest.TestCase):
                 check(value)
         with self.assertRaises(ValueError):
             check(record, copies=2)
+        # The same release in the left hand, mirrored around 62.
+        left = dict(release, hand="left", pitch=64)
+        mark = "<!--bcno-apf-relaxation-v1 " + json.dumps(
+            dict(record, released=[left], stretched=[])) + " -->"
+        hand = [(0, 9, 64, 1), (4, 9, 45, 1)]
+        self.assertEqual(broken_limits(mark, hand, [1, 5]), (1, 0, 0))
+        for text in (mark.replace("left", "right"), mark.replace("64", "60"),
+                     mark.replace('"pitch": 64', '"pitch": 64, "pitch": 64')):
+            with self.assertRaises(ValueError):
+                broken_limits(text, hand, [1, 5])
         for text in ("<!--bcno-apf-relaxation-v2 {} -->", "<!--bcno-apf-relaxation-v1 {-->"):
             with self.assertRaises(ValueError):
                 broken_limits(text, notes, fingers)

@@ -1,7 +1,8 @@
 """Cross-validate the finger-history model on PianoVAM training recordings.
 
-Folds split recordings, so no recording is in both training and scoring. Labels
-are PianoVAM's automatic ones; human-labelled recordings are never read.
+Folds split works, as named in a hand-checked private manifest, so none is in both
+training and scoring. Performers do overlap. Labels are PianoVAM's automatic ones;
+human-labelled recordings are never read.
 "strict" keeps the hard limits; "relaxed" is the CLI default, which penalizes
 broken limits when a hand has no other solution. Needs a platform with fork.
 """
@@ -16,7 +17,7 @@ from pathlib import Path
 
 import external
 from external import (attempt, bcno, bootstrap, check_audit, chirality_hmm, digest, load,
-                      to_notes, verify_clone)
+                      to_notes, unique, verify_clone)
 from pianovam import align, labelled_segments, segment_xml
 
 FOLDS = 5
@@ -24,10 +25,53 @@ MIN_NOTES = 25
 WINDOWS = 12
 
 
-def split(recordings, folds=FOLDS, seed=3):
-    order = sorted(recordings)
+def load_works(root, audit, manifest, keys):
+    """Work name of each recording, from a manifest that was checked by hand.
+
+    The manifest maps a recording to its composer and piece exactly as spelled in
+    the metadata, plus the work. Any difference or gap is an error: titles are
+    never matched automatically, because variant spellings would split a work.
+    """
+    data = (root/"metadata.json").read_bytes()
+    if hashlib.sha256(data).hexdigest() != audit["sha256"]["metadata.json"]:
+        raise ValueError("metadata differs from audit")
+    rows = list(json.loads(data, object_pairs_hook=unique).values())
+    metadata = {r["record_time"]: r for r in rows}
+    if len(metadata) != len(rows):
+        raise ValueError("repeated recording in metadata")
+    listed = json.loads(manifest.read_text(encoding="utf-8"), object_pairs_hook=unique)
+    if set(listed) != set(keys):
+        raise ValueError("work manifest does not list exactly the recordings used")
+    for key, row in listed.items():
+        if (set(row) != {"composer", "piece", "work"} or not row["work"]
+                or row["work"] != " ".join(row["work"].casefold().split())
+                or any(row[k] != metadata[key][k] for k in ("composer", "piece"))):
+            raise ValueError("invalid work manifest entry: " + key)
+    return {key: row["work"] for key, row in listed.items()}
+
+
+def split(works, folds=FOLDS, seed=3):
+    """Fold recordings, given each one's work, with similar fold sizes."""
+    members = {}
+    for key in sorted(works):
+        members.setdefault(works[key], []).append(key)
+    if len(members) < folds:
+        raise ValueError("fewer works than folds")
+    order = sorted(members)
     random.Random(seed).shuffle(order)
-    return [order[i::folds] for i in range(folds)]
+    result = [[] for _ in range(folds)]
+    for name in sorted(order, key=lambda n: -len(members[n])):
+        min(result, key=len).extend(members[name])
+    check_folds(result, works)
+    return result
+
+
+def check_folds(folds, works):
+    """Every recording is in one fold and no work is in two."""
+    if sorted(k for f in folds for k in f) != sorted(works):
+        raise ValueError("folds do not partition the recordings")
+    if sum(len({works[k] for k in f}) for f in folds) != len(set(works.values())):
+        raise ValueError("a work is in two folds")
 
 
 def window_id(segment):
@@ -46,7 +90,7 @@ def train(binary, segments, directory):
 
 
 def run_fold(task):
-    index, held, data, binary, chirality = task
+    index, held, data, works, binary, chirality = task
     fitting = [s for k in sorted(data) if k not in held for s in data[k]]
     rng = random.Random(index)
     sample = []
@@ -69,15 +113,16 @@ def run_fold(task):
                 rows.append((name, key, window, len(segment), failure is not None, sum(
                     p == label for p, (_, label) in zip(fingers or [], segment)),
                     tuple(external._broken) or None))
-        return rows, dict(recordings=sorted(held), model_sha256=digest(model),
+        return rows, dict(recordings={k: works[k] for k in sorted(held)}, model_sha256=digest(model),
                           training_windows=len(fitting), scored_windows=len(sample))
 
 
-def summarize(rows, system="BEM-1 + history relaxed"):
+def summarize(rows, works, system="BEM-1 + history relaxed"):
     """Rows: system, recording, window, labels, failed, correct, broken limits.
 
     A window is the digest of its notes and labels. Broken limits are
     (releases, stretched pairs, excess semitones), or None if not reported.
+    Intervals resample works, given for each recording.
     """
     recordings = sorted({r[1] for r in rows})
     per, windows, broken = {}, {}, {}
@@ -89,11 +134,14 @@ def summarize(rows, system="BEM-1 + history relaxed"):
         broken.setdefault(name, []).append((failed, limits))
     if any(sorted(w) != sorted(windows[system]) for w in windows.values()):
         raise ValueError("systems were scored on different windows")
-    labels = [per[system][k][0] for k in recordings]
-    mine = [per[system][k][1] for k in recordings]
+    pieces = sorted({works[k] for k in recordings})
+
+    def by_piece(name, i):
+        return [sum(per[name][k][i] for k in recordings if works[k] == g) for g in pieces]
+    labels, mine = by_piece(system, 0), by_piece(system, 1)
     result = {}
     for name, cells in per.items():
-        other = [cells[k][1] for k in recordings]
+        other = by_piece(name, 1)
         total = [sum(cells[k][i] for k in recordings) for i in range(4)]
         # Failed windows report nothing; without any output the counts are unknown.
         limits = [b for failed, b in broken[name] if not failed]
@@ -104,8 +152,8 @@ def summarize(rows, system="BEM-1 + history relaxed"):
                             failed_windows=total[2], released=known[0],
                             stretched_pairs=known[1], excess_semitones=known[2],
                             gain_ci95=bootstrap(mine, other, labels),
-                            recordings_behind=sum(a > b for a, b in zip(mine, other)),
-                            recordings=len(recordings))
+                            works_behind=sum(a > b for a, b in zip(mine, other)),
+                            works=len(pieces), recordings=len(recordings))
     return result
 
 
@@ -113,6 +161,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("root", type=Path)
     p.add_argument("audit", type=Path)
+    p.add_argument("works", type=Path, help="private work manifest")
     p.add_argument("binary", type=Path)
     p.add_argument("output", type=Path)
     p.add_argument("--chirality", type=Path)
@@ -123,18 +172,20 @@ def main():
         verify_clone("chirality", args.chirality.resolve())
     data = {key: list(labelled_segments(align(notes, auto)))
             for key, notes, auto, _ in load(args.root, audit, "train")}
+    manifest = digest(args.works)
+    works = load_works(args.root, audit, args.works, data)
     binary = args.binary.resolve()
     before = digest(binary)
-    tasks = [(i, held, data, binary, args.chirality and args.chirality.resolve())
-             for i, held in enumerate(split(data))]
+    tasks = [(i, held, data, works, binary, args.chirality and args.chirality.resolve())
+             for i, held in enumerate(split(works))]
     with get_context("fork").Pool(FOLDS) as pool:
         parts = pool.map(run_fold, tasks, chunksize=1)
     rows = [row for part, _ in parts for row in part]
-    if digest(binary) != before:
-        raise ValueError("binary changed during the run")
-    result = dict(protocol="pianovam-history-cv-v4", binary_sha256=before,
-                  audit_sha256=digest(args.audit),
-                  folds=[fold for _, fold in parts], systems=summarize(rows))
+    if digest(binary) != before or digest(args.works) != manifest:
+        raise ValueError("binary or work manifest changed during the run")
+    result = dict(protocol="pianovam-history-cv-v6", binary_sha256=before,
+                  audit_sha256=digest(args.audit), works_sha256=manifest,
+                  folds=[fold for _, fold in parts], systems=summarize(rows, works))
     with args.output.open("x", encoding="utf-8") as f:
         json.dump(result, f, indent=2)
     print(json.dumps(result["systems"], indent=2))
