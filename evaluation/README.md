@@ -441,3 +441,17 @@ composition-independent split. The 100-pair cutoff is exploratory.
 Common support does not control musical role or missingness selection.
 Raw MANO parameter rotation distances are not anatomical calibration.
 The aggregate exporter is not a complete raw-corpus processing pipeline.
+
+PianoMotion synchronization comparison (exploratory v7): 879 train candidates,
+737 complete matched recordings. All four scores use the same final pose
+interval and validity mask; v6 uses 12-second gaps between thirds for
+a +/-6-second lag search. v5 does not guarantee disjoint MIDI support.
+Fixed lag is -0.5 seconds. Correlation of onset density with pooled local
+rotation speed is a proxy, not ground-truth synchronization. The screened
+subset uses fit margin >=0.05 and empirical circular-shift fraction <=0.1
+with at least 10 shifts; thresholds are exploratory, not calibrated p-values.
+Recording bootstrap ignores composition/performer dependence.
+Generate aggregate with python evaluation/pianomotion_sync_summary.py PRIVATE_V7.json
+(NumPy required). No raw observations or record identifiers are published.
+Source: PianoMotion10M v1, https://zenodo.org/records/13297386.
+The exporter does not reproduce the private raw-corpus pipeline.
