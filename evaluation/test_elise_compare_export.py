@@ -43,7 +43,7 @@ class ExportTests(unittest.TestCase):
         self.hashes["key_bounds"] = "1" * 64
         self.full = self.root / "full.json"
         self.meta = self.root / "metadata.json"
-        self.rows = [{"piece_id": n, "subject_id": f"private-{group}"}
+        self.rows = [{"piece_id": n, "subject_id": group}
                      for group in range(15)
                      for n in range((0, 15, 23, 30, 34, 36, 46, 68, 79, 96, 104, 105, 122, 133, 146)[group],
                                     (15, 23, 30, 34, 36, 46, 68, 79, 96, 104, 105, 122, 133, 146, 153)[group])]
@@ -104,9 +104,16 @@ class ExportTests(unittest.TestCase):
             self.generate()
 
     def test_subject_mapping_rejected(self):
-        self.rows[0]["subject_id"] = "another"
+        self.rows[0]["subject_id"] = 99
         with self.assertRaisesRegex(ValueError, "mapping"):
             self.generate()
+
+    def test_invalid_subject_id_rejected(self):
+        for value in (True, -1, "0", None):
+            with self.subTest(value=value):
+                self.rows[0]["subject_id"] = value
+                with self.assertRaisesRegex(ValueError, "invalid metadata subject"):
+                    self.generate()
 
     def test_boolean_piece_id_rejected(self):
         self.rows[0]["piece_id"] = False

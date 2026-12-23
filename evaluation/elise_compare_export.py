@@ -108,7 +108,7 @@ def export(full, metadata, source):
         subject_id = row.get("subject_id")
         if type(piece_id) is not int or not 0 <= piece_id < 153 or piece_id in seen:
             raise ValueError("metadata membership mismatch")
-        if not isinstance(subject_id, str) or not subject_id:
+        if type(subject_id) is not int or subject_id < 0:
             raise ValueError("invalid metadata subject")
         seen.add(piece_id)
         groups[pianist(piece_id)].add(subject_id)
