@@ -2,6 +2,9 @@
 //! No change to production features, weights or model format.
 
 /// Distance in the existing wrist coordinate units; elapsed time in ms.
+/// For normalized pitches 16..=108, x spans 18..=126. Subtracting
+/// finger offsets 0..=8 gives wrist estimates in 10..=126, hence
+/// displacement <=116 even for rounded chord averages.
 /// Scale 10 and offset 10 ms are illustrative, not fitted.
 /// Round to nearest integer, with half ties upward.
 fn motion_cost(distance: u32, ms: u32) -> Option<u64> {
@@ -241,14 +244,62 @@ fn sparse_matches_exhaustive_motion_reference() {
                         None,
                         None,
                         |d, ms| weight * motion_cost(d as u32, ms as u32).unwrap() as i64,
-                    )
-                    .ok();
-                    assert_eq!(
-                        plan.map(|p| (p.total_cost, p.path)),
-                        reference(&notes, &pins, &clock, weight)
                     );
+                    match reference(&notes, &pins, &clock, weight) {
+                        Some(expected) => {
+                            let p = plan.unwrap();
+                            assert_eq!((p.total_cost, p.path), expected);
+                        }
+                        None => assert!(matches!(
+                            plan,
+                            Err(super::SearchFailure::NoFeasibleState { .. })
+                        )),
+                    }
                 }
             }
         }
     }
+}
+
+#[test]
+fn normalized_keyboard_motion_domain() {
+    assert_eq!(crate::x(16), 18);
+    assert_eq!(crate::x(108), 126);
+    let clock = Clock::default();
+    let mut maximum = 0;
+    for p in 16..=108 {
+        for q in 16..=108 {
+            for f in 0..5 {
+                for g in 0..5 {
+                    let notes = [
+                        Note { p, on: 0, off: 1 },
+                        Note {
+                            p: q,
+                            on: 1,
+                            off: 2,
+                        },
+                    ];
+                    let first = Attack {
+                        notes: &notes[..1],
+                        ms: clock.ms(0, 0),
+                        next: 1,
+                    };
+                    let second = Attack {
+                        notes: &notes[1..],
+                        ms: clock.ms(0, 1),
+                        next: i32::MAX,
+                    };
+                    let (state, a) = first.advance(State::default(), [f; 5]).unwrap();
+                    assert_eq!(a[1], 0);
+                    let (_, a) = second.advance(state, [g; 5]).unwrap();
+                    let expected =
+                        (crate::x(q) - 2 * g as i32 - crate::x(p) + 2 * f as i32).abs() as i64;
+                    assert_eq!(a[1], expected);
+                    maximum = maximum.max(a[1]);
+                    assert!(motion_cost(a[1] as u32, second.ms as u32).is_some());
+                }
+            }
+        }
+    }
+    assert_eq!(maximum, 116);
 }
