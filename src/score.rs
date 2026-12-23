@@ -1355,6 +1355,9 @@ fn load_history(file: &str) -> Result<&'static bem::history::History> {
     Ok(Box::leak(Box::new(model)))
 }
 
+// Bounds training time; memory is bounded by the largest single score.
+const MAX_HISTORY_NOTES: usize = 10_000_000;
+
 fn train_history(args: &[String]) -> Result<()> {
     let (output, inputs) = args.split_first().ok_or(HELP)?;
     let files = if inputs.first().map(String::as_str) == Some("--score-list") {
@@ -1368,7 +1371,8 @@ fn train_history(args: &[String]) -> Result<()> {
     if files.is_empty() || files.iter().any(|f| f.starts_with("--")) {
         return Err(HELP.into());
     }
-    let mut samples = Vec::new();
+    let mut counts = bem::history::Counts::default();
+    let (mut total, mut labelled) = (0, 0);
     for file in &files {
         let input = mxl::read(file).map_err(|e| format!("{file}: {e}"))?;
         let doc = parse_xml(&input).map_err(|e| format!("{file}: {e}"))?;
@@ -1377,13 +1381,22 @@ fn train_history(args: &[String]) -> Result<()> {
         for events in &hands {
             let (notes, fingers, _) =
                 normalize_attacks(events).map_err(|e| format!("{file}: {e}"))?;
-            samples.push((notes, fingers));
+            total += notes.len();
+            labelled += fingers.iter().flatten().count();
+            if total > MAX_HISTORY_NOTES {
+                return Err(format!(
+                    "train-history: more than {MAX_HISTORY_NOTES} notes"
+                ));
+            }
+            counts
+                .add(&notes, &fingers)
+                .ok_or_else(|| format!("{file}: invalid fingering"))?;
         }
     }
-    let model = bem::history::History::fit(samples.iter().map(|(n, f)| (&n[..], &f[..])))
+    let model = counts
+        .fit()
         .ok_or("train-history: no two consecutive notes have fingerings")?;
     write_new_atomic(output, model.encode().as_bytes())?;
-    let labelled = samples.iter().flat_map(|(_, f)| f).flatten().count();
     println!("教師譜 {} 件、指番号 {labelled} 個 → {output}", files.len());
     Ok(())
 }

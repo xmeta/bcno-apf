@@ -286,6 +286,68 @@ class Oracle(unittest.TestCase):
                 relaxed += bool(penalty(actual))
         self.assertGreater(relaxed, 10)
 
+    @unittest.skipUnless(os.getenv("BCNO_BIN"), "requires release binary")
+    def test_history_model_minimizes_an_independent_sequence_cost(self):
+        # Random tables, so any wrong index changes the optimum. BEM's own terms
+        # are switched off as in the test above; broken limits cost 10 units each
+        # step (weight sum 1, scaled by 10).
+        rng = random.Random(21)
+        black = {1, 3, 6, 8, 10}
+        pair = [rng.randint(-300, 900) for _ in range(5*5*2*2*49)]
+        triple = [rng.randint(-300, 900) for _ in range(5*5*5*49)]
+
+        def history_cost(notes, path):
+            total = 0
+            for i in range(1, len(notes)):
+                p, q = notes[i-1][2], notes[i][2]
+                step = max(-24, min(24, q - p)) + 24
+                row = (path[i-1] - 1)*5 + path[i] - 1
+                colour = 2*(p % 12 in black) + (q % 12 in black)
+                total += pair[(row*4 + colour)*49 + step]
+                if i > 1:
+                    step = max(-24, min(24, q - notes[i-2][2])) + 24
+                    total += triple[((path[i-2] - 1)*25 + row)*49 + step]
+            return total
+
+        seen = Counter()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"w").write_text("BEM-1-semitone-v2 0 0 0 0 0 1 0 0 0\n")
+            (root/"m").write_text("BEM-1-history-v1\n" + "\n".join(
+                " ".join(map(str, t)) for t in (pair, triple)) + "\n")
+            for case in range(60):
+                left = case % 2
+                notes = sorted({(on, rng.randrange(52, 78)): on + rng.randint(1, 3)
+                                for on in (rng.randrange(4) for _ in range(5))}.items())
+                first = notes[0][0][0]
+                notes = [(on - first, off - first, p) for (on, p), off in notes]
+                names = "C C# D D# E F F# G G# A A# B".split()
+                midi = [124 - n[2] if left else n[2] for n in notes]
+                keys = [(str(i), n[0], n[1], names[m % 12] + str(m//12 - 1), str(left))
+                        for i, (n, m) in enumerate(zip(notes, midi))]
+                (root/"in.xml").write_bytes(score(keys))
+                out = root/f"{case}.xml"
+                subprocess.run([os.environ["BCNO_BIN"], root/"in.xml", out, "--weights", root/"w",
+                                "--history-model", root/"m"], check=True, capture_output=True)
+                path = tuple(int(n.text) for n in ET.parse(out).findall(".//fingering"))
+                costs = {}
+                for p in itertools.product(range(1, 6), repeat=len(notes)):
+                    broken = broken_limits(notes, p)
+                    if broken is not None:
+                        penalty = 4*len(broken[0]) + sum(s[3] for s in broken[1])
+                        costs[p] = (penalty, history_cost(notes, p) + 10*penalty)
+                feasible = [c for penalty, c in costs.values() if penalty == 0]
+                # Relaxed paths count only when no path keeps every limit.
+                best = min(feasible or [c for _, c in costs.values()])
+                self.assertEqual(costs[path][1], best, (case, notes, path))
+                self.assertEqual(costs[path][0] == 0, bool(feasible))
+                seen["relaxed" if not feasible else "strict"] += 1
+                seen["left" if left else "right"] += 1
+                seen["chord"] += len({n[0] for n in notes}) < len(notes)
+                seen["held"] += any(a[1] > b[0] > a[0] for a, b in itertools.combinations(notes, 2))
+        self.assertTrue(all(seen[k] >= 8 for k in
+                            ("relaxed", "strict", "left", "right", "chord", "held")), seen)
+
     def test_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             val = report(fixture(Path(tmp)))["validation"]

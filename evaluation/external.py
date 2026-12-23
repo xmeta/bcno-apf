@@ -10,6 +10,7 @@ import json
 import multiprocessing
 import numbers
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -77,6 +78,8 @@ def group_onsets(notes, width=CHORD_SECONDS):
     return result
 
 
+# Early releases and stretches recorded in the current BCNO-APF output.
+_broken = [0, 0]
 # Hands of the current window that a system declined to solve.
 _defaulted = []
 
@@ -125,6 +128,8 @@ def bcno(binary, *options):
             src.write_bytes(score(keys))
             subprocess.run([str(binary), str(src), str(dst), *map(str, options)],
                            check=True, capture_output=True, timeout=60)
+            record = re.search(r"<!--bcno-apf-relaxation-v1 (.*?) -->",
+                               dst.read_text(encoding="utf-8"))
             before, after = ET.parse(src).getroot(), ET.parse(dst).getroot()
         found = [[m.text for m in n.findall("notations/technical/fingering")]
                  for n in after.findall(".//note")]
@@ -134,6 +139,9 @@ def bcno(binary, *options):
         if any(len(m) != 1 or m[0] not in ("1", "2", "3", "4", "5") for m in found):
             raise ValueError("invalid prediction")
         marks = [m[0] for m in found]
+        if record:
+            data = json.loads(record[1])
+            _broken[:] = len(data["released"]), len(data["stretched"])
         return [int(m) * (-1 if n[3] else 1) for m, n in zip(marks, notes)]
     return predict
 
@@ -287,6 +295,7 @@ def valid_finger(finger, hand):
 def attempt(predict, notes):
     """Return fingers or None, failure type or None, wall seconds, defaulted hands."""
     _defaulted.clear()
+    _broken[:] = 0, 0
     start = time.perf_counter()
     try:
         predicted, failure = predict(notes), None

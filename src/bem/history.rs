@@ -20,8 +20,23 @@ const STEPS: usize = 2 * REACH as usize + 1;
 const PAIR: usize = 5 * 5 * 4 * STEPS;
 const TRIPLE: usize = 5 * 5 * 5 * STEPS;
 
-/// The two most recent (pitch, finger) entries, latest first.
-pub type Recent = [Option<(i32, usize)>; 2];
+/// The two most recent notes with their fingers, latest first. Packed because
+/// every search state carries it, also when no history model is used.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(super) struct Recent([u16; 2]);
+// Keeps reflected pitches nonnegative; zero is reserved for "no note".
+const OFFSET: i32 = 1000;
+
+impl Recent {
+    fn get(self, age: usize) -> Option<(i32, usize)> {
+        let v = usize::from(self.0[age]).checked_sub(1)?;
+        Some(((v / 5) as i32 - OFFSET, v % 5))
+    }
+    fn push(&mut self, p: i32, f: usize) {
+        let p = (p.clamp(-OFFSET, OFFSET) + OFFSET) as usize;
+        self.0 = [(p * 5 + f + 1) as u16, self.0[0]];
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct History {
@@ -43,45 +58,43 @@ fn triple_index(e: usize, g: usize, f: usize, step: usize) -> usize {
     ((e * 5 + g) * 5 + f) * STEPS + step
 }
 
-impl History {
-    /// Cost of one attack; records its notes in `state`.
-    pub(super) fn advance(&self, state: &mut State, notes: &[Note], fingers: Fingers) -> i64 {
-        let mut total = 0;
-        for (n, f) in notes.iter().zip(fingers) {
-            if let [Some((p, g)), before] = state.recent {
-                total += self.pair[pair_index(g, f, colours(p, n.p), step(p, n.p))];
-                if let Some((q, e)) = before {
-                    total += self.triple[triple_index(e, g, f, step(q, n.p))];
-                }
-            }
-            state.recent = [Some((n.p, f)), state.recent[0]];
+/// Note-pair and note-triple counts; memory does not grow with the corpus.
+pub struct Counts {
+    pair: Vec<f64>,
+    triple: Vec<f64>,
+}
+impl Default for Counts {
+    fn default() -> Self {
+        Self {
+            pair: vec![0.; PAIR],
+            triple: vec![0.; TRIPLE],
         }
-        total
+    }
+}
+impl Counts {
+    /// Add one hand's notes in solver order (left hand reflected). Unknown
+    /// fingers break the chain. None if the arguments do not match.
+    pub fn add(&mut self, notes: &[Note], fingers: &[Option<usize>]) -> Option<()> {
+        if notes.len() != fingers.len() || fingers.iter().flatten().any(|&f| f >= 5) {
+            return None;
+        }
+        let known: Vec<_> = notes.iter().zip(fingers).collect();
+        for w in known.windows(2) {
+            if let [(a, Some(g)), (b, Some(f))] = *w {
+                self.pair[pair_index(*g, *f, colours(a.p, b.p), step(a.p, b.p))] += 1.;
+            }
+        }
+        for w in known.windows(3) {
+            if let [(a, Some(e)), (_, Some(g)), (c, Some(f))] = *w {
+                self.triple[triple_index(*e, *g, *f, step(a.p, c.p))] += 1.;
+            }
+        }
+        Some(())
     }
 
-    /// Fit smoothed counts. Each sample is one hand's notes in solver order
-    /// (left hand reflected) with known fingers; unknown ones break the chain.
-    pub fn fit<'a>(
-        samples: impl IntoIterator<Item = (&'a [Note], &'a [Option<usize>])>,
-    ) -> Option<Self> {
-        let mut pair = vec![0f64; PAIR];
-        let mut triple = vec![0f64; TRIPLE];
-        for (notes, fingers) in samples {
-            if notes.len() != fingers.len() || fingers.iter().flatten().any(|&f| f >= 5) {
-                return None;
-            }
-            let known: Vec<_> = notes.iter().zip(fingers).collect();
-            for w in known.windows(2) {
-                if let [(a, Some(g)), (b, Some(f))] = *w {
-                    pair[pair_index(*g, *f, colours(a.p, b.p), step(a.p, b.p))] += 1.;
-                }
-            }
-            for w in known.windows(3) {
-                if let [(a, Some(e)), (_, Some(g)), (c, Some(f))] = *w {
-                    triple[triple_index(*e, *g, *f, step(a.p, c.p))] += 1.;
-                }
-            }
-        }
+    /// Smoothed model; None without any pair of consecutive known fingers.
+    pub fn fit(&self) -> Option<History> {
+        let (pair, triple) = (&self.pair, &self.triple);
         if pair.iter().sum::<f64>() == 0. {
             return None;
         }
@@ -93,12 +106,12 @@ impl History {
         let mut pair_cost = vec![0; PAIR];
         for g in 0..5 {
             let ending: [f64; 5] = std::array::from_fn(|f| {
-                sum(&pair, &mut (0..4 * STEPS).map(|k| pair_index(g, f, 0, k)))
+                sum(pair, &mut (0..4 * STEPS).map(|k| pair_index(g, f, 0, k)))
             });
             let from = ending.iter().sum::<f64>();
             for (f, &n) in ending.iter().enumerate() {
                 for d in 0..STEPS {
-                    let any = sum(&pair, &mut (0..4).map(|c| pair_index(g, f, c, d)));
+                    let any = sum(pair, &mut (0..4).map(|c| pair_index(g, f, c, d)));
                     let base = (any + 0.5) / (n + 0.5 * STEPS as f64) / 4.;
                     for c in 0..4 {
                         let i = pair_index(g, f, c, d);
@@ -109,7 +122,7 @@ impl History {
             }
         }
         let count = |e: usize, g: usize, f: usize| -> f64 {
-            sum(&triple, &mut (0..STEPS).map(|d| triple_index(e, g, f, d)))
+            sum(triple, &mut (0..STEPS).map(|d| triple_index(e, g, f, d)))
         };
         let mut triple_cost = vec![0; TRIPLE];
         for g in 0..5 {
@@ -122,17 +135,45 @@ impl History {
                     let ratio = (count(e, g, f) + 5. * base) / (both + 5.) / base;
                     let ends: f64 = (0..5).map(|m| count(e, m, f)).sum();
                     for d in 0..STEPS {
-                        let any = sum(&triple, &mut (0..5).map(|m| triple_index(e, m, f, d)));
+                        let any = sum(triple, &mut (0..5).map(|m| triple_index(e, m, f, d)));
                         triple_cost[triple_index(e, g, f, d)] =
                             cost(ratio * (any + 0.5) / (ends + 0.5 * STEPS as f64));
                     }
                 }
             }
         }
-        Some(Self {
+        Some(History {
             pair: pair_cost,
             triple: triple_cost,
         })
+    }
+}
+
+impl History {
+    /// Cost of one attack; records its notes in `state`.
+    pub(super) fn advance(&self, state: &mut State, notes: &[Note], fingers: Fingers) -> i64 {
+        let mut total = 0;
+        for (n, f) in notes.iter().zip(fingers) {
+            if let Some((p, g)) = state.recent.get(0) {
+                total += self.pair[pair_index(g, f, colours(p, n.p), step(p, n.p))];
+                if let Some((q, e)) = state.recent.get(1) {
+                    total += self.triple[triple_index(e, g, f, step(q, n.p))];
+                }
+            }
+            state.recent.push(n.p, f);
+        }
+        total
+    }
+
+    #[cfg(test)]
+    fn fit<'a>(
+        samples: impl IntoIterator<Item = (&'a [Note], &'a [Option<usize>])>,
+    ) -> Option<Self> {
+        let mut counts = Counts::default();
+        for (notes, fingers) in samples {
+            counts.add(notes, fingers)?;
+        }
+        counts.fit()
     }
 
     pub fn encode(&self) -> String {
@@ -264,6 +305,11 @@ mod tests {
         let third = model.pair[pair_index(1, 2, 0, step(62, 64))]
             + model.triple[triple_index(0, 1, 2, step(60, 64))];
         assert_eq!(costs, [0, second, third]);
-        assert_eq!(state.recent, [Some((64, 2)), Some((62, 1))]);
+        assert_eq!(state.recent.get(0), Some((64, 2)));
+        assert_eq!(state.recent.get(1), Some((62, 1)));
+        for p in [-128, 0, 127] {
+            state.recent.push(p, 4);
+            assert_eq!(state.recent.get(0), Some((p, 4)));
+        }
     }
 }

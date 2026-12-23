@@ -23,8 +23,14 @@ class HistoryCV(unittest.TestCase):
         self.assertEqual(folds, split([str(i) for i in reversed(range(28))]))
 
     def test_summary_counts_failures_as_incorrect(self):
-        rows = [("BEM-1 + history", "a", 10, False, 8), ("BEM-1", "a", 10, True, 0)]
+        rows = [("BEM-1 + history relaxed", "a", 10, False, 8, 2, 1),
+                ("BEM-1", "a", 10, True, 0, 0, 0)]
         result = summarize(rows)
+        learned = result["BEM-1 + history relaxed"]
+        self.assertEqual([learned[k] for k in ("covered", "released", "stretched")], [10, 2, 1])
+        self.assertEqual(result["BEM-1"]["covered"], 0)
+        with self.assertRaises(ValueError):
+            summarize(rows + [("BEM-1", "a", 5, False, 5, 0, 0)])
         self.assertEqual(result["BEM-1"]["accuracy"], 0)
         self.assertEqual(result["BEM-1"]["failed_windows"], 1)
         self.assertEqual(result["BEM-1"]["gain_ci95"], (0.8, 0.8))

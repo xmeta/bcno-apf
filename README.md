@@ -86,9 +86,9 @@ cargo run --release -- train-context model.bem2 piece1.musicxml --next piece2.mu
     bcno-apf train-history model.history --score-list scores.txt
     bcno-apf input.musicxml output.musicxml --history-model model.history
 
-指番号付き楽譜から「直前の2音でどの指を使ったか」と音程、白鍵・黒鍵の統計を学び、BEM-1のコストに加えます。手の制約と厳密探索はそのままです。指番号のない音があっても学習できます。`--classic`、`--context-model`、`--auto-hands` とは併用できません。学習済みモデルは同梱していません。
+指番号付き楽譜から「直前の2音でどの指を使ったか」と音程、白鍵・黒鍵の統計を学び、BEM-1のコストに加えます。手の制約と、解がないときの緩和の条件は変わりません。指番号のない音があっても学習できます。`--classic`、`--context-model`、`--auto-hands` とは併用できません。学習済みモデルは同梱していません。
 
-PianoVAMの学習用録音での交差検証では、自動ラベルとの一致率がBEM-1の74.4%から76.9%に上がりました（中村HMM 2次は73.5%）。人手ラベルでは未測定です。[評価記録](evaluation/history.md)を参照してください。
+PianoVAMの学習用録音での交差検証では、自動ラベルとの一致率がBEM-1の74.4%から76.9%に上がりました（中村HMM 2次は73.5%）。同じ分割で方式を選んだ探索的な結果で、人手ラベルでは未測定です。[評価記録](evaluation/history.md)を参照してください。
 
 ## 指番号付き楽譜から重みを学習する
 
