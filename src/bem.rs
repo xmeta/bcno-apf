@@ -429,8 +429,20 @@ fn mono_limited(
     pins: &[Option<usize>],
     clock: &Clock,
     model: impl Fn(&Attack, bool) -> Features,
+    limits: Option<SearchLimits>,
+    history: Option<&history::Potentials>,
+) -> Result<Plan, SearchFailure> {
+    mono_objective(notes, pins, clock, model, limits, history, |_, _| 0)
+}
+
+fn mono_objective(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    model: impl Fn(&Attack, bool) -> Features,
     mut limits: Option<SearchLimits>,
     history: Option<&history::Potentials>,
+    extra_cost: impl Fn(Features, i64) -> i64,
 ) -> Result<Plan, SearchFailure> {
     let capacity = limits.map_or(notes.len(), |l| notes.len().min(l.trace));
     let mut parents = Vec::with_capacity(capacity);
@@ -478,7 +490,7 @@ fn mono_limited(
                         Some(h) => h.pair(t, j, f),
                         None => 0,
                     };
-                    cost(a, weights) + learned
+                    cost(a, weights) + learned + extra_cost(a, attack.ms)
                 });
                 let extra = if t < 2 {
                     0
@@ -541,7 +553,7 @@ fn mono_limited(
         if let Some(history) = history {
             replay += history.advance(&mut new, t, &[f]);
         }
-        replay += cost(a, model(&attack, t == 0));
+        replay += cost(a, model(&attack, t == 0)) + extra_cost(a, attack.ms);
         state = new;
         prev = n.on;
         for (x, y) in features.iter_mut().zip(a) {

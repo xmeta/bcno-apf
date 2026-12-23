@@ -157,3 +157,47 @@ fn zero_weight_matches_existing_solver() {
         assert!(value >= baseline.total_cost);
     }
 }
+
+#[test]
+fn mono_matches_exhaustive_motion_reference() {
+    use super::mono_objective;
+    let clock = Clock {
+        divisions: 480,
+        ..Clock::default()
+    };
+    for pitches in [
+        [60, 64, 67, 62],
+        [60, 72, 60, 72],
+        [60, 61, 62, 63],
+        [72, 60, 64, 61],
+    ] {
+        for interval in [20, 120, 480, 120000] {
+            let notes: Vec<_> = pitches
+                .into_iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let on = i as i32 * interval;
+                    Note { p, on, off: on + 1 }
+                })
+                .collect();
+            for weight in [0, 1, 10, 100] {
+                for pins in [[None; 4], [Some(0), None, None, Some(4)]] {
+                    let plan = mono_objective(
+                        &notes,
+                        &pins,
+                        &clock,
+                        |_, _| DEFAULT,
+                        None,
+                        None,
+                        |a, ms| weight * motion_cost(a[1] as u32, ms as u32).unwrap() as i64,
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        Some((plan.total_cost, plan.path)),
+                        reference(&notes, &pins, &clock, weight)
+                    );
+                }
+            }
+        }
+    }
+}
