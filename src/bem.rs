@@ -1682,3 +1682,48 @@ mod relaxed {
         assert!(hard > 20 && soft > 20, "{hard} {soft}");
     }
 }
+
+#[cfg(test)]
+pub(crate) fn motion_evaluate(
+    notes: &[Note],
+    clock: &Clock,
+    variant: usize,
+    weight: i64,
+) -> Result<Plan, SearchFailure> {
+    assert!(variant < 4 && (0..=1000).contains(&weight));
+    let pins = vec![None; notes.len()];
+    let mut weights = DEFAULT;
+    if variant >= 2 {
+        weights[7] = 0;
+    }
+    if variant == 3 {
+        weights[1] = 0;
+    }
+    let extra = |d: i64, ms: i64| {
+        if variant == 0 {
+            0
+        } else {
+            weight * motion_research::motion_cost(d as u32, ms as u32).unwrap() as i64
+        }
+    };
+    let mut limits = Some(SearchLimits {
+        transitions: 10_000_000,
+        states: 10_000,
+        trace: 1_000_000,
+    });
+    if monophonic(notes) {
+        mono_objective(notes, &pins, clock, |_, _| weights, limits, None, extra)
+    } else {
+        sparse_objective(
+            notes,
+            &pins,
+            clock,
+            None,
+            |_, _| weights,
+            &mut limits,
+            None,
+            None,
+            extra,
+        )
+    }
+}
