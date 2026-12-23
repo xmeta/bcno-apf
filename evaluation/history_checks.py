@@ -156,7 +156,7 @@ def main():
     before = digest(args.audit)
     audit = json.loads(args.audit.read_text(encoding="utf-8"))
     check_audit(args.root, audit)
-    result = dict(protocol=f"pianovam-history-{args.check}-v3", audit_sha256=before)
+    result = dict(protocol=f"pianovam-history-{args.check}-v4", audit_sha256=before)
     if args.check == "refit":
         if not args.binary or not args.works:
             p.error("refit needs --binary and --works")
@@ -170,11 +170,17 @@ def main():
             p.error("works needs --works")
         pitches = {key: [k[3] for k, _ in sorted(notes, key=lambda n: n[0])]
                    for key, notes, _, _ in load(args.root, audit, "train")}
+        manifest = digest(args.works)
         works = load_works(args.root, audit, args.works, pitches)
         rows = shared_sequences(pitches, works)
-        result.update(works_sha256=digest(args.works), pairs=rows, largest_share={
-            "same work": max(r[0] for r in rows if r[2]),
-            "different works": max(r[0] for r in rows if not r[2])})
+        if digest(args.works) != manifest:
+            raise ValueError("work manifest changed during the run")
+        result.update(works_sha256=manifest, pairs=rows, summary={
+            label: dict(pairs=len(part), sharing_none=sum(r[0] == 0 for r in part),
+                        no_sequences=sum(r[1] == 0 for r in part),
+                        largest_share=max(r[0] for r in part))
+            for label, part in (("same work", [r for r in rows if r[2]]),
+                                ("different works", [r for r in rows if not r[2]]))})
     else:
         rows = labels(args.root, audit)
         result.update(recordings=rows, total={k: sum(r[k] for r in rows.values())

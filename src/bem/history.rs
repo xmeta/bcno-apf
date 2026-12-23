@@ -4,37 +4,94 @@
 //! from the fingers of the two notes before it, as in an order-2 fingering HMM:
 //! the pair table holds `-ln P(f | g) P(step, key colours | g, f)`, the triple
 //! table `-ln (P(f | e, g) / P(f | g)) P(two-note step | e, f)`.
-use super::{Fingers, State};
+use super::{Clock, State};
 use crate::Note;
 
 const FORMAT: &str = "BEM-1-history-v1";
 pub const MAX_BYTES: usize = 1 << 20;
 /// Table units per nat. BEM weights are multiplied by `WEIGHT_FACTOR` to match.
-const UNITS: f64 = 100.;
+pub(super) const UNITS: f64 = 100.;
 pub const WEIGHT_FACTOR: i64 = 10;
 // Table entries are bounded so that total costs cannot overflow.
-const MAX_COST: i64 = 5000;
+pub(super) const MAX_COST: i64 = 5000;
 // Steps are clamped to two octaves either way.
 const REACH: i32 = 24;
-const STEPS: usize = 2 * REACH as usize + 1;
+pub(super) const STEPS: usize = 2 * REACH as usize + 1;
 const PAIR: usize = 5 * 5 * 4 * STEPS;
 const TRIPLE: usize = 5 * 5 * 5 * STEPS;
 
-/// The two most recent notes with their fingers, latest first. Packed because
-/// every search state carries it, also when no history model is used.
+/// Fingers of the two most recent notes, latest first; zero means no note.
+/// Every search state carries it, also when no learned model is used.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(super) struct Recent([u16; 2]);
-// Keeps reflected pitches nonnegative; zero is reserved for "no note".
-const OFFSET: i32 = 1000;
+pub(super) struct Recent([u8; 2]);
 
 impl Recent {
-    fn get(self, age: usize) -> Option<(i32, usize)> {
-        let v = usize::from(self.0[age]).checked_sub(1)?;
-        Some(((v / 5) as i32 - OFFSET, v % 5))
+    fn get(self, age: usize) -> Option<usize> {
+        usize::from(self.0[age]).checked_sub(1)
     }
-    fn push(&mut self, p: i32, f: usize) {
-        let p = (p.clamp(-OFFSET, OFFSET) + OFFSET) as usize;
-        self.0 = [(p * 5 + f + 1) as u16, self.0[0]];
+    fn push(&mut self, f: usize) {
+        self.0 = [f as u8 + 1, self.0[0]];
+    }
+}
+
+/// Learned costs of one hand, looked up by note before the search starts.
+#[derive(Default)]
+pub(super) struct Potentials {
+    pub(super) first: [i32; 5],
+    // Rows of [last finger][finger] and [finger before last][last finger][finger].
+    pub(super) pair: Vec<[i32; 25]>,
+    pub(super) triple: Vec<[i32; 125]>,
+}
+impl Potentials {
+    /// Cost of finger `f` on note `t` right after finger `g`, if there is one.
+    pub(super) fn pair(&self, t: usize, g: usize, f: usize) -> i64 {
+        i64::from(if t == 0 {
+            self.first[f]
+        } else {
+            self.pair[t][g * 5 + f]
+        })
+    }
+
+    /// Extra cost of finger `f` on note `t` after finger `e` and then `g`.
+    pub(super) fn triple(&self, t: usize, e: usize, g: usize, f: usize) -> i64 {
+        i64::from(self.triple[t][(e * 5 + g) * 5 + f])
+    }
+
+    /// Cost of an attack of notes starting at `start`; records its fingers.
+    pub(super) fn advance(&self, state: &mut State, start: usize, fingers: &[usize]) -> i64 {
+        let mut total = 0;
+        for (t, &f) in (start..).zip(fingers) {
+            let last = state.recent.get(0);
+            total += self.pair(t, last.unwrap_or(0), f);
+            if let (Some(g), Some(e)) = (last, state.recent.get(1)) {
+                total += self.triple(t, e, g, f);
+            }
+            state.recent.push(f);
+        }
+        total
+    }
+}
+
+/// A model file for `--history-model`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Learned {
+    History(History),
+    Window(super::window::Window),
+}
+impl Learned {
+    pub fn decode(text: &str) -> Option<Self> {
+        let mut lines = text.lines();
+        if lines.next() == Some(super::window::FORMAT) {
+            return super::window::Window::decode(lines).map(Self::Window);
+        }
+        History::decode(text).map(Self::History)
+    }
+
+    pub(super) fn potentials(&self, notes: &[Note], clock: &Clock) -> Potentials {
+        match self {
+            Self::History(h) => h.potentials(notes),
+            Self::Window(w) => w.potentials(notes, clock),
+        }
     }
 }
 
@@ -44,11 +101,11 @@ pub struct History {
     triple: Vec<i64>,
 }
 
-fn step(from: i32, to: i32) -> usize {
+pub(super) fn step(from: i32, to: i32) -> usize {
     ((to - from).clamp(-REACH, REACH) + REACH) as usize
 }
-fn colours(from: i32, to: i32) -> usize {
-    let black = |p: i32| usize::from(matches!(p % 12, 1 | 3 | 6 | 8 | 10));
+pub(super) fn colours(from: i32, to: i32) -> usize {
+    let black = |p: i32| usize::from(matches!(p.rem_euclid(12), 1 | 3 | 6 | 8 | 10));
     2 * black(from) + black(to)
 }
 fn pair_index(g: usize, f: usize, colours: usize, step: usize) -> usize {
@@ -150,29 +207,27 @@ impl Counts {
 }
 
 impl History {
-    /// Cost of finger `f` on pitch `to` right after finger `g` on pitch `from`.
-    pub(super) fn pair(&self, from: i32, g: usize, to: i32, f: usize) -> i64 {
-        self.pair[pair_index(g, f, colours(from, to), step(from, to))]
-    }
-
-    /// Cost of finger `f` on `to` after finger `e` on `from` and then finger `g`.
-    pub(super) fn triple(&self, from: i32, e: usize, g: usize, to: i32, f: usize) -> i64 {
-        self.triple[triple_index(e, g, f, step(from, to))]
-    }
-
-    /// Cost of one attack; records its notes in `state`.
-    pub(super) fn advance(&self, state: &mut State, notes: &[Note], fingers: Fingers) -> i64 {
-        let mut total = 0;
-        for (n, f) in notes.iter().zip(fingers) {
-            if let Some((p, g)) = state.recent.get(0) {
-                total += self.pair(p, g, n.p, f);
-                if let Some((q, e)) = state.recent.get(1) {
-                    total += self.triple(q, e, g, n.p, f);
-                }
-            }
-            state.recent.push(n.p, f);
+    fn potentials(&self, notes: &[Note]) -> Potentials {
+        let row = |t: usize| {
+            let Some(from) = t.checked_sub(1).map(|i| notes[i].p) else {
+                return [0; 25];
+            };
+            let to = notes[t].p;
+            let (c, d) = (colours(from, to), step(from, to));
+            std::array::from_fn(|k| self.pair[pair_index(k / 5, k % 5, c, d)] as i32)
+        };
+        let wide = |t: usize| {
+            let Some(from) = t.checked_sub(2).map(|i| notes[i].p) else {
+                return [0; 125];
+            };
+            let d = step(from, notes[t].p);
+            std::array::from_fn(|k| self.triple[triple_index(k / 25, k / 5 % 5, k % 5, d)] as i32)
+        };
+        Potentials {
+            first: [0; 5],
+            pair: (0..notes.len()).map(row).collect(),
+            triple: (0..notes.len()).map(wide).collect(),
         }
-        total
     }
 
     #[cfg(test)]
@@ -216,7 +271,7 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bem::{solve_history, Clock, DEFAULT};
+    use crate::bem::{solve_history, DEFAULT};
 
     fn line(pitches: &[i32]) -> Vec<Note> {
         let note = |(i, &p)| Note {
@@ -273,7 +328,7 @@ mod tests {
 
     #[test]
     fn search_matches_enumeration() {
-        let model = model();
+        let model = Learned::History(model());
         let mut seed = 5u32;
         let mut draw = |n: u32| {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -307,7 +362,7 @@ mod tests {
 
     #[test]
     fn monophonic_search_matches_general_search() {
-        let model = model();
+        let model = Learned::History(model());
         let mut seed = 11u32;
         let mut draw = |n: u32| {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -332,18 +387,16 @@ mod tests {
     #[test]
     fn costs_come_from_the_last_two_notes() {
         let model = model();
-        let notes = line(&[60, 62, 64]);
+        let costs = model.potentials(&line(&[60, 62, 64]));
         let mut state = State::default();
-        let costs = [0, 1, 2].map(|i| model.advance(&mut state, &notes[i..=i], [i; 5]));
+        let found = [0, 1, 2].map(|i| costs.advance(&mut state, i, &[i]));
         let second = model.pair[pair_index(0, 1, 0, step(60, 62))];
         let third = model.pair[pair_index(1, 2, 0, step(62, 64))]
             + model.triple[triple_index(0, 1, 2, step(60, 64))];
-        assert_eq!(costs, [0, second, third]);
-        assert_eq!(state.recent.get(0), Some((64, 2)));
-        assert_eq!(state.recent.get(1), Some((62, 1)));
-        for p in [-128, 0, 127] {
-            state.recent.push(p, 4);
-            assert_eq!(state.recent.get(0), Some((p, 4)));
-        }
+        assert_eq!(found, [0, second, third]);
+        assert_eq!(
+            (state.recent.get(0), state.recent.get(1)),
+            (Some(2), Some(1))
+        );
     }
 }

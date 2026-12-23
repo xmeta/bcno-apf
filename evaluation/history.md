@@ -1,7 +1,11 @@
-# Finger-history model (2026-12-23)
+# Learned models added to BEM-1 (2026-12-23)
 
-`--history-model` adds the cost of an order-2 fingering HMM to BEM-1 inside the
-same exact search. `src/bem/history.rs` defines the two tables. Costs are
+Two models can be given to `--history-model`: a table of finger statistics, and a
+small network. Both add costs inside the same exact search.
+
+## Finger statistics
+
+The first adds the cost of an order-2 fingering HMM. `src/bem/history.rs` defines the two tables. Costs are
 natural-log probabilities with no fitted mixing weight: 100 units per nat, with
 the BEM-1 weights multiplied by 10.
 
@@ -15,7 +19,8 @@ notes in total.
 `works.json` is a private manifest that names the work of each recording. It was
 checked by hand against the metadata, and any missing, extra or differently
 spelled entry stops the run; nothing is matched automatically. This run used
-SHA-256 `848f69e1ab71...`. The notes agree with it:
+SHA-256
+`848f69e1ab710c69e28d06a249ab7c3858ccbfb3cc80bc4f76dc19650db19fc2`. The notes agree with it:
 
     python evaluation/history_checks.py works ROOT split-audit.json out.json --works works.json
 
@@ -71,6 +76,56 @@ Limits:
   stops at 10 million notes.
 - `history_cv.py` records the recordings and model hash of each fold. It needs a
   platform with `fork`, such as Linux.
+
+## Network over neighbouring notes
+
+    python evaluation/history_cv.py ROOT split-audit.json works.json target/release/bcno-apf out.json --window --seed 0 --chirality CLONE
+
+For each note, a network of three layers (98 inputs, 96 and 48 hidden units) reads
+the four notes on each side: intervals, time gaps, overlaps and key colours. It
+gives a cost to each pair of previous finger and finger. Two tables add costs for
+the interval to the last note and to the one before it. `src/bem/window.rs` defines
+the model; `evaluation/window_model.py` trains it as a conditional random field, so
+it learns to rank whole fingerings instead of counting transitions.
+
+Same folds, windows and labels as above:
+
+| System | Agreement | Notes covered | Agreement where covered | Released notes / stretched pairs |
+|---|---:|---:|---:|---:|
+| BEM-1 + network strict | 64.5% | 9,631 | 80.1% | 0 / 0 |
+| BEM-1 + network relaxed | 79.2% | 11,970 | 79.2% | 129 / 0 |
+
+BEM-1 + network relaxed is +5.0 points over BEM-1 relaxed (95% paired bootstrap over
+works +3.6 to +6.7, ahead on all 13 works), +4.6 over the statistics (+2.5 to +7.2,
+10 of 13) and +8.5 over the HMM (+4.5 to +11.6, 12 of 13). These are for training
+seed 0, fixed in advance; seeds 1 and 2 gave 78.9% and 79.2%, again ahead of BEM-1
+on all 13 works.
+
+Limits:
+
+- Exploratory. Two network types and one directly trained table were compared on
+  these folds without BEM-1, and the best one was kept. The number of epochs, the
+  learning rate and the other training settings were set once, not searched.
+- The weight of BEM-1 against the network keeps the earlier factor of 10. A scan on
+  the same folds gave 78.6% to 80.0% for factors 0 to 20, highest at 3 and with no
+  clear difference, so it was not changed. Without BEM-1's costs, but with its hand
+  limits, the network alone gets 79.6%.
+- One pianist plays 21 of the 30 recordings. The network may have learned that
+  player's habits, and the gain on other pianists is unknown.
+- It has not been scored on the human labels, or against the neural systems in
+  [external.md](external.md) on these folds.
+
+`test_window.py` checks the search against a separate enumeration of every path with
+its own implementation of the network, and the training code against the same
+implementation (the latter only where torch is installed, so not in CI). The runs
+used binary `6b0ec29f7176...`.
+
+Cost of the network, same binary with and without it, medians of 40 runs:
+
+| Synthetic right-hand score | Without | With |
+|---|---:|---:|
+| 1,509 notes, chords and overlaps | 42.5 ms | 48.2 ms |
+| 3,000 notes, single line | 27.5 ms | 34.6 ms |
 
 ## Refitting the BEM-1 weights: no gain shown
 

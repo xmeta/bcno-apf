@@ -80,15 +80,30 @@ cargo run --release -- train-context model.bem2 piece1.musicxml --next piece2.mu
 - 学習結果は標準エラーへ `CONTEXT {JSON}` の1行で出力します。`initial_objective`（初期）、`final_objective`（最終）、`quantized_objective`（量子化後）、`updates`（更新回数）、`stop`（停止理由）、`projected_residual`（射影残差）、`resources`（学習消費資源）、`quantized_resources`（量子化後評価の消費資源）、`data_id`（学習データ識別子）、`model_version`（`BEM-2-context-v1`）、`binary_version` と `binary_commit`（バイナリのパッケージ版とビルド時の Git コミット）、`weights` を含みます。`data_id` は検証・重複除去・整列後のデータ（音符、テンポ、参照）の FNV-1a 64 ビット値です。コミットはビルド時に取得し、追跡ファイルに未コミットの変更があれば `-dirty` を付けます。Git の状態確認に失敗した場合は clean とみなさず `-dirty-unknown` を付けます。`BCNO_GIT_COMMIT` 環境変数で上書きでき、Git 情報を取得できない場合は `unknown` です。インクリメンタルビルドでも worktree を含む Git の HEAD・ブランチ参照・reflog・追跡ファイル変更を追跡して再埋め込みします。
 - 学習入力は最大4096音/手で、文脈依存の入力検証と同じ制約で検証します。この学習CLIは PIG などの外部データを自動取得せず、実曲での精度改善は未検証です。
 
-## 指の移り方の統計（実験的）
+## 学習したモデルをBEM-1に加える（実験的）
 
     bcno-apf train-history model.history annotated1.musicxml annotated2.musicxml
     bcno-apf train-history model.history --score-list scores.txt
     bcno-apf input.musicxml output.musicxml --history-model model.history
 
-指番号付き楽譜から「直前の2音でどの指を使ったか」と音程、白鍵・黒鍵の統計を学び、BEM-1のコストに加えます。手の制約と、解がないときの緩和の条件は変わりません。指番号のない音があっても学習できます。`--classic`、`--context-model`、`--auto-hands` とは併用できません。学習済みモデルは同梱していません。
+指番号付き楽譜から「直前の2音でどの指を使ったか」と音程、白鍵・黒鍵の統計を学び、BEM-1のコストに加えます。指番号のない音があっても学習できます。`--classic`、`--context-model`、`--auto-hands` とは併用できません。学習済みモデルは同梱していません。
 
-学習していない曲に対する精度の向上は、まだ確認できていません。PianoVAMの学習用録音を曲ごとに分けた交差検証では、自動ラベルとの一致率はBEM-1の74.2%に対して74.6%で、差は誤差の範囲です。以前ここに載せた76.9%は、同じ曲の別録音が学習側と採点側の両方に入った測り方によるもので、取り消します。[評価記録](evaluation/history.md)を参照してください。
+`--history-model` には、前後4音ずつを見る小さなニューラルネットも渡せます。学習はPythonで行います（numpyとtorchが必要）。
+
+    python evaluation/window_model.py PIANOVAM_ROOT split-audit.json model.window
+
+どちらのモデルでも、手の制約と、解がないときの緩和の条件は変わりません。
+
+PianoVAMの学習用録音を曲ごとに分けた交差検証での、自動ラベルとの一致率は次のとおりです。
+
+| 方式 | 一致率 |
+|---|---:|
+| BEM-1＋ニューラルネット | 79.2% |
+| BEM-1＋統計 | 74.6% |
+| BEM-1 | 74.2% |
+| 中村HMM 2次 | 70.7% |
+
+ニューラルネットの上乗せは+5.0ポイント（95%区間 +3.6〜+6.7）です。同じ分割を見ながら方式を選んだ探索的な結果で、録音の大半は一人の奏者のものです。人手ラベルでは未測定です。統計だけの差は誤差の範囲です。[評価記録](evaluation/history.md)を参照してください。
 
 ## 指番号付き楽譜から重みを学習する
 

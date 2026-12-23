@@ -58,7 +58,8 @@ class HistoryCV(unittest.TestCase):
         self.assertEqual(check(good), {"a": "mozart: k.545", "b": "mozart: k.545"})
         for bad in ({"a": good["a"]}, dict(good, c=good["a"]),
                     dict(good, a=dict(good["a"], piece="K 545")),
-                    dict(good, a=dict(good["a"], work="")),
+                    dict(good, a=dict(good["a"], work="")), dict(good, a=dict(good["a"], work=1)),
+                    dict(good, a="work"), [],
                     dict(good, a=dict(good["a"], work="Mozart: K.545")),
                     json.dumps(good)[:-1] + ', "a": ' + json.dumps(good["a"]) + "}"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):

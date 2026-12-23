@@ -4,6 +4,7 @@ pub mod crf;
 pub mod history;
 #[allow(dead_code)]
 pub(crate) mod joint;
+mod window;
 use crate::{x, Note};
 use std::collections::HashMap;
 
@@ -427,7 +428,7 @@ fn mono_limited(
     clock: &Clock,
     model: impl Fn(&Attack, bool) -> Features,
     mut limits: Option<SearchLimits>,
-    history: Option<&history::History>,
+    history: Option<&history::Potentials>,
 ) -> Result<Plan, SearchFailure> {
     let capacity = limits.map_or(notes.len(), |l| notes.len().min(l.trace));
     let mut parents = Vec::with_capacity(capacity);
@@ -472,8 +473,8 @@ fn mono_limited(
                     state.prior = None;
                     next[f] = state;
                     let learned = match history {
-                        Some(h) if t > 0 => h.pair(notes[t - 1].p, j, n.p, f),
-                        _ => 0,
+                        Some(h) => h.pair(t, j, f),
+                        None => 0,
                     };
                     cost(a, weights) + learned
                 });
@@ -482,7 +483,7 @@ fn mono_limited(
                 } else {
                     let e = id / 5;
                     turn(notes[t - 2].p, notes[t - 1].p, n.p, e, j, f) * weights[6]
-                        + history.map_or(0, |h| h.triple(notes[t - 2].p, e, j, n.p, f))
+                        + history.map_or(0, |h| h.triple(t, e, j, f))
                 };
                 let v = costs[id] + edge + extra;
                 let k = j * 5 + f;
@@ -536,7 +537,7 @@ fn mono_limited(
             .advance(state, [f; 5])
             .ok_or(SearchFailure::VerificationFailed)?;
         if let Some(history) = history {
-            replay += history.advance(&mut new, attack.notes, [f; 5]);
+            replay += history.advance(&mut new, t, &[f]);
         }
         replay += cost(a, model(&attack, t == 0));
         state = new;
@@ -598,12 +599,14 @@ pub fn solve_history(
     width: Option<usize>,
     weights: Features,
     relaxed: bool,
-    history: Option<&history::History>,
+    history: Option<&history::Learned>,
 ) -> Result<Plan, String> {
     if notes.len() != pins.len() {
         return Err("note/pin length mismatch".into());
     }
-    if history.is_some() {
+    if let Some(learned) = history {
+        let costs = learned.potentials(notes, clock);
+        let history = Some(&costs);
         let weights = weights.map(|w| w * history::WEIGHT_FACTOR);
         let model = |_: &Attack, _| weights;
         if width.is_none() && monophonic(notes) {
@@ -765,7 +768,7 @@ fn sparse_or_relaxed(
     model: impl Fn(&Attack, bool) -> Features,
     mut limits: Option<SearchLimits>,
     relaxed: bool,
-    history: Option<&history::History>,
+    history: Option<&history::Potentials>,
 ) -> Result<Plan, SearchFailure> {
     let hard = sparse_search(
         notes,
@@ -810,7 +813,7 @@ fn sparse_search(
     model: impl Fn(&Attack, bool) -> Features,
     limits: &mut Option<SearchLimits>,
     relax: Option<Relaxation>,
-    history: Option<&history::History>,
+    history: Option<&history::Potentials>,
 ) -> Result<Plan, SearchFailure> {
     let mut truncated = false;
     let mut layer = vec![(State::default(), 0i64, usize::MAX)];
@@ -860,7 +863,7 @@ fn sparse_search(
                     }
                 };
                 if let Some(history) = history {
-                    extra += history.advance(&mut s, attack.notes, fs);
+                    extra += history.advance(&mut s, start, &fs[..end - start]);
                 }
                 {
                     let item = (total + cost(a, weights) + extra, rank, fs, parent);
@@ -942,7 +945,7 @@ fn sparse_search(
         };
         replay += cost(a, weights);
         if let Some(history) = history {
-            replay += history.advance(&mut next, attack.notes, fs);
+            replay += history.advance(&mut next, path.len(), &fs[..attack.notes.len()]);
         }
         state = next;
         for (v, t) in features.iter_mut().zip(a) {

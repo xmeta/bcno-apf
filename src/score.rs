@@ -21,6 +21,7 @@ bcno-apf release-context REF.xml
 bcno-apf export-partial-context REF.xml OUTPUT.xml
 bcno-apf train-history MODEL SCORE1.xml [SCORE2.xml ...] | --score-list FILE
   指の移り方の統計を学習し、--history-model で BEM-1 に加える。
+  前後の音も見るモデルは evaluation/window_model.py で学習する。
   文脈依存CRF学習（train-context）。単一REFは未指定指を自由ラベル、複数REFは同曲の完全な代替。
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
   手の制約を満たす運指がない場合は制約を緩めて出力。--strict でエラーにする。
@@ -760,7 +761,7 @@ struct Model {
     // Fall back to penalized fingerings where the hard limits allow none.
     relaxed: bool,
     // Learned finger-history costs added to BEM-1.
-    history: Option<&'static bem::history::History>,
+    history: Option<&'static bem::history::Learned>,
 }
 // A fixed staff split can put two voices of one staff in the same hand. If
 // their intervals overlap beyond the playable span, move the later voice to
@@ -1347,9 +1348,9 @@ fn read_model(file: &str, limit: usize) -> Result<String> {
     String::from_utf8(bytes).map_err(|e| format!("{file}: {e}"))
 }
 
-fn load_history(file: &str) -> Result<&'static bem::history::History> {
+fn load_history(file: &str) -> Result<&'static bem::history::Learned> {
     let text = read_model(file, bem::history::MAX_BYTES)?;
-    let model = bem::history::History::decode(&text)
+    let model = bem::history::Learned::decode(&text)
         .ok_or_else(|| format!("{file}: invalid history model"))?;
     // One model per process, kept until exit.
     Ok(Box::leak(Box::new(model)))
