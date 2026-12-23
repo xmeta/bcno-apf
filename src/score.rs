@@ -6,7 +6,7 @@ mod midi;
 mod mxl;
 
 type Result<T> = std::result::Result<T, String>;
-const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps] [--strict]
+const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps] [--strict | --relaxation-report FILE.json]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} --context-model FILE [--left | --split-midi N | --two-parts] [--beam N] [--bpm N]
   --context-model は BEM-2 文脈依存モデル（MusicXML/MXL の固定手のみ）。
@@ -22,6 +22,7 @@ bcno-apf export-partial-context REF.xml OUTPUT.xml
   文脈依存CRF学習。単一REFは未指定指を自由ラベル、複数REFは同曲の完全な代替。
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
   手の制約を満たす運指がない場合は制約を緩めて出力。--strict でエラーにする。
+  --relaxation-report は緩めた音（早く離す時刻、開きの超過）を JSON で書き出す。
   既定は厳密探索。--beam N で探索幅を制限。出力先は新規ファイル。
 bcno-apf bench    合成データのベンチマーク";
 
@@ -119,6 +120,7 @@ pub fn run() -> Result<()> {
         ..Default::default()
     };
     let mut opts = args[2..].iter();
+    let mut report_file = None;
     let mut left = false;
     let mut auto_hands = false;
     let mut reattack = false;
@@ -152,6 +154,7 @@ pub fn run() -> Result<()> {
                 );
             }
             "--strict" => model.relaxed = false,
+            "--relaxation-report" => report_file = Some(opts.next().ok_or(HELP)?),
             "--two-parts" => model.two_parts = true,
             "--repair-staff-overlaps" => model.repair_staff_overlaps = true,
             "--split-midi" => {
@@ -178,6 +181,12 @@ pub fn run() -> Result<()> {
     }
     if !model.relaxed && (model.classic || auto_hands) {
         return Err("--strict cannot be combined with --classic or --auto-hands".into());
+    }
+    if report_file.is_some() && (!model.relaxed || model.classic || auto_hands) {
+        return Err(
+            "--relaxation-report cannot be combined with --strict, --classic or --auto-hands"
+                .into(),
+        );
     }
     if left && model.split.is_some() {
         return Err("--left and --split-midi are mutually exclusive".into());
@@ -254,10 +263,14 @@ pub fn run() -> Result<()> {
         return file.write_all(output.as_bytes()).map_err(|e| e.to_string());
     }
     if midi::is_midi(&args[0]) {
-        return midi::run(&args[0], &args[1], left, width, model);
+        return midi::run(&args[0], &args[1], left, width, model, report_file);
     }
     let input = mxl::read(&args[0])?;
-    let (output, count) = generate(&input, left, width, model)?;
+    let mut report = RelaxationReport::default();
+    let (output, count) = generate(&input, left, width, model, &mut report)?;
+    if let Some(file) = report_file {
+        report.write(file)?;
+    }
     mxl::write(&args[1], &output)?;
     println!("指番号を{count}個追加しました → {}", args[1]);
     Ok(())
@@ -667,7 +680,7 @@ fn two_parts_explicit() {
         two_parts: true,
         ..Default::default()
     };
-    let (out, count) = generate(xml, false, None, model).unwrap();
+    let (out, count) = generate_quiet(xml, false, None, model).unwrap();
     assert_eq!(count, 2);
     let doc = parse_xml(&out).unwrap();
     let hands = extract_two(&doc, &mut bem::Clock::default()).unwrap();
@@ -675,7 +688,7 @@ fn two_parts_explicit() {
     assert_eq!(hands[1][0].note.p, 88);
     assert!(hands.iter().all(|h| h.len() == 1 && h[0].fixed.is_some()));
     let bad = xml.replacen("<divisions>4", "<divisions>8", 1);
-    assert!(generate(
+    assert!(generate_quiet(
         &bad,
         false,
         None,
@@ -716,7 +729,7 @@ fn two_parts_measure_alignment() {
 
 #[cfg(test)]
 fn annotate(input: &str, left: bool, width: Option<usize>) -> Result<(String, usize)> {
-    generate(input, left, width, Model::default())
+    generate_quiet(input, left, width, Model::default())
 }
 
 #[derive(Default)]
@@ -935,8 +948,8 @@ fn fixed_staff_repair_moves_conflicting_later_voice_for_bem1_and_bem2() {
         repair_staff_overlaps: true,
         ..Default::default()
     };
-    let (out1, count1) = generate(xml, false, None, model1).unwrap();
-    let (out2, count2) = generate(xml, false, None, model2).unwrap();
+    let (out1, count1) = generate_quiet(xml, false, None, model1).unwrap();
+    let (out2, count2) = generate_quiet(xml, false, None, model2).unwrap();
     assert_eq!(count1, 3);
     assert_eq!(count2, 3);
     assert_eq!(out1, out2);
@@ -947,13 +960,13 @@ fn fixed_staff_repair_moves_conflicting_later_voice_for_bem1_and_bem2() {
         .find(|n| n.has_tag_name("note") && child(*n, "voice").and_then(|v| v.text()) == Some("2"))
         .unwrap();
     assert_eq!(child(moved, "staff").and_then(|v| v.text()), Some("2"));
-    assert!(generate(&out1, false, None, Model::default()).is_ok());
-    assert!(generate(xml, false, None, Model::default()).is_err());
+    assert!(generate_quiet(&out1, false, None, Model::default()).is_ok());
+    assert!(generate_quiet(xml, false, None, Model::default()).is_err());
     let pinned = xml.replace(
         "<voice>2</voice>",
         "<voice>2</voice><notations><technical><fingering>2</fingering></technical></notations>",
     );
-    assert!(generate(
+    assert!(generate_quiet(
         &pinned,
         false,
         None,
@@ -967,7 +980,7 @@ fn fixed_staff_repair_moves_conflicting_later_voice_for_bem1_and_bem2() {
     let doc = parse_xml(&tied).unwrap();
     let mut hands = extract(&doc, false, &mut bem::Clock::default(), None).unwrap();
     assert_eq!(repair_fixed_staff_overlaps(&mut hands), 0);
-    assert!(generate(
+    assert!(generate_quiet(
         &tied,
         false,
         None,
@@ -992,8 +1005,8 @@ fn staff_repair_preserves_feasible_input() {
         repair_staff_overlaps: true,
         ..Default::default()
     };
-    let (a, _) = generate(xml, false, None, off).unwrap();
-    let (b, _) = generate(xml, false, None, on).unwrap();
+    let (a, _) = generate_quiet(xml, false, None, off).unwrap();
+    let (b, _) = generate_quiet(xml, false, None, on).unwrap();
     assert_eq!(a, b);
 }
 
@@ -1032,13 +1045,73 @@ fn simultaneous_same_key_normalization() {
     assert!(annotate(&bad, false, None).is_err());
 }
 
-fn report_relaxed(hand: usize, [released, stretched]: [i64; 2]) {
-    if released + stretched > 0 {
+/// Every place where the output breaks the hand limits, in written pitches.
+#[derive(Default)]
+struct RelaxationReport {
+    divisions: i32,
+    released: Vec<String>,
+    stretched: Vec<String>,
+}
+impl RelaxationReport {
+    fn add(&mut self, hand: usize, notes: &[Note], path: &[usize], relaxed: &[bem::Relaxed]) {
+        if relaxed.is_empty() {
+            return;
+        }
+        let name = ["right", "left"][hand];
+        let pitch = |i: usize| {
+            if hand == 1 {
+                124 - notes[i].p
+            } else {
+                notes[i].p
+            }
+        };
+        let (mut early, mut excess_total) = (0, 0);
+        for item in relaxed {
+            match *item {
+                bem::Relaxed::Released { note, tick } => {
+                    early += 1;
+                    let n = notes[note];
+                    self.released.push(format!(
+                        r#"{{"hand":"{name}","pitch":{},"finger":{},"onset_tick":{},"written_end_tick":{},"release_tick":{tick}}}"#,
+                        pitch(note), path[note] + 1, n.on, n.off
+                    ));
+                }
+                bem::Relaxed::Stretched { low, high, excess } => {
+                    excess_total += excess;
+                    // Reflection swaps low and high in the left hand.
+                    let (low, high) = if hand == 1 { (high, low) } else { (low, high) };
+                    self.stretched.push(format!(
+                        r#"{{"hand":"{name}","onset_tick":{},"pitches":[{},{}],"fingers":[{},{}],"excess_semitones":{excess}}}"#,
+                        notes[low].on, pitch(low), pitch(high), path[low] + 1, path[high] + 1
+                    ));
+                }
+            }
+        }
         eprintln!(
-            "注意: {}は手の制約を満たす運指がないため、制約を緩めました（早めに離す音 {released}、開きの超過 {stretched}半音）",
+            "注意: {}は手の制約を満たす運指がないため、制約を緩めました（早めに離す音 {early}、開きの超過 {excess_total}半音）",
             ["右手", "左手"][hand]
         );
     }
+
+    fn write(&self, file: &str) -> Result<()> {
+        let json = format!(
+            "{{\"schema\":\"relaxation-report-v1\",\"divisions\":{},\"released\":[{}],\"stretched\":[{}]}}\n",
+            self.divisions,
+            self.released.join(","),
+            self.stretched.join(",")
+        );
+        write_new_atomic(file, json.as_bytes())
+    }
+}
+
+#[cfg(test)]
+fn generate_quiet(
+    input: &str,
+    left: bool,
+    width: Option<usize>,
+    model: Model,
+) -> Result<(String, usize)> {
+    generate(input, left, width, model, &mut Default::default())
 }
 
 fn generate(
@@ -1046,6 +1119,7 @@ fn generate(
     left: bool,
     width: Option<usize>,
     model: Model,
+    report: &mut RelaxationReport,
 ) -> Result<(String, usize)> {
     let doc = parse_xml(input)?;
     let mut clock = bem::Clock {
@@ -1067,6 +1141,7 @@ fn generate(
     }
     // MusicXML without an explicit divisions element defaults to 1 quarter note/unit.
     clock.divisions = clock.divisions.max(1);
+    report.divisions = clock.divisions;
     let mut edits = Vec::new();
     let mut fingering_count = 0usize;
     for (hand, events) in hands.iter().enumerate() {
@@ -1078,7 +1153,7 @@ fn generate(
         } else if let Some(weights) = model.context_model {
             bem::context::solve_with(&notes, &fixed, &clock, width, weights, model.relaxed)
                 .map(|plan| {
-                    report_relaxed(hand, plan.relaxed);
+                    report.add(hand, &notes, &plan.path, &plan.relaxed);
                     Some(plan.path)
                 })
                 .map_err(|e| {
@@ -1097,7 +1172,7 @@ fn generate(
                 model.relaxed,
             )
             .map(|s| {
-                report_relaxed(hand, s.relaxed);
+                report.add(hand, &notes, &s.path, &s.relaxed);
                 Some(s.path)
             })
             .map_err(|e| {
@@ -1618,7 +1693,7 @@ mod tests {
             split: Some(60),
             ..Default::default()
         };
-        let (out, count) = generate(&xml, false, None, model).unwrap();
+        let (out, count) = generate_quiet(&xml, false, None, model).unwrap();
         assert_eq!(count, 2);
         let doc = parse_xml(&out).unwrap();
         let hands = extract(&doc, false, &mut bem::Clock::default(), Some(60)).unwrap();
@@ -1783,7 +1858,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            generate(SCORE, false, None, model).unwrap(),
+            generate_quiet(SCORE, false, None, model).unwrap(),
             annotate(SCORE, false, None).unwrap()
         );
         let model = Model {
@@ -1791,7 +1866,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            generate(SCORE, false, Some(8), model).unwrap(),
+            generate_quiet(SCORE, false, Some(8), model).unwrap(),
             annotate(SCORE, false, Some(8)).unwrap()
         );
         let xml = simple(&(note("C", "") + &note("D", "")));
@@ -1800,7 +1875,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            generate(&xml, true, None, model).unwrap(),
+            generate_quiet(&xml, true, None, model).unwrap(),
             annotate(&xml, true, None).unwrap()
         );
     }
@@ -1823,7 +1898,10 @@ mod tests {
                 ..Default::default()
             },
         ] {
-            assert_eq!(marks(&generate(&xml, false, None, m).unwrap().0), "1111");
+            assert_eq!(
+                marks(&generate_quiet(&xml, false, None, m).unwrap().0),
+                "1111"
+            );
         }
     }
 }
@@ -2121,8 +2199,8 @@ fn relaxed_fallback_is_shared_by_both_models() {
             relaxed,
             ..Default::default()
         };
-        assert!(generate(xml, false, None, model(false)).is_err());
-        let (out, count) = generate(xml, false, None, model(true)).unwrap();
+        assert!(generate_quiet(xml, false, None, model(false)).is_err());
+        let (out, count) = generate_quiet(xml, false, None, model(true)).unwrap();
         assert_eq!(count, 2);
         assert!(out.contains(">1</fingering>") && out.contains(">5</fingering>"));
     }

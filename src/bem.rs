@@ -294,9 +294,69 @@ pub struct Plan {
     pub total_cost: i64,
     pub path: Vec<usize>,
     pub features: Features,
-    // Notes released early and semitones beyond the span limits; zero when the
-    // path satisfies every hard limit.
-    pub relaxed: [i64; 2],
+    // Where the path breaks the hard limits; empty when it satisfies them all.
+    pub relaxed: Vec<Relaxed>,
+}
+
+/// One broken hard limit. Notes are indices into the solved slice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Relaxed {
+    /// The note must end at `tick`, before its written end.
+    Released { note: usize, tick: i32 },
+    /// Two notes of one attack are `excess` semitones outside the practical span.
+    Stretched {
+        low: usize,
+        high: usize,
+        excess: i64,
+    },
+}
+
+// Find every broken limit from note intervals alone, independent of DP state.
+// None means the path is not a legal relaxed fingering at all.
+fn relaxations(notes: &[Note], pins: &[Option<usize>], path: &[usize]) -> Option<Vec<Relaxed>> {
+    if notes.len() != path.len() || notes.len() != pins.len() {
+        return None;
+    }
+    let mut found = vec![];
+    // (note index, tick at which the finger lets go)
+    let mut sounding: Vec<(usize, i32)> = vec![];
+    for (i, (&n, &f)) in notes.iter().zip(path).enumerate() {
+        if f >= 5 || pins[i].is_some_and(|pin| pin != f) {
+            return None;
+        }
+        for (j, end) in &mut sounding {
+            let (v, g) = (notes[*j], path[*j]);
+            if *end <= n.on {
+                continue;
+            }
+            let rise = (n.p - v.p) * (f as i32 - g as i32).signum();
+            let excess = (f != g).then(|| open_span(f.min(g), f.max(g), rise).1);
+            if v.on == n.on {
+                // Notes of one attack are sorted by pitch and need rising fingers.
+                match excess {
+                    Some(excess) if n.p > v.p && f > g => {
+                        if excess > 0 {
+                            found.push(Relaxed::Stretched {
+                                low: *j,
+                                high: i,
+                                excess,
+                            });
+                        }
+                    }
+                    _ => return None,
+                }
+            } else if excess != Some(0) {
+                *end = n.on;
+                found.push(Relaxed::Released {
+                    note: *j,
+                    tick: n.on,
+                });
+            }
+        }
+        sounding.retain(|&(_, end)| end > n.on);
+        sounding.push((i, n.off));
+    }
+    Some(found)
 }
 fn turn(before: i32, p: i32, pitch: i32, i: usize, j: usize, f: usize) -> i64 {
     i64::from(
@@ -444,7 +504,7 @@ fn mono_limited(
         path,
         features,
         total_cost: total,
-        relaxed: [0; 2],
+        relaxed: vec![],
     })
 }
 
@@ -542,6 +602,8 @@ pub(crate) enum SearchFailure {
         occupied: usize,
         geometry: usize,
         beam: Option<usize>,
+        // The beam dropped states earlier, so a fingering may still exist.
+        truncated: bool,
     },
     VerificationFailed,
 }
@@ -573,9 +635,15 @@ impl std::fmt::Display for SearchFailure {
                 occupied,
                 geometry,
                 beam,
+                truncated,
             } => write!(
                 f,
-                "tick={tick}, model pitches={pitches:?}, pins={pins:?}, previous states={previous_states}, finger combinations={choices}, beam={beam:?}, occupied={occupied}, geometry={geometry}"
+                "tick={tick}, model pitches={pitches:?}, pins={pins:?}, previous states={previous_states}, finger combinations={choices}, beam={beam:?}, occupied={occupied}, geometry={geometry}{}",
+                if *truncated {
+                    "; the beam dropped states earlier, so a fingering may exist: use a wider beam or none"
+                } else {
+                    ""
+                }
             ),
             Self::VerificationFailed => f.write_str("search or path validation failed"),
         }
@@ -599,25 +667,30 @@ fn sparse_limited(
     clock: &Clock,
     width: Option<usize>,
     model: impl Fn(&Attack, bool) -> Features,
-    limits: Option<SearchLimits>,
+    mut limits: Option<SearchLimits>,
 ) -> Result<Plan, SearchFailure> {
-    sparse_search(notes, pins, clock, width, model, limits, None)
+    sparse_search(notes, pins, clock, width, model, &mut limits, None)
 }
 
-// Exact search under the hard limits first; only if none exists, the cheapest
-// path with penalized relaxations. Feasible inputs therefore never change.
+// Search under the hard limits first; only if they provably allow no path, the
+// cheapest path with penalized relaxations. Feasible inputs therefore never
+// change. Both searches draw on one transition budget.
 fn sparse_or_relaxed(
     notes: &[Note],
     pins: &[Option<usize>],
     clock: &Clock,
     width: Option<usize>,
     model: impl Fn(&Attack, bool) -> Features,
-    limits: Option<SearchLimits>,
+    mut limits: Option<SearchLimits>,
     relaxed: bool,
 ) -> Result<Plan, SearchFailure> {
-    match sparse_search(notes, pins, clock, width, &model, limits, None) {
-        Err(SearchFailure::NoFeasibleState { .. }) if relaxed => {
-            sparse_search(notes, pins, clock, width, &model, limits, Some(RELAXATION))
+    let hard = sparse_search(notes, pins, clock, width, &model, &mut limits, None);
+    match hard {
+        Err(SearchFailure::NoFeasibleState {
+            truncated: false, ..
+        }) if relaxed => {
+            let relax = Some(RELAXATION);
+            sparse_search(notes, pins, clock, width, &model, &mut limits, relax)
         }
         result => result,
     }
@@ -633,9 +706,10 @@ fn sparse_search(
     clock: &Clock,
     width: Option<usize>,
     model: impl Fn(&Attack, bool) -> Features,
-    mut limits: Option<SearchLimits>,
+    limits: &mut Option<SearchLimits>,
     relax: Option<Relaxation>,
 ) -> Result<Plan, SearchFailure> {
+    let mut truncated = false;
     let mut layer = vec![(State::default(), 0i64, usize::MAX)];
     let mut trace = Vec::new();
     let mut attacks = vec![];
@@ -657,7 +731,7 @@ fn sparse_search(
         let mut geometry = 0;
         for (rank, &(old, total, parent)) in layer.iter().enumerate() {
             for &fs in &candidates {
-                if let Some(l) = &mut limits {
+                if let Some(l) = limits {
                     if l.transitions == 0 {
                         return Err(SearchFailure::TransitionLimit {
                             tick: on,
@@ -705,10 +779,12 @@ fn sparse_search(
                 occupied,
                 geometry,
                 beam: width,
+                truncated,
             });
         }
         rows.extend(best.drain());
         if let Some(w) = width {
+            truncated |= rows.len() > w;
             rows.sort_unstable_by_key(|r| r.1);
             rows.truncate(w);
         }
@@ -743,14 +819,14 @@ fn sparse_search(
     let mut features = [0; 9];
     let mut state = State::default();
     let mut replay = 0;
-    let mut relaxed = [0; 2];
+    let mut broken = [0; 2];
     for (t, (attack, fs)) in attacks.iter().zip(seq.into_iter().rev()).enumerate() {
         let weights = model(attack, t == 0);
         let (next, a) = if let Some(relax) = relax {
             let (next, a, counts) = attack.advance_relaxed(state, fs);
             replay += relaxed_cost(relax, weights, counts);
-            relaxed[0] += counts[0];
-            relaxed[1] += counts[1];
+            broken[0] += counts[0];
+            broken[1] += counts[1];
             (next, a)
         } else {
             attack
@@ -764,12 +840,12 @@ fn sparse_search(
         }
         path.extend_from_slice(&fs[..attack.notes.len()]);
     }
-    let pinned = path.len() == pins.len()
-        && path
-            .iter()
-            .zip(pins)
-            .all(|(&f, pin)| pin.is_none_or(|v| v == f));
-    if replay != total || !pinned || (relaxed == [0; 2] && !valid(notes, pins, &path)) {
+    let relaxed = relaxations(notes, pins, &path).ok_or(SearchFailure::VerificationFailed)?;
+    let recount = relaxed.iter().fold([0; 2], |[r, s], v| match v {
+        Relaxed::Released { .. } => [r + 1, s],
+        Relaxed::Stretched { excess, .. } => [r, s + excess],
+    });
+    if replay != total || recount != broken || (relaxed.is_empty() != valid(notes, pins, &path)) {
         return Err(SearchFailure::VerificationFailed);
     }
     Ok(Plan {
@@ -1256,16 +1332,110 @@ mod relaxed {
         assert!(run(&notes, &[None; 2], false).is_err());
         let plan = run(&notes, &[None; 2], true).unwrap();
         // Practical 1-5 maximum is 15 semitones.
-        assert_eq!((plan.path, plan.relaxed), (vec![0, 4], [0, 2]));
+        let stretched = Relaxed::Stretched {
+            low: 0,
+            high: 1,
+            excess: 2,
+        };
+        assert_eq!((plan.path, plan.relaxed), (vec![0, 4], vec![stretched]));
     }
 
     #[test]
     fn blocking_hold_is_released() {
         let notes = [n(60, 0, 8), n(84, 4, 8)];
         assert!(run(&notes, &[None; 2], false).is_err());
-        assert_eq!(run(&notes, &[None; 2], true).unwrap().relaxed, [1, 0]);
+        let released = Relaxed::Released { note: 0, tick: 4 };
+        assert_eq!(
+            run(&notes, &[None; 2], true).unwrap().relaxed,
+            vec![released]
+        );
         let pinned = [Some(1), Some(1)];
         assert_eq!(run(&notes, &pinned, true).unwrap().path, [1, 1]);
+    }
+
+    #[test]
+    fn exhausted_beam_is_not_treated_as_infeasible() {
+        let mut seed = 1u32;
+        let mut draw = |n: u32| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            ((seed >> 12) % n) as i32
+        };
+        let (mut lost, mut proven) = (0, 0);
+        for _ in 0..4000 {
+            let mut on = 0;
+            let notes = [(); 5].map(|_| {
+                on += 1;
+                n(55 + draw(20), on, on + 1 + draw(4))
+            });
+            let clock = Clock::default();
+            let solve =
+                |width, relaxed| solve_with(&notes, &[None; 5], &clock, width, DEFAULT, relaxed);
+            if solve(Some(1), false).is_ok() {
+                continue;
+            }
+            let beam = solve(Some(1), true);
+            if solve(None, false).is_ok() {
+                lost += 1;
+                assert!(beam.err().unwrap().contains("a fingering may exist"));
+            } else if beam.is_ok() {
+                proven += 1;
+            }
+        }
+        assert!(lost > 0, "{lost} {proven}");
+        // Infeasible before the beam ever dropped a state: proof, so it relaxes.
+        let notes = [n(60, 0, 4), n(77, 0, 4)];
+        assert!(solve_with(
+            &notes,
+            &[None; 2],
+            &Clock::default(),
+            Some(1),
+            DEFAULT,
+            true
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn both_searches_share_one_transition_budget() {
+        // Hard search: 5 + 5 * 5 attempts. The relaxed search repeats them.
+        let notes = [n(60, 0, 8), n(84, 4, 8)];
+        let search = |transitions| {
+            let limits = SearchLimits {
+                transitions,
+                states: 100,
+                trace: 100,
+            };
+            let (pins, clock) = ([None; 2], Clock::default());
+            sparse_or_relaxed(
+                &notes,
+                &pins,
+                &clock,
+                None,
+                |_, _| DEFAULT,
+                Some(limits),
+                true,
+            )
+        };
+        assert!(search(60).is_ok());
+        assert!(matches!(
+            search(59),
+            Err(SearchFailure::TransitionLimit { .. })
+        ));
+    }
+
+    #[test]
+    fn interval_check_rejects_illegal_paths() {
+        let chord = [n(60, 0, 4), n(64, 0, 4)];
+        assert_eq!(relaxations(&chord, &[None; 2], &[2, 0]), None);
+        assert_eq!(relaxations(&chord, &[None; 2], &[0, 0]), None);
+        assert_eq!(relaxations(&chord, &[Some(1), None], &[0, 2]), None);
+        assert_eq!(relaxations(&chord, &[None; 2], &[0, 2]), Some(vec![]));
+        // A released note no longer blocks later attacks.
+        let line = [n(60, 0, 9), n(84, 1, 2), n(86, 2, 3)];
+        assert_eq!(
+            relaxations(&line, &[None; 3], &[0, 1, 2]),
+            Some(vec![Relaxed::Released { note: 0, tick: 1 }])
+        );
     }
 
     #[test]
@@ -1301,12 +1471,12 @@ mod relaxed {
                 hard += 1;
                 assert_eq!(
                     (plan.path, plan.total_cost, plan.relaxed),
-                    (strict.path, strict.total_cost, [0; 2])
+                    (strict.path, strict.total_cost, vec![])
                 );
                 continue;
             }
             soft += 1;
-            assert_ne!(plan.relaxed, [0; 2]);
+            assert!(!plan.relaxed.is_empty());
             let mut best = None;
             for mut code in 0..625 {
                 let path: [usize; 4] = std::array::from_fn(|_| {

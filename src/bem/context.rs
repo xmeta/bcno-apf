@@ -107,7 +107,7 @@ pub struct ContextPlan {
     /// Verified contextual objective. For uniform rows this equals `cost(features, row)`.
     pub total_cost: i64,
     /// Same meaning as `Plan::relaxed`.
-    pub relaxed: [i64; 2],
+    pub relaxed: Vec<Relaxed>,
 }
 
 // Internal coordinates include left-hand reflection p = 124 - MIDI.
@@ -216,7 +216,7 @@ fn search(
             path: Vec::new(),
             features: [0; 9],
             total_cost: 0,
-            relaxed: [0; 2],
+            relaxed: vec![],
         });
     }
     let model = |attack: &Attack, first: bool| weights[context(attack, first)];
@@ -1121,7 +1121,7 @@ fn contextual_api_validation_and_fixed_fingers() {
             path: vec![],
             features: [0; 9],
             total_cost: 0,
-            relaxed: [0; 2],
+            relaxed: vec![],
         })
     );
     assert_eq!(

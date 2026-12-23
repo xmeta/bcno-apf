@@ -22,10 +22,39 @@ from pianovam_human import PITCHES, windows
 from predict import score
 
 CHORD_SECONDS = 0.03
+# The versions behind the numbers in external.md; other versions are refused.
+COMMITS = {
+    "pianoplayer": "6fb0e2114d7b21f75c0be5208172e1243a57323e",
+    "chirality": "cd9c54e0dcdfaf0677690f03978cd23ecd90da22",
+    "argnn": "d0d2f433c926be5e89540cbafe38bf43820ad2d2",
+}
+CHECKPOINTS = {
+    "left_ArGNN.pth": "949033ef5f8c0a2223ec9c56ec2682be98c0ddb57cfed6c616962df01191d2cf",
+    "left_ArLSTM.pth": "84924210010214cd47ab9177984eedc9979740871f5b3c992c29e01f70259f76",
+    "right_ArGNN.pth": "6430b4bbf6670571c92036298c863b69288b11d982a6b0665f1b93a7cc99f441",
+    "right_ArLSTM.pth": "87ccafbdf202e75bf937b3c52e78d9000a930f3cab63e08accc6989b504b7c90",
+}
+RULE_WEIGHTS = "7747fed861a4c0c746bece00a39a90789cd4aab0bb763c01641097046703d49a"
 
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def verify_clone(name, root):
+    """Refuse a clone that is not exactly the recorded commit."""
+    def git(*args):
+        return subprocess.run(["git", "-C", str(root), *args], check=True,
+                              capture_output=True, text=True).stdout
+    changed = [line for line in git("status", "--porcelain", "-uall").splitlines()
+               if "__pycache__/" not in line]
+    if git("rev-parse", "HEAD").strip() != COMMITS[name] or changed:
+        raise ValueError(f"{name} clone differs from {COMMITS[name]}")
+
+
+def verify_file(path, expected):
+    if digest(path) != expected:
+        raise ValueError(f"{path.name} differs from the recorded file")
 
 
 def to_notes(segment):
@@ -47,8 +76,16 @@ def group_onsets(notes, width=CHORD_SECONDS):
     return result
 
 
+# Hands of the current window that a system declined to solve.
+_defaulted = []
+
+
 def by_hand(notes, solve):
-    """Solve each hand in onset then pitch order; return signed fingers."""
+    """Solve each hand in onset then pitch order; return signed fingers.
+
+    A solver may return None for a hand it cannot handle. That hand gets the
+    middle finger throughout and is counted separately in the report.
+    """
     out = [None] * len(notes)
     for hand in (0, 1):
         order = sorted((i for i, n in enumerate(notes) if n[3] == hand),
@@ -56,6 +93,9 @@ def by_hand(notes, solve):
         if not order:
             continue
         fingers = solve([notes[i] for i in order], hand)
+        if fingers is None:
+            _defaulted.append(hand)
+            fingers = [3] * len(order)
         if len(fingers) != len(order) or any(f not in (1, 2, 3, 4, 5) for f in fingers):
             raise ValueError("invalid prediction")
         for i, f in zip(order, fingers):
@@ -67,6 +107,14 @@ def name(midi):
     return PITCHES[midi % 12] + str(midi // 12 - 1)
 
 
+def without_fingering(root):
+    """All score content except fingering marks, for an exact comparison."""
+    for note in root.findall(".//note"):
+        for notations in note.findall("notations"):
+            note.remove(notations)
+    return [(e.tag, sorted(e.attrib.items()), (e.text or "").strip()) for e in root.iter()]
+
+
 def bcno(binary, *options):
     def predict(notes):
         keys = [(str(i), round(on, 6), round(off, 6), name(m), str(h))
@@ -76,10 +124,15 @@ def bcno(binary, *options):
             src.write_bytes(score(keys))
             subprocess.run([str(binary), str(src), str(dst), *map(str, options)],
                            check=True, capture_output=True, timeout=60)
-            marks = [n.findtext("notations/technical/fingering")
-                     for n in ET.parse(dst).findall(".//note")]
-        if len(marks) != len(notes) or any(m not in ("1", "2", "3", "4", "5") for m in marks):
+            before, after = ET.parse(src).getroot(), ET.parse(dst).getroot()
+        found = [[m.text for m in n.findall("notations/technical/fingering")]
+                 for n in after.findall(".//note")]
+        # Same ids, pitches, durations, positions and staves in the same order.
+        if without_fingering(before) != without_fingering(after):
+            raise ValueError("score content changed")
+        if any(len(m) != 1 or m[0] not in ("1", "2", "3", "4", "5") for m in found):
             raise ValueError("invalid prediction")
+        marks = [m[0] for m in found]
         return [int(m) * (-1 if n[3] else 1) for m, n in zip(marks, notes)]
     return predict
 
@@ -118,8 +171,8 @@ def chirality_hmm(root, order, training):
 
     def solve(notes, hand):
         fingers = model.decode_hand(pig_rows(PIGNote, notes), hand)
-        # Parts shorter than the model order have no HMM output.
-        return [abs(f) for f in fingers] if fingers else [3] * len(notes)
+        # Parts of at most `order` notes have no HMM output.
+        return fingers and [abs(f) for f in fingers]
     return lambda notes: by_hand(notes, solve)
 
 
@@ -151,7 +204,9 @@ def neural(root, kind, beam):
         else:
             model = seq2seq_model.seq2seq(common.only_pitch(), seq2seq_model.lstm_encoder(1),
                                           seq2seq_model.AR_decoder(64))
-        state = torch.load(root/"models"/f"{side}_{kind}.pth", map_location="cpu",
+        checkpoint = root/"models"/f"{side}_{kind}.pth"
+        verify_file(checkpoint, CHECKPOINTS[checkpoint.name])
+        state = torch.load(checkpoint, map_location="cpu",
                            weights_only=False)["model_state_dict"]
         model.load_state_dict(state)
         models[hand] = model.eval()
@@ -207,13 +262,20 @@ def load(root, audit, role):
 
 
 def attempt(predict, notes):
-    """Return fingers or None, the failure type or None, and wall seconds."""
+    """Return fingers or None, failure type or None, wall seconds, defaulted hands."""
+    _defaulted.clear()
     start = time.perf_counter()
     try:
         predicted, failure = predict(notes), None
     except (subprocess.SubprocessError, ValueError) as exc:
         predicted, failure = None, type(exc).__name__
-    return predicted, failure, time.perf_counter() - start
+    seconds = time.perf_counter() - start
+    if predicted is not None and (
+            len(predicted) != len(notes)
+            or any(f not in range(1, 6) for f in (-p if n[3] else p
+                                                 for p, n in zip(predicted, notes)))):
+        predicted, failure = None, "InvalidPrediction"
+    return predicted, failure, seconds, list(_defaulted)
 
 
 _systems = {}
@@ -232,9 +294,17 @@ def run(systems, tasks, jobs):
         return pool.map(_attempt_named, tasks, chunksize=1)
 
 
-def evaluate(cases, systems, total, jobs=1):
-    """cases: (recording, segment, targets). Failures count as incorrect."""
-    recordings = sorted({r for r, _, _ in cases})
+def evaluate(cases, systems, totals, jobs=1):
+    """Score cases (recording, segment, targets) against every human label.
+
+    totals maps each recording to its number of human labels, including labels
+    outside every window. Those and failed windows count as incorrect.
+    """
+    if any(len(segment) != len(targets) for _, segment, targets in cases):
+        raise ValueError("targets do not match notes")
+    recordings = sorted(totals)
+    labels = [totals[r] for r in recordings]
+    total = sum(labels)
     report = {}
     for label, prepare in (("raw", list), ("grouped_30ms", group_onsets)):
         prepared = [prepare(to_notes(segment)) for _, segment, _ in cases]
@@ -243,10 +313,14 @@ def evaluate(cases, systems, total, jobs=1):
         for system in systems:
             rows, seconds, notes_total = [], 0.0, 0
             for (recording, _, targets), notes in zip(cases, prepared):
-                predicted, failure, elapsed = next(outcomes)
+                predicted, failure, elapsed, defaulted = next(outcomes)
                 seconds += elapsed
                 notes_total += len(notes)
+                fallback = [(t, p) for t, p, n in zip(targets, predicted or [], notes)
+                            if t is not None and n[3] in defaulted]
                 rows.append(dict(recording=recording, failure=failure,
+                                 defaulted=len(fallback),
+                                 defaulted_correct=sum(t == p for t, p in fallback),
                                  labels=sum(t is not None for t in targets),
                                  correct=sum(t is not None and p == t for p, t in
                                              zip(predicted or [None] * len(notes), targets))))
@@ -254,10 +328,11 @@ def evaluate(cases, systems, total, jobs=1):
             correct = sum(r["correct"] for r in rows)
             table[system] = dict(accuracy=correct / total, correct=correct, covered=covered,
                                  covered_accuracy=correct / covered if covered else None,
+                                 defaulted=sum(r["defaulted"] for r in rows),
+                                 defaulted_correct=sum(r["defaulted_correct"] for r in rows),
                                  ms_per_1000_notes=1e6 * seconds / notes_total, rows=rows)
         base = table["BEM-1"]["rows"]
         common = [i for i, r in enumerate(base) if r["failure"] is None]
-        labels = [sum(r["labels"] for r in base if r["recording"] == k) for k in recordings]
         per = {s: [sum(r["correct"] for r in t["rows"] if r["recording"] == k)
                    for k in recordings] for s, t in table.items()}
         for system, t in table.items():
@@ -283,10 +358,15 @@ def main():
     p.add_argument("--jobs", type=int, default=1, help="parallel workers; use 1 for timing")
     args = p.parse_args()
     audit = json.loads(args.audit.read_text(encoding="utf-8"))
+    clones = {k: getattr(args, k).resolve() for k in COMMITS if getattr(args, k)}
+    for key, root in clones.items():
+        verify_clone(key, root)
+    if args.rule_weights:
+        verify_file(args.rule_weights, RULE_WEIGHTS)
     binary = args.binary.resolve()
-    cases, total = [], 0
+    cases, totals = [], {}
     for key, notes, auto, human in load(args.root, audit, "human"):
-        total += sum(v is not None for _, v in human)
+        totals[key] = sum(v is not None for _, v in human)
         cases += [(key, s, t) for s, t in windows(notes, auto, human)]
     systems = {"classic": bcno(binary, "--classic"), "BEM-1": bcno(binary, "--strict"),
                "BEM-1 relaxed": bcno(binary)}
@@ -294,9 +374,9 @@ def main():
         systems["BEM-2 " + path.stem] = bcno(binary, "--strict", "--context-model", path.resolve())
         systems[f"BEM-2 {path.stem} relaxed"] = bcno(binary, "--context-model", path.resolve())
     if args.pianoplayer:
-        systems["PianoPlayer"] = pianoplayer(args.pianoplayer.resolve())
+        systems["PianoPlayer"] = pianoplayer(clones["pianoplayer"])
     if args.chirality:
-        root = args.chirality.resolve()
+        root = clones["chirality"]
         training = [s for _, notes, auto, _ in load(args.root, audit, "train")
                     for s in labelled_segments(align(notes, auto))]
         for order in (1, 2, 3):
@@ -307,11 +387,16 @@ def main():
                 root, json.loads(args.rule_weights.read_text(encoding="utf-8")))
     if args.argnn:
         for kind in ("ArLSTM", "ArGNN"):
-            systems[kind + " (PIG+ThumbSet)"] = neural(args.argnn.resolve(), kind, 10)
-    result = dict(protocol="pianovam-human-external-v1", total_labels=total,
+            systems[kind + " (PIG+ThumbSet)"] = neural(clones["argnn"], kind, 10)
+    total = sum(totals.values())
+    result = dict(protocol="pianovam-human-external-v2", total_labels=total,
+                  labels_per_recording=totals, audit_sha256=digest(args.audit),
+                  external_commits={k: COMMITS[k] for k in clones},
+                  checkpoint_sha256=CHECKPOINTS if args.argnn else {},
+                  rule_weights_sha256=RULE_WEIGHTS if args.rule_weights else None,
                   binary_sha256=digest(binary),
                   model_sha256={m.stem: digest(m) for m in args.context_model},
-                  results=evaluate(cases, systems, total, args.jobs))
+                  results=evaluate(cases, systems, totals, args.jobs))
     with args.output.open("x", encoding="utf-8") as f:
         json.dump(result, f, indent=2)
     for label, table in result["results"].items():
@@ -320,6 +405,7 @@ def main():
             print(f"  {system:34} all={t['accuracy']:.3f} covered={t['covered']}/{total} "
                   f"bem1-solved={t['accuracy_where_bem1_solves']:.3f} "
                   f"diff95=({t['minus_bem1_ci95'][0]:+.3f},{t['minus_bem1_ci95'][1]:+.3f}) "
+                  f"defaulted={t['defaulted_correct']}/{t['defaulted']} "
                   f"ms/1k={t['ms_per_1000_notes']:.1f}")
 
 

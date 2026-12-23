@@ -108,6 +108,7 @@ pub(super) fn run(
     left: bool,
     width: Option<usize>,
     model: Model,
+    report_file: Option<&String>,
 ) -> Result<()> {
     if !output.to_ascii_lowercase().ends_with(".json") {
         return Err("MIDI output must be JSON".into());
@@ -130,6 +131,10 @@ pub(super) fn run(
     }
     let (events, mut clock) = parse(&bytes)?;
     clock.override_bpm = model.bpm;
+    let mut report = super::RelaxationReport {
+        divisions: clock.divisions,
+        ..Default::default()
+    };
     let mut rows = vec![];
     for hand in 0..2 {
         let mut group: Vec<_> = events
@@ -157,7 +162,7 @@ pub(super) fn run(
             model.relaxed,
         )
         .map_err(|e| format!("MIDI hand {hand}: no fingering (or beam exhausted): {e}"))?;
-        super::report_relaxed(hand, plan.relaxed);
+        report.add(hand, &notes, &plan.path, &plan.relaxed);
         for ((e, _), f) in group.iter().zip(plan.path) {
             rows.push((e.note.on,e.note.p,e.track,e.channel,format!(
                 r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}}}"#,
@@ -165,6 +170,9 @@ pub(super) fn run(
         }
     }
     rows.sort();
+    if let Some(path) = report_file {
+        report.write(path)?;
+    }
     let mut file = fs::File::create_new(output).map_err(|e| e.to_string())?;
     writeln!(
         file,

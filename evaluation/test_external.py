@@ -1,6 +1,12 @@
 import unittest
 
-from external import bootstrap, by_hand, evaluate, group_onsets
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from external import (COMMITS, attempt, bootstrap, by_hand, evaluate, group_onsets,
+                      verify_clone, verify_file, without_fingering)
 
 
 class ExternalTests(unittest.TestCase):
@@ -24,10 +30,58 @@ class ExternalTests(unittest.TestCase):
             if len(notes) == 1:
                 raise ValueError
             return [1, 1]
-        report = evaluate(cases, {"BEM-1": partial, "x": lambda n: [1] * len(n)}, 4)["raw"]
+        report = evaluate(cases, {"BEM-1": partial, "x": lambda n: [1] * len(n)},
+                          {"a": 2, "b": 1, "c": 1})["raw"]
         self.assertEqual((report["BEM-1"]["accuracy"], report["x"]["accuracy"]), (0.25, 0.5))
         self.assertEqual(report["BEM-1"]["covered"], 1)
         self.assertEqual(report["x"]["accuracy_where_bem1_solves"], 1.0)
+
+    def test_unscored_labels_stay_in_every_interval(self):
+        # Recording b has 9 labels outside every window.
+        cases = [("a", [((0.0, 0.5, 0.5, 60, 64), 1)], [1]),
+                 ("b", [((0.0, 0.5, 0.5, 60, 64), 1)], [1])]
+        systems = {"BEM-1": lambda n: [2], "x": lambda n: [1]}
+        row = evaluate(cases, systems, {"a": 1, "b": 10})["raw"]["x"]
+        self.assertEqual(row["accuracy"], 2 / 11)
+        self.assertEqual(row["minus_bem1_ci95"], (0.1, 1.0))
+        with self.assertRaises(ValueError):
+            evaluate([("a", cases[0][1], [1, 1])], systems, {"a": 1})
+
+    def test_malformed_predictions_are_failures(self):
+        right, left = [(0.0, 1.0, 60, 0)], [(0.0, 1.0, 60, 1)]
+        for notes, fingers in [(right, []), (right, [1, 1]), (right, [-1]), (right, [6]),
+                               (right, [0]), (left, [1])]:
+            self.assertEqual(attempt(lambda _: fingers, notes)[:2], (None, "InvalidPrediction"))
+        self.assertEqual(attempt(lambda _: [-1], left)[:2], ([-1], None))
+
+    def test_declined_hands_are_counted_separately(self):
+        segment = [((0.0, 0.5, 0.5, 60, 64), 1), ((0.0, 0.5, 0.5, 40, 64), -1)]
+
+        def declines_left(notes):
+            return by_hand(notes, lambda part, hand: None if hand else [1] * len(part))
+        row = evaluate([("a", segment, [1, -3])], {"BEM-1": declines_left}, {"a": 2})["raw"]
+        self.assertEqual((row["BEM-1"]["correct"], row["BEM-1"]["defaulted"],
+                          row["BEM-1"]["defaulted_correct"]), (2, 1, 1))
+
+    def test_score_comparison_ignores_only_fingering(self):
+        def parse(pitch, extra=""):
+            return without_fingering(ET.fromstring(
+                f"<m><note id='n0'><pitch>{pitch}</pitch><duration>2</duration>{extra}</note></m>"))
+        marks = "<notations><technical><fingering>1</fingering></technical></notations>"
+        self.assertEqual(parse("C"), parse("C", marks))
+        self.assertNotEqual(parse("C"), parse("D", marks))
+
+    def test_provenance_is_enforced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"weights"
+            path.write_text("changed")
+            with self.assertRaises(ValueError):
+                verify_file(path, "0" * 64)
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                            "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+            with self.assertRaises(ValueError):
+                verify_clone(next(iter(COMMITS)), Path(tmp))
 
     def test_bootstrap_of_constant_difference(self):
         self.assertEqual(bootstrap([2, 2], [1, 1], [10, 10], draws=100), (0.1, 0.1))

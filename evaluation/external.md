@@ -18,18 +18,20 @@ windows (900 labels) that BEM-1 solves. Intervals are paired bootstrap over the
 | System | All labels | Labels covered | Where BEM-1 solves | 95% interval vs BEM-1 | Onsets grouped (30 ms), all labels |
 |---|---:|---:|---:|---|---:|
 | BCNO classic | 41.1% | 1050 | 71.4% | -4.3 to +16.3 pt | 42.0% |
-| BCNO BEM-1 | 37.9% | 900 | 75.9% | reference | 38.2% |
-| BCNO BEM-2, six trained models | 37.2-38.0% | 900 | 74.3-76.0% | see note | 35.9-38.4% |
+| BCNO BEM-1 strict | 37.9% | 900 | 75.9% | reference | 38.2% |
+| BCNO BEM-2 strict, six trained models | 37.2-38.0% | 900 | 74.3-76.0% | see note | 35.9-38.4% |
 | Nakamura HMM order 1 | 66.4% | 1798 | 76.0% | +11.7 to +47.7 pt | 66.8% |
-| Nakamura HMM order 2 | 68.4% | 1798 | 77.3% | +13.6 to +49.8 pt | 69.1% |
-| Nakamura HMM order 3 | 67.7% | 1798 | 75.9% | +12.7 to +49.3 pt | 68.4% |
-| Parncutt rules, uniform weights | 66.6% | 1798 | 71.4% | +9.2 to +50.4 pt | 68.6% |
-| Parncutt rules, PIG-learned weights | 67.4% | 1798 | 72.4% | +10.2 to +50.9 pt | 69.1% |
+| Nakamura HMM order 2 | 68.4% | 1798 | 77.3% | +13.6 to +49.6 pt | 69.1% |
+| Nakamura HMM order 3 | 67.7% | 1798 | 75.9% | +12.7 to +49.2 pt | 68.4% |
+| Parncutt rules, uniform weights | 66.6% | 1798 | 71.4% | +9.2 to +50.2 pt | 68.6% |
+| Parncutt rules, PIG-learned weights | 67.4% | 1798 | 72.4% | +10.2 to +50.8 pt | 69.1% |
 | ArLSTM, published checkpoints | 67.8% | 1798 | 72.0% | +10.2 to +52.2 pt | 68.2% |
 | ArGNN, published checkpoints | 66.1% | 1798 | 69.3% | +8.2 to +50.8 pt | 66.6% |
-| PianoPlayer 6fb0e21, hand size M | 45.7% | 1798 | 49.6% | -12.9 to +30.7 pt | 48.5% |
+| PianoPlayer 6fb0e21, hand size M | 45.7% | 1798 | 49.6% | -12.9 to +30.6 pt | 48.5% |
 
-Note: no BEM-2 model improves on BEM-1; only `complete` differs, and it is lower.
+Note: this table uses the hard limits (`--strict`). There, no BEM-2 model is
+distinguishable from BEM-1 except `complete`, which is lower (-1.8 to -0.1 pt).
+Scores with the fallback are in the next section.
 
 - The HMM implementation is Chirality cd9c54e, trained here on the 30 training
   recordings (automatic labels), with the hyperparameters published for PIG.
@@ -37,6 +39,12 @@ Note: no BEM-2 model improves on BEM-1; only `complete` differs, and it is lower
 - Parncutt weights are those published in Chirality `docs/experiments.md`.
   ArLSTM/ArGNN use d0d2f43 checkpoints and beam 10. These two
   systems were trained on other corpora, whose overlap with PianoVAM is unknown.
+- The harness refuses clones that are not at the recorded commit and
+  checkpoints or rule weights whose SHA-256 differs. Corpus files are checked
+  against the audit hashes. Versions and hashes are written to the output.
+- Chirality returns nothing for a hand part of at most `order` notes; the
+  harness then uses the middle finger. No human label fell in such a part, so
+  the HMM rows do not depend on this.
 - Both onset treatments are reported because performed chords are not exactly
   simultaneous. Do not select a treatment per system from this table.
 - These recordings have been scored in earlier exploratory runs, so this is a
@@ -58,6 +66,19 @@ attack. Hands that were already feasible keep the same path and cost.
 earlier protocols are unchanged. Training and check-context keep hard limits.
 Six or more simultaneous notes in one hand still fail.
 
+The fallback runs only when the hard limits are shown to allow no path. If a
+beam (`--beam N`) dropped states earlier, running out of states proves nothing,
+so the CLI reports an error instead. Both searches share one transition budget
+in the contextual model.
+
+The written durations in the score are not edited, so a released note is an
+instruction the score itself does not show. `--relaxation-report FILE.json`
+lists each one: hand, pitch, finger, onset, written end and release tick, and
+for stretches the two pitches, fingers and excess semitones. The list is
+recomputed from note intervals without the search state, and the search result
+is rejected if the two disagree. `test_oracle.py` checks it against a separate
+Python enumeration, including that the total penalty is minimal.
+
 Penalties were chosen on the 30 training recordings only (640 windows of at
 least 25 notes, automatic labels). Of these, 111 had no hard solution; all 111
 now return one, agreeing with 67.8% of labels. Agreement was 56.3% with release
@@ -74,5 +95,25 @@ Human labels, same 1,800-label protocol as above, measured once afterwards:
 
 BEM-1 with fallback minus HMM order 2 is +0.6 points (95% paired recording
 bootstrap -2.7 to +4.7); grouped, +0.4 (-4.1 to +4.9). This is parity within
-uncertainty, not a win. Do not pick a BEM-2 model from this range: these labels
-are not a validation set.
+uncertainty, not a win.
+
+The six BEM-2 models span both sides of BEM-1. The highest raw score, 69.7%
+(`combined-2b-150`), is +0.7 points over BEM-1 (-0.4 to +1.7) and the same model
+is the lowest with grouped onsets (67.8%, -1.6 points, -5.9 to +1.2). So
+training shows no demonstrated gain. Do not pick a model from this range: these
+labels are not a validation set.
+
+Across the human windows (1,940 notes) BEM-1 with fallback releases 11 notes
+early and stretches no chord. The median shortening is 69 ms, but the longest is
+3.2 s: a player would need the pedal there. Agreement with labels does not show
+that a fingering is physically playable.
+
+## Protocol v2 (2026-12-23)
+
+After review, `external.py` was tightened: the output score must match the input
+in every note id, pitch, duration, position and staff; predictions must have one
+finger of the right sign per note; and intervals use every human label of each
+recording, including two outside all windows. All systems except PianoPlayer
+were scored again. Every accuracy is unchanged and interval ends move by at most
+0.2 points. PianoPlayer is too slow to repeat within the time allowed; its
+interval was recomputed from the saved v1 predictions' counts.
