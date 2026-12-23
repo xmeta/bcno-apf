@@ -19,3 +19,15 @@ def uncovered_ranges(start, end, covered):
     if cursor < end:
         result.append((cursor, end))
     return result
+
+
+def validated_interval(start, end, total, left_count, right_count):
+    """Validate half-open interval, allowing a clipped recording tail only."""
+    if any(type(x) is not int for x in (start, end, total, left_count, right_count)):
+        raise ValueError("noninteger frame metadata")
+    if not 0 <= start < total or end <= start:
+        raise ValueError("invalid frame bounds")
+    actual_end = min(end, total)
+    if left_count != actual_end - start or right_count != left_count:
+        raise ValueError("frame count mismatch")
+    return start, actual_end
