@@ -435,7 +435,7 @@ aggregate rotation statistics from PianoMotion10M v1
 (https://zenodo.org/records/13297386, source CC BY-NC-ND 4.0).
 No recording identifiers, individual rows, poses or learned weights
 are included. Generate each summary with
-python evaluation/pianomotion_aggregate.py PRIVATE_SUMMARY.json.
+python evaluation/pianomotion_aggregate.py MODE PRIVATE_SUMMARY.json. MODE is individual_support or common_support; hands are ordered left, right by the private pipeline. Private summary and pipeline SHA-256 hashes identify inputs; hashes do not establish independent reproduction or license clearance.
 Both cohorts use the previous exact-MIDI-byte exclusion, not a proven
 composition-independent split. The 100-pair cutoff is exploratory.
 Common support does not control musical role or missingness selection.

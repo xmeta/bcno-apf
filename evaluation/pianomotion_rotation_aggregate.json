@@ -22,7 +22,9 @@
       "positive": 678,
       "negative": 187,
       "zero": 0
-    }
+    },
+    "private_summary_sha256": "0348eed6916c6c3e458dd34a3e252bd9302fdba003def91c8519a76396612fcf",
+    "pipeline_sha256": "c45e63fcda9370b03e8e69c07c9ced550e02ca9d3a4d96ffb9c6284fb2fcadd6"
   },
   "common_support": {
     "recordings": 879,
@@ -49,6 +51,8 @@
       "positive": 509,
       "negative": 327,
       "zero": 29
-    }
+    },
+    "private_summary_sha256": "b85aa7d53c48efca9da37b42cd5f2f0fe3bdcdfaeca1b6c41c6e328a83d19a26",
+    "pipeline_sha256": "2b9c90278c8465f89e48b64ac9908b9a40d9780f269aa28cfd201444889234c9"
   }
 }
