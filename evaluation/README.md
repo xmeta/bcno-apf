@@ -336,3 +336,34 @@ An exploratory human fixed-hand diagnostic (PianoVAM pinned revision, evaluator 
 ### Verify original training exports
 
 Run `python evaluation/pianovam_provenance.py ROOT EXPORT_DIRECTORY` to audit the pinned upstream source and regenerate each original training window in memory. The current manifest must contain the exact source hash mapping and license. Legacy manifests lacking these fields are rejected; the earlier exploratory byte comparison did not authenticate these missing fields. This read-only check does not establish partial-export provenance, actual training execution or data_id. Keep all source and export files private.
+
+## PianoMotion10M motion research (issue #85)
+
+Source: https://zenodo.org/records/13297386 (v1); upstream implementation:
+https://github.com/agnJason/PianoMotion10M/tree/86539e5a16d10ba462005f1f2bd9d72459ac2000 .
+Consult upstream datasets/PianoPose.py, datasets/show.py and train.py.
+The dataset uses MANO parameters, not directly observed fingertip coordinates.
+The 62 columns represent validity, translation (3), global orientation (3),
+articulated pose (45), and shape (10). The upstream renderer mirrors left-hand
+vertices along x; do not assume identical signed camera coordinates for both hands.
+The training normalization [1.5, 1.5, 25] is not a physical unit conversion.
+
+Run the exact-byte split audit with:
+```sh
+python evaluation/pianomotion_split.py /path/to/private/dataset
+```
+Keep source archives and derived motion statistics private pending license review.
+Verify source checksums against the versioned Zenodo record before analysis.
+Exclude training records sharing exact MIDI hashes with validation or test.
+The audit reports prospective exclusions, not a filtered manifest; it does not
+establish composition or performer independence.
+
+For motion analysis, use adjacent finite translations with both validity flags
+equal to 1, within a segment, multiplied by its positive FPS. Never bridge
+missing frames or segment boundaries. Separate camera axes and establish
+keyboard geometry and MIDI synchronization before converting to semitone/s.
+Native-coordinate speed quantiles alone cannot calibrate BEM speed thresholds.
+MANO reconstruction requires separately authorized model assets.
+Pose estimates are not human fingering labels. Tune on training/validation only;
+evaluate on frozen independent human labels, including coverage and runtime.
+No performance gain is established by this protocol.
