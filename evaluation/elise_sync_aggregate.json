@@ -14,5 +14,8 @@
   },
   "onsets_outside": 0,
   "ends_outside": 0,
-  "binary_sha256": "690ebbbe5215a46895c7bb61c9c241c70e0218e44f635d57ea7162ff7b1267ac"
+  "binary_sha256": "690ebbbe5215a46895c7bb61c9c241c70e0218e44f635d57ea7162ff7b1267ac",
+  "overlapping_note_on_rejections": 1,
+  "ordered_input_sha256": "8d8afcf50c41dafcdf567ee9353d21c2a6fe15ec2d7e57bbb0584376019a876b",
+  "input_digest_protocol": "SHA256 of concatenated raw SHA256 digests of MIDI then visualizer metadata, sorted dataset directory order, including rejected input"
 }
