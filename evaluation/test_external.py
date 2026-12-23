@@ -1,13 +1,15 @@
 import unittest
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest.mock import patch
 
-from external import (COMMITS, attempt, bootstrap, broken_limits, by_hand, check_audit, chirality_hmm,
+from external import (COMMITS, attempt, bcno, bootstrap, broken_limits, by_hand, check_audit, chirality_hmm,
                       evaluate, fraction, group_onsets,
                       verify_clone, verify_file, without_fingering)
 from pianovam import REVISION
@@ -123,6 +125,91 @@ class ExternalTests(unittest.TestCase):
         marks = "<notations><technical><fingering>1</fingering></technical></notations>"
         self.assertEqual(parse("C"), parse("C", marks))
         self.assertNotEqual(parse("C"), parse("D", marks))
+
+    def test_bcno_generated_score_integrity_and_relaxation(self):
+        import external
+
+        notes = [(0., .1, 60, 0), (1., 1.1, 48, 1)]
+        for mode in ("valid", "cursor", "rewrite_input", "extra_notation", "malformed"):
+            with self.subTest(mode=mode):
+                def fake(cmd, **kwargs):
+                    src, dst = map(Path, cmd[1:3])
+                    tree = ET.parse(src)
+                    if mode == "malformed":
+                        dst.write_text("<broken>")
+                        return
+                    if mode == "cursor":
+                        tree.find(".//forward/duration").text = "100"
+                    elif mode == "rewrite_input":
+                        tree.find(".//note/pitch/step").text = "G"
+                        tree.find(".//note/staff").text = "2"
+                        tree.write(src)
+                    for note in tree.findall(".//note"):
+                        technical = ET.SubElement(ET.SubElement(note, "notations"), "technical")
+                        ET.SubElement(technical, "fingering").text = "1"
+                    if mode == "extra_notation":
+                        ET.SubElement(tree.find(".//notations"), "articulations")
+                    ET.indent(tree)
+                    tree.write(dst, encoding="utf-8", xml_declaration=True)
+                with patch("external.subprocess.run", side_effect=fake):
+                    result = attempt(bcno("fake", "--strict"), notes)
+                self.assertEqual(result[:2], ([1, -1], None) if mode == "valid"
+                                 else (None, "ValueError"))
+
+        # The shared structure checker must not reject a legitimate relaxed
+        # result, and must leave the independent broken-limit check in place.
+        chord = [(0., 1., 60, 0), (0., 1., 79, 0)]
+        valid_record = dict(ticks_per_quarter=500000, released=[], stretched=[
+            dict(hand="right", onset_tick=0, pitches=[60, 79], fingers=[1, 5],
+                 excess_semitones=4)])
+        for mode in ("valid", "missing", "wrong", "strict"):
+            with self.subTest(relaxation=mode):
+                def relaxed_fake(cmd, **kwargs):
+                    src, dst = map(Path, cmd[1:3])
+                    tree = ET.parse(src)
+                    for note, finger in zip(tree.findall(".//note"), ("1", "5")):
+                        technical = ET.SubElement(ET.SubElement(note, "notations"), "technical")
+                        ET.SubElement(technical, "fingering").text = finger
+                    record = valid_record if mode != "wrong" else dict(valid_record, stretched=[])
+                    prefix = ("" if mode == "missing" else
+                              f"<!--bcno-apf-relaxation-v1 {json.dumps(record)} -->")
+                    dst.write_bytes(prefix.encode() + ET.tostring(tree.getroot(), encoding="utf-8"))
+                options = ("--strict",) if mode == "strict" else ()
+                with patch("external.subprocess.run", side_effect=relaxed_fake):
+                    result = attempt(bcno("fake", *options), chord)
+                self.assertEqual(result[:2], ([1, 5], None) if mode == "valid"
+                                 else (None, "ValueError"))
+                self.assertEqual(external._broken, [0, 1, 4] if mode == "valid" else [])
+
+    @unittest.skipUnless(os.getenv("BCNO_BIN"), "requires release binary")
+    def test_bcno_native_generated_score_integrity(self):
+        import external
+
+        binary = os.environ["BCNO_BIN"]
+        notes = [(0., .1, 60, 0), (1., 1.1, 48, 1)]
+        chord = [(0., 1., 60, 0), (0., 1., 79, 0)]
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / "constant.bem2"
+            model.write_text(
+                "BEM-2-context-v1 BEM-1-semitone-v2 scale=100 ioi_ms=150\n"
+                "span displacement non_thumb_crossing thumb_pass short_black "
+                "rapid_repetition three_note speed_excess same_finger_pitch\n"
+                + "".join(f"{row} 2 2 16 3 5 12 6 2 10\n" for row in
+                          ("single_normal", "chord_normal", "single_short", "chord_short")),
+                encoding="utf-8")
+            context = ("--context-model", model)
+            for options in (("--classic",), ("--strict",), ("--strict", *context)):
+                result = attempt(bcno(binary, *options), notes)
+                self.assertIsNone(result[1])
+                self.assertEqual(len(result[0]), 2)
+                self.assertIn(result[0][0], range(1, 6))
+                self.assertIn(result[0][1], range(-5, 0))
+                self.assertEqual(external._broken, [0, 0, 0])
+            for options in ((), context):
+                result = attempt(bcno(binary, *options), chord)
+                self.assertEqual(result[:2], ([1, 5], None))
+                self.assertEqual(external._broken, [0, 1, 4])
+                self.assertIsNotNone(attempt(bcno(binary, "--strict", *options), chord)[1])
 
     def test_relaxation_record_is_validated(self):
         # C4 is released when G5 starts; the left hand stretches a chord.

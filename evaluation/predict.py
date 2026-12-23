@@ -58,15 +58,15 @@ def same_score(expected, actual):
     return True
 
 
-def output_fingers(expected, output):
-    """Accept only fingering annotations on the generated fixed-hand score."""
+def validated_fingers(expected, stream, *, allow_relaxation=False):
+    """Verify a generated score; relaxed callers must check their report separately."""
     try:
-        with output.open("rb") as stream:
-            parser = ET.iterparse(stream, events=("comment",))
-            for _, node in parser:
-                if (node.text or "").lstrip().startswith("bcno-apf-relaxation-v1"):
-                    raise ValueError("unexpected relaxation in fixed-hand prediction")
-            actual = parser.root
+        parser = ET.iterparse(stream, events=("comment",))
+        for _, node in parser:
+            if (not allow_relaxation
+                    and (node.text or "").lstrip().startswith("bcno-apf-relaxation")):
+                raise ValueError("unexpected relaxation in fixed-hand prediction")
+        actual = parser.root
     except ET.ParseError as exc:
         raise ValueError(f"invalid prediction XML: {exc}") from exc
     original = ET.fromstring(expected)
@@ -90,6 +90,12 @@ def output_fingers(expected, output):
     if not same_score(original, actual):
         raise ValueError("prediction XML changed generated score structure")
     return fingers
+
+
+def output_fingers(expected, output):
+    """Accept only fingering annotations on a strict generated score."""
+    with output.open("rb") as stream:
+        return validated_fingers(expected, stream)
 
 
 def predict(source, dest, binary, classic=False, weights=None, context_model=None):
