@@ -4,9 +4,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
-from elise_compare_export import COHORTS, COUNT_KEYS, export, verify_source
+from elise_compare_export import COHORTS, COUNT_KEYS, export, verify_source, _export_verified_archive, checked_counts, sha256, ARCHIVED_SHA256, CORPUS_REVISION
 
 
 def count():
@@ -19,6 +18,12 @@ def count():
 
 
 class ExportTests(unittest.TestCase):
+    def test_sha256_strict_format(self):
+        for value in ("+" + "a" * 63, "_" + "a" * 63, " " + "a" * 63, "g" * 64):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    sha256(value, "test")
+
     def test_line_endings(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "source.py"
@@ -48,16 +53,19 @@ class ExportTests(unittest.TestCase):
                      for n in range((0, 15, 23, 30, 34, 36, 46, 68, 79, 96, 104, 105, 122, 133, 146)[group],
                                     (15, 23, 30, 34, 36, 46, 68, 79, 96, 104, 105, 122, 133, 146, 153)[group])]
         self.data = {
-            "corpus_revision": "a" * 40,
+            "corpus_revision": "ea14b581cbc33d8f2d0aca8e609e3e5c62423e50",
             "sha256": self.hashes,
-            "counts": {key: count() for key in COHORTS},
+            "counts": {**{f"pianist {i}": count() for i in range(15)},
+                       **{key: ({field: value * 15 for field, value in count().items()}
+                                if key == "all" else count()) for key in COHORTS}},
             "private_performer": {"identity": "DO NOT EXPORT"},
         }
 
     def generate(self):
+
         self.full.write_text(json.dumps(self.data), encoding="utf-8")
         self.meta.write_text(json.dumps(self.rows), encoding="utf-8")
-        return export(self.full, self.meta, self.source)
+        return _export_verified_archive(self.full.read_bytes(), self.meta, self.source)
 
     def test_allowlist_and_derived_count(self):
         result = self.generate()
@@ -70,7 +78,7 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(len(result["sha256"]), 6)
 
     def test_unknown_private_counts_are_suppressed(self):
-        self.data["counts"]["pianist 0"] = {"notes": 2, "secret": "IDENTIFIER"}
+        self.data["counts"]["pianist 0"]["secret"] = "IDENTIFIER"
         self.data["counts"]["all"]["secret"] = "IDENTIFIER"
         self.assertNotIn("IDENTIFIER", json.dumps(self.generate()))
 
@@ -92,6 +100,41 @@ class ExportTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.generate()
                 self.data = original
+
+    def test_pinned_archive_rejected_for_synthetic_input(self):
+        self.full.write_text(json.dumps(self.data), encoding="utf-8")
+        self.meta.write_text(json.dumps(self.rows), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "archive digest"):
+            export(self.full, self.meta, self.source)
+
+    def test_missing_required_count_rejected(self):
+        del self.data["counts"]["all"]["notes"]
+        with self.assertRaisesRegex(ValueError, "missing required count"):
+            self.generate()
+
+    def test_sparse_counter_optional_zero(self):
+        del self.data["counts"]["pianist 3"]["other_hand"]
+        self.data["counts"]["all"]["other_hand"] -= 1
+        self.assertEqual(self.generate()["counts"]["all"]["other_hand"], 14)
+
+    def test_invalid_new_invariants(self):
+        for key,value in (("labelled", 200), ("other_hand", 4), ("added", 3)):
+            with self.subTest(key=key):
+                original=copy.deepcopy(self.data)
+                self.data["counts"]["second test"][key]=value
+                with self.assertRaises(ValueError):
+                    self.generate()
+                self.data=original
+
+    def test_performer_sum_rejected(self):
+        self.data["counts"]["pianist 1"]["absolute_offset_us"] += 1
+        with self.assertRaisesRegex(ValueError, "per-pianist sum"):
+            self.generate()
+
+    def test_second_test_performer_bound_rejected(self):
+        self.data["counts"]["second test"]["absolute_offset_us"] = 500
+        with self.assertRaisesRegex(ValueError, "second test performer-bound"):
+            self.generate()
 
     def test_missing_cohort_rejected(self):
         del self.data["counts"]["second test"]
@@ -121,8 +164,8 @@ class ExportTests(unittest.TestCase):
             self.generate()
 
     def test_extra_cohort_count_rejected(self):
-        self.data["counts"]["second test"]["notes"] = 13
-        self.data["counts"]["second test"]["unmatched"] = 2
+        self.data["counts"]["second test"]["notes"] = 200
+        self.data["counts"]["second test"]["unmatched"] = 189
         with self.assertRaisesRegex(ValueError, "exceeds all"):
             self.generate()
 
