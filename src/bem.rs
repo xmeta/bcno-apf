@@ -1,6 +1,7 @@
 //! BEM-1: event-level dynamic programming. All finger indices are zero based.
 pub mod context;
 pub mod crf;
+pub mod hands;
 pub mod history;
 #[allow(dead_code)]
 pub(crate) mod joint;

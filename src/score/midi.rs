@@ -299,8 +299,10 @@ pub(super) fn run(
     if !output.to_ascii_lowercase().ends_with(".json") {
         return Err("MIDI output must be JSON".into());
     }
-    if !left && model.split.is_none() {
-        return Err("MIDI requires --left, --split-midi N or --auto-hands".into());
+    if !left && model.split.is_none() && model.hands.is_none() {
+        return Err(
+            "MIDI requires --left, --split-midi N, --hand-model FILE or --auto-hands".into(),
+        );
     }
     if model.classic {
         return Err("MIDI supports BEM only".into());
@@ -310,12 +312,21 @@ pub(super) fn run(
         divisions: clock.divisions,
         ..Default::default()
     };
+    let played: Vec<_> = events.iter().map(|e| e.note).collect();
+    let lefts = match &model.hands {
+        Some(learned) => super::learned_hands(&played, learned, &clock)?,
+        None => played
+            .iter()
+            .map(|n| left || model.split.is_some_and(|s| n.p < s))
+            .collect(),
+    };
     let mut rows = vec![];
     for hand in 0..2 {
         let mut group: Vec<_> = events
             .iter()
-            .filter(|e| usize::from(left || model.split.is_some_and(|s| e.note.p < s)) == hand)
-            .map(|e| {
+            .zip(&lefts)
+            .filter(|(_, &l)| usize::from(l) == hand)
+            .map(|(e, _)| {
                 let mut n = e.note;
                 if hand == 1 {
                     n.p = 124 - n.p;

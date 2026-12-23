@@ -6,11 +6,11 @@ mod midi;
 mod mxl;
 
 type Result<T> = std::result::Result<T, String>;
-const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps] [--strict | --relaxation-report FILE.json] [--history-model FILE]
+const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts | --hand-model FILE] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps] [--strict | --relaxation-report FILE.json] [--history-model FILE]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} --context-model FILE [--left | --split-midi N | --two-parts] [--beam N] [--bpm N]
   --context-model は BEM-2 文脈依存モデル（MusicXML/MXL の固定手のみ）。
-bcno-apf INPUT.{mid,midi} OUTPUT.json (--left | --split-midi N) [--beam N] [--bpm N] [--weights FILE] [--strict | --relaxation-report FILE.json] [--history-model FILE] [--repair-midi]
+bcno-apf INPUT.{mid,midi} OUTPUT.json (--left | --split-midi N | --hand-model FILE) [--beam N] [--bpm N] [--weights FILE] [--strict | --relaxation-report FILE.json] [--history-model FILE] [--repair-midi]
   MIDI 入力は実験的。指番号を JSON で出力する。
 bcno-apf midi-timeline INPUT.mid OUTPUT.json [--repair-midi]
   --repair-midi は同じ鍵の重なりや閉じていない音などを直し、直した件数を JSON の midi_repairs に書く。
@@ -27,6 +27,7 @@ bcno-apf train-history MODEL SCORE1.xml [SCORE2.xml ...] | --score-list FILE
   指の移り方の統計を学習し、--history-model で BEM-1 に加える。
   前後の音も見るモデルは evaluation/window_model.py、曲の流れ全体を見るモデルは
   evaluation/recurrent_model.py で学習する。
+  --hand-model FILE は左右の手を学習モデルで割り当てる。evaluation/hand_model.py で学習する。
   文脈依存CRF学習（train-context）。単一REFは未指定指を自由ラベル、複数REFは同曲の完全な代替。
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
   手の制約を満たす運指がない場合は制約を緩めて出力。--strict でエラーにする。
@@ -170,6 +171,12 @@ pub fn run() -> Result<()> {
             "--history-model" => {
                 model.history = Some(load_history(opts.next().ok_or(HELP)?)?);
             }
+            "--hand-model" => {
+                if model.hands.is_some() {
+                    return Err("duplicate --hand-model".into());
+                }
+                model.hands = Some(load_hands(opts.next().ok_or(HELP)?)?);
+            }
             "--two-parts" => model.two_parts = true,
             "--repair-staff-overlaps" => model.repair_staff_overlaps = true,
             "--repair-score" => model.repair_score = true,
@@ -242,6 +249,17 @@ pub fn run() -> Result<()> {
     }
     if model.history.is_some() && (model.classic || model.context_model.is_some()) {
         return Err("--history-model cannot be combined with --classic or --context-model".into());
+    }
+    if model.hands.is_some()
+        && (left
+            || model.split.is_some()
+            || model.two_parts
+            || model.repair_staff_overlaps
+            || model.classic
+            || model.context_model.is_some()
+            || auto_hands)
+    {
+        return Err("--hand-model cannot be combined with --left, --split-midi, --two-parts, --repair-staff-overlaps, --classic, --context-model or --auto-hands".into());
     }
     if left && model.split.is_some() {
         return Err("--left and --split-midi are mutually exclusive".into());
@@ -609,13 +627,15 @@ fn read_part<'a, 'b>(
 }
 
 // Prefer adding fingering to an existing MusicXML <technical> / <notations>
-fn fingering_edit(
-    note: Node<'_, '_>,
-    input: &str,
-    finger: usize,
-) -> Result<(usize, usize, String)> {
-    let fingering = format!("<fingering>{finger}</fingering>");
-    technical_edit(note, input, &fingering)
+/// Records the hand of a note where the staff does not show it.
+fn hand_mark(hand: usize) -> String {
+    let name = ["right", "left"][hand];
+    format!("<other-technical>bcno-apf:hand={name}</other-technical>")
+}
+
+fn is_hand_mark(node: Node<'_, '_>) -> bool {
+    node.has_tag_name("other-technical")
+        && node.text().is_some_and(|t| t.starts_with("bcno-apf:hand="))
 }
 
 // Rewrite the <staff> element of a note so the output reflects the hand that
@@ -872,6 +892,8 @@ struct Model {
     repair_staff_overlaps: bool,
     // Fall back to penalized fingerings where the hard limits allow none.
     relaxed: bool,
+    // Learned hand of each note, instead of the staff or a fixed key.
+    hands: Option<bem::hands::Hands>,
     // Learned finger-history costs added to BEM-1.
     history: Option<&'static bem::history::Learned>,
     // Opt-in: normalize common malformed MIDI (#181). Default rejects it.
@@ -1006,6 +1028,53 @@ fn repair_fixed_staff_overlaps(hands: &mut [Vec<Event<'_, '_>>; 2]) -> usize {
         return 0;
     }
     repair_hand(0, hands) + repair_hand(1, hands)
+}
+
+/// Whether the learned model gives each note to the left hand. Notes of one key
+/// struck at once are one attack and stay together.
+fn learned_hands(
+    notes: &[Note],
+    model: &bem::hands::Hands,
+    clock: &bem::Clock,
+) -> Result<Vec<bool>> {
+    let mut order: Vec<_> = (0..notes.len()).collect();
+    order.sort_by_key(|&i| (notes[i].on, notes[i].p));
+    let mut attacks: Vec<Note> = Vec::new();
+    let mut place = vec![0; notes.len()];
+    for i in order {
+        let n = notes[i];
+        match attacks.last_mut().filter(|a| (a.on, a.p) == (n.on, n.p)) {
+            Some(a) => a.off = a.off.max(n.off),
+            None => attacks.push(n),
+        }
+        place[i] = attacks.len() - 1;
+    }
+    let left = model.assign(&attacks, clock)?;
+    Ok(place.into_iter().map(|j| left[j]).collect())
+}
+
+/// Replace the hands read from the staves by those of the learned model.
+fn reassign(
+    hands: &mut [Vec<Event<'_, '_>>; 2],
+    model: &bem::hands::Hands,
+    clock: &bem::Clock,
+) -> Result<()> {
+    let mut events: Vec<_> = std::mem::take(&mut hands[0]);
+    events.extend(std::mem::take(&mut hands[1]).into_iter().map(|mut e| {
+        e.note.p = 124 - e.note.p;
+        e
+    }));
+    let notes: Vec<_> = events.iter().map(|e| e.note).collect();
+    for (mut event, left) in events.into_iter().zip(learned_hands(&notes, model, clock)?) {
+        if left {
+            event.note.p = 124 - event.note.p;
+        }
+        hands[usize::from(left)].push(event);
+    }
+    for events in hands {
+        events.sort_by_key(|e| (e.note.on, e.note.p));
+    }
+    Ok(())
 }
 
 // Collapse only simultaneous attacks on the same key within one assigned hand.
@@ -1315,6 +1384,12 @@ fn generate(
     // MusicXML without an explicit divisions element defaults to 1 quarter note/unit.
     clock.divisions = clock.divisions.max(1);
     report.divisions = clock.divisions;
+    if let Some(learned) = &model.hands {
+        if doc.descendants().any(is_hand_mark) {
+            return Err("existing BCNO hand metadata: use original score".into());
+        }
+        reassign(&mut hands, learned, &clock)?;
+    }
     let mut edits = Vec::new();
     let mut fingering_count = 0usize;
     for (hand, events) in hands.iter().enumerate() {
@@ -1362,6 +1437,10 @@ fn generate(
                 ["右手", "左手"][hand]
             )
         })?;
+        let mark = match model.hands {
+            Some(_) => hand_mark(hand),
+            None => String::new(),
+        };
         for (e, index) in events.iter().zip(mapping) {
             let f = path[index];
             if let Some(pin) = e.fixed {
@@ -1375,10 +1454,14 @@ fn generate(
                     if e.moved {
                         edits.push(staff_edit(e.xml, input, hand + 1)?);
                     }
+                    if !mark.is_empty() {
+                        edits.push(technical_edit(e.xml, input, &mark)?);
+                    }
                     continue;
                 }
             }
-            edits.push(fingering_edit(e.xml, input, f + 1)?);
+            let fingering = format!("<fingering>{}</fingering>{mark}", f + 1);
+            edits.push(technical_edit(e.xml, input, &fingering)?);
             fingering_count += 1;
             if e.moved {
                 edits.push(staff_edit(e.xml, input, hand + 1)?);
@@ -1474,6 +1557,11 @@ fn load_history(file: &str) -> Result<&'static bem::history::Learned> {
         .ok_or_else(|| format!("{file}: invalid history model"))?;
     // One model per process, kept until exit.
     Ok(Box::leak(Box::new(model)))
+}
+
+fn load_hands(file: &str) -> Result<bem::hands::Hands> {
+    let text = read_model(file, bem::history::MAX_BYTES)?;
+    bem::hands::Hands::decode(&text).ok_or_else(|| format!("{file}: invalid hand model"))
 }
 
 // Bounds training time; memory is bounded by the largest single score.
@@ -2390,10 +2478,7 @@ fn joint_output(
         for (i, &j) in map.iter().enumerate() {
             let (h, f) = path[j];
             let node = nodes[i];
-            if node.descendants().any(|v| {
-                v.has_tag_name("other-technical")
-                    && v.text().is_some_and(|t| t.starts_with("bcno-apf:hand="))
-            }) {
+            if node.descendants().any(is_hand_mark) {
                 return Err("existing BCNO hand metadata: use original score".into());
             }
             let has_finger = node.descendants().any(|v| {
@@ -2405,10 +2490,7 @@ fn joint_output(
             } else {
                 format!("<fingering>{}</fingering>", f + 1)
             };
-            let content = format!(
-                "{finger}<other-technical>bcno-apf:hand={}</other-technical>",
-                ["right", "left"][h]
-            );
+            let content = finger + &hand_mark(h);
             edits.push(technical_edit(node, input, &content)?);
         }
         edits.sort_unstable_by_key(|e| e.0);

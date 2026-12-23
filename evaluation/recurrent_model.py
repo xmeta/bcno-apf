@@ -168,21 +168,28 @@ def train(recordings, seed=0, epochs=EPOCHS):
     return model.eval()
 
 
+def weights(m):
+    """Rows of one network, in the order src/bem/recurrent.rs reads them."""
+    yield from (m.inner.weight.T, m.inner.bias)
+    for layer in range(m.lstm.num_layers):
+        for way in ("", "_reverse"):
+            part = {k: getattr(m.lstm, f"{k}_l{layer}{way}") for k in (
+                "weight_ih", "weight_hh", "bias_ih", "bias_hh")}
+            yield from (part["weight_ih"].T, part["weight_hh"].T, part["bias_ih"] + part["bias_hh"])
+    yield from (m.outer.weight.T, m.outer.bias)
+
+
+def text(rows):
+    return "".join(" ".join(f"{v:.6g}" for v in row.detach().flatten().tolist()) + "\n"
+                   for row in rows)
+
+
 def dump(models):
     """Text form for the CLI."""
-    rows = []
-    for m in models:
-        rows += [m.inner.weight.T, m.inner.bias]
-        for layer in range(LAYERS):
-            for way in ("", "_reverse"):
-                part = {k: getattr(m.lstm, f"{k}_l{layer}{way}") for k in (
-                    "weight_ih", "weight_hh", "bias_ih", "bias_hh")}
-                rows += [part["weight_ih"].T, part["weight_hh"].T, part["bias_ih"] + part["bias_hh"]]
-        rows += [m.outer.weight.T, m.outer.bias]
+    rows = [row for m in models for row in weights(m)]
     rows += [sum(m.pair + m.near[:, :, None] for m in models)/len(models),
              sum(m.triple + m.any for m in models)/len(models)]
-    return f"BEM-1-recurrent-v1\n{len(models)} {HIDDEN} {LAYERS}\n" + "".join(
-        " ".join(f"{v:.6g}" for v in row.detach().flatten().tolist()) + "\n" for row in rows)
+    return f"BEM-1-recurrent-v1\n{len(models)} {HIDDEN} {LAYERS}\n" + text(rows)
 
 
 def load(pianovam, for_elise, works):
