@@ -15,6 +15,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Unit and regression tests
         run: cargo test --locked --release
+      - name: Benchmark harness regression tests
+        run: python3 -B bench/test_real.py
       - name: MusicXML CLI smoke test
         run: |
           cargo run --locked --release -- examples/scale.musicxml "$RUNNER_TEMP/fingered.musicxml"
