@@ -260,6 +260,7 @@ pub(super) fn joint(
         map,
         path,
         fields,
+        details,
     } = solve_joint(
         &notes,
         &vec![None; notes.len()],
@@ -272,8 +273,8 @@ pub(super) fn joint(
     )?;
     let rows = events.iter().zip(map).map(|(e,j)| {
         let (h,f)=path[j];
-        format!(r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"physical_end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}}}"#,
-            e.note.p,e.note.on,e.note.off,physical[j].off,e.track,e.channel,e.velocity,["right","left"][h],f+1)
+        format!(r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"physical_end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}{}}}"#,
+            e.note.p,e.note.on,e.note.off,physical[j].off,e.track,e.channel,e.velocity,["right","left"][h],f+1,candidate_field(&details,j))
     }).collect::<Vec<_>>().join(",");
     let repair = if model.repair_midi {
         format!(r#""midi_repairs":{},"#, repairs.json())

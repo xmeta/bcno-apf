@@ -810,6 +810,8 @@ pub(crate) fn refinger(
     clock: &Clock,
     weights: Features,
     learned: &history::Learned,
+    scale: i64,
+    mut alternative: Option<&mut [i8]>,
 ) -> Result<(i64, i64), String> {
     let mut total = 0;
     for hand in 0..2 {
@@ -819,8 +821,36 @@ pub(crate) fn refinger(
         }
         let ns: Vec<_> = group.iter().map(|(_, n)| *n).collect();
         let ps: Vec<_> = group.iter().map(|(i, _)| pins[*i]).collect();
-        let plan = solve_history(&ns, &ps, clock, None, weights, false, Some(learned))
-            .map_err(|e| format!("joint history hand {hand}: {e}"))?;
+        let mut costs = learned.potentials(&ns, &ps, clock)?;
+        let decode = |potentials: &history::Potentials| {
+            solve_learned(
+                &ns,
+                &ps,
+                clock,
+                None,
+                weights.map(|w| w * scale),
+                false,
+                potentials,
+            )
+            .map_err(|e| format!("joint history hand {hand}: {e}"))
+        };
+        let plan = decode(&costs)?;
+        // Diagnostic counterfactual only. Reuse the recurrent marginals,
+        // charging 0.25 expected matches per repeated primary decision.
+        if let Some(alt) = alternative.as_deref_mut() {
+            let history::Source::Network { pair, .. } = &mut costs.source else {
+                return Err("expected recurrent potentials".into());
+            };
+            for (row, &f) in pair.iter_mut().zip(&plan.path) {
+                for g in 0..5 {
+                    row[5 * g + f] += 250;
+                }
+            }
+            let other = decode(&costs)?;
+            for ((i, _), f) in group.iter().zip(other.path) {
+                alt[*i] = (f as i8 + 1) * if hand == 0 { 1 } else { -1 };
+            }
+        }
         total += plan.total_cost;
         for ((i, _), f) in group.into_iter().zip(plan.path) {
             path[i].1 = f;

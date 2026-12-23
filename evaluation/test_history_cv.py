@@ -218,13 +218,29 @@ class HistoryCV(unittest.TestCase):
             self.assertEqual(default["notes"], single["notes"])
             self.assertNotEqual([n["hand"] for n in default["notes"]],
                                 [n["hand"] for n in ranked["notes"]])
+            detailed = run("--hand-candidates", "8", "--candidate-details",
+                           "--finger-bem-scale", "10", "--repeat-hand-weight", "250")
+            self.assertEqual(detailed["hand_candidate_scores"], ranked["hand_candidate_scores"])
+            for n in detailed["notes"]:
+                self.assertEqual(n["candidate_fingers"][detailed["selected_hand_candidate"]-1],
+                                 n["finger"] * (1 if n["hand"] == "right" else -1))
+            src.write_bytes(smf(0, track[:8] * 2 + EOT))
+            plain = run("--hand-candidates", "8", "--finger-bem-scale", "0")
+            repeat = run("--hand-candidates", "8", "--finger-bem-scale", "0",
+                         "--repeat-hand-weight", "250")
+            self.assertIn(1, repeat["repeat_hand_switches"])
+            self.assertEqual(repeat["hand_candidate_scores"],
+                             [s + 250 * c for s, c in zip(plain["hand_candidate_scores"],
+                                                          repeat["repeat_hand_switches"])])
             scores = ranked["hand_candidate_scores"]
             self.assertEqual(len(scores), 4)  # RR, RL, LR, LL despite finger variants
             self.assertEqual(scores[0], single["hand_candidate_scores"][0])
             self.assertEqual(scores.count(min(scores)), 2)
             self.assertEqual(ranked["selected_hand_candidate"], scores.index(min(scores)) + 1)
             self.assertEqual(ranked["refingering_cost"], min(scores))
-            for args in (cmd[:-2] + ["--hand-candidates", "2"],
+            for args in (cmd + ["--candidate-details"], cmd + ["--repeat-hand-weight", "2"],
+                         cmd + ["--finger-bem-scale", "11"],
+                         cmd[:-2] + ["--hand-candidates", "2"],
                          cmd + ["--hand-candidates", "0"], cmd + ["--hand-candidates", "9"],
                          cmd + ["--hand-candidates", "1", "--hand-candidates", "2"]):
                 self.assertNotEqual(subprocess.run(args, capture_output=True).returncode, 0)
