@@ -190,6 +190,10 @@ fn parse(bytes: &[u8], repair: bool) -> Result<(Vec<Event>, bem::Clock, Repairs)
         }
         if repair {
             // One key cannot sound twice: a later strike ends the earlier one.
+            // Only notes of the same track and channel are compared; the same
+            // key sounding in two tracks or channels is left as it is.
+            // Strikes at one tick merge into one note with the longest end
+            // and the highest velocity.
             track_events.sort_by_key(|e| (e.channel, e.note.p, e.note.on, e.note.off));
             let mut kept: Vec<Event> = Vec::with_capacity(track_events.len());
             for e in track_events {
@@ -517,6 +521,93 @@ mod repair_tests {
                 duplicate_notes: 1,
                 ..Default::default()
             },
+        );
+    }
+
+    #[test]
+    fn duplicate_strikes_keep_the_longest_end_and_highest_velocity() {
+        let soft = b"\x90\x3c\x20";
+        let loud = b"\x90\x3c\x70";
+        let bytes = smf(0, &[&[(0, soft), (0, loud), (240, OFF60), (240, OFF60)]]);
+        let (events, _, repairs) = parse(&bytes, true).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!((events[0].note.on, events[0].note.off), (0, 480));
+        assert_eq!(events[0].velocity, 0x70);
+        assert_eq!(repairs.duplicate_notes, 1);
+    }
+
+    #[test]
+    fn same_key_in_other_tracks_or_channels_is_not_repaired() {
+        let other_channel = smf(
+            0,
+            &[&[
+                (0, ON60),
+                (0, b"\x91\x3c\x40"),
+                (480, OFF60),
+                (0, b"\x81\x3c\x00"),
+            ]],
+        );
+        let other_track = smf(
+            1,
+            &[&[(0, ON60), (480, OFF60)], &[(240, ON60), (480, OFF60)]],
+        );
+        for bytes in [other_channel, other_track] {
+            let (events, _, repairs) = parse(&bytes, true).unwrap();
+            assert_eq!(events.len(), 2);
+            assert_eq!(repairs, Repairs::default());
+            let (strict, _, _) = parse(&bytes, false).unwrap();
+            assert_eq!(strict.len(), 2);
+        }
+    }
+
+    #[test]
+    fn mixed_malformed_events_are_each_repaired_and_counted() {
+        let bytes = smf(
+            1,
+            &[
+                &[(0, T120)],
+                &[
+                    (0, T100),
+                    (0, OFF62),
+                    (0, ON60),
+                    (240, ON60),
+                    (0, b"\x99\x24\x40"),
+                    (0, ON62),
+                    (0, OFF62),
+                    (240, OFF60),
+                    (240, OFF60),
+                    (0, b"\x89\x24\x00"),
+                    (0, ON62),
+                    (240, b"\xb0\x40\x00"),
+                ],
+            ],
+        );
+        assert_eq!(
+            parse(&bytes, false).err().as_deref(),
+            Some("conflicting MIDI tempos")
+        );
+        let (events, clock, repairs) = parse(&bytes, true).unwrap();
+        assert_eq!(clock.changes.get(&0), Some(&100.));
+        assert_eq!(
+            events
+                .iter()
+                .map(|e| (e.note.p, e.note.on, e.note.off))
+                .collect::<Vec<_>>(),
+            [(60, 0, 240), (60, 240, 720), (62, 720, 960)]
+        );
+        assert_eq!(
+            repairs,
+            Repairs {
+                overlapping_note_ons: 1,
+                retriggered_notes: 1,
+                duplicate_notes: 0,
+                unmatched_note_offs: 1,
+                zero_length_notes: 1,
+                unclosed_notes: 1,
+                tempo_overrides: 1,
+                percussion_notes: 1,
+                out_of_range_notes: 0,
+            }
         );
     }
 
