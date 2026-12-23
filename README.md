@@ -19,16 +19,16 @@ cargo run --release -- examples/scale.musicxml scale-fingered.musicxml
 | 使い方 | 入力 | 出力 | 手の割り当て | 併用できないもの | 位置づけ |
 |---|---|---|---|---|---|
 | BEM-1（既定） | MusicXML、MXL、MIDI | MusicXML、MXL（MIDIはJSON） | 譜表（既定）、`--left`、`--split-midi N`、`--two-parts` | — | 標準 |
-| BEM-1＋学習モデル（`--history-model FILE`） | MusicXML、MXL、MIDI | 同上 | 同上 | `--classic`、`--context-model`、`--auto-hands` | 実験的 |
+| BEM-1＋学習モデル（`--history-model FILE`） | MusicXML、MXL、MIDI | 同上（自動割り当てはJSONも可） | 同上、`--auto-hands` | `--classic`、`--context-model` | 実験的 |
 | 旧モデル（`--classic`） | MusicXML、MXL | MusicXML、MXL | 譜表、`--left`、`--split-midi N`、`--two-parts` | `--weights`、`--bpm`、`--strict`、`--relaxation-report`、`--history-model`、`--context-model`、`--auto-hands`、`--repair-staff-overlaps`、MIDI入力 | 比較用 |
 | BEM-2 文脈依存モデル（`--context-model FILE`） | MusicXML、MXL | MusicXML、MXL | 譜表、`--left`、`--split-midi N`、`--two-parts` | `--classic`、`--weights`、`--history-model`、`--auto-hands`、MIDI入力 | 実験的 |
-| 両手の同時割り当て（`--auto-hands`） | MusicXML、MXL | JSON、MusicXML、MXL | 音ごとに両手から選ぶ（`--two-parts` 可） | `--left`、`--split-midi`、`--classic`、`--strict`、`--relaxation-report`、`--history-model`、`--context-model`、`--repair-staff-overlaps`、MIDI入力 | 実験的 |
+| 両手の同時割り当て（`--auto-hands`） | MusicXML、MXL、MIDI | JSON、MusicXML、MXL（MIDI入力はJSONのみ） | 音ごとに両手から選ぶ（`--two-parts` 可） | `--left`、`--split-midi`、`--classic`、`--strict`、`--relaxation-report`、`--context-model`、`--repair-staff-overlaps` | 実験的 |
 
-- MIDI入力（実験的）は BEM-1 だけで、`--left` か `--split-midi N` のどちらかが必要です。出力は `.json` だけです。
+- MIDI入力（実験的）は BEM-1 だけで、`--left`、`--split-midi N`、`--auto-hands` のいずれかが必要です。出力は `.json` だけです。
 - `--history-model` に渡せるのは、`train-history` で学習した指の移り方の統計、`evaluation/window_model.py` で学習した前後4音のネット、`evaluation/recurrent_model.py` で学習した曲全体の再帰型ネットです。
 - `--allow-reattack`、`--cross-weight`、`--adaptive-beam` は `--auto-hands` が必要です。`--adaptive-beam` と `--beam` は併用できません。
 - 譜表の重なりの修復（`--repair-staff-overlaps`）は譜表による割り当てでだけ使えます。`--left`、`--split-midi`、`--two-parts`、`--auto-hands`、`--classic`、MIDI入力とは併用できません。
-- MusicXML の出力は、出力ファイル名が `.mxl` で終わると圧縮MXL、それ以外では非圧縮で書き出します。`--auto-hands` は `.json` ならJSON、`.musicxml`・`.xml`・`.mxl` なら楽譜を書き出します。既存ファイルは上書きしません。
+- MusicXML の出力は、出力ファイル名が `.mxl` で終わると圧縮MXL、それ以外では非圧縮で書き出します。MusicXML/MXL入力での `--auto-hands` は `.json` ならJSON、`.musicxml`・`.xml`・`.mxl` なら楽譜を書き出します。既存ファイルは上書きしません。
 
 ### 学習
 
@@ -84,11 +84,11 @@ MXLの入力は `META-INF/container.xml` の最初の rootfile を使います�
     bcno-apf input.mid output.json --split-midi 60
     bcno-apf left.mid left.json --left
 
-- PPQN の時間単位を使う SMF タイプ0/1 に対応します。拡張子 `.mid` または `.midi` で判定します。`--split-midi N` か `--left` のどちらかが必要です。
+- PPQN の時間単位を使う SMF タイプ0/1 に対応します。拡張子 `.mid` または `.midi` で判定します。`--split-midi N`、`--left`、`--auto-hands` のいずれかが必要です。
 - 出力はJSONで、tick単位の発音区間、PPQN、元のトラックとチャンネル、ベロシティ、手、指番号を含みます。制約を緩めた場合は `relaxation` も含みます。
 - テンポ変更はBEMのコストに反映します。ペダルとプログラムチェンジは無視します。`--beam`、`--bpm`、`--weights`、`--history-model`、`--strict`、`--relaxation-report`、`--repair-midi` も使えます。
 - すべてのトラックをピアノとして扱い、打楽器の音は拒否します（`--repair-midi` では捨てます）。ピアノだけのMIDIファイルを使ってください。ノートオンとノートオフは同じトラック・同じチャンネルで対になっている必要があります。
-- 両手の自動割り当て、MIDIでの学習、MIDIの出力にはまだ対応していません。
+- MIDIでの学習、MIDIの出力にはまだ対応していません。
 - 入力は16 MiBまでです。ソルバーのメモリや実行時間の上限ではありません。
 
 `--repair-midi` を付けると、既定では拒否する次の入力を直して読みます（`midi-timeline` でも使えます）。直した件数は出力JSONの `midi_repairs` に書きます。付けない場合の動作と出力は変わりません。
@@ -123,7 +123,13 @@ MXLの入力は `META-INF/container.xml` の最初の rootfile を使います�
 ```sh
 bcno-apf input.mxl output.json --auto-hands --beam 16
 bcno-apf input.musicxml output.json --auto-hands --allow-reattack
+bcno-apf input.mxl output.mxl --auto-hands --beam 64 --cross-weight 20 --history-model model.recurrent
+bcno-apf input.mid output.json --auto-hands --beam 64 --cross-weight 20 --repair-midi --history-model model.recurrent
 ```
+
+- `--history-model` を付けると、まずBEMで両手を割り当て、その手を固定して左右別に学習モデルとBEMで運指を解き直します。BiLSTMは各手の全音列を参照します。ビーム幅は最初の割り当てだけに適用します。再計算では制約を緩めず、失敗時はエラーにします。交差の減点がないと左右が逆になることがあります。
+- 学習モデル併用時のJSONでは、`assignment_cost` が初回の探索コスト、`refingering_cost` が左右の再計算コストの合計（学習モデルの単位、交差分を除く）、`cost` が最終運指のBEMと交差分の合計です。
+- MIDIで保持音のため探索が行き詰まる場合、`--release-on-block` を付けると最初の BeamExhausted の時刻をまたぐ全保持音をそこで離し、同じ幅で1度だけ再試行します。各試行は遷移1,000万回までです。`--adaptive-beam` とは併用できません。探索幅の不足でも起こり得るため、JSONの `early_releases` を確認してください。`end_tick` はMIDI読み込み後の値を残し、実際の離鍵は `physical_end_tick` に記録します。
 
 - JSONで書き出す場合、元の楽譜は変えません。両手を動的に割り当てます。`--two-parts` と併用した場合も同じで、2パート用の読み込みを選ぶだけで手は固定しません。既存の指番号は制約として残りますが、手は固定しません。
 - 既定のビーム幅は16（1〜128）です。正規化した打鍵は4096個まで、遷移の試行は2,000万回までで、状態数と trace にも上限があります。予算切れは解がないことの証明ではありません。厳密な最適解ではなく、ヒューリスティックです。
@@ -208,7 +214,7 @@ cargo run --release -- train-context model.bem2 piece1.musicxml --next piece2.mu
     bcno-apf train-history model.history --score-list scores.txt
     bcno-apf input.musicxml output.musicxml --history-model model.history
 
-指番号付き楽譜から「直前の2音でどの指を使ったか」と音程、白鍵・黒鍵の統計を学び、BEM-1のコストに加えます。指番号のない音があっても学習できます。`--classic`、`--context-model`、`--auto-hands` とは併用できません。学習済みモデルは同梱していません。
+指番号付き楽譜から「直前の2音でどの指を使ったか」と音程、白鍵・黒鍵の統計を学び、BEM-1のコストに加えます。指番号のない音があっても学習できます。`--classic`、`--context-model` とは併用できません。学習済みモデルは同梱していません。
 
 `--history-model` には、前後4音ずつを見る小さなニューラルネットも渡せます。学習はPythonで行います（numpyとtorchが必要）。
 

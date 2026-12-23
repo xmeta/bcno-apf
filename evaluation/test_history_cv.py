@@ -210,7 +210,13 @@ class HistoryCV(unittest.TestCase):
             plain, learned = bcno(BIN)(notes), bcno(BIN, "--history-model", model)(notes)
             self.assertNotEqual(plain, learned)
             source.write_bytes((root/"0.xml").read_bytes())
-            for extra in (["--classic"], ["--auto-hands"], ["--context-model", model]):
+            joint = root/"joint.json"
+            subprocess.run([BIN, source, joint, "--auto-hands", "--history-model", model],
+                           check=True, capture_output=True)
+            data = json.loads(joint.read_bytes())
+            self.assertIn("refingering_cost", data)
+            self.assertEqual([n["finger"] for n in data["notes"]], [2, 3, 4, 5, 5])
+            for extra in (["--classic"], ["--context-model", model]):
                 run = subprocess.run([BIN, source, root/"out.xml", "--history-model", model, *extra],
                                      capture_output=True)
                 self.assertNotEqual(run.returncode, 0)
