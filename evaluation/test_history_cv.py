@@ -12,7 +12,7 @@ from pathlib import Path
 
 from history_checks import DEFAULT, compare_labels, moves, search, shared_sequences
 from external import digest, name
-from history_cv import check_folds, load_works, split, summarize, train, window_id
+from history_cv import by_pianist, check_folds, load_works, split, summarize, train, window_id
 from predict import score
 from speed import compare, line
 
@@ -40,6 +40,25 @@ class HistoryCV(unittest.TestCase):
         for folds in ([["a"], ["b"]], [["a", "b"]], [["a", "b"], ["b", "c"]]):
             with self.assertRaises(ValueError):
                 check_folds(folds, {"a": "x", "b": "x", "c": "y"})
+
+    def test_pianist_folds_need_one_named_pianist(self):
+        def folds(*rows):
+            with tempfile.TemporaryDirectory() as tmp:
+                file = Path(tmp)/"metadata.json"
+                file.write_text(json.dumps({str(i): dict(record_time=k, P1_name=a, P2_name=b)
+                                            for i, (k, a, b) in enumerate(rows)}))
+                return by_pianist(Path(tmp), dict(sha256={"metadata.json": digest(file)}),
+                                  {"a", "b", "c"})
+        a, b, c = ("a", "P", None), ("b", "Q", None), ("c", "P", None)
+        self.assertEqual(folds(a, b, c, ("d", "R", None)), [["a", "c"], ["b"]])
+        for bad in ((a, b), (a, b, c, c), (a, b, ("c", " ", None)), (a, b, ("c", None, None)),
+                    (a, b, ("c", "P", "Q"))):
+            with self.assertRaises(ValueError, msg=bad):
+                folds(*bad)
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp)/"metadata.json").write_text("{}")
+            with self.assertRaises(ValueError):
+                by_pianist(Path(tmp), dict(sha256={"metadata.json": "0"}), set())
 
     def test_work_manifest_fails_closed(self):
         rows = {"0": dict(record_time="a", composer="W. A. Mozart", piece="K. 545"),

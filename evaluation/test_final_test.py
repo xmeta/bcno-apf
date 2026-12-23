@@ -1,7 +1,10 @@
 import copy
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
-from final_test import RIVALS, SYSTEM, check_recordings, summarize
+from final_test import RIVALS, SYSTEM, RunLog, check_recordings, check_size, summarize
 
 
 def row(work, pianist):
@@ -10,21 +13,27 @@ def row(work, pianist):
 
 class FinalTest(unittest.TestCase):
     def test_overlap_with_used_recordings_is_refused(self):
-        audit = dict(splits={"a": dict(role="train"), "h": dict(role="excluded"),
+        audit = dict(splits={"a": dict(role="train"), "h": dict(role="excluded"), "x": dict(role="excluded"),
                              "t": dict(role="excluded")},
                      sha256={"Fingering_GT/h.tsv": "0"})
         good = dict(test={"t": row("new", "P")},
-                    used={"a": row("old", "Q"), "h": row("other", "P")})
+                    used={"a": row("old", "Q"), "h": row("other", "P")}, tried={"x": row("third", "R")})
 
-        def check(listed):
-            rows = {**listed["used"], **listed["test"]}
-            metadata = {k: dict(composer="c", piece=r["piece"], P1_name=r["pianist"])
-                        for k, r in rows.items()}
-            check_recordings(listed, audit, metadata)
+        def check(listed, works={"a": "old"}, **changes):
+            metadata = {k: dict(composer="c", piece=r["piece"], P1_name=r["pianist"],
+                                P2_name=None, performance_method="Solo")
+                        for part in listed.values() for k, r in part.items()}
+            metadata.get("t", {}).update(changes)
+            check_recordings(listed, audit, metadata, works)
         check(good)
         for part, key, value in (("test", "t", row("old", "P")),      # training work
                                  ("test", "t", row("other", "P")),    # human-labelled work
                                  ("test", "t", row("new", "Q")),      # training pianist
+                                 ("test", "t", row("third", "P")),    # work tried in training
+                                 ("test", "t", row("new", "R")),      # pianist tried
+                                 ("test", "t", row("New", "P")),      # not the canonical form
+                                 ("test", "z", row("newer", "P")),    # not in the audit
+                                 ("tried", "a", row("old", "Q")),     # listed twice
                                  ("test", "a", row("new", "P")),      # training recording
                                  ("test", "h", row("new", "P")),      # human-labelled one
                                  ("test", "t", dict(row("new", "P"), work=""))):
@@ -37,10 +46,30 @@ class FinalTest(unittest.TestCase):
             del bad[part][key]
             with self.assertRaises(ValueError):
                 check(bad)
-        with self.assertRaises(ValueError):  # the list must agree with the metadata
-            check_recordings(good, audit, {
-                k: dict(composer="c", piece=r["piece"], P1_name="other")
-                for k, r in {**good["used"], **good["test"]}.items()})
+        for changes in (dict(P1_name="other"), dict(P2_name="S"), dict(piece="other"),
+                        dict(performance_method="4 hands"), dict(works={"a": "older"})):
+            with self.assertRaises(ValueError, msg=changes):
+                check(good, **changes)
+        with self.assertRaises(ValueError):
+            check_size(good["test"], dict(splits={"t": dict(labelled=29281)}))
+
+    def test_only_one_run_is_scored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            listed = Path(tmp)/"list.json"
+            log = RunLog(listed, commit="c")
+            with self.assertRaises(FileExistsError):
+                RunLog(listed)
+            log = RunLog(listed, "crashed", commit="d")
+            log.add("scored", cells={})
+            for reason in (None, "again"):
+                with self.assertRaises((FileExistsError, ValueError)):
+                    RunLog(listed, reason)
+            rows = [json.loads(x) for x in log.path.read_text().splitlines()]
+            self.assertEqual([(r["event"], r.get("repeat")) for r in rows],
+                             [("start", None), ("start", "crashed"), ("scored", None)])
+        with tempfile.TemporaryDirectory() as tmp:  # nothing to repeat
+            with self.assertRaises(FileNotFoundError):
+                RunLog(Path(tmp)/"list.json", "crashed")
 
     def test_ahead_of_all_needs_every_rival(self):
         listed = {"a": row("x", "P"), "b": row("y", "Q")}
@@ -58,7 +87,14 @@ class FinalTest(unittest.TestCase):
         tied["ArGNN"]["a"][1] = 8  # equal on one work: the interval reaches zero
         self.assertFalse(summarize(tied, listed)["ahead_of_all"])
         missing = {k: v for k, v in cells.items() if k != "ArGNN"}
-        self.assertFalse(summarize(missing, listed)["ahead_of_all"])
+        with self.assertRaises(ValueError):
+            summarize(missing, listed)
+        listed["c"] = row("z", "P")
+        with self.assertRaises(ValueError):
+            summarize(cells, listed)
+        empty = {n: dict(c, c=[0, 0, 0, 0]) for n, c in cells.items()}
+        self.assertEqual(summarize(empty, listed), result)
+        del listed["c"]
         cells["ArGNN"]["a"][0] = 9
         with self.assertRaises(ValueError):
             summarize(cells, listed)

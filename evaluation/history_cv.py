@@ -70,12 +70,17 @@ def split(works, folds=FOLDS, seed=3):
     return result
 
 
-def by_pianist(root, keys):
-    """One fold per pianist. Call after load_works, which checks the metadata."""
-    rows = json.loads((root/"metadata.json").read_bytes()).values()
-    pianist = {r["record_time"]: r["P1_name"] for r in rows if r["record_time"] in keys}
-    if any(r["P2_name"] for r in rows if r["record_time"] in keys) or None in pianist.values():
-        raise ValueError("recordings need exactly one pianist")
+def by_pianist(root, audit, keys):
+    """One fold per pianist. A work may be in two folds; run_fold leaves it out of training."""
+    data = (root/"metadata.json").read_bytes()
+    if hashlib.sha256(data).hexdigest() != audit["sha256"]["metadata.json"]:
+        raise ValueError("metadata differs from audit")
+    rows = [r for r in json.loads(data, object_pairs_hook=unique).values()
+            if r["record_time"] in keys]
+    pianist = {r["record_time"]: r["P1_name"] for r in rows}
+    if (len(rows) != len(keys) or set(pianist) != set(keys) or any(r["P2_name"] for r in rows)
+            or any(type(n) is not str or not n.strip() for n in pianist.values())):
+        raise ValueError("each recording needs one entry and exactly one pianist")
     return [sorted(k for k in keys if pianist[k] == p) for p in sorted(set(pianist.values()))]
 
 
@@ -105,7 +110,8 @@ def train(binary, segments, directory):
 def run_fold(task):
     index, held, data, works, binary, chirality, window, seed = task
     banned = {works[k] for k in held}
-    fitting = [s for k in sorted(data) if works[k] not in banned for s in data[k]]
+    fitted = [k for k in sorted(data) if works[k] not in banned]
+    fitting = [s for k in fitted for s in data[k]]
     rng = random.Random(index)
     sample = []
     for key in held:
@@ -135,6 +141,7 @@ def run_fold(task):
                     p == label for p, (_, label) in zip(fingers or [], segment)),
                     tuple(external._broken) or None))
         return rows, dict(recordings={k: works[k] for k in sorted(held)}, model_sha256={k: digest(v) for k, v in models.items()},
+                          excluded_from_training=sorted(set(data) - set(held) - set(fitted)),
                           training_windows=len(fitting), scored_windows=len(sample))
 
 
@@ -201,7 +208,7 @@ def main():
     works = load_works(args.root, audit, args.works, data)
     binary = args.binary.resolve()
     before = digest(binary)
-    folds = by_pianist(args.root, set(data)) if args.hold_pianists else split(works)
+    folds = by_pianist(args.root, audit, set(data)) if args.hold_pianists else split(works)
     tasks = [(i, held, data, works, binary, args.chirality and args.chirality.resolve(),
               args.window, args.seed)
              for i, held in enumerate(folds)]

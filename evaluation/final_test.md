@@ -11,9 +11,12 @@ by those pianists, except blurry ones and works that occur in a training or
 human-labelled recording. They were chosen from metadata and label counts, without
 looking at notes, labels or results. Each is a different work.
 
-The list is private, like the corpus. The script checks its SHA-256 and refuses it if a
-test recording was used before, a test work occurs in a training or human-labelled
-recording, or a test pianist occurs in a training recording.
+The list is private, like the corpus. It also names every recording used before: the 30
+training recordings, the 11 with human labels, and 27 that were added to training in one
+experiment and then dropped ([history.md](history.md)). Works were assigned by hand; those of the 30
+must equal the manifest behind the cross-validation. The script checks the size of the
+test set (17 recordings and works, 4 pianists, 29,281 labels) and refuses it if a test
+recording or work occurs among those used before, or a test pianist among those trained on.
 
 ## Systems
 
@@ -27,17 +30,21 @@ recording, or a test pianist occurs in a training recording.
 
 BCNO-APF runs with its default relaxation, so it always returns a fingering. All
 settings are those of [history.md](history.md) and [external.md](external.md). The
-script pins the SHA-256 of the binary (built from commit `8df32d1`), both models, the
-recording list and the audit. The files are kept outside this repository.
+script pins the SHA-256 of the binary (built from commit `8df32d1`), both models,
+both lists and the audit, the commits of the outside code, the published checkpoints, and
+the versions of Python, numpy and torch, and checks the files again after scoring. It
+needs a clean checkout and records its commit. The private files are kept outside this repository.
 
 ## Scoring
 
 - Every window of consecutive labelled notes is scored, with no sampling. Hands and
   timing are the same for all systems. Labels outside every window are not scored, and
-  their number is reported for each recording.
+  their number is reported for each recording. A recording with no such window
+  contributes nothing and is visible in that report. It is not grounds to change the
+  windows or replace the recording.
 - Agreement is correct notes divided by scored notes. A window a system fails on
-  counts as incorrect.
-- Differences get a 95% paired bootstrap interval over the 17 works (10,000 draws,
+  counts as incorrect, as does output of the wrong length or with an invalid finger.
+- Differences get a 95% paired bootstrap interval over the scored works (10,000 draws,
   seed 42). Agreement for each pianist is reported without an interval.
 
 ## What may be claimed
@@ -54,9 +61,13 @@ like-for-like comparison of methods. The labels come from hand tracking: they eq
 
 ## Running it
 
-    python evaluation/final_test.py ROOT split-audit.json recordings.json BINARY network.model statistics.model CHIRALITY ARGNN out.json
+    python evaluation/final_test.py ROOT split-audit.json recordings.json works.json BINARY network.model statistics.model CHIRALITY ARGNN out.json
 
-`--rehearse` scores five windows of each training recording instead, and never opens a
-test recording. If the real run stops before it prints results, the fault may be fixed
-and the run repeated, and this is stated with the result. After results are printed,
-nothing is changed and scored again on these recordings.
+`--rehearse` scores five windows of each training recording instead. It makes the same
+checks, reads the list of test recordings, and opens none of them.
+
+Before it opens a test recording, the run creates a log next to the list, and it will not
+start if there is one. If a run stops before its scores are recorded, the fault may be
+fixed and the run repeated with `--repeat REASON`. The log keeps every start, and any
+repeat is stated with the result. The scores go into the log before they are shown, and
+after that no run starts. Nothing is changed and scored again on these recordings.
