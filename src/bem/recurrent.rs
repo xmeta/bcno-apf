@@ -67,15 +67,15 @@ pub struct Recurrent {
     triple: Vec<f32>,
 }
 
-/// Outputs that [`accumulate`] keeps in registers while it reads every input.
+/// Outputs that [`accumulate`] sums together while it reads every input.
 const LANES: usize = 32;
 
 /// `out += rows' * input`, with one row of `rows` per input.
 ///
 /// Each output adds the inputs in their order and skips the inputs that are
 /// zero, so the sums equal those of one input at a time. Only the loops are
-/// swapped: a block of outputs stays in registers instead of being loaded and
-/// stored again for every input.
+/// swapped: a block of outputs is held in a local array, which the compiler can
+/// keep in registers, instead of being loaded and stored again for every input.
 fn accumulate(rows: &[f32], input: &[f32], out: &mut [f32]) {
     let width = out.len();
     let mut blocks = out.chunks_exact_mut(LANES);
@@ -483,13 +483,30 @@ mod tests {
             seed ^= seed << 13;
             seed ^= seed >> 7;
             seed ^= seed << 17;
-            match seed % 11 {
+            match seed % 16 {
                 0 => 0.,
                 1 => -0.,
+                // Weights may be as large as the model format allows.
+                2 => 1000.,
+                3 => -1000.,
+                4 => f32::MIN_POSITIVE / 3.,
+                5 => -f32::MIN_POSITIVE,
                 _ => ((seed >> 11) as f32 / (1u64 << 53) as f32 - 0.5) * 7.,
             }
         };
-        for width in [1, 5, OUTPUTS, LANES - 1, LANES, LANES + 3, INNER, 120, 512] {
+        // 4 * MAX_HIDDEN is the widest product a model may need.
+        for width in [
+            1,
+            5,
+            OUTPUTS,
+            LANES - 1,
+            LANES,
+            LANES + 3,
+            INNER,
+            120,
+            512,
+            4 * MAX_HIDDEN,
+        ] {
             for inputs in [0, 1, 7, INPUTS, 256] {
                 // One row more than there are inputs: both versions ignore it.
                 let rows: Vec<f32> = (0..(inputs + 1) * width).map(|_| draw()).collect();
