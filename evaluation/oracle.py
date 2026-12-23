@@ -2,6 +2,8 @@
 import json
 import sys
 from collections import Counter
+from heapq import heappop, heappush
+from math import isfinite
 from pathlib import Path
 
 from compare import load_manifest
@@ -88,6 +90,41 @@ class ResourceLimit(RuntimeError):
     pass
 
 
+def overlap_frontier(notes):
+    """List prior overlapping row indices and their last use in row order."""
+    last = list(range(len(notes)))
+    overlaps = [[] for _ in notes]
+    # Validated external input has finite positive-duration intervals. Preserve
+    # the previous pairwise logic for any other direct internal callers.
+    def valid_time(value):
+        return type(value) is int or (type(value) is float and isfinite(value))
+
+    if any(not (valid_time(on) and valid_time(off) and on < off)
+           for on, off, _, _ in notes):
+        for t, (on, off, _, _) in enumerate(notes):
+            for j, (a, b, _, _) in enumerate(notes[:t]):
+                if a < off and on < b:
+                    overlaps[t].append(j)
+                    last[j] = t
+        return last, overlaps
+    active = set()
+    ends = []
+    for t in sorted(range(len(notes)), key=lambda i: notes[i][0]):
+        on, off, _, _ = notes[t]
+        while ends and ends[0][0] <= on:
+            _, j = heappop(ends)
+            active.remove(j)
+        for j in active:
+            a, b = sorted((j, t))
+            overlaps[b].append(a)
+            last[a] = max(last[a], b)
+        active.add(t)
+        heappush(ends, (off, t))
+    for prior in overlaps:
+        prior.sort()
+    return last, overlaps
+
+
 def press_oracle(notes, labels, rule, soft, hard, *, max_states=100000, stats=None):
     """Exact product DP in evaluator order, including out-of-order attacks."""
     notes = sorted(notes, key=lambda note: note[3])
@@ -98,13 +135,7 @@ def press_oracle(notes, labels, rule, soft, hard, *, max_states=100000, stats=No
     if not notes:
         return 0
     # Keep a past assignment until its last overlapping future note.
-    last = list(range(len(notes)))
-    overlaps = [[] for _ in notes]
-    for t, (on, off, _, _) in enumerate(notes):
-        for j, (a, b, _, _) in enumerate(notes[:t]):
-            if a < off and on < b:
-                overlaps[t].append(j)
-                last[j] = t
+    last, overlaps = overlap_frontier(notes)
     refs = [[abs(int(f.split("_")[0])) for f in row] for row in labels]
     layer = {((), r): 0 for r in range(len(refs))}
     previous = None
