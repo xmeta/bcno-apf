@@ -415,3 +415,10 @@ from rest with fixed effective mass and no damping. The caller supplies
 the travel required for the hypothetical return, not necessarily full
 key travel. Actual grand action repetition can occur before full return;
 this helper is not a maximum repetition rate or a fingering constraint.
+
+key_profile.py provides an immutable sparse lookup of paired static
+touchweight observations for MIDI pitches 21 through 108. Duplicate
+pitches are rejected; missing pitches are not interpolated. This is
+an in-memory research primitive, not a calibrated instrument file
+format. Measurement provenance, uncertainty, contact position and
+dynamic action parameters require separate future schema design.
