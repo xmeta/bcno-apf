@@ -42,6 +42,12 @@ pub fn run() -> Result<()> {
         [_, _, ..] => {}
         _ => return Err(HELP.into()),
     }
+    if args[0] == "midi-timeline" {
+        if args.len() != 3 || args[1..].iter().any(|a| a.starts_with("--")) {
+            return Err("midi-timeline INPUT.mid OUTPUT.json".into());
+        }
+        return midi::export_timeline(&args[1], &args[2]);
+    }
     if args[0] == "train-crf" {
         return train_crf(&args[1..]);
     }
