@@ -38,15 +38,21 @@ def common_timings(rows, models):
     return {m: timing_percentiles(r[m]["ms"] for r in eligible) for m in models}
 
 
-def snapshot_models(configurations, root):
+def snapshot_models(configurations, root, expected_model_digests=None):
     """Keep the exact bytes represented by the reported model hashes."""
     snapshots, digests = {}, {}
+    if expected_model_digests is not None and set(expected_model_digests) != {
+            model for model, path in configurations.items() if path is not None}:
+        raise ValueError("expected model digest set mismatch")
     for index, (model, path) in enumerate(configurations.items()):
         if path is None:
             snapshots[model] = None
             continue
         raw = path.read_bytes()
         digests[model] = hashlib.sha256(raw).hexdigest()
+        if (expected_model_digests is not None
+                and digests[model] != expected_model_digests[model]):
+            raise ValueError(f"{model}: model changed after training capture")
         destination = root / str(index)
         destination.mkdir()
         destination = destination / path.name
@@ -55,11 +61,12 @@ def snapshot_models(configurations, root):
     return snapshots, digests
 
 
-def measure(tests, binary, configurations, *, reference_digests=None):
+def measure(tests, binary, configurations, *, reference_digests=None,
+            expected_model_digests=None):
     binary = binary.resolve(strict=True)
     binary_hash = hashlib.sha256(binary.read_bytes()).hexdigest()
     with tempfile.TemporaryDirectory() as model_tmp:
-        snapshots, weights = snapshot_models(configurations, Path(model_tmp))
+        snapshots, weights = snapshot_models(configurations, Path(model_tmp), expected_model_digests)
         return measure_snapshots(tests, binary, binary_hash, configurations,
                                  snapshots, weights, reference_digests)
 
