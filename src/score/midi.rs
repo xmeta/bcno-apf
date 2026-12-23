@@ -108,6 +108,7 @@ pub(super) fn run(
     left: bool,
     width: Option<usize>,
     model: Model,
+    report_file: Option<&String>,
 ) -> Result<()> {
     if !output.to_ascii_lowercase().ends_with(".json") {
         return Err("MIDI output must be JSON".into());
@@ -130,6 +131,10 @@ pub(super) fn run(
     }
     let (events, mut clock) = parse(&bytes)?;
     clock.override_bpm = model.bpm;
+    let mut report = super::RelaxationReport {
+        divisions: clock.divisions,
+        ..Default::default()
+    };
     let mut rows = vec![];
     for hand in 0..2 {
         let mut group: Vec<_> = events
@@ -148,14 +153,16 @@ pub(super) fn run(
             continue;
         }
         let notes: Vec<_> = group.iter().map(|(_, n)| *n).collect();
-        let plan = bem::solve(
+        let plan = bem::solve_with(
             &notes,
             &vec![None; notes.len()],
             &clock,
             width,
             model.weights.unwrap_or(bem::DEFAULT),
+            model.relaxed,
         )
-        .ok_or_else(|| format!("MIDI hand {hand}: no fingering (or beam exhausted)"))?;
+        .map_err(|e| format!("MIDI hand {hand}: no fingering (or beam exhausted): {e}"))?;
+        report.add(hand, &notes, &plan.path, &plan.relaxed);
         for ((e, _), f) in group.iter().zip(plan.path) {
             rows.push((e.note.on,e.note.p,e.track,e.channel,format!(
                 r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}}}"#,
@@ -166,11 +173,20 @@ pub(super) fn run(
     let mut file = fs::File::create_new(output).map_err(|e| e.to_string())?;
     writeln!(
         file,
-        r#"{{"ppqn":{},"notes":[{}]}}"#,
+        r#"{{"ppqn":{},{}"notes":[{}]}}"#,
         clock.divisions,
+        if report.is_empty() {
+            String::new()
+        } else {
+            format!(r#""relaxation":{{{}}},"#, report.fields())
+        },
         rows.into_iter().map(|r| r.4).collect::<Vec<_>>().join(",")
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    if let Some(path) = report_file {
+        report.write(path, input, output)?;
+    }
+    Ok(())
 }
 
 #[test]

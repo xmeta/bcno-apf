@@ -106,6 +106,8 @@ pub struct ContextPlan {
     pub features: Features,
     /// Verified contextual objective. For uniform rows this equals `cost(features, row)`.
     pub total_cost: i64,
+    /// Same meaning as `Plan::relaxed`.
+    pub relaxed: Vec<Relaxed>,
 }
 
 // Internal coordinates include left-hand reflection p = 124 - MIDI.
@@ -159,6 +161,8 @@ fn map_failure(failure: SearchFailure, width: Option<usize>) -> ContextError {
 /// cannot overflow: at most 5 simultaneous notes, 4096 attacks and weights <= 1000.
 /// Uses `InferenceLimits::default()`. The transition budget counts DP attempts only;
 /// tempo-map validation, replay verification and allocation/RSS are outside it.
+// Used by tests and the injected bench/real_driver.rs.
+#[allow(dead_code)]
 pub fn solve(
     notes: &[Note],
     pins: &[Option<usize>],
@@ -166,16 +170,23 @@ pub fn solve(
     width: Option<usize>,
     weights: ContextWeights,
 ) -> Result<ContextPlan, ContextError> {
-    solve_limited(
-        notes,
-        pins,
-        clock,
-        width,
-        weights,
-        InferenceLimits::default(),
-    )
+    solve_with(notes, pins, clock, width, weights, false)
 }
 
+/// `solve`; `relaxed` allows a penalized path when the hard limits have none.
+pub fn solve_with(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    width: Option<usize>,
+    weights: ContextWeights,
+    relaxed: bool,
+) -> Result<ContextPlan, ContextError> {
+    let limits = InferenceLimits::default();
+    search(notes, pins, clock, width, weights, limits, relaxed)
+}
+
+#[allow(dead_code)]
 pub fn solve_limited(
     notes: &[Note],
     pins: &[Option<usize>],
@@ -183,6 +194,18 @@ pub fn solve_limited(
     width: Option<usize>,
     weights: ContextWeights,
     limits: InferenceLimits,
+) -> Result<ContextPlan, ContextError> {
+    search(notes, pins, clock, width, weights, limits, false)
+}
+
+fn search(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    width: Option<usize>,
+    weights: ContextWeights,
+    limits: InferenceLimits,
+    relaxed: bool,
 ) -> Result<ContextPlan, ContextError> {
     if !valid_schedule(notes, pins, clock, MAX_NOTES) || !valid_weights(weights) || width == Some(0)
     {
@@ -193,6 +216,7 @@ pub fn solve_limited(
             path: Vec::new(),
             features: [0; 9],
             total_cost: 0,
+            relaxed: vec![],
         });
     }
     let model = |attack: &Attack, first: bool| weights[context(attack, first)];
@@ -204,13 +228,14 @@ pub fn solve_limited(
     let result = if width.is_none() && monophonic(notes) {
         mono_limited(notes, pins, clock, model, limits)
     } else {
-        sparse_limited(notes, pins, clock, width, model, limits)
+        sparse_or_relaxed(notes, pins, clock, width, model, limits, relaxed)
     };
     result
         .map(|plan| ContextPlan {
             path: plan.path,
             features: plan.features,
             total_cost: plan.total_cost,
+            relaxed: plan.relaxed,
         })
         .map_err(|failure| map_failure(failure, width))
 }
@@ -1095,7 +1120,8 @@ fn contextual_api_validation_and_fixed_fingers() {
         Ok(ContextPlan {
             path: vec![],
             features: [0; 9],
-            total_cost: 0
+            total_cost: 0,
+            relaxed: vec![],
         })
     );
     assert_eq!(

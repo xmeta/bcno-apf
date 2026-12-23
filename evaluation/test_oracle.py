@@ -1,8 +1,10 @@
 import itertools
+import json
 import os
 import subprocess
 import xml.etree.ElementTree as ET
 import random
+import re
 import tempfile
 import unittest
 from collections import Counter
@@ -39,6 +41,35 @@ def exhaustive(notes, votes, rule):
     if best is None:
         return None
     return -best[0], {n[3]: f for n, f in zip(notes, best[1])}
+
+
+def broken_limits(notes, path):
+    """Releases and stretches of a path from intervals alone, or None if illegal.
+
+    notes: (on, off, pitch) sorted by onset and pitch, right hand, fingers 1-5.
+    """
+    maxima = ((0,10,12,14,15), (0,0,5,7,10), (0,0,0,4,7),
+              (0,0,0,0,5), (0,0,0,0,0))
+    ends = [n[1] for n in notes]
+    released, stretched = [], []
+    for i, (on, _, pitch) in enumerate(notes):
+        for j in range(i):
+            if ends[j] <= on:
+                continue
+            step, rise = path[i] - path[j], pitch - notes[j][2]
+            lo, hi = sorted((path[i], path[j]))
+            low = 2 if (lo, hi) == (2, 5) else 1
+            same_order = step * rise > 0
+            if notes[j][0] == on:
+                if step <= 0:
+                    return None
+                excess = max(low - rise, rise - maxima[lo-1][hi-1], 0)
+                if excess:
+                    stretched.append((on, notes[j][2], pitch, excess))
+            elif not same_order or not low <= abs(rise) <= maxima[lo-1][hi-1]:
+                ends[j] = on
+                released.append((notes[j][0], notes[j][2], on))
+    return sorted(released), sorted(stretched)
 
 
 class Oracle(unittest.TestCase):
@@ -198,11 +229,62 @@ class Oracle(unittest.TestCase):
                 for rule in ("classic", "bem"):
                     out = root/f"{pitch}-{fingers}-{rule}.xml"
                     cmd = [os.environ["BCNO_BIN"], root/"in.xml", out]
-                    if rule == "classic":
-                        cmd.append("--classic")
+                    cmd.append("--classic" if rule == "classic" else "--strict")
                     proc = subprocess.run(cmd, capture_output=True)
                     self.assertEqual(proc.returncode == 0, result[rule]["general"] == 1)
                     self.assertEqual(proc.returncode == 0, not result[rule]["press_conflicts"][0])
+
+    @unittest.skipUnless(os.getenv("BCNO_BIN"), "requires release binary")
+    def test_relaxation_report_is_minimal_and_exact(self):
+        # The only nonzero weight never fires at this tempo, so the objective is
+        # exactly 4 per released note plus 1 per excess semitone.
+        rng = random.Random(9)
+        relaxed = 0
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"w").write_text("BEM-1-semitone-v2 0 0 0 0 0 1 0 0 0\n")
+            for case in range(60):
+                notes = sorted({(on, rng.randrange(60, 84)): on + rng.randint(1, 3)
+                                for on in (rng.randrange(3) for _ in range(5))}.items())
+                first = notes[0][0][0]
+                notes = [(on - first, off - first, pitch) for (on, pitch), off in notes]
+                left = case % 2
+
+                def hand(p):  # The left hand is the right hand reflected.
+                    return 124 - p if left else p
+                names = "C C# D D# E F F# G G# A A# B".split()
+                keys = [(str(i), on, off, names[hand(p) % 12] + str(hand(p)//12 - 1), str(left))
+                        for i, (on, off, p) in enumerate(notes)]
+                (root/"in.xml").write_bytes(score(keys))
+                out, report = root/f"{case}.xml", root/f"{case}.json"
+                subprocess.run([os.environ["BCNO_BIN"], root/"in.xml", out, "--weights", root/"w",
+                                "--relaxation-report", report], check=True, capture_output=True)
+                path = [int(n.text) for n in ET.parse(out).findall(".//fingering")]
+                data = json.loads(report.read_text())
+                for key, file in (("input", root/"in.xml"), ("output", out)):
+                    value = 0xcbf29ce484222325
+                    for byte in file.read_bytes():
+                        value = (value ^ byte) * 0x100000001b3 % 2**64
+                    self.assertEqual(data[key], f"fnv1a64:{value:016x}")
+                # The score lists the same broken limits, or none at all.
+                mark = re.findall(r"<!--bcno-apf-relaxation-v1 (.*?) -->", out.read_text())
+                keys = ("ticks_per_quarter", "released", "stretched")
+                expected = [{k: data[k] for k in keys}] if data["released"] or data["stretched"] else []
+                self.assertEqual([json.loads(m) for m in mark], expected)
+                second = 2 * data["ticks_per_quarter"]
+                actual = (sorted((r["onset_tick"]//second, hand(r["pitch"]), r["release_tick"]//second)
+                                 for r in data["released"]),
+                          sorted((r["onset_tick"]//second, *sorted(map(hand, r["pitches"])), r["excess_semitones"])
+                                 for r in data["stretched"]))
+                self.assertEqual(actual, broken_limits(notes, path))
+
+                def penalty(found):
+                    return 4 * len(found[0]) + sum(s[3] for s in found[1])
+                options = (broken_limits(notes, p)
+                           for p in itertools.product(range(1, 6), repeat=len(notes)))
+                self.assertEqual(penalty(actual), min(penalty(o) for o in options if o))
+                relaxed += bool(penalty(actual))
+        self.assertGreater(relaxed, 10)
 
     def test_report(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -32,7 +32,7 @@ def evaluate_window(segment, targets, binary, model, timeout):
     with tempfile.TemporaryDirectory() as tmp:
         src, dst = Path(tmp)/"in.xml", Path(tmp)/"out.xml"
         src.write_bytes(score(keys))
-        cmd = [str(binary), str(src), str(dst)]
+        cmd = [str(binary), str(src), str(dst), "--strict"]
         if model is not None:
             cmd += ["--context-model", str(model)]
         start = time.perf_counter()

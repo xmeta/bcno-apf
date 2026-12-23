@@ -36,6 +36,24 @@ class MidiCLI(unittest.TestCase):
                 self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
                 self.assertEqual(dst.read_bytes(), raw)
 
+    def test_relaxed_output_records_broken_limits(self):
+        # C4 and G5 together: 19 semitones, 4 beyond the practical maximum.
+        chord = bytes.fromhex("00 90 3c 40 00 90 4f 40 60 80 3c 00 00 80 4f 00")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = pathlib.Path(tmp) / "input.mid"
+            dst = pathlib.Path(tmp) / "output.json"
+            report = pathlib.Path(tmp) / "report.json"
+            src.write_bytes(smf(0, chord + EOT))
+            cmd = [BIN, str(src), str(dst), "--split-midi", "60"]
+            self.assertNotEqual(subprocess.run(cmd + ["--strict"], capture_output=True).returncode, 0)
+            subprocess.run(cmd + ["--relaxation-report", str(report)], check=True, capture_output=True)
+            record = json.loads(dst.read_bytes())["relaxation"]
+            self.assertEqual(record, {"ticks_per_quarter": 96, "released": [], "stretched": [
+                {"hand": "right", "onset_tick": 0, "pitches": [60, 79], "fingers": [1, 5],
+                 "excess_semitones": 4}]})
+            full = json.loads(report.read_bytes())
+            self.assertEqual({k: full[k] for k in record}, record)
+
     def test_malformed_after_complete_notes(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = pathlib.Path(tmp) / "bad.mid"

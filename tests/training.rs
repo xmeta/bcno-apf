@@ -205,11 +205,39 @@ fn context_model_cli_contract() {
     }
     let wide = r#"<score-partwise><part><measure><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>1</octave></pitch><duration>4</duration></note><note><chord/><pitch><step>D</step><octave>5</octave></pitch><duration>4</duration></note></measure></part></score-partwise>"#;
     fs::write(root.join("wide.xml"), wide).unwrap();
-    let out = run(&["wide.xml", "wide-out.xml", "--context-model", "model.bem2"]);
+    let args = ["wide.xml", "wide-out.xml", "--context-model", "model.bem2"];
+    let out = run(&[&args[..], &["--strict"]].concat());
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("tick=0") && err.contains("pitches"), "{err}");
     assert!(!root.join("wide-out.xml").exists());
+    // Without --strict the span limit becomes a reported penalty.
+    let out = run(&args);
+    assert!(out.status.success());
+    assert!(!out.stderr.is_empty());
+    assert!(root.join("wide-out.xml").exists());
+    // The score and its report are created together or not at all.
+    let model = ["--context-model", "model.bem2", "--relaxation-report"];
+    let with_report = |out: &str, report: &str| {
+        let result = run(&[&["wide.xml", out], &model[..], &[report]].concat());
+        result.status.success()
+    };
+    let read = |name: &str| fs::read(root.join(name)).ok();
+    let kept = read("wide-out.xml");
+    assert!(!with_report("wide-out.xml", "orphan.json"));
+    assert_eq!(
+        (read("orphan.json"), read("wide-out.xml")),
+        (None, kept.clone())
+    );
+    for alias in ["same.xml", "./same.xml"] {
+        assert!(!with_report("same.xml", alias));
+        assert_eq!(read("same.xml"), None);
+    }
+    assert!(with_report("a.xml", "a.json"));
+    assert_eq!(read("a.xml"), kept);
+    let report = read("a.json");
+    assert!(!with_report("b.xml", "a.json"));
+    assert_eq!((read("b.xml"), read("a.json")), (None, report));
     fs::remove_dir_all(root).unwrap();
 }
 
