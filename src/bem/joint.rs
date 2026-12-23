@@ -348,7 +348,9 @@ fn event_dp_bounds(
         lower,
         None,
         0,
+        1,
     )
+    .map(|mut paths| paths.remove(0))
 }
 
 // Internal bounded DP map; equality still compares the complete state.
@@ -384,6 +386,8 @@ impl std::hash::Hasher for StateHasher {
         self.write_u64(v as u64);
     }
 }
+pub(crate) type Candidate = (i64, Vec<(usize, usize)>);
+
 fn search_with_incumbent(
     notes: &[Note],
     pins: &[Option<usize>],
@@ -394,12 +398,13 @@ fn search_with_incumbent(
     lower: bool,
     beam: Option<usize>,
     cross_weight: i64,
-) -> Result<(i64, Vec<(usize, usize)>), Failure> {
+    limit: usize,
+) -> Result<Vec<Candidate>, Failure> {
     if cross_weight != 0 && upper.is_some() {
         return Err(Failure::Invalid);
     }
     if let Some((0, path)) = upper {
-        return Ok((0, path.clone()));
+        return Ok(vec![(0, path.clone())]);
     }
     let mut order: Vec<_> = (0..notes.len()).collect();
     order.sort_by_key(|&i| (notes[i].on, notes[i].p, i));
@@ -578,21 +583,42 @@ fn search_with_incumbent(
         }
         start = end;
     }
-    let (_, total, mut id) = layer
-        .into_iter()
-        .min_by_key(|v| v.1)
-        .ok_or(Failure::Infeasible)?;
-    let mut path = vec![(0, 0); notes.len()];
-    let mut end = order.len();
-    while id != usize::MAX {
-        let (parent, start, assignment) = trace[id];
-        for (&i, &f) in order[start..end].iter().zip(&assignment) {
-            path[i] = (usize::from(f / 5), usize::from(f % 5));
-        }
-        end = start;
-        id = parent;
+    // Beam layers are already in stable cost order. Exact callers request one path.
+    if beam.is_none() {
+        let best = layer
+            .into_iter()
+            .min_by_key(|v| v.1)
+            .ok_or(Failure::Infeasible)?;
+        layer = vec![best];
     }
-    Ok((total, path))
+    let mut paths: Vec<Candidate> = Vec::new();
+    for (_, total, mut id) in layer {
+        let mut path = vec![(0, 0); notes.len()];
+        let mut end = order.len();
+        while id != usize::MAX {
+            let (parent, start, assignment) = trace[id];
+            for (&i, &f) in order[start..end].iter().zip(&assignment) {
+                path[i] = (usize::from(f / 5), usize::from(f % 5));
+            }
+            end = start;
+            id = parent;
+        }
+        // Finger-only variants decode identically after hand-conditioned inference.
+        if paths
+            .iter()
+            .any(|(_, old)| old.iter().zip(&path).all(|(a, b)| a.0 == b.0))
+        {
+            continue;
+        }
+        paths.push((total, path));
+        if paths.len() == limit {
+            break;
+        }
+    }
+    if paths.is_empty() {
+        return Err(Failure::Infeasible);
+    }
+    Ok(paths)
 }
 
 #[test]
@@ -1223,7 +1249,10 @@ fn physical_anytime(
         false,
         None,
         0,
-    ) {
+        1,
+    )
+    .map(|mut paths| paths.remove(0))
+    {
         Ok((c, path)) => Ok(JointOutcome::Exact(c, path)),
         Err(Failure::Budget) => upper
             .map(|(c, path)| JointOutcome::FeasibleBudget(c, path))
@@ -1509,7 +1538,23 @@ pub(crate) fn joint_beam_cross(
     budget: usize,
     cross_weight: i64,
 ) -> Result<(i64, Vec<(usize, usize)>), Failure> {
-    if !(0..=1000).contains(&cross_weight) {
+    joint_candidates(notes, pins, clock, weights, width, budget, cross_weight, 1)
+        .map(|mut paths| paths.remove(0))
+}
+
+pub(crate) const MAX_CANDIDATES: usize = 8;
+
+pub(crate) fn joint_candidates(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+    width: usize,
+    budget: usize,
+    cross_weight: i64,
+    limit: usize,
+) -> Result<Vec<Candidate>, Failure> {
+    if !(1..=MAX_CANDIDATES).contains(&limit) || !(0..=1000).contains(&cross_weight) {
         return Err(Failure::Invalid);
     }
     validate_joint_input(notes, pins, clock, weights)?;
@@ -1517,7 +1562,7 @@ pub(crate) fn joint_beam_cross(
         return Err(Failure::Budget);
     }
     validate_shared_keys(notes)?;
-    let (c, path) = search_with_incumbent(
+    let paths = search_with_incumbent(
         notes,
         pins,
         clock,
@@ -1527,15 +1572,18 @@ pub(crate) fn joint_beam_cross(
         false,
         Some(width),
         cross_weight,
+        limit,
     )?;
-    if replay_joint(notes, pins, &path, clock, weights)
-        .zip(inverted_pairs(notes, &path))
-        .map(|(base, n)| base + cross_weight * n as i64)
-        != Some(c)
-    {
-        return Err(Failure::Invalid);
+    for (c, path) in &paths {
+        if replay_joint(notes, pins, path, clock, weights)
+            .zip(inverted_pairs(notes, path))
+            .map(|(base, n)| base + cross_weight * n as i64)
+            != Some(*c)
+        {
+            return Err(Failure::Invalid);
+        }
     }
-    Ok((c, path))
+    Ok(paths)
 }
 #[test]
 fn joint_beam_long_replay() {
