@@ -1,6 +1,6 @@
 # BCNO-APF | ピアノ自動運指生成
 
-Rust製のコマンドラインツールです。非圧縮のMusicXMLに、親指を1、小指を5とする指番号を追加します。出力譜を楽譜ソフトで開き、実際に弾いて調整してください。
+Rust製のコマンドラインツールです。MusicXML（非圧縮または圧縮MXL）に、親指を1、小指を5とする指番号を追加します。MIDI入力（指番号をJSONで出力）と両手の自動割り当ても実験的に使えます。出力譜を楽譜ソフトで開き、実際に弾いて調整してください。
 
 ## 試す
 
@@ -12,9 +12,48 @@ cargo run --release -- examples/scale.musicxml scale-fingered.musicxml
 
 サンプルの右手はハ長調の上行音階（1 2 3 1 2 3 4 5）、左手はド・ミ・ソの和音（5 3 1）です。既存ファイルは上書きしません。別の出力名を指定してください。
 
+## 対応範囲
+
+### 運指の推論
+
+| 使い方 | 入力 | 出力 | 手の割り当て | 併用できないもの | 位置づけ |
+|---|---|---|---|---|---|
+| BEM-1（既定） | MusicXML、MXL、MIDI | MusicXML、MXL（MIDIはJSON） | 譜表（既定）、`--left`、`--split-midi N`、`--two-parts` | — | 標準 |
+| BEM-1＋学習モデル（`--history-model FILE`） | MusicXML、MXL、MIDI | 同上 | 同上 | `--classic`、`--context-model`、`--auto-hands` | 実験的 |
+| 旧モデル（`--classic`） | MusicXML、MXL | MusicXML、MXL | 譜表、`--left`、`--split-midi N`、`--two-parts` | `--weights`、`--bpm`、`--strict`、`--relaxation-report`、`--history-model`、`--context-model`、`--auto-hands`、`--repair-staff-overlaps`、MIDI入力 | 比較用 |
+| BEM-2 文脈依存モデル（`--context-model FILE`） | MusicXML、MXL | MusicXML、MXL | 譜表、`--left`、`--split-midi N`、`--two-parts` | `--classic`、`--weights`、`--history-model`、`--auto-hands`、MIDI入力 | 実験的 |
+| 両手の同時割り当て（`--auto-hands`） | MusicXML、MXL | JSON、MusicXML、MXL | 音ごとに両手から選ぶ（`--two-parts` 可） | `--left`、`--split-midi`、`--classic`、`--strict`、`--relaxation-report`、`--history-model`、`--context-model`、`--repair-staff-overlaps`、MIDI入力 | 実験的 |
+
+- MIDI入力（実験的）は BEM-1 だけで、`--left` か `--split-midi N` のどちらかが必要です。出力は `.json` だけです。
+- `--history-model` に渡せるのは、`train-history` で学習した指の移り方の統計、`evaluation/window_model.py` で学習した前後4音のネット、`evaluation/recurrent_model.py` で学習した曲全体の再帰型ネットです。
+- `--allow-reattack`、`--cross-weight`、`--adaptive-beam` は `--auto-hands` が必要です。`--adaptive-beam` と `--beam` は併用できません。
+- 譜表の重なりの修復（`--repair-staff-overlaps`）は譜表による割り当てでだけ使えます。`--left`、`--split-midi`、`--two-parts`、`--auto-hands`、`--classic`、MIDI入力とは併用できません。
+- MusicXML の出力は、出力ファイル名が `.mxl` で終わると圧縮MXL、それ以外では非圧縮で書き出します。`--auto-hands` は `.json` ならJSON、`.musicxml`・`.xml`・`.mxl` なら楽譜を書き出します。既存ファイルは上書きしません。
+
+### 学習
+
+| コマンド | 入力 | 出力 | 手の割り当て | 使い道 |
+|---|---|---|---|---|
+| `train` | 全音に指番号のある MusicXML、MXL | BEM-1 の重み | 譜表のみ | `--weights` |
+| `train-crf` | 指番号付きの MusicXML、MXL | BEM-1 の重み | 譜表のみ | `--weights` |
+| `train-context` | 指番号付きの MusicXML、MXL | BEM-2 のモデル | 譜表のみ | `--context-model`（実験的） |
+| `train-history` | 指番号付きの MusicXML、MXL | 指の移り方の統計 | 譜表のみ | `--history-model`（実験的） |
+| `evaluation/window_model.py`、`evaluation/recurrent_model.py` | 評価用データ（Python、numpy と torch が必要） | ニューラルネット | — | `--history-model`（実験的） |
+
+### 補助
+
+| コマンド | 入力 | 出力 |
+|---|---|---|
+| `check-context`、`release-context` | MusicXML、MXL | 標準出力 |
+| `export-partial-context` | MusicXML、MXL | 非圧縮XML |
+| `midi-timeline` | MIDI | JSON（指番号なし） |
+
+- 未対応: MIDIの出力、MIDIでの学習、装飾音、指替え、ペダルや反復の演奏展開。
+- 各形式の詳細は[圧縮MusicXML](#圧縮musicxmlmxl)、[MIDI入力](#midi入力実験的)、[手の割り当て](#手の割り当て)、[補助のコマンド](#補助のコマンド)を参照してください。
+
 ## 自分の楽譜を使う
 
-楽譜ソフトからピアノ1パートを非圧縮MusicXML（UTF-8、名前空間なしのscore-partwise）で書き出します。Windowsではビルド後に次のように実行できます。
+楽譜ソフトからピアノ1パートをMusicXML（UTF-8、名前空間なしのscore-partwise）で書き出します。非圧縮のMusicXMLでも圧縮MXLでも読めます。Windowsではビルド後に次のように実行できます。
 
 ```powershell
 cargo build --release
@@ -23,11 +62,78 @@ cargo build --release
 .\target\release\bcno-apf.exe long.musicxml long-out.musicxml --beam 64
 ```
 
-- 第1譜表を右手、第2譜表を左手として独立に解きます。譜表番号のない音は第1譜表です。左手単独の1段譜には `--left` を使います。
-- 同じ譜表の複数声部が同じ手で重ねられない場合（15半音を超える重なり、または同じ鍵盤の重なり）は、`--repair-staff-overlaps` を指定すると後の番号の声部の音を反対の手へ移します。既定では移しません（固定手割り当てを保持します）。`--split-midi`、`--two-parts`、`--left`、`--classic` では使えません。移動した音は出力の `<staff>` に実際の手を反映します。移動先に5音を超える同時打鍵やハード競合が生じる場合は移動しません。
+- 第1譜表を右手、第2譜表を左手として独立に解きます。譜表番号のない音は第1譜表です。左手単独の1段譜には `--left` を使います。音高で分ける方法、2パートの譜、両手の自動割り当ては[手の割り当て](#手の割り当て)を参照してください。
+- 同じ譜表の複数声部が同じ手で重ねられない場合（15半音を超える重なり、または同じ鍵盤の重なり）は、`--repair-staff-overlaps` を指定すると後の番号の声部の音を反対の手へ移します。既定では移しません（固定手割り当てを保持します）。`--split-midi`、`--two-parts`、`--left`、`--classic` では使えません。移動した音は出力の `<staff>` に実際の手を反映します。移動先に5音を超える同時打鍵やハード競合が生じる場合は移動しません。制限は[譜表の重なりの修復](#譜表の重なりの修復)を参照してください。
 - 既存の technical/fingering（1音につき整数1個）は固定します。一部だけ指定したい場合は、再計算する音の指番号を楽譜ソフトで消してから入力します。
 - 和音、休符、backup/forwardによる複声部、タイに対応します。タイは同じ手と音高でつなぎ、開始音にだけ指番号を追加します。
-- 88鍵、整数の音価と変化記号、曲中で一定のdivisionsが前提です。圧縮MXL、MIDI、装飾音、指替え、任意の譜表をまたぐ手の割り当て、ペダルや反復の演奏展開には対応していません。
+- 88鍵、整数の音価と変化記号、曲中で一定のdivisionsが前提です。装飾音、指替え、ペダルや反復の演奏展開には対応していません。
+
+### 圧縮MusicXML（.mxl）
+
+    bcno-apf input.mxl output.mxl
+    bcno-apf input.mxl output.musicxml
+    bcno-apf input.musicxml output.mxl
+    bcno-apf train model.weights annotated.mxl
+    bcno-apf train-crf model.weights annotated.mxl
+    bcno-apf train-context model.bem2 annotated.mxl
+
+MXLの入力は `META-INF/container.xml` の最初の rootfile を使います。出力は入力アーカイブの複製ではなく、楽譜1つだけを収めた新しいMXLです。画像などの付属ファイル、ほかの rootfile、埋め込まれた資源は残りません。楽譜のXMLは、非圧縮の入力と同じくUTF-8が必要です。展開後の大きさは container.xml が1 MiB、楽譜のXMLが64 MiBまでです。これはプロセス全体のメモリの上限ではありません。既存の出力ファイルは上書きしません。
+
+### MIDI入力（実験的）
+
+    bcno-apf input.mid output.json --split-midi 60
+    bcno-apf left.mid left.json --left
+
+- PPQN の時間単位を使う SMF タイプ0/1 に対応します。拡張子 `.mid` または `.midi` で判定します。`--split-midi N` か `--left` のどちらかが必要です。
+- 出力はJSONで、tick単位の発音区間、PPQN、元のトラックとチャンネル、ベロシティ、手、指番号を含みます。制約を緩めた場合は `relaxation` も含みます。
+- テンポ変更はBEMのコストに反映します。ペダルとプログラムチェンジは無視します。`--beam`、`--bpm`、`--weights`、`--history-model`、`--strict`、`--relaxation-report` も使えます。
+- すべてのトラックをピアノとして扱い、打楽器の音は拒否します。ピアノだけのMIDIファイルを使ってください。ノートオンとノートオフは同じトラック・同じチャンネルで対になっている必要があります。
+- 両手の自動割り当て、MIDIでの学習、MIDIの出力にはまだ対応していません。
+- 入力は16 MiBまでです。ソルバーのメモリや実行時間の上限ではありません。
+
+## 手の割り当て
+
+既定では第1譜表を右手、第2譜表を左手とし、左手単独の1段譜には `--left` を使います（[自分の楽譜を使う](#自分の楽譜を使う)）。そのほかに次の方法があります。
+
+### 音高による固定分割（実験的）
+
+    bcno-apf input.mxl output.mxl --split-midi 60
+
+しきい値より低い音を左手、しきい値以上の音を右手にし、第1・第2譜表は見ません。しきい値はMIDIの22〜108です。固定の分割であり、両手をまとめて最適化するものではありません。元の譜表の配置を残し、手の割り当ては出力に記録しないため、その出力を再び処理するときは同じオプションを付けてください。学習は引き続き譜表で割り当てます。`--left` とは併用できません。手の物理的な制約は変わりません。
+
+### 2つの1段譜パート（実験的）
+
+    bcno-apf input.musicxml output.musicxml --two-parts
+
+1つ目のパートを右手、2つ目のパートを左手に明示的に割り当てます。同じピアノ演奏の2パートで、divisions と、弱起を含む小節の累積の区切りが一致する場合だけ使ってください。食い違うテンポ指定と、複数の譜表を持つパートは拒否します。`--bpm` か `--classic` を付けると楽譜のテンポ指定は無視します。元のパート構成は残ります。自動の割り当てではありません。学習とMIDI入力では使えません。
+
+### 両手の同時割り当て（実験的）
+
+```sh
+bcno-apf input.mxl output.json --auto-hands --beam 16
+bcno-apf input.musicxml output.json --auto-hands --allow-reattack
+```
+
+- JSONで書き出す場合、元の楽譜は変えません。両手を動的に割り当てます。`--two-parts` と併用した場合も同じで、2パート用の読み込みを選ぶだけで手は固定しません。既存の指番号は制約として残りますが、手は固定しません。
+- 既定のビーム幅は16（1〜128）です。正規化した打鍵は4096個まで、遷移の試行は2,000万回までで、状態数と trace にも上限があります。予算切れは解がないことの証明ではありません。厳密な最適解ではなく、ヒューリスティックです。
+- 同時に同じ鍵盤を打つ音は1回の物理的な打鍵として扱います。発音時刻の違う音が同じ鍵盤で重なる場合は拒否します。`--allow-reattack` を付けると、先の音の物理的な押さえを短くすることを明示的に許します。記譜は変えません。タイはつなぎ、JSONの各行はタイの続きではなく打鍵の音を表します。バイトオフセットは復号したUTF-8のMusicXML文字列（MXLでは取り出したルートの楽譜）に対するもので、ZIP内のオフセットではありません。
+- JSONには divisions、楽譜のテンポ変更、既定と上書きのBPM、重み、物理的な打鍵数、各行の元の終了tickと物理的な終了tickを含みます。両手の幾何的な衝突は検査せず、人の運指との一致も保証しません。
+- MusicXML/MXLでも出力できます。譜表と声部はそのままで、指番号と独自の other-technical マーカー（`bcno-apf:hand=left/right`）を追加します。楽譜ソフトでのマーカーの表示は保証しません。再実行には元の楽譜を使ってください。BCNOの手のマーカーが既にある楽譜は、XML出力では拒否します。
+- JSONの診断値 `inverted_key_pairs` は、重なって押さえている音の組のうち、左手の鍵盤が右手の鍵盤より高いものを数えます（半開区間）。解剖学的な衝突の検出ではなく、`cross_weight` が0のときはコストにもなりません。
+- `--cross-weight N`（0〜1000の整数、既定0）でこの組を減点できます。JSONのコストは `base_bem_cost + cross_weight * inverted_key_pairs` です。試験的に較正しただけで、意図した手の交差も減点される場合があります。
+- ビーム探索の失敗は、BeamExhausted（tickと元のMIDI音高）、TransitionLimit、StateLimit、TraceLimit（tick）を区別して報告します。BeamExhausted は大域的に解がないことの証明ではありません。
+- `--adaptive-beam`（`--auto-hands` が必要で、`--beam` とは併用不可）は、BeamExhausted のときだけ幅16、32、64、128で試し直します。各試行は遷移500万回、合計2,000万回までで、資源の上限に達したらすぐ止めます。JSONには試した幅と成功した幅を記録します。厳密なソルバーではありません。
+- 探索の前に、同時打鍵だけで解けないものを見つけ、tickとMIDI音高を報告して拒否します。この事前検査を通ることは必要条件にすぎず、保持音や遷移は見ていません。適応的な試行は固定幅より試行ごとの上限が小さく、幅を広げても成功や品質が単調に良くなるとは限りません。遷移の上限はCPU時間やRSSの上限ではありません。
+
+### 譜表の重なりの修復
+
+`--repair-staff-overlaps` の制限です。
+
+- 指定した場合だけ動作します。固定手の学習とソルバー単体のベンチマークは、修復前の固定手の割り当てを使います。
+- 数字の声部ラベルだけを対象にし、どちらかの手に音がない場合は動作しません。固定した指番号のある音、タイの音、譜表番号のない音は移しません。
+- MIDI入力、`--auto-hands` とは併用できません。
+- 競合関係の構築は1回あたり最悪でO(n²)で、音を1つ移すたびに作り直します。
+- ヒューリスティックであり、解けることは保証しません。
 
 ## BEM-1 の使い方
 
@@ -44,9 +150,14 @@ cargo run --release -- examples/repeat.musicxml old.musicxml --classic
 - 四分音符の毎分拍数は MusicXML の sound 要素の tempo 属性から読みます。小節内の変更と整数の offset に対応します。指定前は120 BPM、divisions 省略時は1です。表示用の metronome だけでは変更されません。`--bpm` は全曲を指定テンポ（1〜1000）に固定します。
 - 同時発音を一つのイベントにまとめ、押さえ続ける音と新しい音の全指ペアを検査します。指順を守る割り当てだけを列挙し、和音の途中ではビームを切りません。既に保持している音同士の伸展コストは重ねて課しません。
 - 手の制約を満たす運指が一つもない手だけ、制約を大きな減点に変えて解き直します。先に押さえた音を早めに離すこと、同時打鍵の開きが実用範囲を超えることを許し、件数を標準エラーに表示します。緩めた箇所は、出力ファイル自体にも必ず記録します（MusicXMLは先頭のコメント `bcno-apf-relaxation-v1`、MIDIのJSONは `relaxation`）。楽譜に書かれた音の長さは変わりません。`--relaxation-report FILE.json` を付けると、早く離す音とその時刻、開きの超過を1件ずつJSONで書き出します。制約内で解ける手の結果は変わりません。`--beam` の探索が途中で行き詰まっただけの場合は、解がないとは言えないため、緩和せずエラーにします。`--strict` を付けると従来どおりエラーにします。片手に6音以上の同時打鍵は、引き続きエラーです。
-- 指ペア10組ごとに自然・快適・実用範囲を定め、自然範囲と快適範囲からの距離の二乗をそれぞれ1倍、3倍して加算します。実用範囲外は禁止します。離鍵済みの音からの跳躍にはこの禁止を適用しません。距離の単位は白鍵幅の半分です。調査表の値を正の距離に限定し、2–5、3–5は仮設定としました。
+- 指ペア10組ごとに自然・快適・実用範囲を定め、自然範囲と快適範囲からの距離の二乗をそれぞれ1倍、3倍して加算します。実用範囲外は禁止します。離鍵済みの音からの跳躍にはこの禁止を適用しません。距離の単位は半音です。Parncutt（1997）の表の値を正の距離に限定し、負の最小値は1にしています（[指の開きの単位](#指の開きの単位と同じ鍵盤の同時打鍵)を参照）。
 - 鍵盤位置から指の基準位置を引いた値の平均を手の位置とみなし、各指のずれとイベント間の移動を評価します。移動1単位あたり20 msを下回る場合と150 ms未満の同指連打には追加コストがあります。連続する単音では直前2音を記憶し、上行・下行中の親指への連続した戻りや3–5–4、4–5–3を評価します。和音で単音履歴をリセットします。
 - 身体寸法、速度閾値、重みは人体計測や演奏者評価で校正していません。鍵盤の奥行きや手の個人差は未対応です。旧モデルで解けた広い和音が新しい制約で解けない場合は `--classic` で比較できます。
+
+### 指の開きの単位と同じ鍵盤の同時打鍵
+
+- BEM-1 は同時打鍵と保持音の指の開きを、Parncutt の実用範囲と**半音**（MIDI音高の差）で比べます。手首の位置と移動のコストに使う鍵盤の座標 x(p) は1オクターブ14位置の別の尺度で、半音のしきい値と比べてはいけません。表の値は Parncutt（1997）の表1の正の距離で、2–5 の行は公表値 2/2/5/6/8/10 に従います。これらはモデルの仮定で、個人の手の大きさで確かめた上限ではありません。
+- MusicXML/MXLの処理では、同じ手に割り当てた同じ音高の同時の音を1回の物理的な打鍵として扱い、最も遅い離鍵まで押さえます。選んだ指は元の各音に書き込み、既存の指番号が食い違う場合は拒否します。発音時刻の違う重なり、両手にまたがる重複、学習とMIDIでの正規化はこの規則の対象外です。
 
 ## BEM-2 文脈依存モデル（実験的）
 
@@ -76,7 +187,7 @@ cargo run --release -- train-context model.bem2 piece1.musicxml --next piece2.mu
 - 1つの学習譜（グループ）の先頭に出力モデル、続けて参照譜を指定します。`--next` で複数の曲を区切ります。1曲に参照譜が1つなら、少なくとも1つの指番号を指定した部分ラベル学習で、指番号のない音は自由ラベルになります。固定指が1つもない曲は拒否します。同じ曲の参照譜が複数ある場合は、音符とテンポが一致し、すべての音に指番号がある完全ラベルが必要です。複数参照の完全性は重複除去前に検証するため、同じ部分ラベル参照を2つ指定した場合も拒否します。同一の完全ラベル参照は重複除去します。
 - 目的関数は、曲全体の参照（複数参照は音単位ではなく曲全体の選択肢）に対する厳密な前向き期待値セミリングDP（状態ごとに log-sum-exp で統合し、後ろ向きパスは使わない）から求める部分ラベル負対数尤度と、L2 正則化 0.005 w²（こう配 0.01 w）です。左手と右手は曲全体のスコアで結合されます。部分ラベル NLL は非凸であり、大域最適性は保証しません。
 - 最適化は研究時の設定を踏襲します。初期重みは既定値の 1/10、各重みは 0〜10 に制限し、最大30回の外側反復でこう配方向のステップを最大24回半減して改善を探索します。更新後は重みを 0〜1000 の整数（scale=100）に量子化し、量子化後の目的関数を再評価します。
-- 学習の遷移上限は既定で 20,000,000 回です。初期目的関数と候補・更新の評価で共有し、1回の分配計算ごとの局所上限は 1,000,000 回、層あたり状態数上限は 10,000 です。`resources` は学習予算で試行した遷移数、生成した一意状態の総数、層あたり最大状態数を表します。量子化後目的関数は新しい 20,000,000 回の予算で評価し、その消費量を `quantized_resources` に別記します。入力検証、テンポ解析、割り当ては資源数に含みません。停止理由 `stop` は `iteration_limit`、`no_improving_step`、`budget` のいずれかです。
+- 学習の遷移上限は既定で 20,000,000 回です。初期目的関数と候補・更新の評価で共有し、1回の分配計算ごとの局所上限は 1,000,000 回、層あたり状態数上限は 10,000 です。`resources` は学習予算で試行した遷移数、生成した一意状態の総数、層あたり最大状態数を表します。量子化後目的関数は新しい 20,000,000 回の予算で評価し、その消費量を `quantized_resources` に別記します。入力検証、テンポ解析、割り当ては資源数に含みません。停止理由 `stop` は `iteration_limit`、`no_improving_step`、`budget` のいずれかです。`--budget N` で学習の遷移上限を、`--iterations N` で外側反復の上限を変えられます。
 - 学習結果は標準エラーへ `CONTEXT {JSON}` の1行で出力します。`initial_objective`（初期）、`final_objective`（最終）、`quantized_objective`（量子化後）、`updates`（更新回数）、`stop`（停止理由）、`projected_residual`（射影残差）、`resources`（学習消費資源）、`quantized_resources`（量子化後評価の消費資源）、`data_id`（学習データ識別子）、`model_version`（`BEM-2-context-v1`）、`binary_version` と `binary_commit`（バイナリのパッケージ版とビルド時の Git コミット）、`weights` を含みます。`data_id` は検証・重複除去・整列後のデータ（音符、テンポ、参照）の FNV-1a 64 ビット値です。コミットはビルド時に取得し、追跡ファイルに未コミットの変更があれば `-dirty` を付けます。Git の状態確認に失敗した場合は clean とみなさず `-dirty-unknown` を付けます。`BCNO_GIT_COMMIT` 環境変数で上書きでき、Git 情報を取得できない場合は `unknown` です。インクリメンタルビルドでも worktree を含む Git の HEAD・ブランチ参照・reflog・追跡ファイル変更を追跡して再埋め込みします。
 - 学習入力は最大4096音/手で、文脈依存の入力検証と同じ制約で検証します。この学習CLIは PIG などの外部データを自動取得せず、実曲での精度改善は未検証です。
 
@@ -149,6 +260,22 @@ cargo run --release -- input.musicxml output.musicxml --weights personal.weights
 
 既定値は手動設定です。PIGデータは使用していません。学習の動作確認には合成譜を使いました。未知の曲での一致率や弾きやすさの向上は未検証です。
 
+旧版のBEM-1の重みファイルとは互換性がありません。`train` か `train-crf` で学習し直してください。ヘッダーだけを書き換えて使わないでください。過去の結果を再現するには、当時のコミットと重みを使ってください。
+
+## 補助のコマンド
+
+    bcno-apf check-context REF.xml
+    bcno-apf release-context REF.xml
+    bcno-apf export-partial-context REF.xml OUTPUT.xml
+    bcno-apf midi-timeline INPUT.mid OUTPUT.json
+
+- `check-context` は、参照譜が BEM-2 の制約の中で解けるかを、まず指番号を外した状態で、次に指番号を付けた状態で確かめ、最初の失敗だけを報告します。
+- `release-context` は、参照譜を制約の中で実現するために外す必要のある指番号の最小数と位置を、手ごとにJSONで出力します。入力は変えません。
+- `export-partial-context` は、その指番号だけを除いた新しい非圧縮XMLを書き出します。既存ファイルは上書きしません。
+- `midi-timeline` は、MIDIの各音の tick と秒の発音区間、トラック、チャンネル、ベロシティをJSONで書き出します。指番号は付けません。
+
+詳細は[評価の手順](evaluation/README.md)を参照してください。
+
 ## 探索と限界
 
 探索の内部では、速さを優先した簡易なハッシュを使います。悪意を持って作られた楽譜では極端に遅くなる可能性があるため、信頼できない入力を受け付けるサービスで使う場合は、実行時間を制限してください。
@@ -170,7 +297,7 @@ cargo run --release -- bench > results-v020.csv
 
 | 実装 | 方式 | 入出力・特徴 | ライセンス |
 |---|---|---|---|
-| BCNO-APF | Rust・BEM-1イベントDP / Beam、classic、実験的BEM-2文脈依存 | 非圧縮MusicXML、固定指、保持音、テンポ、重み学習、BEM-2モデル読み込み・学習 | リポジトリのライセンスを参照 |
+| BCNO-APF | Rust・BEM-1イベントDP / Beam、classic、実験的BEM-2文脈依存 | MusicXML/MXL、実験的なMIDI入力（JSON出力）と両手の同時割り当て、固定指、保持音、テンポ、重み学習、BEM-2モデル読み込み・学習 | リポジトリのライセンスを参照 |
 | [PianoPlayer](https://github.com/marcomusy/pianoplayer) | 身体移動コスト・先読み探索 | MusicXML/MXL/MIDI/PIG、GUI、手サイズ、固定指 | 要確認 |
 | [autofingering](https://github.com/thegreatkwanghyeon/autofingering) | HMM | MusicXML、PIG学習、CLI | MIT |
 | [ArGNN / ArLSTM](https://github.com/PRamoneda/Automatic-Piano-Fingering) | 自己回帰GNN/LSTM | PIG/ThumbSet、学習済みモデル、研究用コード | 要確認 |
@@ -198,108 +325,3 @@ PIGは入手できないため、PianoVAMの人手ラベル1,800個（11録音�
 既定のBEM-1と中村HMM 2次の差は+0.6ポイントで、95%区間は-2.7〜+4.7ポイントです。優劣はまだ言えません。条件、信頼区間、限界は[評価記録](evaluation/external.md)を参照してください。速度とメモリの同条件比較は未測定です。autofingering、piano_fingering、PianoFingering.jlは未測定です。
 
 比較は [#3](https://github.com/xmeta/bcno-apf/issues/3) の研究目標および [#2](https://github.com/xmeta/bcno-apf/issues/2) の高速化と連動させます。各実装のコミット・依存関係・ライセンス・モデル/データ利用条件を固定し、同一PIG分割、[APF_eval](https://github.com/PRamoneda/APF_eval)、同一CPU/スレッド数で比較します。ソルバー単体と読み込み・推論・書き出しを含む時間は分離し、失敗・タイムアウト・非対応入力を除外せず報告します。共通対応範囲と全入力でのカバレッジを別集計します。合成楽譜の最適化コストは異なる目的関数間で直接比較しません。生データ、再現手順、信頼区間を公開可能な範囲で添付し、実証前にSOTAを主張しません。
-
-### Compressed MusicXML (.mxl)
-
-    bcno-apf input.mxl output.mxl
-    bcno-apf input.mxl output.musicxml
-    bcno-apf input.musicxml output.mxl
-    bcno-apf train model.weights annotated.mxl
-    bcno-apf train-crf model.weights annotated.mxl
-    bcno-apf train-context model.bem2 annotated.mxl
-
-MXL input uses the first rootfile in META-INF/container.xml. Output is a new
-single-score MXL archive, not a copy of the input archive: ancillary images,
-other rootfiles and embedded assets are not preserved. UTF-8 score XML is
-required, as for uncompressed input. Container XML is limited to 1 MiB and
-score XML to 64 MiB when decompressed; these are not total process memory caps.
-Existing output files are never overwritten.
-
-### Explicit pitch-based hand assignment (experimental)
-
-    bcno-apf input.mxl output.mxl --split-midi 60
-
-Notes below the threshold use the left hand; notes at or above it use the
-right hand, regardless of staff 1/2. The threshold is MIDI 22..108.
-This is a fixed partition, not joint hand optimization. It preserves the
-original staff layout and does not encode hand assignments in the output;
-reuse the same option when processing that output. Training still uses staff
-assignment. Do not combine with --left. Physical constraints remain unchanged.
-
-### Experimental MIDI input
-
-    bcno-apf input.mid output.json --split-midi 60
-
-SMF type 0/1 with PPQN timing, explicit fixed pitch split or --left.
-JSON contains tick intervals, PPQN, source track/channel, velocity, hand and
-finger. Tempo changes affect BEM costs; pedal and program changes are ignored.
-All tracks are treated as piano; percussion notes are rejected. Use a piano-only MIDI file. Note-on/off pairs must occur in the same track and channel.
-No automatic hand assignment, MIDI training, or MIDI output yet.
-Input limit 16 MiB; this is not a bound on solver memory or runtime.
-
-### Two single-staff parts (experimental)
-
-    bcno-apf input.musicxml output.musicxml --two-parts
-
-Explicitly assigns the first part to the right hand and the second to the left.
-Use only for two parts of the same piano performance with matching divisions
-and matching cumulative measure boundaries (including pickups). Conflicting tempo events and multi-staff parts are rejected; with --bpm or --classic score tempo events are ignored.
-The original part structure is preserved. Not automatic hand assignment; training
-and MIDI input do not support this option.
-
-### Parncutt span units
-
-BEM-1 tests simultaneous and held-note finger spans against Parncutt
-practical limits in **semitones** (MIDI pitch differences). The separate
-keyboard metric x(p) has 14 positions per octave and is used for wrist
-location and movement costs; it must not be compared to semitone thresholds.
-The 2-5 span row follows Parncutt's published 2/2/5/6/8/10 values.
-These are model assumptions, not validated personal hand-size limits.
-
-Simultaneous same-pitch notes assigned to the same hand are treated as one
-physical attack during MusicXML/MXL generation, held until the latest release.
-The chosen finger is written to each original attack note; conflicting existing
-fingerings are rejected. Different-onset overlaps, cross-hand duplicates and
-training/MIDI normalization are not covered by this rule.
-
-Legacy BEM-1 weights are incompatible. Retrain with train or train-crf; do not simply rename the header. Use the original commit and weights to reproduce historical results.
-
-### Experimental joint hand assignment
-
-```sh
-bcno-apf input.mxl output.json --auto-hands --beam 16
-bcno-apf input.musicxml output.json --auto-hands --allow-reattack
-```
-
-The JSON export leaves the source score unchanged. Both hands are assigned dynamically,
-including with `--two-parts` (which selects the two-part parser, not fixed hands).
-Existing finger numbers remain constraints but do not fix the hand.
-The default beam is 16 (allowed 1..128), with at most 4096 normalized attacks
-and 20 million transition attempts; additional state/trace caps apply.
-Budget failure does not prove infeasibility. This is a heuristic, not an exact optimum.
-Simultaneous same-key attacks share one physical attack. Different-onset overlapping
-keys are rejected unless `--allow-reattack` explicitly permits shortening the earlier
-physical hold. No notation is changed. Ties are merged; rows describe attack notes,
-not tie continuations. Byte offsets refer to the decoded UTF-8 MusicXML string
-(including the extracted root score for MXL), not ZIP offsets.
-The JSON includes divisions, score tempo changes, default/override BPM, weights,
-physical attack count, and per-row original and physical end ticks.
-No inter-hand geometric collision or human accuracy guarantee is provided.
-
-Joint assignment also accepts MusicXML/MXL output. It preserves staff and voice, adds fingering and a custom other-technical marker (bcno-apf:hand=left/right). Viewer rendering of the marker is not guaranteed. Use the original score for reruns; existing BCNO hand markers are rejected for joint XML export.
-
-The joint JSON diagnostic inverted_key_pairs counts overlapping physical note pairs where the left-hand key is higher than the right-hand key (half-open intervals). It is not an anatomical collision detector or a penalty when cross_weight is zero.
-
-Experimental option: --auto-hands --cross-weight 20. Integer 0..1000, default 0. JSON cost = base_bem_cost + cross_weight * inverted_key_pairs. Pilot calibration only; intentional hand crossings may be penalized.
-
-Joint beam failures distinguish BeamExhausted (tick and original MIDI pitches), TransitionLimit, StateLimit and TraceLimit (tick). BeamExhausted does not prove global infeasibility.
-
-Experimental --adaptive-beam (requires --auto-hands, incompatible with --beam) retries widths 16,32,64,128 only on BeamExhausted. Each attempt is capped at 5 million transitions, at most 20 million total; resource errors stop immediately. JSON records attempted_beams and successful beam. This is not an exact solver.
-
-Joint preflight rejects an intrinsically infeasible simultaneous attack before beam search, reporting tick and MIDI pitches. Passing preflight is necessary, not sufficient: held notes and transitions are ignored. Adaptive attempts have a smaller per-attempt cap than fixed width; success and quality need not be monotonic in width. The transition cap is not a CPU or RSS cap.
-
-Staff repair is opt-in and is not used by fixed-hand training or solver-only benchmarks. Tied notes, pinned notes, and notes without an explicit staff are not moved. It cannot be combined with `--auto-hands`. The heuristic is not a guarantee of feasibility.
-
-### Staff overlap repair limitations
-
-The opt-in repair considers numeric voice labels only and is disabled when either hand is empty. Pinned notes, tied notes and notes without explicit staff are not moved. MIDI and auto-hands modes are incompatible. Conflict-edge construction is worst-case O(n^2) per rebuild, and edges are rebuilt after each move. This heuristic does not guarantee solver feasibility. Training and solver-only benchmarks retain unrepaired fixed-hand assignments.
