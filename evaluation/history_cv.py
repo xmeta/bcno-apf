@@ -1,0 +1,128 @@
+"""Cross-validate the finger-history model on PianoVAM training recordings.
+
+Folds split recordings, so no recording is in both training and scoring. Labels
+are PianoVAM's automatic ones; human-labelled recordings are never read.
+"strict" keeps the hard limits; "relaxed" is the CLI default, which penalizes
+broken limits when a hand has no other solution. Needs a platform with fork.
+"""
+import argparse
+import json
+import random
+import subprocess
+import tempfile
+from multiprocessing import get_context
+from pathlib import Path
+
+import external
+from external import (attempt, bcno, bootstrap, check_audit, chirality_hmm, digest, load,
+                      to_notes, verify_clone)
+from pianovam import align, labelled_segments, segment_xml
+
+FOLDS = 5
+MIN_NOTES = 25
+WINDOWS = 12
+
+
+def split(recordings, folds=FOLDS, seed=3):
+    order = sorted(recordings)
+    random.Random(seed).shuffle(order)
+    return [order[i::folds] for i in range(folds)]
+
+
+def train(binary, segments, directory):
+    for i, segment in enumerate(segments):
+        (directory/f"{i}.xml").write_bytes(segment_xml(segment))
+    (directory/"list").write_text("".join(f"{i}.xml\n" for i in range(len(segments))))
+    subprocess.run([binary, "train-history", directory/"model",
+                    "--score-list", directory/"list"], check=True, capture_output=True)
+    return directory/"model"
+
+
+def run_fold(task):
+    index, held, data, binary, chirality = task
+    fitting = [s for k in sorted(data) if k not in held for s in data[k]]
+    rng = random.Random(index)
+    sample = []
+    for key in held:
+        long = [s for s in data[key] if len(s) >= MIN_NOTES]
+        sample += [(key, s) for s in rng.sample(long, min(WINDOWS, len(long)))]
+    with tempfile.TemporaryDirectory() as tmp:
+        model = train(binary, fitting, Path(tmp))
+        systems = {}
+        for mode, options in (("strict", ["--strict"]), ("relaxed", [])):
+            systems[f"BEM-1 {mode}"] = bcno(binary, *options)
+            systems[f"BEM-1 + history {mode}"] = bcno(binary, "--history-model", model, *options)
+        if chirality:
+            systems["HMM order 2"] = chirality_hmm(chirality, 2, fitting)
+        rows = []
+        for name, predict in systems.items():
+            for key, segment in sample:
+                fingers, failure, _, _ = attempt(predict, to_notes(segment))
+                rows.append((name, key, len(segment), failure is not None, sum(
+                    p == label for p, (_, label) in zip(fingers or [], segment)),
+                    *external._broken))
+        return rows, dict(recordings=sorted(held), model_sha256=digest(model),
+                          training_windows=len(fitting), scored_windows=len(sample))
+
+
+def summarize(rows, system="BEM-1 + history relaxed"):
+    """Rows: system, recording, labels, failed, correct, released, stretched."""
+    recordings = sorted({r[1] for r in rows})
+    per, windows = {}, {}
+    for name, key, labels, failed, correct, released, stretched in rows:
+        cell = per.setdefault(name, {k: [0] * 6 for k in recordings})[key]
+        for i, value in enumerate((labels, correct, failed, 0 if failed else labels,
+                                   released, stretched)):
+            cell[i] += value
+        windows.setdefault(name, []).append((key, labels))
+    if any(sorted(w) != sorted(windows[system]) for w in windows.values()):
+        raise ValueError("systems were scored on different windows")
+    labels = [per[system][k][0] for k in recordings]
+    mine = [per[system][k][1] for k in recordings]
+    result = {}
+    for name, cells in per.items():
+        other = [cells[k][1] for k in recordings]
+        total = [sum(cells[k][i] for k in recordings) for i in range(6)]
+        result[name] = dict(accuracy=total[1] / total[0], labels=total[0],
+                            covered=total[3],
+                            covered_accuracy=total[1] / total[3] if total[3] else None,
+                            failed_windows=total[2], released=total[4], stretched=total[5],
+                            gain_ci95=bootstrap(mine, other, labels),
+                            recordings_behind=sum(a > b for a, b in zip(mine, other)),
+                            recordings=len(recordings))
+    return result
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("root", type=Path)
+    p.add_argument("audit", type=Path)
+    p.add_argument("binary", type=Path)
+    p.add_argument("output", type=Path)
+    p.add_argument("--chirality", type=Path)
+    args = p.parse_args()
+    audit = json.loads(args.audit.read_text(encoding="utf-8"))
+    check_audit(args.root, audit)
+    if args.chirality:
+        verify_clone("chirality", args.chirality.resolve())
+    data = {key: list(labelled_segments(align(notes, auto)))
+            for key, notes, auto, _ in load(args.root, audit, "train")}
+    binary = args.binary.resolve()
+    before = digest(binary)
+    tasks = [(i, held, data, binary, args.chirality and args.chirality.resolve())
+             for i, held in enumerate(split(data))]
+    with get_context("fork").Pool(FOLDS) as pool:
+        parts = pool.map(run_fold, tasks, chunksize=1)
+    rows = [row for part, _ in parts for row in part]
+    if digest(binary) != before:
+        raise ValueError("binary changed during the run")
+    result = dict(protocol="pianovam-history-cv-v2", binary_sha256=before,
+                  audit_sha256=digest(args.audit),
+                  folds=[fold for _, fold in parts], systems=summarize(rows))
+    with args.output.open("x", encoding="utf-8") as f:
+        json.dump(result, f, indent=2)
+    print(json.dumps(result["systems"], indent=2))
+
+
+if __name__ == "__main__":
+    main()

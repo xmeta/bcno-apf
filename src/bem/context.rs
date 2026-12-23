@@ -228,7 +228,7 @@ fn search(
     let result = if width.is_none() && monophonic(notes) {
         mono_limited(notes, pins, clock, model, limits)
     } else {
-        sparse_or_relaxed(notes, pins, clock, width, model, limits, relaxed)
+        sparse_or_relaxed(notes, pins, clock, width, model, limits, relaxed, None)
     };
     result
         .map(|plan| ContextPlan {

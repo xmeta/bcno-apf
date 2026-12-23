@@ -153,13 +153,14 @@ pub(super) fn run(
             continue;
         }
         let notes: Vec<_> = group.iter().map(|(_, n)| *n).collect();
-        let plan = bem::solve_with(
+        let plan = bem::solve_history(
             &notes,
             &vec![None; notes.len()],
             &clock,
             width,
             model.weights.unwrap_or(bem::DEFAULT),
             model.relaxed,
+            model.history,
         )
         .map_err(|e| format!("MIDI hand {hand}: no fingering (or beam exhausted): {e}"))?;
         report.add(hand, &notes, &plan.path, &plan.relaxed);
