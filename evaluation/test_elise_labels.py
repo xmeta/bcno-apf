@@ -70,6 +70,18 @@ class LabelTests(unittest.TestCase):
         tips[3:, 1, 0, 1] = 4401
         self.assertEqual(label(tips, valid, down, BOUNDS)[1]["finger"], 5)
 
+    def test_release_uses_the_frame_itself(self):
+        tips, valid, down = self.held()
+        tips[4:, 1, 0, 1] = 5000  # it still touches 20 when 21 is struck
+        self.assertIsNone(label(tips, valid, down, BOUNDS)[1]["finger"])
+
+    def test_unknown_holds_are_counted(self):
+        tips, valid, down = self.held()
+        down[:, 50] = down[2:, 60] = True  # down from the start; out of reach
+        notes = label(tips, valid, down, BOUNDS)
+        self.assertEqual([(n["key"], n["unknown"]) for n in notes],
+                         [(20, 1), (60, 1), (21, 2)])
+
     def test_repeated_key(self):
         tips, valid, down = hands()
         down[1:3, 21] = down[4:, 21] = True
@@ -110,6 +122,7 @@ class LabelTests(unittest.TestCase):
             (tips, valid, down.astype(int), BOUNDS), (tips, valid, down, BOUNDS[::-1]),
             (tips, valid, down, flat), (tips, valid, down, BOUNDS[:-1]),
             (tips, valid, down, [(0, 1, 0, 1, float("nan"))] * 88),
+            (tips, valid, down, [(*b[:4], 1e200) for b in BOUNDS]),
         ):
             with self.assertRaises(ValueError):
                 label(*bad)

@@ -13,6 +13,7 @@ WINDOW = 3  # frames from the onset over which the median is taken, while the ke
 REACH = 200  # 0.1 mm: beyond this a finger cannot be the one on the key
 ABSTAIN = 200
 DIP = 150  # 0.1 mm a tip may sink below the resting surface at no cost
+LIMIT = 100000  # 0.1 mm: 10 m, far outside any keyboard
 
 
 def check(tips, valid, down, bounds):
@@ -26,7 +27,7 @@ def check(tips, valid, down, bounds):
         raise ValueError("invalid validity mask")
     if down.shape != (frames, KEYS) or down.dtype != bool:
         raise ValueError("invalid pressed keys")
-    if bounds.shape != (KEYS, 5) or not np.isfinite(bounds).all():
+    if bounds.shape != (KEYS, 5) or not (np.abs(bounds) <= LIMIT).all():
         raise ValueError("invalid key bounds")
     x0, x1, y0, y1, _ = bounds.T
     if not ((x0 < x1) & (y0 < y1)).all() or not (np.diff(y0 + y1) > 0).all():
@@ -42,15 +43,15 @@ def onsets(down):
     return np.argwhere(down[1:] & ~down[:-1]) + (1, 0)
 
 
-def distances(tips, valid, bounds, down, frame, key):
+def distances(tips, valid, bounds, down, frame, key, window=WINDOW):
     """Distance in 0.1 mm of all ten fingertips from the key, or None.
 
-    The median over the first frames of the press; later frames do not count
-    once the key is up. A pressed key sinks, so a tip may lie up to DIP below
+    The median over `window` frames from this one; frames after the key is up do
+    not count. A pressed key sinks, so a tip may lie up to DIP below
     the resting surface.
     """
     end = frame + 1
-    while end < min(frame + WINDOW, len(down)) and down[end, key]:
+    while end < min(frame + window, len(down)) and down[end, key]:
         end += 1
     x0, x1, y0, y1, top = bounds[key]
     x, y, z = np.moveaxis(tips[frame:end].astype(float), -1, 0)
@@ -76,24 +77,27 @@ def label(tips, valid, down, bounds):
     Keys struck in the same frame get different fingers. A finger stays on its
     key while the key is down and the finger is seen within REACH of it, or is
     not seen, and takes no other key. Once it is seen farther away it is free:
-    the player has changed fingers or slid off, and who took
-    the key over is not inferred.
+    the player has changed fingers or slid off, and who took the key over is not
+    inferred. `unknown` counts the other keys that are down with no known finger:
+    each may occupy a finger that this label was free to use.
     """
     bounds = np.asarray(bounds, float)
     check(tips, valid, down, bounds)
-    presses = onsets(down)
+    presses = {}
+    for frame, key in onsets(down).tolist():
+        presses.setdefault(frame, []).append(key)
     held = {}  # key: finger
     found = []
     previous = 0
-    for frame in np.unique(presses[:, 0]):
+    for frame, keys in presses.items():
         for key, finger in list(held.items()):
             if not down[previous:frame + 1, key].all():
                 del held[key]
             elif valid[frame, finger // 5]:
-                if distances(tips, valid, bounds, down, frame, key)[finger] is None:
+                if distances(tips, valid, bounds, down, frame, key, 1)[finger] is None:
                     del held[key]
         taken = set(held.values())
-        keys = [int(k) for f, k in presses if f == frame]
+        unknown = int(down[frame].sum()) - len(keys) - len(held)
         rows = [
             [None if f in taken else cost for f, cost in enumerate(
                 distances(tips, valid, bounds, down, frame, key))]
@@ -108,9 +112,9 @@ def label(tips, valid, down, bounds):
                 gap = assign(without, ABSTAIN)[0] - total
                 held[key] = finger
             found.append({
-                "frame": int(frame), "key": key, "finger": finger,
+                "frame": frame, "key": key, "finger": finger,
                 "distance": None if finger is None else rows[at][finger],
-                "gap": gap,
+                "gap": gap, "unknown": unknown,
             })
         previous = frame
     return found
