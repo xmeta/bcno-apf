@@ -72,6 +72,18 @@ class ScoreTests(unittest.TestCase):
         cue = "<note><cue/><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration></note>"
         self.assertEqual(read(score(cue + note("C", 4, 2))), [(.5, 1, 60, 0, 0)])
 
+    def test_cue_and_chord(self):
+        cue = "<cue/>"
+        rows = read(score(note("C", 4, 2, cue) + note("E", 4, 2, chord=True) + note("G", 4, 2)))
+        self.assertEqual(rows, [(0, .5, 64, 0, 0), (.5, 1, 67, 0, 0)])
+        rows = read(score(note("C", 4, 2) + note("E", 4, 2, cue, chord=True) + note("G", 4, 2)))
+        self.assertEqual(rows, [(0, .5, 60, 0, 0), (.5, 1, 67, 0, 0)])
+
+    def test_malformed_durations(self):
+        for bad in ("", " ", "x", "nan", "inf", "1/0", "-2"):
+            with self.assertRaises(Unreadable, msg=bad):
+                read(score(note("C", 4, bad)))
+
     def test_encodings_and_size(self):
         text = score(note("C", 4, 4)).decode()
         entity = '<!DOCTYPE a [<!ENTITY b "c">]>' + text
