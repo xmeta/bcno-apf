@@ -90,5 +90,7 @@
         ]
       }
     }
-  }
+  },
+  "private_summary_sha256": "8c7911846de8cd4420b34f8c38c1f5a6a51dd6830bc93511ff92a3f1ae291903",
+  "pipeline_sha256": "f5d6d69ba6e005b3fa4ea736b3a311bb7ab0f348c8d5c1675c63279a0200ec7a"
 }
