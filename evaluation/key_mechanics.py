@@ -67,3 +67,27 @@ def downstroke_work(balance_n, friction_n, travel_m, mass_kg, speed_m_s):
             or m > 0 and v > 0 and kinetic == 0):
         raise ValueError("work underflow")
     return resistance, kinetic
+
+
+def ideal_return_time(travel_m, mass_kg, return_n):
+    """Seconds for constant positive net return force from rest.
+
+    Positive mass and force required. Not a repetition-rate prediction.
+    """
+    d, m, f = map(_nonnegative, (travel_m, mass_kg, return_n))
+    if m == 0 or f == 0:
+        raise ValueError("positive mass and return force required")
+    if d == 0:
+        return 0.0
+    dm, de = math.frexp(d)
+    mm, me = math.frexp(m)
+    fm, fe = math.frexp(f)
+    exponent = de + me - fe + 1
+    half, odd = divmod(exponent, 2)
+    try:
+        result = math.ldexp(math.sqrt(dm * mm / fm * (2 if odd else 1)), half)
+    except OverflowError as exc:
+        raise ValueError("return time overflow") from exc
+    if result == 0 or not math.isfinite(result):
+        raise ValueError("return time outside float range")
+    return result
