@@ -1,6 +1,7 @@
 //! BEM-1: event-level dynamic programming. All finger indices are zero based.
 pub mod context;
 pub mod crf;
+pub mod history;
 #[allow(dead_code)]
 pub(crate) mod joint;
 use crate::{x, Note};
@@ -114,6 +115,8 @@ struct State {
     wrist: Option<i32>,
     last: Option<(i32, usize)>,
     prior: Option<(i32, usize)>,
+    // Used only with a history model; otherwise empty, so states do not split.
+    recent: history::Recent,
 }
 
 type Fingers = [usize; 5];
@@ -538,15 +541,44 @@ pub fn solve_with(
     weights: Features,
     relaxed: bool,
 ) -> Result<Plan, String> {
+    solve_history(notes, pins, clock, width, weights, relaxed, None)
+}
+
+/// `solve_with` plus learned costs from the fingers of the last two notes.
+/// `total_cost` is then in history units, with BEM weights scaled to match.
+pub fn solve_history(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    width: Option<usize>,
+    weights: Features,
+    relaxed: bool,
+    history: Option<&history::History>,
+) -> Result<Plan, String> {
     if notes.len() != pins.len() {
         return Err("note/pin length mismatch".into());
+    }
+    if history.is_some() {
+        let weights = weights.map(|w| w * history::WEIGHT_FACTOR);
+        let model = |_: &Attack, _| weights;
+        return sparse_or_relaxed(notes, pins, clock, width, model, None, relaxed, history)
+            .map_err(|e| e.to_string());
     }
     if width.is_none() && monophonic(notes) {
         return mono_limited(notes, pins, clock, |_, _| weights, None)
             .map_err(|_| "monophonic search or path validation failed".to_string());
     }
-    sparse_or_relaxed(notes, pins, clock, width, |_, _| weights, None, relaxed)
-        .map_err(|e| e.to_string())
+    sparse_or_relaxed(
+        notes,
+        pins,
+        clock,
+        width,
+        |_, _| weights,
+        None,
+        relaxed,
+        None,
+    )
+    .map_err(|e| e.to_string())
 }
 
 // Used by bench/real_driver.rs, which is injected into temporary benchmark builds.
@@ -669,12 +701,13 @@ fn sparse_limited(
     model: impl Fn(&Attack, bool) -> Features,
     mut limits: Option<SearchLimits>,
 ) -> Result<Plan, SearchFailure> {
-    sparse_search(notes, pins, clock, width, model, &mut limits, None)
+    sparse_search(notes, pins, clock, width, model, &mut limits, None, None)
 }
 
 // Search under the hard limits first; only if they provably allow no path, the
 // cheapest path with penalized relaxations. Feasible inputs therefore never
 // change. Both searches draw on one transition budget.
+#[allow(clippy::too_many_arguments)]
 fn sparse_or_relaxed(
     notes: &[Note],
     pins: &[Option<usize>],
@@ -683,14 +716,33 @@ fn sparse_or_relaxed(
     model: impl Fn(&Attack, bool) -> Features,
     mut limits: Option<SearchLimits>,
     relaxed: bool,
+    history: Option<&history::History>,
 ) -> Result<Plan, SearchFailure> {
-    let hard = sparse_search(notes, pins, clock, width, &model, &mut limits, None);
+    let hard = sparse_search(
+        notes,
+        pins,
+        clock,
+        width,
+        &model,
+        &mut limits,
+        None,
+        history,
+    );
     match hard {
         Err(SearchFailure::NoFeasibleState {
             truncated: false, ..
         }) if relaxed => {
             let relax = Some(RELAXATION);
-            sparse_search(notes, pins, clock, width, &model, &mut limits, relax)
+            sparse_search(
+                notes,
+                pins,
+                clock,
+                width,
+                &model,
+                &mut limits,
+                relax,
+                history,
+            )
         }
         result => result,
     }
@@ -700,6 +752,7 @@ fn relaxed_cost(relax: Relaxation, weights: Features, counts: [i64; 2]) -> i64 {
     weights.iter().sum::<i64>().max(1) * (relax.release * counts[0] + relax.stretch * counts[1])
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sparse_search(
     notes: &[Note],
     pins: &[Option<usize>],
@@ -708,6 +761,7 @@ fn sparse_search(
     model: impl Fn(&Attack, bool) -> Features,
     limits: &mut Option<SearchLimits>,
     relax: Option<Relaxation>,
+    history: Option<&history::History>,
 ) -> Result<Plan, SearchFailure> {
     let mut truncated = false;
     let mut layer = vec![(State::default(), 0i64, usize::MAX)];
@@ -740,7 +794,7 @@ fn sparse_search(
                     }
                     l.transitions -= 1;
                 }
-                let (s, a, extra) = if let Some(relax) = relax {
+                let (mut s, a, mut extra) = if let Some(relax) = relax {
                     let (s, a, counts) = attack.advance_relaxed(old, fs);
                     (s, a, relaxed_cost(relax, weights, counts))
                 } else {
@@ -756,6 +810,9 @@ fn sparse_search(
                         }
                     }
                 };
+                if let Some(history) = history {
+                    extra += history.advance(&mut s, attack.notes, fs);
+                }
                 {
                     let item = (total + cost(a, weights) + extra, rank, fs, parent);
                     if limits.is_some_and(|l| best.len() >= l.states) && !best.contains_key(&s) {
@@ -822,7 +879,7 @@ fn sparse_search(
     let mut broken = [0; 2];
     for (t, (attack, fs)) in attacks.iter().zip(seq.into_iter().rev()).enumerate() {
         let weights = model(attack, t == 0);
-        let (next, a) = if let Some(relax) = relax {
+        let (mut next, a) = if let Some(relax) = relax {
             let (next, a, counts) = attack.advance_relaxed(state, fs);
             replay += relaxed_cost(relax, weights, counts);
             broken[0] += counts[0];
@@ -834,6 +891,9 @@ fn sparse_search(
                 .ok_or(SearchFailure::VerificationFailed)?
         };
         replay += cost(a, weights);
+        if let Some(history) = history {
+            replay += history.advance(&mut next, attack.notes, fs);
+        }
         state = next;
         for (v, t) in features.iter_mut().zip(a) {
             *v += t
@@ -1414,6 +1474,7 @@ mod relaxed {
                 |_, _| DEFAULT,
                 Some(limits),
                 true,
+                None,
             )
         };
         assert!(search(60).is_ok());

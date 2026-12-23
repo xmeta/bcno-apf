@@ -6,7 +6,7 @@ mod midi;
 mod mxl;
 
 type Result<T> = std::result::Result<T, String>;
-const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps] [--strict | --relaxation-report FILE.json]
+const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps] [--strict | --relaxation-report FILE.json] [--history-model FILE]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} --context-model FILE [--left | --split-midi N | --two-parts] [--beam N] [--bpm N]
   --context-model は BEM-2 文脈依存モデル（MusicXML/MXL の固定手のみ）。
@@ -19,7 +19,9 @@ bcno-apf train-context OUTPUT.model [--budget TRANSITIONS] [--iterations COUNT] 
 bcno-apf check-context REF.xml
 bcno-apf release-context REF.xml
 bcno-apf export-partial-context REF.xml OUTPUT.xml
-  文脈依存CRF学習。単一REFは未指定指を自由ラベル、複数REFは同曲の完全な代替。
+bcno-apf train-history MODEL SCORE1.xml [SCORE2.xml ...] | --score-list FILE
+  指の移り方の統計を学習し、--history-model で BEM-1 に加える。
+  文脈依存CRF学習（train-context）。単一REFは未指定指を自由ラベル、複数REFは同曲の完全な代替。
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
   手の制約を満たす運指がない場合は制約を緩めて出力。--strict でエラーにする。
   --relaxation-report は緩めた音（早く離す時刻、開きの超過）を JSON で書き出す。
@@ -112,6 +114,9 @@ pub fn run() -> Result<()> {
     if args[0] == "train-context" {
         return train_context(&args[1..]);
     }
+    if args[0] == "train-history" {
+        return train_history(&args[1..]);
+    }
     if args[0] == "train" {
         return train(&args[1..]);
     }
@@ -155,6 +160,9 @@ pub fn run() -> Result<()> {
             }
             "--strict" => model.relaxed = false,
             "--relaxation-report" => report_file = Some(opts.next().ok_or(HELP)?),
+            "--history-model" => {
+                model.history = Some(load_history(opts.next().ok_or(HELP)?)?);
+            }
             "--two-parts" => model.two_parts = true,
             "--repair-staff-overlaps" => model.repair_staff_overlaps = true,
             "--split-midi" => {
@@ -185,6 +193,12 @@ pub fn run() -> Result<()> {
     if report_file.is_some() && (!model.relaxed || model.classic || auto_hands) {
         return Err(
             "--relaxation-report cannot be combined with --strict, --classic or --auto-hands"
+                .into(),
+        );
+    }
+    if model.history.is_some() && (model.classic || model.context_model.is_some() || auto_hands) {
+        return Err(
+            "--history-model cannot be combined with --classic, --context-model or --auto-hands"
                 .into(),
         );
     }
@@ -745,6 +759,8 @@ struct Model {
     repair_staff_overlaps: bool,
     // Fall back to penalized fingerings where the hard limits allow none.
     relaxed: bool,
+    // Learned finger-history costs added to BEM-1.
+    history: Option<&'static bem::history::History>,
 }
 // A fixed staff split can put two voices of one staff in the same hand. If
 // their intervals overlap beyond the playable span, move the later voice to
@@ -1199,13 +1215,14 @@ fn generate(
                     )
                 })?
         } else {
-            bem::solve_with(
+            bem::solve_history(
                 &notes,
                 &fixed,
                 &clock,
                 width,
                 model.weights.unwrap_or(bem::DEFAULT),
                 model.relaxed,
+                model.history,
             )
             .map(|s| {
                 report.add(hand, &notes, &s.path, &s.relaxed);
@@ -1316,21 +1333,82 @@ fn load_weights(file: &str) -> Result<bem::Features> {
     Ok(w)
 }
 
-fn load_context_model(file: &str) -> Result<bem::context::ContextWeights> {
+fn read_model(file: &str, limit: usize) -> Result<String> {
     use std::io::Read;
     let mut bytes = Vec::new();
     fs::File::open(file)
         .map_err(|e| format!("{file}: {e}"))?
-        .take(bem::context::MODEL_MAX_BYTES as u64 + 1)
+        .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| format!("{file}: {e}"))?;
-    if bytes.len() > bem::context::MODEL_MAX_BYTES {
-        return Err(format!(
-            "{file}: contextual model exceeds {} bytes",
-            bem::context::MODEL_MAX_BYTES
-        ));
+    if bytes.len() > limit {
+        return Err(format!("{file}: model exceeds {limit} bytes"));
     }
-    let text = String::from_utf8(bytes).map_err(|e| format!("{file}: {e}"))?;
+    String::from_utf8(bytes).map_err(|e| format!("{file}: {e}"))
+}
+
+fn load_history(file: &str) -> Result<&'static bem::history::History> {
+    let text = read_model(file, bem::history::MAX_BYTES)?;
+    let model = bem::history::History::decode(&text)
+        .ok_or_else(|| format!("{file}: invalid history model"))?;
+    // One model per process, kept until exit.
+    Ok(Box::leak(Box::new(model)))
+}
+
+fn train_history(args: &[String]) -> Result<()> {
+    let (output, inputs) = args.split_first().ok_or(HELP)?;
+    let files = if inputs.first().map(String::as_str) == Some("--score-list") {
+        if inputs.len() != 2 {
+            return Err("--score-list requires exactly one file".into());
+        }
+        read_score_list(&inputs[1])?
+    } else {
+        inputs.to_vec()
+    };
+    if files.is_empty() || files.iter().any(|f| f.starts_with("--")) {
+        return Err(HELP.into());
+    }
+    let mut samples = Vec::new();
+    for file in &files {
+        let input = mxl::read(file).map_err(|e| format!("{file}: {e}"))?;
+        let doc = parse_xml(&input).map_err(|e| format!("{file}: {e}"))?;
+        let hands = extract(&doc, false, &mut bem::Clock::default(), None)
+            .map_err(|e| format!("{file}: {e}"))?;
+        for events in &hands {
+            let (notes, fingers, _) =
+                normalize_attacks(events).map_err(|e| format!("{file}: {e}"))?;
+            samples.push((notes, fingers));
+        }
+    }
+    let model = bem::history::History::fit(samples.iter().map(|(n, f)| (&n[..], &f[..])))
+        .ok_or("train-history: no two consecutive notes have fingerings")?;
+    write_new_atomic(output, model.encode().as_bytes())?;
+    let labelled = samples.iter().flat_map(|(_, f)| f).flatten().count();
+    println!("教師譜 {} 件、指番号 {labelled} 個 → {output}", files.len());
+    Ok(())
+}
+
+// One score path per line, relative to the list.
+fn read_score_list(file: &str) -> Result<Vec<String>> {
+    let list = std::path::Path::new(file);
+    let base = list.parent().ok_or("invalid score list path")?;
+    let text = fs::read_to_string(list).map_err(|e| e.to_string())?;
+    let mut files = Vec::new();
+    for line in text.lines() {
+        if line.is_empty() || line.trim() != line {
+            return Err("empty or padded score-list entry".into());
+        }
+        let path = base.join(line);
+        files.push(path.to_str().ok_or("non-UTF8 score path")?.to_string());
+    }
+    if files.is_empty() {
+        return Err("empty score list".into());
+    }
+    Ok(files)
+}
+
+fn load_context_model(file: &str) -> Result<bem::context::ContextWeights> {
+    let text = read_model(file, bem::context::MODEL_MAX_BYTES)?;
     bem::context::decode_model(&text).map_err(|e| format!("{file}: {e}"))
 }
 
@@ -1587,22 +1665,12 @@ fn train_context(args: &[String]) -> Result<()> {
         if inputs.len() != 2 {
             return Err("--score-list requires exactly one file".into());
         }
-        let list = std::path::Path::new(&inputs[1]);
-        let base = list.parent().ok_or("invalid score list path")?;
-        let text = fs::read_to_string(list).map_err(|e| e.to_string())?;
         let mut files = Vec::new();
-        for line in text.lines() {
-            if line.is_empty() || line.trim() != line {
-                return Err("empty or padded score-list entry".into());
-            }
-            let path = base.join(line);
+        for file in read_score_list(&inputs[1])? {
             if !files.is_empty() {
                 files.push("--next".to_string());
             }
-            files.push(path.to_str().ok_or("non-UTF8 score path")?.to_string());
-        }
-        if files.is_empty() {
-            return Err("empty score list".into());
+            files.push(file);
         }
         expanded = files;
         expanded.as_slice()
