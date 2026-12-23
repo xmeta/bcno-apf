@@ -525,3 +525,20 @@ The motion provenance audit regenerated all 11551 training windows from locally 
 The deduplicated exploratory sweep retains the first occurrence of each identical XML SHA-256 in the audited list. See motion_dedup_aggregate.json. All 15 configurations lost exactly 41 matches on removing 91 one-note windows; the best candidate retains a 443-match gain on 64432 notes. This is a training-cohort sensitivity check, not work-disjoint evaluation. The single-pass elapsed time is not comparable to earlier runs (different environment/cache state not controlled). Binary hashes were not captured.
 
 The exploratory work-grouped sweep partitions the same training cohort into 13 conservative metadata groups, merging Beethoven concerto 5 and Mozart K.545 spelling variants and pooling improvisations. The fixed previously selected variant 1 weight 4 improves 10 groups and worsens 3. The aggregate records a descriptive group bootstrap, not an independent confidence guarantee: groups may share performers and 32 identical XML hash groups cross work boundaries. No group identities or per-group counts are published. This is not leave-one-work-out model selection, and the cohort was already explored. Binary SHA-256 was captured before the sweep, not after it.
+
+### FurElise duration coverage (research, #165)
+
+Run from the repository root after a release build:
+
+    python evaluation/elise_sync.py PRIVATE_DATASET_ROOT target/release/bcno-apf.exe
+
+The audit uses MIDI timeline v1 and visualizer metadata only, assuming
+60000/1001 fps and a common zero origin. No pickle is loaded. The aggregate
+in evaluation/elise_sync_aggregate.json covers 152 parsed performances
+and one rejected input. All 337881 parsed notes fall within the nominal
+frame duration. The maximum duration surplus is 161.1 seconds; do not
+rescale timelines to equal total duration. This is coverage, not proof
+of synchronization, contact, or fingering accuracy. The dataset revision
+and source file checksums remain unverified. The local dataset README
+reports CC BY-NC 4.0; no raw data or per-performance results are published.
+The rejected input requires separate diagnosis.
