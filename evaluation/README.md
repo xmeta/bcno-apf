@@ -402,3 +402,51 @@ Inputs are converted to finite binary64 scalars; unrepresentable inputs,
 overflow and positive results rounded to zero are rejected with ValueError.
 Subnormal results may have reduced relative precision. These numerical
 checks are not physical calibration or a validated instrument range.
+
+### External systems on PianoVAM human labels (2026-12-23)
+
+`external.py` gives every system the same labelled windows, hands and note
+times, without finger labels. External code is imported at run time from local
+clones; nothing from them is stored here (Chirality is AGPL-3.0-or-later,
+PianoPlayer and ArGNN are MIT). Python needs numpy and torch.
+
+    python evaluation/external.py ROOT split-audit.json target/release/bcno-apf out.json \
+      --context-model MODEL --pianoplayer CLONE --chirality CLONE --rule-weights w.json --argnn CLONE
+
+All 1,800 human labels (11 recordings) are the denominator; labels in failed or
+excluded windows count as incorrect. "Where BEM-1 solves" covers the five
+windows (900 labels) that BEM-1 solves. Intervals are paired bootstrap over the
+11 recordings, difference from BEM-1 on all labels.
+
+| System | All labels | Labels covered | Where BEM-1 solves | 95% interval vs BEM-1 | Onsets grouped (30 ms), all labels |
+|---|---:|---:|---:|---|---:|
+| BCNO classic | 41.1% | 1050 | 71.4% | -4.3 to +16.3 pt | 42.0% |
+| BCNO BEM-1 | 37.9% | 900 | 75.9% | reference | 38.2% |
+| BCNO BEM-2, six trained models | 37.2-38.0% | 900 | 74.3-76.0% | see note | 35.9-38.4% |
+| Nakamura HMM order 1 | 66.4% | 1798 | 76.0% | +11.7 to +47.7 pt | 66.8% |
+| Nakamura HMM order 2 | 68.4% | 1798 | 77.3% | +13.6 to +49.8 pt | 69.1% |
+| Nakamura HMM order 3 | 67.7% | 1798 | 75.9% | +12.7 to +49.3 pt | 68.4% |
+| Parncutt rules, uniform weights | 66.6% | 1798 | 71.4% | +9.2 to +50.4 pt | 68.6% |
+| Parncutt rules, PIG-learned weights | 67.4% | 1798 | 72.4% | +10.2 to +50.9 pt | 69.1% |
+| ArLSTM, published checkpoints | 67.8% | 1798 | 72.0% | +10.2 to +52.2 pt | 68.2% |
+| ArGNN, published checkpoints | 66.1% | 1798 | 69.3% | +8.2 to +50.8 pt | 66.6% |
+| PianoPlayer 6fb0e21, hand size M | 45.7% | 1798 | 49.6% | -12.9 to +30.7 pt | 48.5% |
+
+Note: no BEM-2 model improves on BEM-1; only `complete` differs, and it is lower.
+
+- The HMM implementation is Chirality cd9c54e, trained here on the 30 training
+  recordings (automatic labels), with the hyperparameters published for PIG.
+  It is not the authors' released parameter set.
+- Parncutt weights are those published in Chirality `docs/experiments.md`.
+  ArLSTM/ArGNN use d0d2f43 checkpoints and beam 10. These two
+  systems were trained on other corpora, whose overlap with PianoVAM is unknown.
+- Both onset treatments are reported because performed chords are not exactly
+  simultaneous. Do not select a treatment per system from this table.
+- These recordings have been scored in earlier exploratory runs, so this is a
+  diagnostic baseline, not a fresh frozen test. No SOTA claim.
+- Speed is not ranked here: BCNO time includes process start and XML, the others
+  run in-process Python.
+
+Training data only, 600 random windows of at least 25 notes: BEM-1 solves 497.
+Grouping onsets and trimming every overlap with the next onset raises this to
+531, so legato overlap alone does not explain most failures.
