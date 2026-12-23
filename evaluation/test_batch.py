@@ -48,8 +48,10 @@ class Batch(unittest.TestCase):
             tree = ET.parse(cmd[1])
             note = tree.find(".//note")
             if "--classic" in cmd and note.findtext("pitch/step") == "C":
-                cmd[2].write_text("<broken>")
-                return
+                if corruption == "malformed":
+                    cmd[2].write_text("<broken>")
+                    return
+                note.find("staff").text = "2"
             technical = ET.SubElement(ET.SubElement(note, "notations"), "technical")
             ET.SubElement(technical, "fingering").text = "1"
             tree.write(cmd[2])
@@ -65,18 +67,22 @@ class Batch(unittest.TestCase):
                                    references=[dict(file=step, sha256=digest)]))
             manifest = root/"split.json"
             manifest.write_text(json.dumps(dict(version=1, dataset="toy", pieces=pieces)))
-            cli.run.side_effect = solver
-            report = run(manifest, Path(__file__))
-            self.assertEqual(cli.run.call_count, 6)
-            self.assertEqual(report["total"], 3)
-            self.assertEqual(report["models"]["classic"]["failure_rate"], 1/3)
-            self.assertEqual(report["models"]["bem"]["failures"], 0)
-            self.assertIn("invalid prediction XML", report["pieces"]["C"]["classic"]["failure"])
-            self.assertEqual(set(report["paired"]["pieces"]), {"D", "E"})
-            for model in ("classic", "bem"):
-                times = sorted(report["pieces"][p][model]["ms"] for p in ("D", "E"))
-                self.assertEqual(report["paired_timing_ms"][model],
-                                 {"p50_ms": times[0], "p95_ms": times[1]})
+            for corruption, reason in (("malformed", "invalid prediction XML"),
+                                       ("score", "changed generated score structure")):
+                with self.subTest(corruption=corruption):
+                    cli.run.reset_mock()
+                    cli.run.side_effect = solver
+                    report = run(manifest, Path(__file__))
+                    self.assertEqual(cli.run.call_count, 6)
+                    self.assertEqual(report["total"], 3)
+                    self.assertEqual(report["models"]["classic"]["failure_rate"], 1/3)
+                    self.assertEqual(report["models"]["bem"]["failures"], 0)
+                    self.assertIn(reason, report["pieces"]["C"]["classic"]["failure"])
+                    self.assertEqual(set(report["paired"]["pieces"]), {"D", "E"})
+                    for model in ("classic", "bem"):
+                        times = sorted(report["pieces"][p][model]["ms"] for p in ("D", "E"))
+                        self.assertEqual(report["paired_timing_ms"][model],
+                                         {"p50_ms": times[0], "p95_ms": times[1]})
             # Missing output remains a file access error and aborts the run.
             cli.run.side_effect = None
             with self.assertRaises(FileNotFoundError):
