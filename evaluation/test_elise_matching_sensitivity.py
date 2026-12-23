@@ -35,3 +35,13 @@ class SensitivityTests(unittest.TestCase):
         from elise_matching_sensitivity import aggregate_sensitivity
         with self.assertRaises(ValueError):
             aggregate_sensitivity([(109,0)],[])
+
+    def test_budget_and_empty_tolerances(self):
+        from elise_matching_sensitivity import aggregate_sensitivity
+        for fn in (sensitivity, aggregate_sensitivity):
+            with self.assertRaises(ValueError):
+                fn([], [], ())
+            with self.assertRaises(ValueError):
+                fn([], [], max_cells=0)
+        with self.assertRaisesRegex(ValueError, "cell budget"):
+            aggregate_sensitivity([(60,0)], [(60,0)], max_cells=3)
