@@ -7,6 +7,7 @@ from fractions import Fraction
 from collections import Counter
 import random
 import hashlib
+import platform
 from pathlib import Path
 
 STRATA = {0:1,1:2,2:4,4:8,8:1000000}
@@ -77,5 +78,6 @@ if __name__=="__main__":
     out=summarize(source)
     out["private_summary_sha256"]=hashlib.sha256(raw).hexdigest()
     out["pipeline_sha256"]=hashlib.sha256(Path(sys.argv[2]).read_bytes()).hexdigest()
+    out["python_version"]=platform.python_version()
     out["within_recording"]=contrasts(source)
     print(json.dumps(out,indent=2,allow_nan=False))

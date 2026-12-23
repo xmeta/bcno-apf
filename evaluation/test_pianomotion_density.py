@@ -1,5 +1,5 @@
 import unittest
-from pianomotion_density import summarize,STRATA,contrasts
+from pianomotion_density import summarize,STRATA,contrasts,median
 
 class DensityTests(unittest.TestCase):
     def test_common(self):
@@ -21,3 +21,24 @@ class DensityTests(unittest.TestCase):
         a=contrasts({"results":[r]})
         self.assertEqual(len(a["contrasts"]),9)
         self.assertTrue(all(v["ci95"]==[0,0] and v["ties"]==1 for v in a["contrasts"]))
+
+    def test_heterogeneous(self):
+        def row(name,scale,levels):
+            return dict(record=["group",name],status="ok",bins=[
+                dict(low=k,high=STRATA[k],count=20,left=2+scale*k,right=1,paired=1+scale*k)
+                for k in levels])
+        rows=[row("a",1,(0,1,2,4)),row("b",3,(0,1,2,4)),row("c",100,(0,1,2))]
+        a=contrasts({"results":rows})
+        self.assertEqual(a,contrasts({"results":rows[::-1]}))
+        for v in a["contrasts"]:
+            self.assertEqual(v["count"],2)
+            expected=0 if v["metric"]=="right" else 2*v["low"]
+            self.assertEqual(v["mean"],expected)
+            self.assertEqual(v["median"],expected)
+            self.assertEqual(v["ci95"],[0,0] if not expected else [v["low"],3*v["low"]])
+    def test_extreme_median(self):
+        import sys
+        x=sys.float_info.max
+        self.assertEqual(median([x,x]),x)
+        self.assertEqual(median([-x,x]),0)
+        self.assertEqual(median([5e-324,5e-324]),5e-324)

@@ -478,3 +478,7 @@ rad/s. Bootstrap resamples recordings (10000 replicates, seed 42,
 order statistics 250 and 9750); composition/performer dependence and
 multiple comparisons are not adjusted. Hashes identify private inputs,
 not independently verified provenance.
+
+The percentile bootstrap interval is for the arithmetic mean of
+recording-level contrasts, not their median. Recording resampling
+is not performer- or composition-cluster resampling.
