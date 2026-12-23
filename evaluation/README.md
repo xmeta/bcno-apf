@@ -577,3 +577,29 @@ from `elise_labels.py`. Counts are in
   is shared, and no human has checked these labels.
 - The unlabelled fifth of the notes may be harder, and is not scored in the second test.
 - No system was scored again.
+
+
+### Reproduce the reduced comparison export
+
+    python evaluation/elise_compare_export.py PRIVATE_FULL PRIVATE_METADATA PUBLIC_OUT
+
+The full private output is retained separately. The exporter explicitly allowlists only three cohort aggregates and 13 numeric
+fields, preventing per-pianist details and unexpected private keys from leaking.
+It checks count invariants, derives unmatched press counts, checks the 153-piece
+metadata membership and the one-to-one mapping of 15 pianist groups, and records
+the historical discrepancy of 58 labels. Source SHA-256 hashes are checked
+against raw, LF or CRLF byte representations; unrelated hashes are rejected.
+The three count dictionaries were verified against the archived ordered aggregate.
+The original full private output and metadata remain local and are never
+included in the export. This is a provenance check, not a new scoring run.
+
+The exporter is restricted to one archived comparison input by raw SHA-256
+(`61d82344e95a5af52506d946c0b20754069f8e24e6f765a070c721a92990d255`)
+and pinned F?rElise revision `ea14b581cbc33d8f2d0aca8e609e3e5c62423e50`.
+The historical difference of 58 is documented for that archive only. The exporter
+uses the Python standard library only, checks that per-pianist count sums equal
+the all-cohort counts, and bounds the second-test counts by its four performer
+groups (excluding piece 46 cannot be reconstructed from aggregated totals).
+Missing fields are rejected except explicit sparse Counter zero fields. Source
+hashes may match known LF/CRLF normalization, which is *not* proof of exact byte
+identity. The complete archived input and metadata remain private.
