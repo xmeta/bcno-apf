@@ -8,77 +8,119 @@ import numpy as np
 
 from elise_contact import assign
 
-FPS = 60000 / 1001
-FRAMES = (0, 1, 2)  # offsets from the onset, over which the median is taken
+KEYS = 88
+WINDOW = 3  # frames from the onset over which the median is taken, while the key is down
 REACH = 200  # 0.1 mm: beyond this a finger cannot be the one on the key
 ABSTAIN = 200
+DIP = 150  # 0.1 mm a tip may sink below the resting surface at no cost
+
+
+def check(tips, valid, down, bounds):
+    """Refuse malformed input instead of inferring labels from it."""
+    frames = len(tips)
+    if not frames or not frames == len(valid) == len(down):
+        raise ValueError("motion and keys are empty or differ in length")
+    if tips.shape != (frames, 2, 5, 3) or tips.dtype != np.int16:
+        raise ValueError("invalid fingertips")
+    if valid.shape != (frames, 2) or valid.dtype != bool:
+        raise ValueError("invalid validity mask")
+    if down.shape != (frames, KEYS) or down.dtype != bool:
+        raise ValueError("invalid pressed keys")
+    if bounds.shape != (KEYS, 5) or not np.isfinite(bounds).all():
+        raise ValueError("invalid key bounds")
+    x0, x1, y0, y1, _ = bounds.T
+    if not ((x0 < x1) & (y0 < y1)).all() or not (np.diff(y0 + y1) > 0).all():
+        raise ValueError("key bounds are degenerate or out of order")
 
 
 def onsets(down):
-    """(frame, key) of every press, in time order. `down` is (frames, 88)."""
-    before = np.vstack([np.zeros((1, down.shape[1]), bool), down[:-1]])
-    return np.argwhere(down & ~before)
+    """(frame, key) of every press, in time order.
 
-
-def distances(tips, valid, bounds, frame, keys):
-    """Distance in 0.1 mm of all ten fingertips from each key, or None.
-
-    A pressed key sinks, so a tip below the resting surface counts as touching it.
+    A key already down in the first frame has no visible onset and is left out.
+    Nor can a key struck again within one frame be seen here.
     """
-    frames = [frame + d for d in FRAMES if frame + d < len(tips)]
-    rows = []
-    for key in keys:
-        x0, x1, y0, y1, top = bounds[key]
-        point = tips[frames].astype(float)
-        x, y, z = point[..., 0], point[..., 1], point[..., 2]
-        away = np.sqrt(
-            np.maximum(np.maximum(x0 - x, x - x1), 0) ** 2
-            + np.maximum(np.maximum(y0 - y, y - y1), 0) ** 2
-            + np.maximum(z - top, 0) ** 2
-        )
-        row = []
-        for hand in range(2):
-            seen = valid[frames, hand]
-            for finger in range(5):
-                if not seen.any():
-                    row.append(None)
-                    continue
-                cost = int(round(float(np.median(away[seen, hand, finger]))))
-                row.append(cost if cost <= REACH else None)
-        rows.append(row)
-    return rows
+    return np.argwhere(down[1:] & ~down[:-1]) + (1, 0)
+
+
+def distances(tips, valid, bounds, down, frame, key):
+    """Distance in 0.1 mm of all ten fingertips from the key, or None.
+
+    The median over the first frames of the press; later frames do not count
+    once the key is up. A pressed key sinks, so a tip may lie up to DIP below
+    the resting surface.
+    """
+    end = frame + 1
+    while end < min(frame + WINDOW, len(down)) and down[end, key]:
+        end += 1
+    x0, x1, y0, y1, top = bounds[key]
+    x, y, z = np.moveaxis(tips[frame:end].astype(float), -1, 0)
+    away = np.sqrt(
+        np.maximum(np.maximum(x0 - x, x - x1), 0) ** 2
+        + np.maximum(np.maximum(y0 - y, y - y1), 0) ** 2
+        + np.maximum(np.maximum(z - top, top - DIP - z), 0) ** 2
+    )
+    row = []
+    for hand in range(2):
+        seen = valid[frame:end, hand]
+        for finger in range(5):
+            cost = int(round(float(np.median(away[seen, hand, finger])))) if seen.any() else None
+            row.append(cost if cost is not None and cost <= REACH else None)
+    return row
 
 
 def label(tips, valid, down, bounds):
     """One dict per press: frame, key, finger (0-9, left thumb first) or None,
-    its distance, and the margin: how much worse the best other answer is.
+    its distance, and the gap: how much worse the best other answer is. The gap
+    compares costs. It is not a probability.
 
-    Every key that is down takes part, so a finger holding one key cannot also
-    be given another.
+    Keys struck in the same frame get different fingers. A finger stays on its
+    key while the key is down and the finger is seen within REACH of it, or is
+    not seen, and takes no other key. Once it is seen farther away it is free:
+    the player has changed fingers or slid off, and who took
+    the key over is not inferred.
     """
-    if not len(tips) == len(valid) == len(down):
-        raise ValueError("motion and keys differ in length")
+    bounds = np.asarray(bounds, float)
+    check(tips, valid, down, bounds)
+    presses = onsets(down)
+    held = {}  # key: finger
     found = []
-    for frame, key in onsets(down):
-        keys = np.flatnonzero(down[frame])
-        rows = distances(tips, valid, bounds, frame, keys)
-        at = int(np.searchsorted(keys, key))
+    previous = 0
+    for frame in np.unique(presses[:, 0]):
+        for key, finger in list(held.items()):
+            if not down[previous:frame + 1, key].all():
+                del held[key]
+            elif valid[frame, finger // 5]:
+                if distances(tips, valid, bounds, down, frame, key)[finger] is None:
+                    del held[key]
+        taken = set(held.values())
+        keys = [int(k) for f, k in presses if f == frame]
+        rows = [
+            [None if f in taken else cost for f, cost in enumerate(
+                distances(tips, valid, bounds, down, frame, key))]
+            for key in keys
+        ]
         total, path = assign(rows, ABSTAIN)
-        finger = path[at]
-        margin = None
-        if finger is not None:
-            without = [list(row) for row in rows]
-            without[at][finger] = None
-            margin = assign(without, ABSTAIN)[0] - total
-        found.append({
-            "frame": int(frame), "key": int(key), "finger": finger,
-            "distance": None if finger is None else rows[at][finger],
-            "margin": margin,
-        })
+        for at, (key, finger) in enumerate(zip(keys, path)):
+            gap = None
+            if finger is not None:
+                without = [list(row) for row in rows]
+                without[at][finger] = None
+                gap = assign(without, ABSTAIN)[0] - total
+                held[key] = finger
+            found.append({
+                "frame": int(frame), "key": key, "finger": finger,
+                "distance": None if finger is None else rows[at][finger],
+                "gap": gap,
+            })
+        previous = frame
     return found
 
 
 def load(path):
+    """Tips, validity and pressed keys of one compact file."""
     with np.load(path, allow_pickle=False) as data:
-        down = np.unpackbits(data["keys"], axis=1)[:, :88].astype(bool)
-        return data["tips"], data["valid"], down
+        packed = data["keys"]
+        if packed.dtype != np.uint8 or packed.ndim != 2 or packed.shape[1] != KEYS // 8:
+            raise ValueError("invalid packed keys")
+        # numpy.packbits order: the lowest key is the highest bit of the first byte.
+        return data["tips"], data["valid"], np.unpackbits(packed, axis=1).astype(bool)
