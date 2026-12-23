@@ -65,12 +65,12 @@ Limits:
 
 - The form of the model was chosen among about 20 variants on the earlier
   recording folds, which favoured memorizing pieces.
-- Performers are not separated: one pianist plays 21 of the 30 recordings, so the
-  results say little about other pianists.
+- Performers are not separated: one pianist plays 21 of the 30 recordings. See
+  "Pianists held out" below.
 - Labels are automatic. The 1,800 human labels have not been scored with this
   model, but they are not an untouched test: earlier systems were compared on
   them in [external.md](external.md). A final claim needs unused recordings
-  whose compositions do not occur in training. None has been set aside yet.
+  whose compositions do not occur in training; see [final_test.md](final_test.md).
 - PianoVAM is CC-BY-NC-4.0. No trained model or corpus data is in this repository.
 - `train-history` keeps only counts in memory besides the current score, and
   stops at 10 million notes.
@@ -110,10 +110,32 @@ Limits:
   the same folds gave 78.6% to 80.0% for factors 0 to 20, highest at 3 and with no
   clear difference, so it was not changed. Without BEM-1's costs, but with its hand
   limits, the network alone gets 79.6%.
-- One pianist plays 21 of the 30 recordings. The network may have learned that
-  player's habits, and the gain on other pianists is unknown.
+- One pianist plays 21 of the 30 recordings, so these folds favour that player's
+  habits. The next section holds pianists out.
 - It has not been scored on the human labels, or against the neural systems in
   [external.md](external.md) on these folds.
+
+### Pianists held out
+
+With `--hold-pianists`, each of the five training pianists is scored by models that
+saw neither that pianist nor any work in the fold. 11,502 notes, relaxed:
+
+| System | Agreement |
+|---|---:|
+| BEM-1 + network | 78.7% |
+| BEM-1 | 74.6% |
+| BEM-1 + statistics | 74.6% |
+| HMM order 2 | 69.9% |
+
+The network is +4.1 points over BEM-1 (+2.7 to +5.7, ahead on 12 of 13 works), and is
+ahead of it for each of the five pianists. The interval resamples works, not pianists,
+and five pianists are too few to say how it does on pianists in general.
+
+Adding 27 more recordings by the same pianists (68,401 notes) to training did not help
+consistently: -0.2 points (-1.1 to +0.5) on work folds and +0.9 (+0.1 to +1.7) on
+pianist folds. They are not used.
+
+### Implementation notes
 
 Training and search differ in two ways. Training charges crossed fingers inside one
 attack 6 nats, so that labels which cross stay possible; the search forbids them,
@@ -122,8 +144,7 @@ and bounds it to 50 nats. Without `--beam` it is exact for the rounded costs.
 
 `test_window.py` checks that exactness with its own implementation of the network and
 an enumeration of every path, over chords, held notes, both hands, relaxed cases,
-fixed fingers, tempo changes and costs at the bound. Cases with a cost too close to a
-rounding boundary to call are skipped (28 of 120). The training loss and its gradient
+fixed fingers, tempo changes and costs at the bound. The training loss and its gradient
 are checked against an enumeration of every path in padded batches, and the training
 code's inputs and file against the same separate network. These need torch and run in
 a CI job of their own.

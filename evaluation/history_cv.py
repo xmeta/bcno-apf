@@ -1,7 +1,8 @@
 """Cross-validate the learned models on PianoVAM training recordings.
 
 Folds split works, as named in a hand-checked private manifest, so none is in both
-training and scoring. Performers do overlap. Labels are PianoVAM's automatic ones;
+training and scoring. Performers do overlap, unless --hold-pianists makes one fold of
+each pianist and also leaves the fold's works out of training. Labels are PianoVAM's automatic ones;
 human-labelled recordings are never read.
 "strict" keeps the hard limits; "relaxed" is the CLI default, which penalizes
 broken limits when a hand has no other solution. Needs a platform with fork.
@@ -69,6 +70,15 @@ def split(works, folds=FOLDS, seed=3):
     return result
 
 
+def by_pianist(root, keys):
+    """One fold per pianist. Call after load_works, which checks the metadata."""
+    rows = json.loads((root/"metadata.json").read_bytes()).values()
+    pianist = {r["record_time"]: r["P1_name"] for r in rows if r["record_time"] in keys}
+    if any(r["P2_name"] for r in rows if r["record_time"] in keys) or None in pianist.values():
+        raise ValueError("recordings need exactly one pianist")
+    return [sorted(k for k in keys if pianist[k] == p) for p in sorted(set(pianist.values()))]
+
+
 def check_folds(folds, works):
     """Every recording is in one fold and no work is in two."""
     if sorted(k for f in folds for k in f) != sorted(works):
@@ -94,7 +104,8 @@ def train(binary, segments, directory):
 
 def run_fold(task):
     index, held, data, works, binary, chirality, window, seed = task
-    fitting = [s for k in sorted(data) if k not in held for s in data[k]]
+    banned = {works[k] for k in held}
+    fitting = [s for k in sorted(data) if works[k] not in banned for s in data[k]]
     rng = random.Random(index)
     sample = []
     for key in held:
@@ -176,6 +187,7 @@ def main():
     p.add_argument("output", type=Path)
     p.add_argument("--chirality", type=Path)
     p.add_argument("--window", action="store_true", help="also train the network (needs torch)")
+    p.add_argument("--hold-pianists", action="store_true")
     p.add_argument("--seed", type=int, default=0, help="seed of the network's training")
     args = p.parse_args()
     audited = digest(args.audit)
@@ -189,15 +201,17 @@ def main():
     works = load_works(args.root, audit, args.works, data)
     binary = args.binary.resolve()
     before = digest(binary)
+    folds = by_pianist(args.root, set(data)) if args.hold_pianists else split(works)
     tasks = [(i, held, data, works, binary, args.chirality and args.chirality.resolve(),
               args.window, args.seed)
-             for i, held in enumerate(split(works))]
+             for i, held in enumerate(folds)]
     with get_context("fork").Pool(FOLDS) as pool:
         parts = pool.map(run_fold, tasks, chunksize=1)
     rows = [row for part, _ in parts for row in part]
     if (digest(binary), digest(args.works), digest(args.audit)) != (before, manifest, audited):
         raise ValueError("binary, work manifest or audit changed during the run")
-    result = dict(protocol="pianovam-history-cv-v7", binary_sha256=before,
+    result = dict(protocol="pianovam-history-cv-v8",
+                  folds_by="pianist" if args.hold_pianists else "work", binary_sha256=before,
                   audit_sha256=audited, seed=args.seed,
                   environment=dict(python=platform.python_version(), machine=platform.machine(),
                                    **{k: version(k) for k in ("numpy", "torch") if args.window}),
