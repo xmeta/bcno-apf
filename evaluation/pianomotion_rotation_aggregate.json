@@ -1,0 +1,54 @@
+{
+  "dataset": "PianoMotion10M v1",
+  "source": "https://zenodo.org/records/13297386",
+  "scope": "exploratory official train cohort excluding exact MIDI byte overlaps with held-out splits; not composition-independent",
+  "units": "rad/s, raw axis-angle parameter rotation distances, not calibrated anatomical speeds",
+  "individual_support": {
+    "recordings": 879,
+    "eligible_recordings": 865,
+    "minimum_pairs_per_hand": 100,
+    "local_median": {
+      "left": 0.7259734034413386,
+      "right": 0.7005122082444606,
+      "median_difference": 0.03463161401700082,
+      "positive": 514,
+      "negative": 351,
+      "zero": 0
+    },
+    "local_p95": {
+      "left": 3.2928111608285024,
+      "right": 2.6913492597068487,
+      "median_difference": 0.5937522081221629,
+      "positive": 678,
+      "negative": 187,
+      "zero": 0
+    }
+  },
+  "common_support": {
+    "recordings": 879,
+    "eligible_recordings": 865,
+    "minimum_pairs_per_hand": 100,
+    "local_median": {
+      "left": 0.726847610540206,
+      "right": 0.7029516304796866,
+      "median_difference": 0.03382347777515993,
+      "positive": 511,
+      "negative": 354,
+      "zero": 0
+    },
+    "local_p95": {
+      "left": 3.29838179085494,
+      "right": 2.690796299365196,
+      "median_difference": 0.6124189244571259,
+      "positive": 678,
+      "negative": 187,
+      "zero": 0
+    },
+    "paired_difference": {
+      "median": 0.027620751810535353,
+      "positive": 509,
+      "negative": 327,
+      "zero": 29
+    }
+  }
+}
