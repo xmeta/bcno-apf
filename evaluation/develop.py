@@ -85,14 +85,19 @@ def develop(manifest, binary, model, crf_model=None, context_model=None):
     binary = binary.resolve(strict=True)
     before = hashlib.sha256(binary.read_bytes()).hexdigest()
     train_model(train, binary, model, reference_digests=reference_digests)
+    # Capture each successful training artifact before starting another model.
+    expected_model_digests = {"perceptron": hashlib.sha256(model.read_bytes()).hexdigest()}
     configs = {"classic": None, "bem": None, "perceptron": model}
     if crf_model is not None:
         diagnostics = train_model(train, binary, crf_model, crf=True, reference_digests=reference_digests)
+        expected_model_digests["crf"] = hashlib.sha256(crf_model.read_bytes()).hexdigest()
         configs["crf"] = crf_model
     if context_model is not None:
         context_diagnostics = train_model(train, binary, context_model, context=True, reference_digests=reference_digests)
+        expected_model_digests["context"] = hashlib.sha256(context_model.read_bytes()).hexdigest()
         configs["context"] = context_model
-    report = measure(validation, binary, configs, reference_digests=reference_digests)
+    report = measure(validation, binary, configs, reference_digests=reference_digests,
+                     expected_model_digests=expected_model_digests)
     if context_model is not None:
         report["context_training"] = context_diagnostics
     if crf_model is not None:
