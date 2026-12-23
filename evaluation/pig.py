@@ -7,8 +7,12 @@ from pathlib import Path
 
 
 def read(path):
+    return parse(Path(path).read_text(encoding="utf-8-sig"), path)
+
+
+def parse(text, path):
     keys, labels = [], []
-    for i, line in enumerate(Path(path).read_text(encoding="utf-8-sig").splitlines(), 1):
+    for i, line in enumerate(text.splitlines(), 1):
         if not line.strip() or line.lstrip().startswith(("//", "#")):
             continue
         fields = line.split()
@@ -60,11 +64,16 @@ def errors(pred, refs, soft, hard):
 
 def evaluate(estimate, references, *, predict_hands=False):
     keys, labels = read(estimate)
-    refs = []
     if not references:
         raise ValueError("missing reference")
-    for path in references:
-        other, fingers = read(path)
+    return evaluate_rows(keys, labels, ((path, *read(path)) for path in references),
+                         predict_hands=predict_hands)
+
+
+def evaluate_rows(keys, labels, references, *, predict_hands=False):
+    """Score already parsed rows without rereading the reference files."""
+    refs = []
+    for path, other, fingers in references:
         if predict_hands:
             aligned = [k[:-1] for k in keys] == [k[:-1] for k in other]
         else:
@@ -72,6 +81,8 @@ def evaluate(estimate, references, *, predict_hands=False):
         if not aligned:
             raise ValueError(f"{path}: note identity or order mismatch")
         refs.append(fingers)
+    if not refs:
+        raise ValueError("missing reference")
     n = len(labels)
     general = sum(a == b for r in refs for a, b in zip(labels, r)) / (n * len(refs))
 

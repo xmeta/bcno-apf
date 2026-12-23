@@ -7,7 +7,7 @@ from pathlib import Path
 from fractions import Fraction
 from statistics import mean
 
-from pig import evaluate, read
+from pig import evaluate, evaluate_rows, parse, read
 
 
 def relative_score(notes):
@@ -27,7 +27,7 @@ def relative_alias_groups(groups):
     return [[{"id": p, "split": s} for p, s in group] for group in sorted(pairs)]
 
 
-def load_manifest(manifest, *, development=False, alias_report=None):
+def load_manifest(manifest, *, development=False, alias_report=None, reference_digests=None):
     raw = manifest.read_bytes()
     data = json.loads(raw)
     if data["version"] != 1 or not data["dataset"]:
@@ -49,16 +49,19 @@ def load_manifest(manifest, *, development=False, alias_report=None):
         refs = []
         for item in entry["references"]:
             path = manifest.parent / item["file"]
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            raw_reference = path.read_bytes()
+            digest = hashlib.sha256(raw_reference).hexdigest()
             if digest != item["sha256"] or digest in hashes:
                 raise ValueError(f"{piece}: changed or duplicated reference")
-            notes, _ = read(path)
+            notes, _ = parse(raw_reference.decode("utf-8-sig"), path)
             score = tuple(sorted((on, off, pitch) for _, on, off, pitch, _ in notes))
             if scores.setdefault(score, piece) != piece:
                 raise ValueError(f"{piece}: note sequence also in {scores[score]}")
             if alias_report is not None:
                 relative.setdefault(relative_score(notes), set()).add((piece, split))
             hashes.add(digest)
+            if reference_digests is not None and split == "test":
+                reference_digests[path] = digest
             refs.append(path)
         if not refs:
             raise ValueError("empty reference set")
@@ -80,10 +83,19 @@ def load_manifest(manifest, *, development=False, alias_report=None):
 
 
 def compare(manifest, base, candidate, seed=42, trials=10000):
-    dataset, digest, tests = load_manifest(manifest)
-    rows = {piece: [evaluate(folder / (piece + ".txt"), refs)
-                    for folder in (base, candidate)]
-            for piece, refs in tests.items()}
+    reference_digests = {}
+    dataset, digest, tests = load_manifest(manifest, reference_digests=reference_digests)
+    rows = {}
+    for piece, refs in tests.items():
+        # Keep only one piece's verified parsed references, shared by both models.
+        frozen = []
+        for path in refs:
+            raw = path.read_bytes()
+            if hashlib.sha256(raw).hexdigest() != reference_digests[path]:
+                raise ValueError(f"{piece}: changed reference")
+            frozen.append((path, *parse(raw.decode("utf-8-sig"), path)))
+        rows[piece] = [evaluate_rows(*read(folder / (piece + ".txt")), frozen)
+                       for folder in (base, candidate)]
     return dict(dataset=dataset, manifest_sha256=digest, **bootstrap(rows, seed, trials))
 
 
