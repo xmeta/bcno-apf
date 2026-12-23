@@ -542,3 +542,15 @@ of synchronization, contact, or fingering accuracy. The dataset revision
 and source file checksums remain unverified. The local dataset README
 reports CC BY-NC 4.0; no raw data or per-performance results are published.
 The rejected input requires separate diagnosis.
+
+### FürElise pieces held back for a test (research, #165)
+
+By the owner's decision of 2026-12-23, 142 of the 153 pieces are held back until a new
+test has been scored. Until then they must not be used for training, tuning, choosing
+rules or thresholds, or looking at inferred labels. Counting files, frames and notes is
+fine.
+
+- Development: pieces 5, 81, 146, 147 and 148, whose works were already used in earlier
+  PianoVAM experiments. Finger inference (`elise_labels.py`) is developed on these alone.
+- Exercises, in neither set: 23, 46, 86, 105, 106 and 107.
+- Held back: all others. The split was made from titles only.

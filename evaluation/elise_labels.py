@@ -80,6 +80,7 @@ def label(tips, valid, down, bounds):
     the player has changed fingers or slid off, and who took the key over is not
     inferred. `unknown` counts the other keys that are down with no known finger:
     each may occupy a finger that this label was free to use.
+    Keys struck in the same frame and left unlabelled are not in that count.
     """
     bounds = np.asarray(bounds, float)
     check(tips, valid, down, bounds)
