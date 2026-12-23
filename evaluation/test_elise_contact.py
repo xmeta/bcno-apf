@@ -1,4 +1,4 @@
-﻿import itertools
+import itertools
 import random
 import unittest
 from elise_contact import assign, contact_distance
@@ -38,3 +38,20 @@ class ContactTests(unittest.TestCase):
         for rows in ([[0]*9], [[-1]*10], [[True]*10]):
             with self.assertRaises(ValueError):
                 assign(rows, 3)
+
+    def test_full_keyboard(self):
+        rows = [[0]*10 for _ in range(88)]
+        self.assertEqual(assign(rows, 1), (78, tuple(range(10))+(None,)*78))
+        self.assertEqual(assign([[0]*10]*11, 0), (0, tuple(range(10))+(None,)))
+        with self.assertRaises(ValueError):
+            assign(rows+rows[:1], 1)
+
+    def test_geometry_boundaries(self):
+        self.assertEqual(contact_distance((1, 1, 3), (0, 2, 0, 2, 0)), 3)
+        self.assertEqual(contact_distance((5, 6, 0), (0, 2, 0, 2, 0)), 5)
+        for bounds in ((2, 0, 0, 2, 0), (0, 0, 0, 2, 0),
+                       (0, 2, 0, 2, float("inf"))):
+            with self.assertRaises(ValueError):
+                contact_distance((0, 0, 0), bounds)
+        with self.assertRaises(ValueError):
+            contact_distance((0, 0, 1e308), (0, 2, 0, 2, -1e308))
