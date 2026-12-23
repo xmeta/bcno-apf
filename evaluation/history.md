@@ -54,34 +54,58 @@ Limits:
 - `history_cv.py` records the recordings and model hash of each fold. It needs a
   platform with `fork`, such as Linux.
 
-## Refitting the BEM-1 weights: no gain
+## Refitting the BEM-1 weights: no gain shown
+
+    python evaluation/history_checks.py refit ROOT split-audit.json out.json --binary target/release/bcno-apf
 
 The default weights were set by hand before the history model existed. A nested
-search tested whether they should change: in each outer fold, coordinate search
+search tests whether they should change: in each outer fold, coordinate search
 over the nine weights, scored on inner folds, then one score on the outer fold.
 Refitted weights reach 77.1% against 76.9% (95% -0.5 to +0.9 points; ahead on 13
-recordings, behind on 14), and each fold picked different weights. The defaults
-stay.
+recordings, behind on 14, 11,904 notes), and the folds picked these weights:
 
-## Quality of the automatic labels
+    4 2 16 3  2 24  0 4 20
+    8 4 32 6  0 24 12 4 40
+    4 4  0 0 20 12  6 0  0
+    2 1  8 2  2  6  3 2  5
+    4 2  0 3  2 12  6 2 10
+
+The defaults stay. The outer folds are the same ones used to choose the history
+model, so this is exploratory too.
+
+## Agreement of automatic with human labels
+
+    python evaluation/history_checks.py labels ROOT split-audit.json out.json
 
 On the 11 human-labelled recordings, 1,588 of the 1,800 human labels also have an
-automatic label, and 95.7% of those agree exactly. This compares labels only; no
-system was scored. Automatic labels are therefore good enough to show further
-gains, and label noise explains only a small part of the remaining 23% error,
-assuming the training recordings are labelled equally well.
+automatic label, and 1,520 of those (95.7%) are equal. No system was scored.
+
+This does not establish the quality of the training labels. The other 212 notes
+have no automatic label and may be the harder ones, and the human-labelled
+recordings may differ from the training recordings. How much of the remaining
+disagreement in cross-validation is label error is unknown.
+
+Both checks ran with audit SHA-256 `066ce65c187d...`, and refit with binary
+`d1d355530905...`. The scripts write full hashes and per-fold results; those files
+stay outside the repository with the corpus.
 
 ## Speed
 
-CPU time including process start and XML, median of 40 runs, one shared machine.
-"Before" is the version that introduced the history model. Output is identical.
+    python evaluation/speed.py BASELINE CANDIDATE out.json --history-model MODEL
 
-| Synthetic right-hand score | Model | Before | Now |
-|---|---|---:|---:|
-| 1,546 notes, chords and overlaps | none | 50.3 ms | 38.9 ms |
-| 1,546 notes, chords and overlaps | history | 48.0 ms | 37.8 ms |
-| 3,000 notes, single line | none | 22.7 ms | 23.5 ms |
-| 3,000 notes, single line | history | 92.2 ms | 22.1 ms |
+Baseline is commit 79ef9b2 (binary `a44b916908d8...`), candidate the version that
+adds this section (binary `d1d355530905...`). CPU time includes process start and
+XML: median of 40 alternating runs on one shared machine. Peak memory is the
+largest of 5 runs. The driver stops if any pair of outputs is not byte-identical.
+
+| Synthetic right-hand score | Model | CPU before | CPU now | Peak memory before / now |
+|---|---|---:|---:|---:|
+| 1,509 notes, chords and overlaps | none | 45.8 ms | 33.6 ms | 8.6 / 8.6 MiB |
+| 1,509 notes, chords and overlaps | history | 78.7 ms | 54.1 ms | 8.8 / 8.7 MiB |
+| 3,000 notes, single line | none | 28.4 ms | 29.1 ms | 11.4 / 11.4 MiB |
+| 3,000 notes, single line | history | 153.4 ms | 32.9 ms | 11.6 / 11.5 MiB |
 
 Search states now use a cheaper hash, and single lines with a model use the
-dedicated monophonic search.
+dedicated monophonic search. The hash does not resist inputs crafted to collide,
+which could make a search very slow. Do not expose the CLI to untrusted scores
+without a time limit.

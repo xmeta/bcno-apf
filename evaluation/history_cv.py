@@ -6,6 +6,7 @@ are PianoVAM's automatic ones; human-labelled recordings are never read.
 broken limits when a hand has no other solution. Needs a platform with fork.
 """
 import argparse
+import hashlib
 import json
 import random
 import subprocess
@@ -27,6 +28,12 @@ def split(recordings, folds=FOLDS, seed=3):
     order = sorted(recordings)
     random.Random(seed).shuffle(order)
     return [order[i::folds] for i in range(folds)]
+
+
+def window_id(segment):
+    """Digest of every note and label, so equal ids mean equal windows."""
+    rows = [[*map(str, key), label] for key, label in segment]
+    return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
 
 
 def train(binary, segments, directory):
@@ -57,7 +64,7 @@ def run_fold(task):
         rows = []
         for name, predict in systems.items():
             for key, segment in sample:
-                window = (float(segment[0][0][0]), segment[0][0][3], len(segment))
+                window = window_id(segment)
                 fingers, failure, _, _ = attempt(predict, to_notes(segment))
                 rows.append((name, key, window, len(segment), failure is not None, sum(
                     p == label for p, (_, label) in zip(fingers or [], segment)),
@@ -69,7 +76,7 @@ def run_fold(task):
 def summarize(rows, system="BEM-1 + history relaxed"):
     """Rows: system, recording, window, labels, failed, correct, broken limits.
 
-    A window is its first onset, first pitch and length. Broken limits are
+    A window is the digest of its notes and labels. Broken limits are
     (releases, stretched pairs, excess semitones), or None if not reported.
     """
     recordings = sorted({r[1] for r in rows})
@@ -88,9 +95,9 @@ def summarize(rows, system="BEM-1 + history relaxed"):
     for name, cells in per.items():
         other = [cells[k][1] for k in recordings]
         total = [sum(cells[k][i] for k in recordings) for i in range(4)]
-        # Failed windows have no output, hence nothing to report.
+        # Failed windows report nothing; without any output the counts are unknown.
         limits = [b for failed, b in broken[name] if not failed]
-        known = [sum(b[i] for b in limits) for i in range(3)] if None not in limits else [None] * 3
+        known = [sum(b[i] for b in limits) for i in range(3)] if limits and None not in limits else [None] * 3
         result[name] = dict(accuracy=total[1] / total[0], labels=total[0],
                             covered=total[3],
                             covered_accuracy=total[1] / total[3] if total[3] else None,
@@ -125,7 +132,7 @@ def main():
     rows = [row for part, _ in parts for row in part]
     if digest(binary) != before:
         raise ValueError("binary changed during the run")
-    result = dict(protocol="pianovam-history-cv-v3", binary_sha256=before,
+    result = dict(protocol="pianovam-history-cv-v4", binary_sha256=before,
                   audit_sha256=digest(args.audit),
                   folds=[fold for _, fold in parts], systems=summarize(rows))
     with args.output.open("x", encoding="utf-8") as f:

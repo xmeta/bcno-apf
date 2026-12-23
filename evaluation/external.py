@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,6 +25,7 @@ from pianovam_human import PITCHES, windows
 from predict import score
 
 CHORD_SECONDS = 0.03
+TICKS_PER_QUARTER = 500000  # fixed by predict.score
 # The versions behind the numbers in external.md; other versions are refused.
 COMMITS = {
     "pianoplayer": "6fb0e2114d7b21f75c0be5208172e1243a57323e",
@@ -120,21 +122,55 @@ def without_fingering(root):
     return [(e.tag, sorted(e.attrib.items()), (e.text or "").strip()) for e in root.iter()]
 
 
-def broken_limits(record):
-    """Validate a relaxation record; return releases, stretched pairs and excess."""
-    released = {"hand", "pitch", "finger", "onset_tick", "written_end_tick", "release_tick"}
-    stretched = {"hand", "onset_tick", "pitches", "fingers", "excess_semitones"}
-    if (set(record) != {"ticks_per_quarter", "released", "stretched"}
-            or not record["released"] and not record["stretched"]
-            or any(set(r) != released or not
-                   r["onset_tick"] < r["release_tick"] < r["written_end_tick"]
-                   for r in record["released"])
-            or any(set(r) != stretched or r["excess_semitones"] < 1
-                   or len(r["pitches"]) != 2 or len(r["fingers"]) != 2
-                   for r in record["stretched"])):
+def broken_limits(text, notes, fingers):
+    """Check the relaxation record in an output score against its notes.
+
+    notes are the (onset tick, end tick, pitch, hand) rows that were sent, and
+    fingers their unsigned predictions. Returns released notes, stretched pairs
+    and total excess semitones.
+    """
+    marks = re.findall(r"<!--\s*bcno-apf-relaxation(.*?)-->", text, re.DOTALL)
+    if not marks:
+        return 0, 0, 0
+    match = re.fullmatch(r"-v1 (\{.*\}) ", marks[0])
+    if len(marks) != 1 or not match:
         raise ValueError("invalid relaxation record")
-    return (len(record["released"]), len(record["stretched"]),
-            sum(r["excess_semitones"] for r in record["stretched"]))
+    record = json.loads(match[1])
+    known = {}
+    for (on, off, pitch, hand), finger in zip(notes, fingers):
+        known.setdefault((("right", "left")[hand], on, pitch, finger), set()).add(off)
+
+    def require(condition):
+        if not condition:
+            raise ValueError("invalid relaxation record")
+
+    def fields(row, names):
+        require(type(row) is dict and set(row) == set(names.split()))
+        values = [row[k] for k in names.split()]
+        flat = [v for x in values for v in (x if type(x) is list else [x])]
+        # type() rather than isinstance: bool is an int, and floats are never valid.
+        require(all(type(v) is int or v in ("right", "left") for v in flat))
+        return values
+    ticks, released, stretched = (record.get(k) for k in (
+        "ticks_per_quarter", "released", "stretched"))
+    require(len(record) == 3 and type(ticks) is int and ticks == TICKS_PER_QUARTER)
+    require(type(released) is list and type(stretched) is list and released + stretched)
+    seen, excess = set(), 0
+    for row in released:
+        hand, pitch, finger, on, end, tick = fields(
+            row, "hand pitch finger onset_tick written_end_tick release_tick")
+        require(end in known.get((hand, on, pitch, finger), ()) and on < tick < end)
+        require(any(h == hand and o == tick for h, o, _, _ in known))
+        seen.add((hand, on, pitch))
+    for row in stretched:
+        hand, on, pitches, pair, amount = fields(
+            row, "hand onset_tick pitches fingers excess_semitones")
+        require(len(pitches) == len(pair) == 2 and pitches[0] < pitches[1] and amount > 0)
+        require(all((hand, on, p, f) in known for p, f in zip(pitches, pair)))
+        seen.add((hand, on, *pitches))
+        excess += amount
+    require(len(seen) == len(released) + len(stretched))
+    return len(released), len(stretched), excess
 
 
 def bcno(binary, *options):
@@ -146,8 +182,7 @@ def bcno(binary, *options):
             src.write_bytes(score(keys))
             subprocess.run([str(binary), str(src), str(dst), *map(str, options)],
                            check=True, capture_output=True, timeout=60)
-            record = re.search(r"<!--bcno-apf-relaxation-v1 (.*?) -->",
-                               dst.read_text(encoding="utf-8"))
+            text = dst.read_text(encoding="utf-8")
             before, after = ET.parse(src).getroot(), ET.parse(dst).getroot()
         found = [[m.text for m in n.findall("notations/technical/fingering")]
                  for n in after.findall(".//note")]
@@ -157,7 +192,10 @@ def bcno(binary, *options):
         if any(len(m) != 1 or m[0] not in ("1", "2", "3", "4", "5") for m in found):
             raise ValueError("invalid prediction")
         marks = [m[0] for m in found]
-        _broken[:] = broken_limits(json.loads(record[1])) if record else (0, 0, 0)
+        origin = min(Decimal(str(k[1])) for k in keys)
+        sent = [(*(int((Decimal(str(t)) - origin)*1000000) for t in k[1:3]), n[2], n[3])
+                for k, n in zip(keys, notes)]
+        _broken[:] = broken_limits(text, sent, [int(m) for m in marks])
         return [int(m) * (-1 if n[3] else 1) for m, n in zip(marks, notes)]
     return predict
 

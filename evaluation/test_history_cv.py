@@ -9,7 +9,10 @@ from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 
-from history_cv import split, summarize, train
+from history_checks import DEFAULT, compare_labels, moves, search
+from history_cv import split, summarize, train, window_id
+from pianovam import segment_xml
+from speed import compare
 
 BIN = os.environ.get("BCNO_BIN")
 
@@ -35,12 +38,45 @@ class HistoryCV(unittest.TestCase):
         self.assertEqual([learned[k] for k in ("covered", "released", "stretched_pairs",
                                                     "excess_semitones")], [10, 2, 1, 3])
         self.assertIsNone(result["HMM"]["released"])
+        self.assertIsNone(result["BEM-1"]["released"])  # every window failed
         self.assertEqual(result["BEM-1"]["covered"], 0)
         self.assertEqual(result["BEM-1"]["accuracy"], 0)
         self.assertEqual(result["BEM-1"]["failed_windows"], 1)
         self.assertEqual(result["BEM-1"]["gain_ci95"], (0.8, 0.8))
         with self.assertRaises(ValueError):
             summarize(rows[:1] + [("BEM-1", "a", "other", 10, False, 5, (0, 0, 0))])
+
+    def test_window_id_covers_every_note_and_label(self):
+        base = segment([1, 2, 3, 4, 5])
+        other = segment([1, 2, 3, 4, 4])
+        self.assertEqual(window_id(base), window_id(segment([1, 2, 3, 4, 5])))
+        self.assertNotEqual(window_id(base), window_id(other))
+        moved = base[:4] + [((Decimal(4), Decimal(6), Decimal(6), 67, 64), 5)]
+        self.assertNotEqual(window_id(base), window_id(moved))
+
+    def test_coordinate_search_finds_better_weights(self):
+        target = (4, 2, 0, 3, 5, 12, 6, 2, 10)
+        weights, first, best = search(
+            lambda w: -sum(abs(a - b) for a, b in zip(w, target)), random.Random(1))
+        self.assertEqual((weights, first, best), (target, -18, 0))
+        self.assertEqual(len(list(moves(DEFAULT))), 29)
+
+    def test_label_comparison(self):
+        rows = [(1, 1), (-2, -3), (4, None), (None, 5), (3, -3)]
+        self.assertEqual(compare_labels(rows), dict(human=4, both=3, equal=1, same_hand=2))
+
+    @unittest.skipUnless(BIN, "BCNO_BIN not set")
+    def test_speed_driver_checks_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"in.xml").write_bytes(segment_xml(segment([1] * 5)))
+            rows = compare([BIN, BIN], root/"in.xml", [], 2, root)
+            self.assertTrue(all(r["cpu_ms"] >= 0 for r in rows))
+            fake = root/"fake"
+            fake.write_text("#!/bin/sh\necho x > $2\n")
+            fake.chmod(0o755)
+            with self.assertRaises(ValueError):
+                compare([BIN, fake], root/"in.xml", [], 1, root)
 
     @unittest.skipUnless(BIN, "BCNO_BIN not set")
     def test_smoothing_matches_direct_formula(self):
