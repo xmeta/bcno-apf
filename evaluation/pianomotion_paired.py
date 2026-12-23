@@ -1,5 +1,6 @@
 """Paired motion summaries on common valid observations."""
 import math
+from fractions import Fraction
 
 
 def paired_motion_summary(left, right):
@@ -33,6 +34,6 @@ def paired_motion_summary(left, right):
         if n % 2:
             return values[n // 2]
         a, b = values[n // 2 - 1:n // 2 + 1]
-        return a + (b - a) / 2 if a >= 0 else a / 2 + b / 2
+        return float((Fraction(a) + Fraction(b)) / 2)
     return (len(lvalues), midpoint_median(lvalues), midpoint_median(rvalues),
             midpoint_median([l-r for l, r in zip(lvalues, rvalues)]))
