@@ -226,7 +226,7 @@ fn search(
         trace: limits.trace,
     });
     let result = if width.is_none() && monophonic(notes) {
-        mono_limited(notes, pins, clock, model, limits)
+        mono_limited(notes, pins, clock, model, limits, None)
     } else {
         sparse_or_relaxed(notes, pins, clock, width, model, limits, relaxed, None)
     };

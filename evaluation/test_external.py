@@ -1,12 +1,13 @@
 import unittest
 
+import json
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from external import (COMMITS, attempt, bootstrap, by_hand, check_audit, chirality_hmm,
+from external import (COMMITS, attempt, bootstrap, broken_limits, by_hand, check_audit, chirality_hmm,
                       evaluate, fraction, group_onsets,
                       verify_clone, verify_file, without_fingering)
 from pianovam import REVISION
@@ -122,6 +123,40 @@ class ExternalTests(unittest.TestCase):
         marks = "<notations><technical><fingering>1</fingering></technical></notations>"
         self.assertEqual(parse("C"), parse("C", marks))
         self.assertNotEqual(parse("C"), parse("D", marks))
+
+    def test_relaxation_record_is_validated(self):
+        # C4 is released when G5 starts; the left hand stretches a chord.
+        notes = [(0, 9, 60, 0), (4, 9, 79, 0), (0, 4, 40, 1), (0, 4, 60, 1)]
+        fingers = [1, 5, 5, 1]
+        release = dict(hand="right", pitch=60, finger=1, onset_tick=0, written_end_tick=9,
+                       release_tick=4)
+        stretch = dict(hand="left", onset_tick=0, pitches=[40, 60], fingers=[5, 1],
+                       excess_semitones=5)
+        record = dict(ticks_per_quarter=500000, released=[release], stretched=[stretch])
+
+        def check(value, copies=1):
+            mark = f"<!--bcno-apf-relaxation-v1 {json.dumps(value)} -->"
+            return broken_limits(mark*copies + "<score/>", notes, fingers)
+        self.assertEqual(broken_limits("<score/>", notes, fingers), (0, 0, 0))
+        self.assertEqual(check(record), (1, 1, 5))
+        bad = [dict(record, extra=1), dict(record, released=[], stretched=[]),
+               dict(record, released=[release]*2), dict(record, stretched=[stretch]*2)]
+        bad += [dict(record, ticks_per_quarter=v) for v in (0, True, 500000.0, 1)]
+        bad += [dict(record, released=[dict(release, **{k: v})]) for k, v in (
+            ("hand", "left"), ("hand", 0), ("pitch", 61), ("finger", 2), ("finger", True),
+            ("onset_tick", 1), ("written_end_tick", 8), ("release_tick", 9), ("release_tick", 5))]
+        bad += [dict(record, stretched=[dict(stretch, **{k: v})]) for k, v in (
+            ("excess_semitones", 0), ("excess_semitones", 1.5), ("excess_semitones", True),
+            ("excess_semitones", float("nan")), ("pitches", [60, 40]), ("pitches", [40]),
+            ("fingers", [4, 1]), ("onset_tick", 4))]
+        for value in bad:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                check(value)
+        with self.assertRaises(ValueError):
+            check(record, copies=2)
+        for text in ("<!--bcno-apf-relaxation-v2 {} -->", "<!--bcno-apf-relaxation-v1 {-->"):
+            with self.assertRaises(ValueError):
+                broken_limits(text, notes, fingers)
 
     def test_provenance_is_enforced(self):
         with tempfile.TemporaryDirectory() as tmp:

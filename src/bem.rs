@@ -108,6 +108,41 @@ impl Clock {
     }
 }
 
+// Multiply-rotate hashing for search states. The default hasher resists crafted
+// collisions, which local scores do not need, at about a fifth of total CPU time.
+#[derive(Default)]
+struct StateHasher(u64);
+impl std::hash::Hasher for StateHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(b.into());
+        }
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x517cc1b727220a95);
+    }
+    fn write_u32(&mut self, v: u32) {
+        self.write_u64(v.into());
+    }
+    fn write_i32(&mut self, v: i32) {
+        self.write_u32(v as u32);
+    }
+    fn write_u16(&mut self, v: u16) {
+        self.write_u64(v.into());
+    }
+    fn write_usize(&mut self, v: usize) {
+        self.write_u64(v as u64);
+    }
+    fn write_isize(&mut self, v: isize) {
+        self.write_u64(v as u64);
+    }
+    fn finish(&self) -> u64 {
+        // The table picks buckets from the low bits, which mix least.
+        self.0.rotate_left(26)
+    }
+}
+type StateMap<V> = HashMap<State, V, std::hash::BuildHasherDefault<StateHasher>>;
+
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 struct State {
     held: [Option<Note>; 5],
@@ -383,7 +418,7 @@ fn mono(
     clock: &Clock,
     model: impl Fn(&Attack, bool) -> Features,
 ) -> Option<Plan> {
-    mono_limited(notes, pins, clock, model, None).ok()
+    mono_limited(notes, pins, clock, model, None, None).ok()
 }
 
 fn mono_limited(
@@ -392,6 +427,7 @@ fn mono_limited(
     clock: &Clock,
     model: impl Fn(&Attack, bool) -> Features,
     mut limits: Option<SearchLimits>,
+    history: Option<&history::History>,
 ) -> Result<Plan, SearchFailure> {
     let capacity = limits.map_or(notes.len(), |l| notes.len().min(l.trace));
     let mut parents = Vec::with_capacity(capacity);
@@ -435,12 +471,18 @@ fn mono_limited(
                     let (mut state, a) = attack.advance(states[j], [f; 5]).unwrap();
                     state.prior = None;
                     next[f] = state;
-                    cost(a, weights)
+                    let learned = match history {
+                        Some(h) if t > 0 => h.pair(notes[t - 1].p, j, n.p, f),
+                        _ => 0,
+                    };
+                    cost(a, weights) + learned
                 });
                 let extra = if t < 2 {
                     0
                 } else {
-                    turn(notes[t - 2].p, notes[t - 1].p, n.p, id / 5, j, f) * weights[6]
+                    let e = id / 5;
+                    turn(notes[t - 2].p, notes[t - 1].p, n.p, e, j, f) * weights[6]
+                        + history.map_or(0, |h| h.triple(notes[t - 2].p, e, j, n.p, f))
                 };
                 let v = costs[id] + edge + extra;
                 let k = j * 5 + f;
@@ -490,9 +532,12 @@ fn mono_limited(
             ms: clock.ms(prev, n.on),
             next: i32::MAX,
         };
-        let (new, a) = attack
+        let (mut new, a) = attack
             .advance(state, [f; 5])
             .ok_or(SearchFailure::VerificationFailed)?;
+        if let Some(history) = history {
+            replay += history.advance(&mut new, attack.notes, [f; 5]);
+        }
         replay += cost(a, model(&attack, t == 0));
         state = new;
         prev = n.on;
@@ -561,11 +606,15 @@ pub fn solve_history(
     if history.is_some() {
         let weights = weights.map(|w| w * history::WEIGHT_FACTOR);
         let model = |_: &Attack, _| weights;
+        if width.is_none() && monophonic(notes) {
+            return mono_limited(notes, pins, clock, model, None, history)
+                .map_err(|e| e.to_string());
+        }
         return sparse_or_relaxed(notes, pins, clock, width, model, None, relaxed, history)
             .map_err(|e| e.to_string());
     }
     if width.is_none() && monophonic(notes) {
-        return mono_limited(notes, pins, clock, |_, _| weights, None)
+        return mono_limited(notes, pins, clock, |_, _| weights, None, None)
             .map_err(|_| "monophonic search or path validation failed".to_string());
     }
     sparse_or_relaxed(
@@ -594,7 +643,7 @@ pub(crate) fn solve_detailed(
         return Err(SearchFailure::VerificationFailed);
     }
     if width.is_none() && monophonic(notes) {
-        mono_limited(notes, pins, clock, |_, _| weights, None)
+        mono_limited(notes, pins, clock, |_, _| weights, None, None)
     } else {
         sparse_limited(notes, pins, clock, width, |_, _| weights, None)
     }
@@ -769,7 +818,7 @@ fn sparse_search(
     let mut attacks = vec![];
     let mut start = 0;
     let mut prev = 0;
-    let mut best = HashMap::new();
+    let mut best = StateMap::default();
     let mut rows = Vec::new();
     while start < notes.len() {
         let on = notes[start].on;
@@ -842,6 +891,7 @@ fn sparse_search(
         rows.extend(best.drain());
         if let Some(w) = width {
             truncated |= rows.len() > w;
+            // Items differ in rank or fingers, so ties never depend on map order.
             rows.sort_unstable_by_key(|r| r.1);
             rows.truncate(w);
         }
@@ -1328,7 +1378,15 @@ fn mono_resource_boundaries() {
         states: 25,
         trace: 2,
     };
-    let plan = mono_limited(&notes, &[None; 2], &clock, |_, _| DEFAULT, Some(exact)).unwrap();
+    let plan = mono_limited(
+        &notes,
+        &[None; 2],
+        &clock,
+        |_, _| DEFAULT,
+        Some(exact),
+        None,
+    )
+    .unwrap();
     let expected = mono(&notes, &[None; 2], &clock, |_, _| DEFAULT).unwrap();
     assert_eq!(
         (plan.total_cost, plan.path),
@@ -1366,9 +1424,16 @@ fn mono_resource_boundaries() {
             },
         ),
     ] {
-        let err = mono_limited(&notes, &[None; 2], &clock, |_, _| DEFAULT, Some(limits))
-            .err()
-            .unwrap();
+        let err = mono_limited(
+            &notes,
+            &[None; 2],
+            &clock,
+            |_, _| DEFAULT,
+            Some(limits),
+            None,
+        )
+        .err()
+        .unwrap();
         assert_eq!(err, expected);
         let text = err.to_string();
         assert!(text.starts_with(kind));

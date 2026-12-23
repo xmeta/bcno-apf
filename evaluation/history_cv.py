@@ -6,6 +6,7 @@ are PianoVAM's automatic ones; human-labelled recordings are never read.
 broken limits when a hand has no other solution. Needs a platform with fork.
 """
 import argparse
+import hashlib
 import json
 import random
 import subprocess
@@ -27,6 +28,12 @@ def split(recordings, folds=FOLDS, seed=3):
     order = sorted(recordings)
     random.Random(seed).shuffle(order)
     return [order[i::folds] for i in range(folds)]
+
+
+def window_id(segment):
+    """Digest of every note and label, so equal ids mean equal windows."""
+    rows = [[*map(str, key), label] for key, label in segment]
+    return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
 
 
 def train(binary, segments, directory):
@@ -57,24 +64,29 @@ def run_fold(task):
         rows = []
         for name, predict in systems.items():
             for key, segment in sample:
+                window = window_id(segment)
                 fingers, failure, _, _ = attempt(predict, to_notes(segment))
-                rows.append((name, key, len(segment), failure is not None, sum(
+                rows.append((name, key, window, len(segment), failure is not None, sum(
                     p == label for p, (_, label) in zip(fingers or [], segment)),
-                    *external._broken))
+                    tuple(external._broken) or None))
         return rows, dict(recordings=sorted(held), model_sha256=digest(model),
                           training_windows=len(fitting), scored_windows=len(sample))
 
 
 def summarize(rows, system="BEM-1 + history relaxed"):
-    """Rows: system, recording, labels, failed, correct, released, stretched."""
+    """Rows: system, recording, window, labels, failed, correct, broken limits.
+
+    A window is the digest of its notes and labels. Broken limits are
+    (releases, stretched pairs, excess semitones), or None if not reported.
+    """
     recordings = sorted({r[1] for r in rows})
-    per, windows = {}, {}
-    for name, key, labels, failed, correct, released, stretched in rows:
-        cell = per.setdefault(name, {k: [0] * 6 for k in recordings})[key]
-        for i, value in enumerate((labels, correct, failed, 0 if failed else labels,
-                                   released, stretched)):
+    per, windows, broken = {}, {}, {}
+    for name, key, window, labels, failed, correct, limits in rows:
+        cell = per.setdefault(name, {k: [0] * 4 for k in recordings})[key]
+        for i, value in enumerate((labels, correct, failed, 0 if failed else labels)):
             cell[i] += value
-        windows.setdefault(name, []).append((key, labels))
+        windows.setdefault(name, []).append((key, window, labels))
+        broken.setdefault(name, []).append((failed, limits))
     if any(sorted(w) != sorted(windows[system]) for w in windows.values()):
         raise ValueError("systems were scored on different windows")
     labels = [per[system][k][0] for k in recordings]
@@ -82,11 +94,15 @@ def summarize(rows, system="BEM-1 + history relaxed"):
     result = {}
     for name, cells in per.items():
         other = [cells[k][1] for k in recordings]
-        total = [sum(cells[k][i] for k in recordings) for i in range(6)]
+        total = [sum(cells[k][i] for k in recordings) for i in range(4)]
+        # Failed windows report nothing; without any output the counts are unknown.
+        limits = [b for failed, b in broken[name] if not failed]
+        known = [sum(b[i] for b in limits) for i in range(3)] if limits and None not in limits else [None] * 3
         result[name] = dict(accuracy=total[1] / total[0], labels=total[0],
                             covered=total[3],
                             covered_accuracy=total[1] / total[3] if total[3] else None,
-                            failed_windows=total[2], released=total[4], stretched=total[5],
+                            failed_windows=total[2], released=known[0],
+                            stretched_pairs=known[1], excess_semitones=known[2],
                             gain_ci95=bootstrap(mine, other, labels),
                             recordings_behind=sum(a > b for a, b in zip(mine, other)),
                             recordings=len(recordings))
@@ -116,7 +132,7 @@ def main():
     rows = [row for part, _ in parts for row in part]
     if digest(binary) != before:
         raise ValueError("binary changed during the run")
-    result = dict(protocol="pianovam-history-cv-v2", binary_sha256=before,
+    result = dict(protocol="pianovam-history-cv-v4", binary_sha256=before,
                   audit_sha256=digest(args.audit),
                   folds=[fold for _, fold in parts], systems=summarize(rows))
     with args.output.open("x", encoding="utf-8") as f:
