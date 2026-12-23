@@ -7,6 +7,7 @@ import statistics
 import sys
 from collections import Counter
 from pathlib import Path
+from pianomotion_density import median
 
 FIELDS = ("mse_intercept", "mse_density", "mse_extended")
 STATUSES = ("ok", "guard_short", "short", "insufficient", "midi_rejected")
@@ -43,14 +44,14 @@ def summarize(source, replicates=10000):
         raise ValueError("no complete recordings")
     complete.sort(key=lambda r: tuple(r["record"]))
     metrics = {k: {"mean": statistics.mean(r[k] for r in complete),
-                   "median": statistics.median(r[k] for r in complete)} for k in FIELDS}
+                   "median": median([r[k] for r in complete])} for k in FIELDS}
     comparisons = []
     for a,b in ((FIELDS[0],FIELDS[1]),(FIELDS[1],FIELDS[2]),(FIELDS[0],FIELDS[2])):
         d = [r[a]-r[b] for r in complete]
         rng = random.Random(42)
         boot = sorted(statistics.mean(rng.choices(d,k=len(d))) for _ in range(replicates))
         comparisons.append(dict(baseline=a,candidate=b,mean=statistics.mean(d),
-            median=statistics.median(d),wins=sum(v>0 for v in d),ties=sum(v==0 for v in d),
+            median=median(d),wins=sum(v>0 for v in d),ties=sum(v==0 for v in d),
             losses=sum(v<0 for v in d),ci95=[boot[max(0,math.ceil(.025*replicates)-1)],boot[math.ceil(.975*replicates)-1]]))
     return dict(inventory=len(rows),complete=len(complete),statuses=dict(sorted(statuses.items())),
                 metrics=metrics,comparisons=comparisons,seed=42,replicates=replicates)
