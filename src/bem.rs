@@ -442,7 +442,7 @@ fn mono_objective(
     model: impl Fn(&Attack, bool) -> Features,
     mut limits: Option<SearchLimits>,
     history: Option<&history::Potentials>,
-    extra_cost: impl Fn(Features, i64) -> i64,
+    extra_cost: impl Fn(i64, i64) -> i64,
 ) -> Result<Plan, SearchFailure> {
     let capacity = limits.map_or(notes.len(), |l| notes.len().min(l.trace));
     let mut parents = Vec::with_capacity(capacity);
@@ -490,7 +490,7 @@ fn mono_objective(
                         Some(h) => h.pair(t, j, f),
                         None => 0,
                     };
-                    cost(a, weights) + learned + extra_cost(a, attack.ms)
+                    cost(a, weights) + learned + extra_cost(a[1], attack.ms)
                 });
                 let extra = if t < 2 {
                     0
@@ -553,7 +553,7 @@ fn mono_objective(
         if let Some(history) = history {
             replay += history.advance(&mut new, t, &[f]);
         }
-        replay += cost(a, model(&attack, t == 0)) + extra_cost(a, attack.ms);
+        replay += cost(a, model(&attack, t == 0)) + extra_cost(a[1], attack.ms);
         state = new;
         prev = n.on;
         for (x, y) in features.iter_mut().zip(a) {
@@ -619,7 +619,7 @@ pub fn solve_history(
         return Err("note/pin length mismatch".into());
     }
     if let Some(learned) = history {
-        let costs = learned.potentials(notes, clock);
+        let costs = learned.potentials(notes, clock)?;
         let history = Some(&costs);
         let weights = weights.map(|w| w * history::WEIGHT_FACTOR);
         let model = |_: &Attack, _| weights;
@@ -829,6 +829,31 @@ fn sparse_search(
     relax: Option<Relaxation>,
     history: Option<&history::Potentials>,
 ) -> Result<Plan, SearchFailure> {
+    sparse_objective(
+        notes,
+        pins,
+        clock,
+        width,
+        model,
+        limits,
+        relax,
+        history,
+        |_, _| 0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sparse_objective(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    width: Option<usize>,
+    model: impl Fn(&Attack, bool) -> Features,
+    limits: &mut Option<SearchLimits>,
+    relax: Option<Relaxation>,
+    history: Option<&history::Potentials>,
+    extra_cost: impl Fn(i64, i64) -> i64,
+) -> Result<Plan, SearchFailure> {
     let mut truncated = false;
     let mut layer = vec![(State::default(), 0i64, usize::MAX)];
     let mut trace = Vec::new();
@@ -880,7 +905,12 @@ fn sparse_search(
                     extra += history.advance(&mut s, start, &fs[..end - start]);
                 }
                 {
-                    let item = (total + cost(a, weights) + extra, rank, fs, parent);
+                    let item = (
+                        total + cost(a, weights) + extra + extra_cost(a[1], attack.ms),
+                        rank,
+                        fs,
+                        parent,
+                    );
                     if limits.is_some_and(|l| best.len() >= l.states) && !best.contains_key(&s) {
                         return Err(SearchFailure::StateLimit {
                             tick: on,
@@ -957,7 +987,7 @@ fn sparse_search(
                 .advance(state, fs)
                 .ok_or(SearchFailure::VerificationFailed)?
         };
-        replay += cost(a, weights);
+        replay += cost(a, weights) + extra_cost(a[1], attack.ms);
         if let Some(history) = history {
             replay += history.advance(&mut next, path.len(), &fs[..attack.notes.len()]);
         }

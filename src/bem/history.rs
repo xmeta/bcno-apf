@@ -34,27 +34,45 @@ impl Recent {
     }
 }
 
-/// Learned costs of one hand, looked up by note before the search starts.
-#[derive(Default)]
-pub(super) struct Potentials {
-    pub(super) first: [i32; 5],
-    // Rows of [last finger][finger] and [finger before last][last finger][finger].
-    pub(super) pair: Vec<[i32; 25]>,
-    pub(super) triple: Vec<[i32; 125]>,
+/// Learned costs of one hand, looked up by note during the search.
+pub(super) struct Potentials<'a> {
+    pub(super) notes: &'a [Note],
+    pub(super) source: Source<'a>,
 }
-impl Potentials {
-    /// Cost of finger `f` on note `t` right after finger `g`, if there is one.
+pub(super) enum Source<'a> {
+    /// Read from the tables directly; nothing is stored per note.
+    Tables(&'a History),
+    /// Costs of [last finger][finger] for each note, 50 bytes each. Entry 0
+    /// repeats the costs of the first note, which has no last finger.
+    /// `triple` is [step][finger before last][last finger][finger].
+    Network {
+        pair: Vec<[i16; 25]>,
+        triple: &'a [i16],
+    },
+}
+impl Potentials<'_> {
+    /// Cost of finger `f` on note `t` right after finger `g`, which must be 0
+    /// for the first note.
     pub(super) fn pair(&self, t: usize, g: usize, f: usize) -> i64 {
-        i64::from(if t == 0 {
-            self.first[f]
-        } else {
-            self.pair[t][g * 5 + f]
-        })
+        match &self.source {
+            Source::Tables(h) => {
+                let Some(before) = t.checked_sub(1) else {
+                    return 0;
+                };
+                let (from, to) = (self.notes[before].p, self.notes[t].p);
+                h.pair[pair_index(g, f, colours(from, to), step(from, to))]
+            }
+            Source::Network { pair, .. } => pair[t][g * 5 + f].into(),
+        }
     }
 
-    /// Extra cost of finger `f` on note `t` after finger `e` and then `g`.
+    /// Extra cost of finger `f` on note `t >= 2` after finger `e` and then `g`.
     pub(super) fn triple(&self, t: usize, e: usize, g: usize, f: usize) -> i64 {
-        i64::from(self.triple[t][(e * 5 + g) * 5 + f])
+        let step = step(self.notes[t - 2].p, self.notes[t].p);
+        match &self.source {
+            Source::Tables(h) => h.triple[triple_index(e, g, f, step)],
+            Source::Network { triple, .. } => triple[((step * 5 + e) * 5 + g) * 5 + f].into(),
+        }
     }
 
     /// Cost of an attack of notes starting at `start`; records its fingers.
@@ -87,11 +105,16 @@ impl Learned {
         History::decode(text).map(Self::History)
     }
 
-    pub(super) fn potentials(&self, notes: &[Note], clock: &Clock) -> Potentials {
-        match self {
-            Self::History(h) => h.potentials(notes),
-            Self::Window(w) => w.potentials(notes, clock),
-        }
+    pub(super) fn potentials<'a>(
+        &'a self,
+        notes: &'a [Note],
+        clock: &Clock,
+    ) -> Result<Potentials<'a>, String> {
+        let source = match self {
+            Self::History(h) => Source::Tables(h),
+            Self::Window(w) => w.source(notes, clock)?,
+        };
+        Ok(Potentials { notes, source })
     }
 }
 
@@ -207,29 +230,6 @@ impl Counts {
 }
 
 impl History {
-    fn potentials(&self, notes: &[Note]) -> Potentials {
-        let row = |t: usize| {
-            let Some(from) = t.checked_sub(1).map(|i| notes[i].p) else {
-                return [0; 25];
-            };
-            let to = notes[t].p;
-            let (c, d) = (colours(from, to), step(from, to));
-            std::array::from_fn(|k| self.pair[pair_index(k / 5, k % 5, c, d)] as i32)
-        };
-        let wide = |t: usize| {
-            let Some(from) = t.checked_sub(2).map(|i| notes[i].p) else {
-                return [0; 125];
-            };
-            let d = step(from, notes[t].p);
-            std::array::from_fn(|k| self.triple[triple_index(k / 25, k / 5 % 5, k % 5, d)] as i32)
-        };
-        Potentials {
-            first: [0; 5],
-            pair: (0..notes.len()).map(row).collect(),
-            triple: (0..notes.len()).map(wide).collect(),
-        }
-    }
-
     #[cfg(test)]
     fn fit<'a>(
         samples: impl IntoIterator<Item = (&'a [Note], &'a [Option<usize>])>,
@@ -387,7 +387,11 @@ mod tests {
     #[test]
     fn costs_come_from_the_last_two_notes() {
         let model = model();
-        let costs = model.potentials(&line(&[60, 62, 64]));
+        let notes = line(&[60, 62, 64]);
+        let costs = Potentials {
+            notes: &notes,
+            source: Source::Tables(&model),
+        };
         let mut state = State::default();
         let found = [0, 1, 2].map(|i| costs.advance(&mut state, i, &[i]));
         let second = model.pair[pair_index(0, 1, 0, step(60, 62))];

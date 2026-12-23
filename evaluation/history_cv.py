@@ -9,9 +9,11 @@ broken limits when a hand has no other solution. Needs a platform with fork.
 import argparse
 import hashlib
 import json
+import platform
 import random
 import subprocess
 import tempfile
+from importlib.metadata import version
 from multiprocessing import get_context
 from pathlib import Path
 
@@ -196,7 +198,10 @@ def main():
     if (digest(binary), digest(args.works), digest(args.audit)) != (before, manifest, audited):
         raise ValueError("binary, work manifest or audit changed during the run")
     result = dict(protocol="pianovam-history-cv-v7", binary_sha256=before,
-                  audit_sha256=audited, seed=args.seed, works_sha256=manifest,
+                  audit_sha256=audited, seed=args.seed,
+                  environment=dict(python=platform.python_version(), machine=platform.machine(),
+                                   **{k: version(k) for k in ("numpy", "torch") if args.window}),
+                  works_sha256=manifest,
                   folds=[fold for _, fold in parts], systems=summarize(
                       rows, works, f"BEM-1 + {'window' if args.window else 'history'} relaxed"))
     with args.output.open("x", encoding="utf-8") as f:

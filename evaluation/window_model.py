@@ -5,6 +5,11 @@ onset then pitch order, with the left hand mirrored. Training maximizes the
 likelihood of the labelled fingers. src/bem/window.rs defines the same inputs.
 Needs numpy and torch. A fixed seed and one thread make a run repeatable.
 
+Training and search differ in two ways. Training charges CROSSED for crossed
+fingers inside one attack, so that labels which cross stay possible; the search
+forbids them, and the file does not contain the charge. The search also rounds each
+cost to 1/100 nat and bounds it to 50 nats. It is exact for the rounded costs.
+
 Run as a script, it trains on every PianoVAM training recording. The corpus is
 CC-BY-NC-4.0: keep the resulting model private.
 """

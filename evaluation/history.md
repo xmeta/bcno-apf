@@ -115,17 +115,44 @@ Limits:
 - It has not been scored on the human labels, or against the neural systems in
   [external.md](external.md) on these folds.
 
-`test_window.py` checks the search against a separate enumeration of every path with
-its own implementation of the network, and the training code against the same
-implementation (the latter only where torch is installed, so not in CI). The runs
-used binary `6b0ec29f7176...`.
+Training and search differ in two ways. Training charges crossed fingers inside one
+attack 6 nats, so that labels which cross stay possible; the search forbids them,
+and the model file does not hold the charge. The search rounds each cost to 1/100 nat
+and bounds it to 50 nats. Without `--beam` it is exact for the rounded costs.
 
-Cost of the network, same binary with and without it, medians of 40 runs:
+`test_window.py` checks that exactness with its own implementation of the network and
+an enumeration of every path, over chords, held notes, both hands, relaxed cases,
+fixed fingers, tempo changes and costs at the bound. Cases with a cost too close to a
+rounding boundary to call are skipped (28 of 120). The training loss and its gradient
+are checked against an enumeration of every path in padded batches, and the training
+code's inputs and file against the same separate network. These need torch and run in
+a CI job of their own.
 
-| Synthetic right-hand score | Without | With |
-|---|---:|---:|
-| 1,509 notes, chords and overlaps | 42.5 ms | 48.2 ms |
-| 3,000 notes, single line | 27.5 ms | 34.6 ms |
+Seed 0 ran with Python 3.13.18, numpy 2.5.5, torch 2.16.0 on x86_64, and binary
+`57d944815555f0da68fae48750845fee79657b0c8957ccf5cdccf38fccbb226e`. Seeds 1 and 2 ran
+with an earlier build (`6b0ec29f7176...`), which gives seed 0 the same models and
+results. SHA-256 of the seed 0 models, by fold:
+
+    bb76148141b7bafb2b7a5b059eb397685f605ced8627d4b93cb978a8dc758d5e
+    759e94f9ce1354282c4758e227175c0f4d4b3bdab4db20b6a0cedcc6143fef2b
+    473f61c4558be5c5a72c500aea7ad81584aa395e35ddedabd75f9f662b322e9d
+    673158c35a04c917a6219d47841e54f95d399078245481e76c0d9dddd3d1ab13
+    d092985b66b4c250925477e707cf5978471c294c3f7a29db16f0982cc9b882ae
+
+Cost of each model with that binary, medians of 40 runs and sampled peaks:
+
+| Synthetic right-hand score | Model | CPU | Sampled peak |
+|---|---|---:|---:|
+| 1,509 notes, chords and overlaps | none | 28.0 ms | 8.7 MiB |
+| 1,509 notes, chords and overlaps | statistics | 34.8 ms | 8.8 MiB |
+| 1,509 notes, chords and overlaps | network | 37.0 ms | 9.1 MiB |
+| 3,000 notes, single line | none | 20.1 ms | 11.4 MiB |
+| 3,000 notes, single line | statistics | 22.0 ms | 11.5 MiB |
+| 3,000 notes, single line | network | 28.5 ms | 11.9 MiB |
+
+The network stores 58 bytes per note and refuses more than 1,000,000 notes in one
+hand. The statistics store nothing per note: against the build before this change,
+outputs are byte-identical and the peak for 10,000 notes is 30.2 MiB in both.
 
 ## Refitting the BEM-1 weights: no gain shown
 
