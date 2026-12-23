@@ -3,16 +3,21 @@
 Reads the compact private copy: `tips` (frames, hands, fingers, xyz) in 0.1 mm,
 `valid` (frames, hands) and `keys`, the pressed keys as packed bits. The labels
 are inferred from motion. They are not human annotations.
+
+The constants were set on pieces 5, 81, 146, 147 and 148. There the pressing tip sinks
+to about 5 to 7 mm below the resting surface within two frames of the onset.
 """
 import numpy as np
 
 from elise_contact import assign
 
 KEYS = 88
-WINDOW = 3  # frames from the onset over which the median is taken, while the key is down
+WINDOW = 5  # frames from the onset that may count, while the key is down
+SINK = 40  # 0.1 mm: a pressing tip is at least this far below the resting surface
 REACH = 200  # 0.1 mm: beyond this a finger cannot be the one on the key
 ABSTAIN = 200
 DIP = 150  # 0.1 mm a tip may sink below the resting surface at no cost
+NEAR = CLEAR = 40  # 0.1 mm: largest distance and smallest gap of a sure label
 LIMIT = 100000  # 0.1 mm: 10 m, far outside any keyboard
 
 
@@ -46,23 +51,25 @@ def onsets(down):
 def distances(tips, valid, bounds, down, frame, key, window=WINDOW):
     """Distance in 0.1 mm of all ten fingertips from the key, or None.
 
-    The median over `window` frames from this one; frames after the key is up do
-    not count. A pressed key sinks, so a tip may lie up to DIP below
-    the resting surface.
+    The median over the frames after this one, up to `window` frames in all; frames
+    after the key is up do not count. This frame is used only if it stands alone,
+    because the key is still sinking in it. A pressing tip lies between SINK and DIP
+    below the resting surface, so a finger that rests on a key next door has a cost.
     """
     end = frame + 1
     while end < min(frame + window, len(down)) and down[end, key]:
         end += 1
+    start = min(frame + 1, end - 1)
     x0, x1, y0, y1, top = bounds[key]
-    x, y, z = np.moveaxis(tips[frame:end].astype(float), -1, 0)
+    x, y, z = np.moveaxis(tips[start:end].astype(float), -1, 0)
     away = np.sqrt(
         np.maximum(np.maximum(x0 - x, x - x1), 0) ** 2
         + np.maximum(np.maximum(y0 - y, y - y1), 0) ** 2
-        + np.maximum(np.maximum(z - top, top - DIP - z), 0) ** 2
+        + np.maximum(np.maximum(z - (top - SINK), top - DIP - z), 0) ** 2
     )
     row = []
     for hand in range(2):
-        seen = valid[frame:end, hand]
+        seen = valid[start:end, hand]
         for finger in range(5):
             cost = int(round(float(np.median(away[seen, hand, finger])))) if seen.any() else None
             row.append(cost if cost is not None and cost <= REACH else None)
@@ -119,6 +126,11 @@ def label(tips, valid, down, bounds):
             })
         previous = frame
     return found
+
+
+def sure(note):
+    """Whether the finger touches the key and no other answer comes close."""
+    return note["finger"] is not None and note["distance"] <= NEAR and note["gap"] >= CLEAR
 
 
 def load(path):

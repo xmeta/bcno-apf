@@ -7,7 +7,7 @@ try:
 except ImportError as error:
     raise unittest.SkipTest("requires numpy") from error
 
-from elise_labels import distances, label, load, onsets
+from elise_labels import distances, label, load, onsets, sure
 
 # Keys 200 units wide, side by side along y.
 BOUNDS = [(0, 1500, 200 * k, 200 * k + 200, 0) for k in range(88)]
@@ -105,6 +105,20 @@ class LabelTests(unittest.TestCase):
             tips[2:, 1, 1, 2] = z
             row = distances(tips, valid, np.array(BOUNDS, float), down, 2, 21)
             self.assertEqual(row[6], expected)
+
+    def test_resting_neighbour_and_sinking_frame(self):
+        tips, valid, down = hands()
+        down[2:, 21] = True
+        tips[3:, 1, 1, 2] = -60  # presses from the frame after the onset
+        tips[:, 1, 2] = 700, 4300, 0  # rests on the same key without pressing it
+        row = distances(tips, valid, np.array(BOUNDS, float), down, 2, 21)
+        self.assertEqual(row[6:8], [0, 40])
+        (note,) = label(tips, valid, down, BOUNDS)
+        self.assertEqual((note["finger"], note["gap"], sure(note)), (6, 40, True))
+        tips[:, 1, 2, 2] = -1
+        (note,) = label(tips, valid, down, BOUNDS)
+        self.assertEqual((note["finger"], sure(note)), (6, False))
+        self.assertFalse(sure({"finger": None, "distance": None, "gap": None}))
 
     def test_nothing_in_reach_or_hand_unseen(self):
         tips, valid, down = hands()
