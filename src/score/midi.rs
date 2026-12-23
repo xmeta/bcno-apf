@@ -170,9 +170,6 @@ pub(super) fn run(
         }
     }
     rows.sort();
-    if let Some(path) = report_file {
-        report.write(path)?;
-    }
     let mut file = fs::File::create_new(output).map_err(|e| e.to_string())?;
     writeln!(
         file,
@@ -180,7 +177,11 @@ pub(super) fn run(
         clock.divisions,
         rows.into_iter().map(|r| r.4).collect::<Vec<_>>().join(",")
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    if let Some(path) = report_file {
+        report.write(path, input, output)?;
+    }
+    Ok(())
 }
 
 #[test]

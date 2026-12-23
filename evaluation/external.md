@@ -74,7 +74,10 @@ in the contextual model.
 The written durations in the score are not edited, so a released note is an
 instruction the score itself does not show. `--relaxation-report FILE.json`
 lists each one: hand, pitch, finger, onset, written end and release tick, and
-for stretches the two pitches, fingers and excess semitones. The list is
+for stretches the two pitches, fingers and excess semitones. Times are in ticks,
+with `ticks_per_quarter` given. The report names its input and output files by
+FNV-1a 64 hash, which identifies them but is not tamper-proof. The score and
+report are created together or not at all. The list is
 recomputed from note intervals without the search state, and the search result
 is rejected if the two disagree. `test_oracle.py` checks it against a separate
 Python enumeration, including that the total penalty is minimal.
@@ -110,9 +113,15 @@ that a fingering is physically playable.
 
 ## Protocol v2 (2026-12-23)
 
-After review, `external.py` was tightened: the output score must match the input
+The audit used here checks that the local files match its hashes and that no
+human or training recording is missing. Its comparison with the upstream
+release was by count only: the dataset host was not reachable from the
+evaluation machine. `--verify-upstream` performs the full comparison on a
+complete corpus copy. The binary and models are hashed before and after a run.
+
+`external.py` was tightened after review: the output score must match the input
 in every note id, pitch, duration, position and staff; predictions must have one
-finger of the right sign per note; and intervals use every human label of each
+integer finger of the right sign per note; and intervals use every human label of each
 recording, including two outside all windows. All systems except PianoPlayer
 were scored again. Every accuracy is unchanged and interval ends move by at most
 0.2 points. PianoPlayer is too slow to repeat within the time allowed; its

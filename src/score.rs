@@ -268,10 +268,10 @@ pub fn run() -> Result<()> {
     let input = mxl::read(&args[0])?;
     let mut report = RelaxationReport::default();
     let (output, count) = generate(&input, left, width, model, &mut report)?;
-    if let Some(file) = report_file {
-        report.write(file)?;
-    }
     mxl::write(&args[1], &output)?;
+    if let Some(file) = report_file {
+        report.write(file, &args[0], &args[1])?;
+    }
     println!("指番号を{count}個追加しました → {}", args[1]);
     Ok(())
 }
@@ -1093,9 +1093,28 @@ impl RelaxationReport {
         );
     }
 
-    fn write(&self, file: &str) -> Result<()> {
+    /// Call right after creating `output`: if the report cannot be written, the
+    /// output is removed again, so neither file is left without the other.
+    fn write(&self, file: &str, input: &str, output: &str) -> Result<()> {
+        self.try_write(file, input, output).map_err(|e| {
+            let _ = fs::remove_file(output);
+            format!("--relaxation-report {file}: {e}")
+        })
+    }
+
+    fn try_write(&self, file: &str, input: &str, output: &str) -> Result<()> {
+        // FNV-1a 64 identifies the files; it does not protect against tampering.
+        let hash = |path: &str| -> Result<String> {
+            let bytes = fs::read(path).map_err(|e| e.to_string())?;
+            let hash = bytes.iter().fold(0xcbf29ce484222325u64, |h, &b| {
+                (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+            });
+            Ok(format!("fnv1a64:{hash:016x}"))
+        };
         let json = format!(
-            "{{\"schema\":\"relaxation-report-v1\",\"divisions\":{},\"released\":[{}],\"stretched\":[{}]}}\n",
+            "{{\"schema\":\"relaxation-report-v1\",\"input\":\"{}\",\"output\":\"{}\",\"ticks_per_quarter\":{},\"released\":[{}],\"stretched\":[{}]}}\n",
+            hash(input)?,
+            hash(output)?,
             self.divisions,
             self.released.join(","),
             self.stretched.join(",")

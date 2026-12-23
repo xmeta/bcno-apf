@@ -216,6 +216,28 @@ fn context_model_cli_contract() {
     assert!(out.status.success());
     assert!(!out.stderr.is_empty());
     assert!(root.join("wide-out.xml").exists());
+    // The score and its report are created together or not at all.
+    let model = ["--context-model", "model.bem2", "--relaxation-report"];
+    let with_report = |out: &str, report: &str| {
+        let result = run(&[&["wide.xml", out], &model[..], &[report]].concat());
+        result.status.success()
+    };
+    let read = |name: &str| fs::read(root.join(name)).ok();
+    let kept = read("wide-out.xml");
+    assert!(!with_report("wide-out.xml", "orphan.json"));
+    assert_eq!(
+        (read("orphan.json"), read("wide-out.xml")),
+        (None, kept.clone())
+    );
+    for alias in ["same.xml", "./same.xml"] {
+        assert!(!with_report("same.xml", alias));
+        assert_eq!(read("same.xml"), None);
+    }
+    assert!(with_report("a.xml", "a.json"));
+    assert_eq!(read("a.xml"), kept);
+    let report = read("a.json");
+    assert!(!with_report("b.xml", "a.json"));
+    assert_eq!((read("b.xml"), read("a.json")), (None, report));
     fs::remove_dir_all(root).unwrap();
 }
 

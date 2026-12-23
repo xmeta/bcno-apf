@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import multiprocessing
+import numbers
 import random
 import subprocess
 import sys
@@ -17,7 +18,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 
-from pianovam import align, labelled_segments, read
+from pianovam import REVISION, align, labelled_segments, read, verify_upstream
 from pianovam_human import PITCHES, windows
 from predict import score
 
@@ -172,7 +173,7 @@ def chirality_hmm(root, order, training):
     def solve(notes, hand):
         fingers = model.decode_hand(pig_rows(PIGNote, notes), hand)
         # Parts of at most `order` notes have no HMM output.
-        return fingers and [abs(f) for f in fingers]
+        return [abs(f) for f in fingers] if fingers else None
     return lambda notes: by_hand(notes, solve)
 
 
@@ -246,6 +247,22 @@ def bootstrap(correct, base, labels, draws=10000, seed=42):
     return values[int(0.025 * draws)], values[int(0.975 * draws) - 1]
 
 
+def check_audit(root, audit):
+    """Refuse an audit or local copy that lacks any human or training recording."""
+    if audit["expected_revision"] != REVISION:
+        raise ValueError("audit is for another release")
+    human = {k for k in audit["splits"] if f"Fingering_GT/{k}.tsv" in audit["sha256"]}
+    listed = {Path(k).stem for k in audit["sha256"] if k.startswith("Fingering_GT/")}
+    train = {k for k, v in audit["splits"].items() if v["role"] == "train"}
+    if human != listed or human & train or len(train) != audit["counts"]["train_recordings"]:
+        raise ValueError("inconsistent audit")
+    needed = [f"{d}/{k}.tsv" for k in human | train for d in ("TSV", "Fingering")]
+    needed += [f"Fingering_GT/{k}.tsv" for k in human]
+    if {p.stem for p in (root/"Fingering_GT").glob("*.tsv")} != human or any(
+            not (root/name).exists() or name not in audit["sha256"] for name in needed):
+        raise ValueError("incomplete corpus copy")
+
+
 def load(root, audit, role):
     """Read recordings after checking each file against the audit hashes."""
     for key, entry in sorted(audit["splits"].items()):
@@ -261,6 +278,12 @@ def load(root, audit, role):
         yield key, notes, auto, human
 
 
+def valid_finger(finger, hand):
+    """An integer (not a bool or float) from 1 to 5, negative for the left hand."""
+    return (isinstance(finger, numbers.Integral) and not isinstance(finger, bool)
+            and 1 <= (-finger if hand else finger) <= 5)
+
+
 def attempt(predict, notes):
     """Return fingers or None, failure type or None, wall seconds, defaulted hands."""
     _defaulted.clear()
@@ -272,8 +295,7 @@ def attempt(predict, notes):
     seconds = time.perf_counter() - start
     if predicted is not None and (
             len(predicted) != len(notes)
-            or any(f not in range(1, 6) for f in (-p if n[3] else p
-                                                 for p, n in zip(predicted, notes)))):
+            or not all(valid_finger(p, n[3]) for p, n in zip(predicted, notes))):
         predicted, failure = None, "InvalidPrediction"
     return predicted, failure, seconds, list(_defaulted)
 
@@ -344,10 +366,16 @@ def evaluate(cases, systems, totals, jobs=1):
     return report
 
 
+def fraction(value):
+    return "n/a" if value is None else f"{value:.3f}"
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("root", type=Path)
-    p.add_argument("audit", type=Path, help="pianovam.py report verified against upstream")
+    p.add_argument("audit", type=Path, help="pianovam.py report")
+    p.add_argument("--verify-upstream", action="store_true",
+                   help="compare a full corpus copy with the pinned release (network)")
     p.add_argument("binary", type=Path)
     p.add_argument("output", type=Path)
     p.add_argument("--context-model", type=Path, action="append", default=[])
@@ -358,12 +386,16 @@ def main():
     p.add_argument("--jobs", type=int, default=1, help="parallel workers; use 1 for timing")
     args = p.parse_args()
     audit = json.loads(args.audit.read_text(encoding="utf-8"))
+    check_audit(args.root, audit)
+    if args.verify_upstream:
+        verify_upstream(args.root, audit)
     clones = {k: getattr(args, k).resolve() for k in COMMITS if getattr(args, k)}
     for key, root in clones.items():
         verify_clone(key, root)
     if args.rule_weights:
         verify_file(args.rule_weights, RULE_WEIGHTS)
     binary = args.binary.resolve()
+    hashes = {p: digest(p) for p in [binary, *args.context_model]}
     cases, totals = [], {}
     for key, notes, auto, human in load(args.root, audit, "human"):
         totals[key] = sum(v is not None for _, v in human)
@@ -389,21 +421,27 @@ def main():
         for kind in ("ArLSTM", "ArGNN"):
             systems[kind + " (PIG+ThumbSet)"] = neural(clones["argnn"], kind, 10)
     total = sum(totals.values())
+    if total != audit["counts"]["human_labelled"]:
+        raise ValueError("human labels differ from the audit")
+    results = evaluate(cases, systems, totals, args.jobs)
+    if any(digest(p) != h for p, h in hashes.items()):
+        raise ValueError("binary or model changed during the run")
     result = dict(protocol="pianovam-human-external-v2", total_labels=total,
                   labels_per_recording=totals, audit_sha256=digest(args.audit),
+                  upstream_verified=args.verify_upstream,
                   external_commits={k: COMMITS[k] for k in clones},
                   checkpoint_sha256=CHECKPOINTS if args.argnn else {},
                   rule_weights_sha256=RULE_WEIGHTS if args.rule_weights else None,
-                  binary_sha256=digest(binary),
-                  model_sha256={m.stem: digest(m) for m in args.context_model},
-                  results=evaluate(cases, systems, totals, args.jobs))
+                  binary_sha256=hashes[binary],
+                  model_sha256={m.stem: hashes[m] for m in args.context_model},
+                  results=results)
     with args.output.open("x", encoding="utf-8") as f:
         json.dump(result, f, indent=2)
     for label, table in result["results"].items():
         print(label)
         for system, t in table.items():
             print(f"  {system:34} all={t['accuracy']:.3f} covered={t['covered']}/{total} "
-                  f"bem1-solved={t['accuracy_where_bem1_solves']:.3f} "
+                  f"bem1-solved={fraction(t['accuracy_where_bem1_solves'])} "
                   f"diff95=({t['minus_bem1_ci95'][0]:+.3f},{t['minus_bem1_ci95'][1]:+.3f}) "
                   f"defaulted={t['defaulted_correct']}/{t['defaulted']} "
                   f"ms/1k={t['ms_per_1000_notes']:.1f}")

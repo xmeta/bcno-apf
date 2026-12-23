@@ -260,7 +260,12 @@ class Oracle(unittest.TestCase):
                                 "--relaxation-report", report], check=True, capture_output=True)
                 path = [int(n.text) for n in ET.parse(out).findall(".//fingering")]
                 data = json.loads(report.read_text())
-                second = 2 * data["divisions"]
+                for key, file in (("input", root/"in.xml"), ("output", out)):
+                    value = 0xcbf29ce484222325
+                    for byte in file.read_bytes():
+                        value = (value ^ byte) * 0x100000001b3 % 2**64
+                    self.assertEqual(data[key], f"fnv1a64:{value:016x}")
+                second = 2 * data["ticks_per_quarter"]
                 actual = (sorted((r["onset_tick"]//second, hand(r["pitch"]), r["release_tick"]//second)
                                  for r in data["released"]),
                           sorted((r["onset_tick"]//second, *sorted(map(hand, r["pitches"])), r["excess_semitones"])

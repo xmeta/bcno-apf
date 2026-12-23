@@ -1,12 +1,15 @@
 import unittest
 
 import subprocess
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from external import (COMMITS, attempt, bootstrap, by_hand, evaluate, group_onsets,
+from external import (COMMITS, attempt, bootstrap, by_hand, check_audit, chirality_hmm,
+                      evaluate, fraction, group_onsets,
                       verify_clone, verify_file, without_fingering)
+from pianovam import REVISION
 
 
 class ExternalTests(unittest.TestCase):
@@ -50,7 +53,8 @@ class ExternalTests(unittest.TestCase):
     def test_malformed_predictions_are_failures(self):
         right, left = [(0.0, 1.0, 60, 0)], [(0.0, 1.0, 60, 1)]
         for notes, fingers in [(right, []), (right, [1, 1]), (right, [-1]), (right, [6]),
-                               (right, [0]), (left, [1])]:
+                               (right, [0]), (left, [1]), (right, [True]), (right, [1.0]),
+                               (right, [None])]:
             self.assertEqual(attempt(lambda _: fingers, notes)[:2], (None, "InvalidPrediction"))
         self.assertEqual(attempt(lambda _: [-1], left)[:2], ([-1], None))
 
@@ -62,6 +66,54 @@ class ExternalTests(unittest.TestCase):
         row = evaluate([("a", segment, [1, -3])], {"BEM-1": declines_left}, {"a": 2})["raw"]
         self.assertEqual((row["BEM-1"]["correct"], row["BEM-1"]["defaulted"],
                           row["BEM-1"]["defaulted_correct"]), (2, 1, 1))
+
+    def test_hmm_adapter_defaults_on_none_and_empty_decodes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp)/"src"/"chirality"/"hmm"
+            package.mkdir(parents=True)
+            (package.parent/"__init__.py").touch()
+            (package/"__init__.py").touch()
+            (package/"pig.py").write_text("def PIGNote(*a): return a\n")
+            (package/"model.py").write_text(
+                "class FingeringHMM:\n"
+                "    def __init__(self, order): pass\n"
+                "    def fit(self, pieces): return self\n"
+                "    def decode_hand(self, notes, hand): return [] if hand else None\n")
+            before = set(sys.modules)
+            try:
+                predict = chirality_hmm(Path(tmp), 1, [])
+            finally:
+                sys.path.remove(str(Path(tmp)/"src"))
+                for module in set(sys.modules) - before:
+                    if module.split(".")[0] == "chirality":
+                        del sys.modules[module]
+            result = attempt(predict, [(0.0, 1.0, 60, 0), (0.0, 1.0, 40, 1)])
+            self.assertEqual((result[0], result[1], result[3]), ([3, -3], None, [0, 1]))
+
+    def test_common_accuracy_without_strict_successes(self):
+        def fails(notes):
+            raise ValueError
+        case = ("a", [((0.0, 0.5, 0.5, 60, 64), 1)], [1])
+        row = evaluate([case], {"BEM-1": fails}, {"a": 1})["raw"]["BEM-1"]
+        self.assertEqual(fraction(row["accuracy_where_bem1_solves"]), "n/a")
+
+    def test_incomplete_corpus_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            names = ["TSV/h.tsv", "Fingering/h.tsv", "Fingering_GT/h.tsv",
+                     "TSV/t.tsv", "Fingering/t.tsv"]
+            for name in names:
+                (root/name).parent.mkdir(exist_ok=True)
+                (root/name).touch()
+            audit = dict(expected_revision=REVISION, sha256=dict.fromkeys(names, ""),
+                         counts={"train_recordings": 1},
+                         splits={"h": {"role": "excluded"}, "t": {"role": "train"}})
+            check_audit(root, audit)
+            for name in names:
+                (root/name).unlink()
+                with self.assertRaises(ValueError):
+                    check_audit(root, audit)
+                (root/name).touch()
 
     def test_score_comparison_ignores_only_fingering(self):
         def parse(pitch, extra=""):
