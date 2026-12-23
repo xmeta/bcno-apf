@@ -45,6 +45,25 @@ def step(a, b):
     return max(-24, min(24, b - a)) + 24
 
 
+def features(notes, onsets, t):
+    """Inputs of note t from the model's description. notes: (on, off, pitch), onsets in ms."""
+    on, off, p = notes[t]
+    x = [float(p % 12 in BLACK), f32((p - 62)/24)]
+    for k in (-4, -3, -2, -1, 1, 2, 3, 4):
+        j, exact = t + k, (0, 1, 2, 3, 4, 5, 7, 12) if abs(k) < 3 else ()
+        if not 0 <= j < len(notes):
+            x += [0.]*(8 + len(exact))
+            continue
+        on2, off2, q = notes[j]
+        ms = abs(onsets[j] - onsets[t])
+        d = q - p
+        x += [1., f32(max(-24, min(24, d))/12), (d > 0) - (d < 0), min(abs(d), 4)/4,
+              float(ms < 30), float(off2 > on if k < 0 else off > on2),
+              f32(f32(math.log(f32(f32(ms/1000) + f32(.03)))) + 1.5), float(q % 12 in BLACK)]
+        x += [float(abs(d) == e) for e in exact]
+    return x
+
+
 def potentials(rows, notes, onsets):
     """Scores (first[f], pair[t][g][f], triple[t][e][g][f]) from the model's description.
 
@@ -54,19 +73,7 @@ def potentials(rows, notes, onsets):
     """
     first, pairs, triples = None, [], []
     for t, (on, off, p) in enumerate(notes):
-        x = [float(p % 12 in BLACK), f32((p - 62)/24)]
-        for k in (-4, -3, -2, -1, 1, 2, 3, 4):
-            j, exact = t + k, (0, 1, 2, 3, 4, 5, 7, 12) if abs(k) < 3 else ()
-            if not 0 <= j < len(notes):
-                x += [0.]*(8 + len(exact))
-                continue
-            on2, off2, q = notes[j]
-            ms = abs(onsets[j] - onsets[t])
-            d = q - p
-            x += [1., f32(max(-24, min(24, d))/12), (d > 0) - (d < 0), min(abs(d), 4)/4,
-                  float(ms < 30), float(off2 > on if k < 0 else off > on2),
-                  f32(f32(math.log(f32(f32(ms/1000) + f32(.03)))) + 1.5), float(q % 12 in BLACK)]
-            x += [float(abs(d) == e) for e in exact]
+        x = features(notes, onsets, t)
         for i, (a, b) in enumerate(SHAPES):
             weights, y = rows[2*i], rows[2*i + 1]
             for r in range(a):

@@ -8,7 +8,8 @@ use super::Clock;
 use crate::Note;
 
 const FORMAT: &str = "BEM-1-history-v1";
-pub const MAX_BYTES: usize = 1 << 20;
+/// Large enough for sixteen recurrent networks of the usual size.
+pub const MAX_BYTES: usize = 1 << 27;
 /// Table units per nat. BEM weights are multiplied by `WEIGHT_FACTOR` to match.
 pub(super) const UNITS: f64 = 100.;
 pub const WEIGHT_FACTOR: i64 = 10;
@@ -95,24 +96,30 @@ impl Potentials<'_> {
 pub enum Learned {
     History(History),
     Window(super::window::Window),
+    Recurrent(super::recurrent::Recurrent),
 }
 impl Learned {
     pub fn decode(text: &str) -> Option<Self> {
         let mut lines = text.lines();
-        if lines.next() == Some(super::window::FORMAT) {
-            return super::window::Window::decode(lines).map(Self::Window);
+        match lines.next()? {
+            super::window::FORMAT => super::window::Window::decode(lines).map(Self::Window),
+            super::recurrent::FORMAT => {
+                super::recurrent::Recurrent::decode(lines).map(Self::Recurrent)
+            }
+            _ => History::decode(text).map(Self::History),
         }
-        History::decode(text).map(Self::History)
     }
 
     pub(super) fn potentials<'a>(
         &'a self,
         notes: &'a [Note],
+        pins: &[Option<usize>],
         clock: &Clock,
     ) -> Result<Potentials<'a>, String> {
         let source = match self {
             Self::History(h) => Source::Tables(h),
             Self::Window(w) => w.source(notes, clock)?,
+            Self::Recurrent(r) => r.source(notes, pins, clock)?,
         };
         Ok(Potentials { notes, source })
     }
