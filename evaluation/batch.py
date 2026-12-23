@@ -38,14 +38,38 @@ def common_timings(rows, models):
     return {m: timing_percentiles(r[m]["ms"] for r in eligible) for m in models}
 
 
+def snapshot_models(configurations, root):
+    """Keep the exact bytes represented by the reported model hashes."""
+    snapshots, digests = {}, {}
+    for index, (model, path) in enumerate(configurations.items()):
+        if path is None:
+            snapshots[model] = None
+            continue
+        raw = path.read_bytes()
+        digests[model] = hashlib.sha256(raw).hexdigest()
+        destination = root / str(index)
+        destination.mkdir()
+        destination = destination / path.name
+        destination.write_bytes(raw)
+        snapshots[model] = destination
+    return snapshots, digests
+
+
 def measure(tests, binary, configurations, *, reference_digests=None):
     binary = binary.resolve(strict=True)
     binary_hash = hashlib.sha256(binary.read_bytes()).hexdigest()
-    def hashes():
-        return {m: hashlib.sha256(w.read_bytes()).hexdigest()
-                for m, w in configurations.items() if w is not None}
+    with tempfile.TemporaryDirectory() as model_tmp:
+        snapshots, weights = snapshot_models(configurations, Path(model_tmp))
+        return measure_snapshots(tests, binary, binary_hash, configurations,
+                                 snapshots, weights, reference_digests)
 
-    weights = hashes()
+
+def measure_snapshots(tests, binary, binary_hash, configurations,
+                      snapshots, weights, reference_digests):
+    def hashes(paths):
+        return {m: hashlib.sha256(w.read_bytes()).hexdigest()
+                for m, w in paths.items() if w is not None}
+
     models = tuple(configurations)
     rows, paired = {}, {}
     timings = {m: [] for m in models}
@@ -66,10 +90,10 @@ def measure(tests, binary, configurations, *, reference_digests=None):
                     start = time.perf_counter_ns()
                     try:
                         if model == "context":
-                            predict(source, out, binary, context_model=configurations[model])
+                            predict(source, out, binary, context_model=snapshots[model])
                         else:
                             predict(source, out, binary, model == "classic",
-                                    configurations[model])
+                                    snapshots[model])
                     except (ValueError, subprocess.CalledProcessError) as exc:
                         row[model] = {"failure": str(exc) if isinstance(exc, ValueError)
                                       else f"CLI exit {exc.returncode}"}
@@ -86,7 +110,8 @@ def measure(tests, binary, configurations, *, reference_digests=None):
         summary[model] = dict(failures=failures, failure_rate=failures/len(tests),
                               **timing_percentiles(values))
     if (hashlib.sha256(binary.read_bytes()).hexdigest() != binary_hash
-            or hashes() != weights):
+            or hashes(configurations) != weights
+            or hashes(snapshots) != weights):
         raise ValueError("evaluation inputs changed during run")
     return dict(binary_sha256=binary_hash,
                 weights_sha256=next(iter(weights.values())) if len(weights) == 1 else None,
