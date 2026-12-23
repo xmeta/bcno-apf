@@ -403,6 +403,33 @@ overflow and positive results rounded to zero are rejected with ValueError.
 Subnormal results may have reduced relative precision. These numerical
 checks are not physical calibration or a validated instrument range.
 
+The ideal downstroke energy helper separates constant resistance work
+(balance plus friction times travel) from final kinetic energy (mv^2/2).
+Assumes monotonic travel from rest, fixed effective mass, no damping or
+escapement. It does not predict peak force, metabolic fatigue, or key
+return time. No physical defaults are supplied; extreme intermediate
+floating-point products may be rejected.
+
+The ideal return-time helper solves constant positive net return force
+from rest with fixed effective mass and no damping. The caller supplies
+the travel required for the hypothetical return, not necessarily full
+key travel. Actual grand action repetition can occur before full return;
+this helper is not a maximum repetition rate or a fingering constraint.
+
+key_profile.py provides an immutable sparse lookup of paired static
+touchweight observations for MIDI pitches 21 through 108. Duplicate
+pitches are rejected; missing pitches are not interpolated. This is
+an in-memory research primitive, not a calibrated instrument file
+format. Measurement provenance, uncertainty, contact position and
+dynamic action parameters require separate future schema design.
+
+For paired motion summaries, pianomotion_paired.py requires matching
+observation indices and uses only jointly valid pairs. The median of
+paired differences is distinct from the difference of marginal medians.
+The caller must establish shared recording, timestamps, units, joint
+representation and validity masks. This descriptive statistic does not
+control musical role, establish anatomical asymmetry or infer fingering.
+
 ### External systems on PianoVAM human labels (2026-12-23)
 
 `external.py` gives every system the same labelled windows, hands and note
