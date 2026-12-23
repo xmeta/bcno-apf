@@ -171,6 +171,22 @@ Cost of each model with that binary, medians of 40 runs and sampled peaks:
 | 3,000 notes, single line | statistics | 22.0 ms | 11.5 MiB |
 | 3,000 notes, single line | network | 28.5 ms | 11.9 MiB |
 
+The general search has since become faster with byte-identical output. It works out each
+hand posture once for all states that hold the same notes, and numbers states instead of
+hashing them. On the chord score, against the build before:
+
+| Model | Instructions, before | after | CPU, before | after |
+|---|---:|---:|---:|---:|
+| none | 211 M | 121 M | 40.5 ms | 27.1 ms |
+| statistics | | | 54.5 ms | 35.5 ms |
+| network | 304 M | 194 M | 58.9 ms | 39.3 ms |
+
+The machine was slower on this run than for the table above, so compare only within a row.
+Instruction counts do not depend on that. The single line needs 3 to 4% fewer
+instructions, and its timings show no clear change. The target of 10 ms per 1,000 notes is
+still missed with chords: 18 ms without a model on this run. Reading the MusicXML takes 45 M of the
+121 M instructions that are left.
+
 The network stores 58 bytes per note and refuses more than 1,000,000 notes in one
 hand. The statistics store nothing per note: against the build before this change,
 outputs are byte-identical and the peak for 10,000 notes is 30.2 MiB in both.

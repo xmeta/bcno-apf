@@ -144,11 +144,13 @@ impl std::hash::Hasher for StateHasher {
         self.0.rotate_left(26)
     }
 }
-type StateMap<V> = HashMap<State, V, std::hash::BuildHasherDefault<StateHasher>>;
+type StateMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<StateHasher>>;
+
+type Held = [Option<Note>; 5];
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 struct State {
-    held: [Option<Note>; 5],
+    held: Held,
     // Wrist estimate, last single attack and the preceding finger for three-note rules.
     wrist: Option<i32>,
     last: Option<(i32, usize)>,
@@ -158,6 +160,45 @@ struct State {
 }
 
 type Fingers = [usize; 5];
+
+// Hand position after an attack: notes held into the next one, and its costs.
+#[derive(Clone, Copy)]
+struct Grip {
+    held: Held,
+    wrist: i32,
+    strain: i64,
+    black: i64,
+}
+
+// `State` inside one search layer. The posture is an index into the layer's list, and
+// only the finger is kept of the single note before last, because every state of a
+// layer has the same pitches there.
+#[derive(Clone, Copy)]
+struct Node {
+    posture: u32,
+    prior: Option<u8>,
+    recent: history::Recent,
+}
+// What a hand position passes on: its notes still held, as an index into the layer's
+// list, its wrist, and the finger if it was a single note. `recent` holds the attack's
+// last fingers with a history model.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+struct Posture {
+    held: u32,
+    wrist: Option<i32>,
+    last: Option<u8>,
+    recent: history::Recent,
+}
+// Best way found to reach a state. `rank` and `choice` index the previous layer and the
+// attack's fingerings; visiting them in order makes ties go to the first.
+#[derive(Clone, Copy)]
+struct Arrival {
+    total: i64,
+    rank: u32,
+    choice: u8,
+    node: Node,
+}
+
 struct Attack<'a> {
     notes: &'a [Note],
     ms: i64,
@@ -184,10 +225,16 @@ impl Attack<'_> {
 
     // Lets go of earlier notes that block this fingering and permits wide spans
     // inside the attack. Returns released notes and semitones beyond the limits.
-    fn advance_relaxed(&self, mut old: State, fs: Fingers) -> (State, Features, [i64; 2]) {
+    fn advance_relaxed(&self, old: State, fs: Fingers) -> (State, Features, [i64; 2]) {
+        let (grip, counts) = self.grip_relaxed(old.held, fs);
+        let (state, features) = self.arrive(old, fs, grip);
+        (state, features, counts)
+    }
+
+    fn grip_relaxed(&self, mut held: Held, fs: Fingers) -> (Grip, [i64; 2]) {
         let mut released = 0;
         for (&n, f) in self.notes.iter().zip(fs) {
-            for (j, h) in old.held.iter_mut().enumerate() {
+            for (j, h) in held.iter_mut().enumerate() {
                 let blocked = h.is_some_and(|v| {
                     let d = n.p - v.p;
                     j == f || if j < f { span(j, f, d) } else { span(f, j, -d) }.is_none()
@@ -199,32 +246,56 @@ impl Attack<'_> {
             }
         }
         let mut stretched = 0;
-        let (state, features) = self
-            .advance_with(old, fs, |i, j, d| {
+        let grip = self
+            .grip(held, fs, |i, j, d| {
                 let (strain, excess) = open_span(i, j, d);
                 stretched += excess;
                 Some(strain)
             })
             .expect("fingers in one attack are distinct");
-        (state, features, [released, stretched])
+        (grip, [released, stretched])
     }
 
     fn advance_with(
         &self,
         old: State,
         fs: Fingers,
-        mut span: impl FnMut(usize, usize, i32) -> Option<i64>,
+        span: impl FnMut(usize, usize, i32) -> Option<i64>,
     ) -> Result<(State, Features), AttackRejection> {
-        let mut s = old;
-        let mut a = [0; 9];
+        Ok(self.arrive(old, fs, self.grip(old.held, fs, span)?))
+    }
+
+    fn arrive(&self, old: State, fs: Fingers, grip: Grip) -> (State, Features) {
+        let mut a = self.movement(old.wrist, old.last, old.prior, fs, grip.wrist);
+        a[0] = grip.strain;
+        a[4] = grip.black;
+        let single = self.notes.len() == 1;
+        let state = State {
+            held: grip.held,
+            wrist: Some(grip.wrist),
+            last: single.then_some((self.notes[0].p, fs[0])),
+            prior: if single { old.last } else { None },
+            recent: old.recent,
+        };
+        (state, a)
+    }
+
+    // The part of a transition that depends only on the notes still held.
+    fn grip(
+        &self,
+        mut held: Held,
+        fs: Fingers,
+        mut span: impl FnMut(usize, usize, i32) -> Option<i64>,
+    ) -> Result<Grip, AttackRejection> {
+        let (mut strain, mut black) = (0, 0);
         for (&n, f) in self.notes.iter().zip(fs) {
-            if s.held[f].is_some() {
+            if held[f].is_some() {
                 return Err(AttackRejection::OccupiedFinger);
             }
-            for (j, h) in s.held.iter().enumerate() {
+            for (j, h) in held.iter().enumerate() {
                 if let Some(v) = h {
                     let d = n.p - v.p;
-                    a[0] += if j < f {
+                    strain += if j < f {
                         span(j, f, d).ok_or(AttackRejection::PairGeometry)?
                     } else {
                         span(f, j, -d).ok_or(AttackRejection::PairGeometry)?
@@ -232,14 +303,14 @@ impl Attack<'_> {
                 }
             }
             if matches!(f, 0 | 4) && matches!(n.p % 12, 1 | 3 | 6 | 8 | 10) {
-                a[4] += 1
+                black += 1
             }
-            s.held[f] = Some(n);
+            held[f] = Some(n);
         }
         // Estimate hand location from the entire sounding chord, including sustained notes.
         let mut sum = 0;
         let mut count = 0;
-        for (f, h) in s.held.iter().enumerate() {
+        for (f, h) in held.iter().enumerate() {
             if let Some(n) = h {
                 sum += x(n.p) - [0, 2, 4, 6, 8][f];
                 count += 1
@@ -247,48 +318,59 @@ impl Attack<'_> {
         }
         let wrist = (sum + count / 2) / count;
         // Within the relaxed range prefer a balanced posture around the wrist.
-        for (f, h) in s.held.iter().enumerate() {
+        for (f, h) in held.iter().enumerate() {
             if let Some(n) = h {
-                a[0] += i64::from((x(n.p) - [0, 2, 4, 6, 8][f] - wrist).abs());
+                strain += i64::from((x(n.p) - [0, 2, 4, 6, 8][f] - wrist).abs());
             }
         }
-        s.wrist = Some(wrist);
-        if let Some(q) = old.wrist {
-            let shift = i64::from((wrist - q).abs());
-            a[1] = shift;
-            a[7] = speed_excess(shift, self.ms);
-        }
-        s.last = None;
-        s.prior = None;
-        if let [n] = self.notes {
-            let f = fs[0];
-            s.last = Some((n.p, f));
-            if let Some((p, j)) = old.last {
-                s.prior = old.last;
-                if n.p == p {
-                    if self.ms < 150 && j == f {
-                        a[5] = 1
-                    }
-                } else if j == f {
-                    a[8] = 1
-                } else if (n.p > p) != (f > j) {
-                    if f.min(j) == 0 {
-                        a[3] = 1 + i64::from(f.max(j) == 4) * 3
-                    } else {
-                        a[2] = 1
-                    }
-                }
-                if let Some((before, i)) = old.prior {
-                    a[6] = turn(before, p, n.p, i, j, f);
-                }
-            }
-        }
-        for h in &mut s.held {
+        for h in &mut held {
             if h.is_some_and(|v| v.off <= self.next) {
                 *h = None
             }
         }
-        Ok((s, a))
+        Ok(Grip {
+            held,
+            wrist,
+            strain,
+            black,
+        })
+    }
+
+    // The other features, which depend on how the hand got here.
+    fn movement(
+        &self,
+        before: Option<i32>,
+        last: Option<(i32, usize)>,
+        prior: Option<(i32, usize)>,
+        fs: Fingers,
+        wrist: i32,
+    ) -> Features {
+        let mut a = [0; 9];
+        if let Some(q) = before {
+            let shift = i64::from((wrist - q).abs());
+            a[1] = shift;
+            a[7] = speed_excess(shift, self.ms);
+        }
+        if let ([n], Some((p, j))) = (self.notes, last) {
+            let f = fs[0];
+            if n.p == p {
+                if self.ms < 150 && j == f {
+                    a[5] = 1
+                }
+            } else if j == f {
+                a[8] = 1
+            } else if (n.p > p) != (f > j) {
+                if f.min(j) == 0 {
+                    a[3] = 1 + i64::from(f.max(j) == 4) * 3
+                } else {
+                    a[2] = 1
+                }
+            }
+            if let Some((before, i)) = prior {
+                a[6] = turn(before, p, n.p, i, j, f);
+            }
+        }
+        a
     }
 }
 
@@ -551,7 +633,7 @@ fn mono_objective(
             .advance(state, [f; 5])
             .ok_or(SearchFailure::VerificationFailed)?;
         if let Some(history) = history {
-            replay += history.advance(&mut new, t, &[f]);
+            replay += history.advance(&mut new.recent, t, &[f]);
         }
         replay += cost(a, model(&attack, t == 0)) + extra_cost(a[1], attack.ms);
         state = new;
@@ -854,14 +936,30 @@ fn sparse_objective(
     history: Option<&history::Potentials>,
     extra_cost: impl Fn(i64, i64) -> i64,
 ) -> Result<Plan, SearchFailure> {
+    // Previous fingers that can lead into one posture: none or one of five.
+    const ORIGINS: usize = 6;
     let mut truncated = false;
-    let mut layer = vec![(State::default(), 0i64, usize::MAX)];
+    let start_node = Node {
+        posture: 0,
+        prior: None,
+        recent: history::Recent::default(),
+    };
+    let mut layer = vec![(start_node, 0i64, usize::MAX)];
+    let mut postures = vec![Posture::default()];
+    let mut next_postures = Vec::new();
+    let mut held = vec![Held::default()];
+    let mut next_held = Vec::new();
+    let mut held_ids: StateMap<Held, u32> = StateMap::default();
+    let mut ids: StateMap<Posture, u32> = StateMap::default();
+    // Pitches of the last two attacks, if they were single notes.
+    let (mut last, mut prior) = (None, None);
     let mut trace = Vec::new();
-    let mut attacks = vec![];
+    let mut attacks: Vec<Attack> = vec![];
     let mut start = 0;
     let mut prev = 0;
-    let mut best = StateMap::default();
-    let mut rows = Vec::new();
+    let mut grips = Vec::new();
+    let mut best: Vec<Option<Arrival>> = Vec::new();
+    let mut rows: Vec<Arrival> = Vec::new();
     while start < notes.len() {
         let on = notes[start].on;
         let end = start + notes[start..].partition_point(|n| n.on == on);
@@ -870,12 +968,34 @@ fn sparse_objective(
             ms: clock.ms(prev, on),
             next: notes.get(end).map_or(i32::MAX, |n| n.on),
         };
+        let single = attack.notes.len() == 1;
         let weights = model(&attack, start == 0);
-        let candidates = choices(&pins[start..end]);
+        let mut candidates = choices(&pins[start..end]);
+        candidates.sort_unstable();
         let mut occupied = 0;
         let mut geometry = 0;
-        for (rank, &(old, total, parent)) in layer.iter().enumerate() {
-            for &fs in &candidates {
+        let mut found = 0;
+        // Outcome by held notes and candidate, worked out when first needed.
+        grips.clear();
+        grips.resize(held.len() * candidates.len(), None);
+        next_postures.clear();
+        next_held.clear();
+        held_ids.clear();
+        ids.clear();
+        best.clear();
+        for (rank, &(old, total, _)) in layer.iter().enumerate() {
+            let from = postures[old.posture as usize];
+            let with = |pitch: Option<i32>, f: Option<u8>| pitch.zip(f.map(usize::from));
+            let (old_last, old_prior) = (with(last, from.last), with(prior, old.prior));
+            // Notes of an attack hide the finger before it, unless there is just one.
+            let origin = if !single {
+                0
+            } else if history.is_some() {
+                old.recent.get(0).map_or(0, |f| f + 1)
+            } else {
+                from.last.map_or(0, |f| usize::from(f) + 1)
+            };
+            for (c, &fs) in candidates.iter().enumerate() {
                 if let Some(l) = limits {
                     if l.transitions == 0 {
                         return Err(SearchFailure::TransitionLimit {
@@ -885,44 +1005,80 @@ fn sparse_objective(
                     }
                     l.transitions -= 1;
                 }
-                let (mut s, a, mut extra) = if let Some(relax) = relax {
-                    let (s, a, counts) = attack.advance_relaxed(old, fs);
-                    (s, a, relaxed_cost(relax, weights, counts))
-                } else {
-                    match attack.advance_checked(old, fs) {
-                        Ok((s, a)) => (s, a, 0),
-                        Err(AttackRejection::OccupiedFinger) => {
-                            occupied += 1;
-                            continue;
-                        }
-                        Err(AttackRejection::PairGeometry) => {
-                            geometry += 1;
-                            continue;
-                        }
+                let slot = &mut grips[from.held as usize * candidates.len() + c];
+                let grip = *slot.get_or_insert_with(|| {
+                    let before = held[from.held as usize];
+                    let (grip, extra) = if let Some(relax) = relax {
+                        let (grip, counts) = attack.grip_relaxed(before, fs);
+                        (grip, relaxed_cost(relax, weights, counts))
+                    } else {
+                        (attack.grip(before, fs, span)?, 0)
+                    };
+                    let held = *held_ids.entry(grip.held).or_insert_with(|| {
+                        next_held.push(grip.held);
+                        next_held.len() as u32 - 1
+                    });
+                    let mut posture = Posture {
+                        held,
+                        wrist: Some(grip.wrist),
+                        last: single.then_some(fs[0] as u8),
+                        recent: history::Recent::default(),
+                    };
+                    if history.is_some() {
+                        fs[..end - start]
+                            .iter()
+                            .for_each(|&f| posture.recent.push(f));
+                    }
+                    let id = *ids.entry(posture).or_insert_with(|| {
+                        next_postures.push(posture);
+                        best.resize(best.len() + ORIGINS, None);
+                        next_postures.len() as u32 - 1
+                    });
+                    let fixed = grip.strain * weights[0] + grip.black * weights[4] + extra;
+                    Ok((id, grip.wrist, fixed))
+                });
+                let (posture, wrist, fixed) = match grip {
+                    Ok(grip) => grip,
+                    Err(AttackRejection::OccupiedFinger) => {
+                        occupied += 1;
+                        continue;
+                    }
+                    Err(AttackRejection::PairGeometry) => {
+                        geometry += 1;
+                        continue;
                     }
                 };
+                let a = attack.movement(from.wrist, old_last, old_prior, fs, wrist);
+                let mut node = Node {
+                    posture,
+                    prior: if single { from.last } else { None },
+                    recent: old.recent,
+                };
+                let mut total = total + cost(a, weights) + fixed + extra_cost(a[1], attack.ms);
                 if let Some(history) = history {
-                    extra += history.advance(&mut s, start, &fs[..end - start]);
+                    total += history.advance(&mut node.recent, start, &fs[..end - start]);
                 }
-                {
-                    let item = (
-                        total + cost(a, weights) + extra + extra_cost(a[1], attack.ms),
-                        rank,
-                        fs,
-                        parent,
-                    );
-                    if limits.is_some_and(|l| best.len() >= l.states) && !best.contains_key(&s) {
+                let entry = &mut best[posture as usize * ORIGINS + origin];
+                if entry.is_none() {
+                    if limits.is_some_and(|l| found >= l.states) {
                         return Err(SearchFailure::StateLimit {
                             tick: on,
                             mono: false,
                         });
                     }
-                    let entry = best.entry(s).or_insert(item);
-                    *entry = (*entry).min(item);
+                    found += 1;
+                }
+                if entry.is_none_or(|e| total < e.total) {
+                    *entry = Some(Arrival {
+                        total,
+                        rank: rank as u32,
+                        choice: c as u8,
+                        node,
+                    });
                 }
             }
         }
-        if best.is_empty() {
+        if found == 0 {
             return Err(SearchFailure::NoFeasibleState {
                 tick: on,
                 pitches: attack.notes.iter().map(|n| n.p).collect(),
@@ -935,11 +1091,11 @@ fn sparse_objective(
                 truncated,
             });
         }
-        rows.extend(best.drain());
+        rows.clear();
+        rows.extend(best.iter().flatten());
         if let Some(w) = width {
             truncated |= rows.len() > w;
-            // Items differ in rank or fingers, so ties never depend on map order.
-            rows.sort_unstable_by_key(|r| r.1);
+            rows.sort_unstable_by_key(|r| (r.total, r.rank, r.choice));
             rows.truncate(w);
         }
         if limits.is_some_and(|l| rows.len() > l.trace.saturating_sub(trace.len())) {
@@ -949,12 +1105,19 @@ fn sparse_objective(
             });
         }
         // Layer index is the lexicographic rank of the complete prefix.
-        rows.sort_unstable_by_key(|(_, (_, rank, fs, _))| (*rank, *fs));
-        layer.clear();
-        for (s, (total, _, fs, parent)) in rows.drain(..) {
-            layer.push((s, total, trace.len()));
-            trace.push((parent, fs.map(|f| f as u8)));
+        rows.sort_unstable_by_key(|r| (r.rank, r.choice));
+        let parents = std::mem::take(&mut layer);
+        for r in &rows {
+            layer.push((r.node, r.total, trace.len()));
+            let fs = candidates[usize::from(r.choice)];
+            trace.push((parents[r.rank as usize].2, fs.map(|f| f as u8)));
         }
+        std::mem::swap(&mut postures, &mut next_postures);
+        std::mem::swap(&mut held, &mut next_held);
+        (last, prior) = match attack.notes {
+            [n] => (Some(n.p), last),
+            _ => (None, None),
+        };
         attacks.push(attack);
         prev = on;
         start = end;
@@ -989,7 +1152,7 @@ fn sparse_objective(
         };
         replay += cost(a, weights) + extra_cost(a[1], attack.ms);
         if let Some(history) = history {
-            replay += history.advance(&mut next, path.len(), &fs[..attack.notes.len()]);
+            replay += history.advance(&mut next.recent, path.len(), &fs[..attack.notes.len()]);
         }
         state = next;
         for (v, t) in features.iter_mut().zip(a) {

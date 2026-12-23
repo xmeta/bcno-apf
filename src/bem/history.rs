@@ -4,7 +4,7 @@
 //! from the fingers of the two notes before it, as in an order-2 fingering HMM:
 //! the pair table holds `-ln P(f | g) P(step, key colours | g, f)`, the triple
 //! table `-ln (P(f | e, g) / P(f | g)) P(two-note step | e, f)`.
-use super::{Clock, State};
+use super::Clock;
 use crate::Note;
 
 const FORMAT: &str = "BEM-1-history-v1";
@@ -26,10 +26,10 @@ const TRIPLE: usize = 5 * 5 * 5 * STEPS;
 pub(super) struct Recent([u8; 2]);
 
 impl Recent {
-    fn get(self, age: usize) -> Option<usize> {
+    pub(super) fn get(self, age: usize) -> Option<usize> {
         usize::from(self.0[age]).checked_sub(1)
     }
-    fn push(&mut self, f: usize) {
+    pub(super) fn push(&mut self, f: usize) {
         self.0 = [f as u8 + 1, self.0[0]];
     }
 }
@@ -76,15 +76,15 @@ impl Potentials<'_> {
     }
 
     /// Cost of an attack of notes starting at `start`; records its fingers.
-    pub(super) fn advance(&self, state: &mut State, start: usize, fingers: &[usize]) -> i64 {
+    pub(super) fn advance(&self, recent: &mut Recent, start: usize, fingers: &[usize]) -> i64 {
         let mut total = 0;
         for (t, &f) in (start..).zip(fingers) {
-            let last = state.recent.get(0);
+            let last = recent.get(0);
             total += self.pair(t, last.unwrap_or(0), f);
-            if let (Some(g), Some(e)) = (last, state.recent.get(1)) {
+            if let (Some(g), Some(e)) = (last, recent.get(1)) {
                 total += self.triple(t, e, g, f);
             }
-            state.recent.push(f);
+            recent.push(f);
         }
         total
     }
@@ -392,15 +392,12 @@ mod tests {
             notes: &notes,
             source: Source::Tables(&model),
         };
-        let mut state = State::default();
-        let found = [0, 1, 2].map(|i| costs.advance(&mut state, i, &[i]));
+        let mut recent = Recent::default();
+        let found = [0, 1, 2].map(|i| costs.advance(&mut recent, i, &[i]));
         let second = model.pair[pair_index(0, 1, 0, step(60, 62))];
         let third = model.pair[pair_index(1, 2, 0, step(62, 64))]
             + model.triple[triple_index(0, 1, 2, step(60, 64))];
         assert_eq!(found, [0, second, third]);
-        assert_eq!(
-            (state.recent.get(0), state.recent.get(1)),
-            (Some(2), Some(1))
-        );
+        assert_eq!((recent.get(0), recent.get(1)), (Some(2), Some(1)));
     }
 }
