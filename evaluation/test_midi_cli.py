@@ -44,3 +44,25 @@ class MidiCLI(unittest.TestCase):
             result = subprocess.run([BIN, str(src), str(dst), "--split-midi", "60"], capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(dst.exists())
+
+    def test_timeline_tempo_and_no_overwrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = pathlib.Path(tmp) / "input.mid"
+            dst = pathlib.Path(tmp) / "output.json"
+            tempo = bytes.fromhex("00 ff 51 03 07 a1 20 60 ff 51 03 0f 42 40")
+            src.write_bytes(smf(1, tempo + EOT, NOTES + EOT))
+            cmd = [BIN, "midi-timeline", str(src), str(dst)]
+            subprocess.run(cmd, check=True, capture_output=True)
+            raw = dst.read_bytes()
+            self.assertEqual(json.loads(raw), {"version": 1, "ppqn": 96, "notes": [
+                {"pitch": 48, "onset_tick": 0, "end_tick": 96, "onset_seconds": 0,
+                 "end_seconds": 0.5, "track": 1, "channel": 0, "velocity": 64},
+                {"pitch": 60, "onset_tick": 96, "end_tick": 192, "onset_seconds": 0.5,
+                 "end_seconds": 1.5, "track": 1, "channel": 1, "velocity": 80},
+            ]})
+            self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            self.assertEqual(dst.read_bytes(), raw)
+            dst.unlink()
+            src.write_bytes(b"invalid")
+            self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            self.assertFalse(dst.exists())

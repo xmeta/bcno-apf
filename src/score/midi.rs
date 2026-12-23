@@ -182,3 +182,71 @@ fn parse_velocity_zero() {
     assert_eq!(events[0].note.off, 96);
     assert!(parse(&bytes[..10]).is_err());
 }
+
+/// Absolute elapsed seconds without the ergonomic duration clamp.
+fn timeline_seconds(clock: &bem::Clock, ticks: &[i32]) -> Vec<f64> {
+    let mut changes = clock.changes.iter().peekable();
+    let mut pos = 0;
+    let mut bpm = 120.;
+    let mut seconds = 0.;
+    let mut result = Vec::with_capacity(ticks.len());
+    for &tick in ticks {
+        while let Some(&(&at, &next)) = changes.peek() {
+            if at > tick {
+                break;
+            }
+            seconds += f64::from(at - pos) * 60. / (bpm * f64::from(clock.divisions));
+            pos = at;
+            bpm = next;
+            changes.next();
+        }
+        seconds += f64::from(tick - pos) * 60. / (bpm * f64::from(clock.divisions));
+        pos = tick;
+        result.push(seconds);
+    }
+    result
+}
+
+#[test]
+fn absolute_timeline_is_not_clamped() {
+    let mut clock = bem::Clock {
+        divisions: 480,
+        ..Default::default()
+    };
+    clock.changes.insert(480, 60.);
+    let actual = timeline_seconds(&clock, &[0, 480, 480, 960, 48000]);
+    assert_eq!(actual, vec![0., 0.5, 0.5, 1.5, 99.5]);
+}
+
+pub(super) fn export_timeline(input: &str, output: &str) -> Result<()> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    fs::File::open(input)
+        .map_err(|e| e.to_string())?
+        .take(16 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > 16 * 1024 * 1024 {
+        return Err("MIDI input exceeds 16 MiB".into());
+    }
+    let (events, clock) = parse(&bytes)?;
+    let mut ticks: Vec<_> = events
+        .iter()
+        .flat_map(|e| [e.note.on, e.note.off])
+        .collect();
+    ticks.sort_unstable();
+    ticks.dedup();
+    let seconds = timeline_seconds(&clock, &ticks);
+    let times: BTreeMap<_, _> = ticks.into_iter().zip(seconds).collect();
+    let rows: Vec<_> = events.iter().map(|e| format!(
+        r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"onset_seconds":{},"end_seconds":{},"track":{},"channel":{},"velocity":{}}}"#,
+        e.note.p, e.note.on, e.note.off, times[&e.note.on], times[&e.note.off],
+        e.track, e.channel, e.velocity
+    )).collect();
+    let json = format!(
+        r#"{{"version":1,"ppqn":{},"notes":[{}]}}"#,
+        clock.divisions,
+        rows.join(",")
+    );
+    super::write_new_atomic(output, json.as_bytes())
+}
