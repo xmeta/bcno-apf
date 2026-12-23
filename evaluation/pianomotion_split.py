@@ -1,4 +1,4 @@
-﻿"""Audit PianoMotion10M split membership and byte-identical MIDI leakage."""
+"""Audit PianoMotion10M split membership and byte-identical MIDI leakage."""
 import argparse
 import hashlib
 import json
@@ -11,7 +11,9 @@ SPLITS = ("train", "valid", "test")
 def audit(root):
     splits = {}
     for name in SPLITS:
-        rows = [tuple(line.split()) for line in (root / (name + ".txt")).read_text().splitlines()]
+        rows = [tuple(line.split()) for line in (root / (name + ".txt")).read_text(encoding='utf-8').splitlines()]
+        if not rows:
+            raise ValueError('empty split')
         if any(len(row) != 2 or any(not x.isascii() or not x.isalnum() for x in row) for row in rows):
             raise ValueError("invalid split row")
         if len(set(rows)) != len(rows):
@@ -32,8 +34,8 @@ def audit(root):
     return {
         "counts": {n:len(v) for n,v in splits.items()},
         "identical_hash_overlap": {a+"_"+b:len(set(hashes[a].values()) & set(hashes[b].values())) for a,b in (("train","valid"),("train","test"),("valid","test"))},
-        "excluded_train":sum(h in test or h in valid for h in hashes["train"].values()),
-        "excluded_valid":sum(h in test for h in hashes["valid"].values()),
+        "prospective_excluded_train":sum(h in test or h in valid for h in hashes["train"].values()),
+        "prospective_excluded_valid":sum(h in test for h in hashes["valid"].values()),
         "scope":"byte-identical MIDI only; not composition or performer independence",
     }
 
