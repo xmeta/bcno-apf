@@ -1,0 +1,18 @@
+{
+  "dataset": "FurElise (local snapshot, revision unverified)",
+  "fps": "60000/1001",
+  "source_commit": "9ade70d2ca23fecec96f75da507c07124e4fad19",
+  "parsed": 152,
+  "rejected": 1,
+  "notes": 337881,
+  "duration_seconds": 42590.39785,
+  "midi_end_seconds": 41113.13333333342,
+  "tail_seconds": {
+    "min": 0.0003041666664103104,
+    "median": 3.3598520833333296,
+    "max": 161.10036249999956
+  },
+  "onsets_outside": 0,
+  "ends_outside": 0,
+  "binary_sha256": "690ebbbe5215a46895c7bb61c9c241c70e0218e44f635d57ea7162ff7b1267ac"
+}
