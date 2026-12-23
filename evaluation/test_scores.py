@@ -44,10 +44,8 @@ class ScoreTests(unittest.TestCase):
     def test_ties_are_matched_or_refused(self):
         start, stop = '<tie type="start"/>', '<tie type="stop"/>'
         low = dict(staff=2)
-        # A tie may end in another voice of the staff, but not on the other staff.
-        self.assertEqual(read(score(note("C", 4, 4, start), note("C", 4, 4, stop, voice=2))),
-                         [(0, 2, 60, 0, 0)])
         for measures in (
+                [note("C", 4, 4, start), note("C", 4, 4, stop, voice=2)],
                 [note("C", 4, 4, stop)], [note("C", 4, 4, start)],
                 [note("C", 4, 4, start), note("C", 4, 4, stop, **low)],
                 [note("C", 4, 2, start) + note("D", 4, 2), note("C", 4, 4, stop)],
@@ -62,7 +60,9 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(rows, [(0, .5, 60, 0, 0), (0, 1, 64, 0, 0), (1, 2, 67, 0, 0)])
         rest = "<note><rest/><duration>2</duration></note>"
         member = note("E", 4, 4, chord=True)
-        for measures in ([member], [note("C", 4, 4) + BACK + member], [rest + member],
+        grace = "<note><grace/><pitch><step>D</step><octave>4</octave></pitch></note>"
+        for measures in ([member], [note("C", 4, 4) + grace + member],
+                         [note("C", 4, 4) + BACK + member], [rest + member],
                          [note("C", 4, 4), member],
                          [note("C", 4, 2) + "<forward><duration>2</duration></forward>" + member]):
             with self.assertRaises(Unreadable):
@@ -101,6 +101,12 @@ class ScoreTests(unittest.TestCase):
         self.assertEqual(both([1], []), [(0, 1, 60, 0, 1)])
         self.assertEqual(both([], [2]), [(0, 1, 60, 0, 2)])
         self.assertEqual(both([1], [2]), [(0, 1, 60, 0, 0)])
+
+    def test_key_struck_while_down(self):
+        with self.assertRaises(Unreadable):
+            read(score(note("C", 4, 4) + "<backup><duration>2</duration></backup>"
+                       + note("C", 4, 2, voice=2)))
+        self.assertEqual(len(read(score(note("C", 4, 2) + note("C", 4, 2, voice=2)))), 2)
 
     def test_refused(self):
         for data in (

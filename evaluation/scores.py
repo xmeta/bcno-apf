@@ -113,7 +113,7 @@ def piano_part(root):
 def read(data):
     """Rows of a MusicXML document (bytes), in time order."""
     rows = []
-    open_ties = {}  # (pitch, staff): row
+    open_ties = {}  # (pitch, staff): (voice, row)
     start = Fraction(0)  # of the measure, in quarter notes
     divisions = None
     for measure in piano_part(parse(data)).findall("measure"):
@@ -124,7 +124,10 @@ def read(data):
                 divisions = number(item, "divisions")
                 if divisions <= 0:
                     raise Unreadable("invalid divisions")
-            if item.tag not in ("note", "backup", "forward") or item.find("grace") is not None:
+            if item.tag not in ("note", "backup", "forward"):
+                continue
+            if item.find("grace") is not None:
+                chord = None
                 continue
             if divisions is None:
                 raise Unreadable("missing divisions")
@@ -156,9 +159,10 @@ def read(data):
             on, off = start + onset, start + onset + length
             ties = {t.get("type") for t in item.findall("tie")}
             key = p, staff
+            voice = (item.findtext("voice") or "1").strip()
             if "stop" in ties:
-                held = open_ties.pop(key, None)
-                if held is None or rows[held][1] != on:
+                begun, held = open_ties.pop(key, (None, None))
+                if begun != voice or rows[held][1] != on:
                     raise Unreadable("tie without its first note")
                 rows[held][1] = off  # the same press goes on
             else:
@@ -167,7 +171,7 @@ def read(data):
             if "start" in ties:
                 if key in open_ties:
                     raise Unreadable("two ties on one key")
-                open_ties[key] = held
+                open_ties[key] = voice, held
         start += longest
     if open_ties:
         raise Unreadable("tie without its last note")
@@ -175,7 +179,10 @@ def read(data):
 
 
 def merge(rows):
-    """One row per press: two voices of one hand can share a note."""
+    """One row per press: two voices of one hand can share a note.
+
+    A key struck again while another voice still holds it is refused.
+    """
     presses = {}
     for on, off, p, left, f in sorted(rows):
         key = on, p
@@ -190,5 +197,10 @@ def merge(rows):
             other[4] = -1  # two different fingers: not certain
         elif f and not other[4]:
             other[4] = f
+    held = {}  # pitch: when it is released
+    for on, off, p, _, _ in presses.values():
+        if held.get(p, on) > on:
+            raise Unreadable("key struck while it is down")
+        held[p] = off
     return [(float(on * QUARTER), float(off * QUARTER), p, left, max(f, 0))
             for on, off, p, left, f in presses.values()]
