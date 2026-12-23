@@ -205,11 +205,17 @@ fn context_model_cli_contract() {
     }
     let wide = r#"<score-partwise><part><measure><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>1</octave></pitch><duration>4</duration></note><note><chord/><pitch><step>D</step><octave>5</octave></pitch><duration>4</duration></note></measure></part></score-partwise>"#;
     fs::write(root.join("wide.xml"), wide).unwrap();
-    let out = run(&["wide.xml", "wide-out.xml", "--context-model", "model.bem2"]);
+    let args = ["wide.xml", "wide-out.xml", "--context-model", "model.bem2"];
+    let out = run(&[&args[..], &["--strict"]].concat());
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("tick=0") && err.contains("pitches"), "{err}");
     assert!(!root.join("wide-out.xml").exists());
+    // Without --strict the span limit becomes a reported penalty.
+    let out = run(&args);
+    assert!(out.status.success());
+    assert!(!out.stderr.is_empty());
+    assert!(root.join("wide-out.xml").exists());
     fs::remove_dir_all(root).unwrap();
 }
 

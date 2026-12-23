@@ -477,3 +477,32 @@ Note: no BEM-2 model improves on BEM-1; only `complete` differs, and it is lower
 Training data only, 600 random windows of at least 25 notes: BEM-1 solves 497.
 Grouping onsets and trimming every overlap with the next onset raises this to
 531, so legato overlap alone does not explain most failures.
+
+### Penalized fallback when no fingering satisfies the hard limits (2026-12-23)
+
+When a hand has no path within the hard limits, the CLI now solves that hand
+again with two penalties, in multiples of the weight sum: 4 for each earlier
+note released early, 1 for each semitone beyond a practical span inside one
+attack. Hands that were already feasible keep the same path and cost.
+`--strict` restores the error; predict.py and pianovam_human.py use it, so the
+earlier protocols are unchanged. Training and check-context keep hard limits.
+Six or more simultaneous notes in one hand still fail.
+
+Penalties were chosen on the 30 training recordings only (640 windows of at
+least 25 notes, automatic labels). Of these, 111 had no hard solution; all 111
+now return one, agreeing with 67.8% of labels. Agreement was 56.3% with release
+penalty 0, 66.0% with 1, 67.5% with 2 and 67.7-67.8% with 4 and 16.
+
+Human labels, same 1,800-label protocol as above, measured once afterwards:
+
+| System | All labels | Labels covered | Onsets grouped (30 ms) |
+|---|---:|---:|---:|
+| BEM-1 strict | 37.9% | 900 | 38.2% |
+| BEM-1 with fallback | 69.1% | 1798 | 69.4% |
+| BEM-2 with fallback, six trained models | 68.4-69.7% | 1798 | 67.8-69.4% |
+| Nakamura HMM order 2 | 68.4% | 1798 | 69.1% |
+
+BEM-1 with fallback minus HMM order 2 is +0.6 points (95% paired recording
+bootstrap -2.7 to +4.7); grouped, +0.4 (-4.1 to +4.9). This is parity within
+uncertainty, not a win. Do not pick a BEM-2 model from this range: these labels
+are not a validation set.

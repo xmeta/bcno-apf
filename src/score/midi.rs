@@ -148,14 +148,16 @@ pub(super) fn run(
             continue;
         }
         let notes: Vec<_> = group.iter().map(|(_, n)| *n).collect();
-        let plan = bem::solve(
+        let plan = bem::solve_with(
             &notes,
             &vec![None; notes.len()],
             &clock,
             width,
             model.weights.unwrap_or(bem::DEFAULT),
+            model.relaxed,
         )
-        .ok_or_else(|| format!("MIDI hand {hand}: no fingering (or beam exhausted)"))?;
+        .map_err(|e| format!("MIDI hand {hand}: no fingering (or beam exhausted): {e}"))?;
+        super::report_relaxed(hand, plan.relaxed);
         for ((e, _), f) in group.iter().zip(plan.path) {
             rows.push((e.note.on,e.note.p,e.track,e.channel,format!(
                 r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}}}"#,

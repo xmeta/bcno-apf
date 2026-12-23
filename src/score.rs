@@ -6,7 +6,7 @@ mod midi;
 mod mxl;
 
 type Result<T> = std::result::Result<T, String>;
-const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps]
+const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps] [--strict]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} --context-model FILE [--left | --split-midi N | --two-parts] [--beam N] [--bpm N]
   --context-model は BEM-2 文脈依存モデル（MusicXML/MXL の固定手のみ）。
@@ -21,6 +21,7 @@ bcno-apf release-context REF.xml
 bcno-apf export-partial-context REF.xml OUTPUT.xml
   文脈依存CRF学習。単一REFは未指定指を自由ラベル、複数REFは同曲の完全な代替。
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
+  手の制約を満たす運指がない場合は制約を緩めて出力。--strict でエラーにする。
   既定は厳密探索。--beam N で探索幅を制限。出力先は新規ファイル。
 bcno-apf bench    合成データのベンチマーク";
 
@@ -113,7 +114,10 @@ pub fn run() -> Result<()> {
     if args[0] == "train" {
         return train(&args[1..]);
     }
-    let mut model = Model::default();
+    let mut model = Model {
+        relaxed: true,
+        ..Default::default()
+    };
     let mut opts = args[2..].iter();
     let mut left = false;
     let mut auto_hands = false;
@@ -147,6 +151,7 @@ pub fn run() -> Result<()> {
                         .ok_or("--cross-weight requires integer 0..1000")?,
                 );
             }
+            "--strict" => model.relaxed = false,
             "--two-parts" => model.two_parts = true,
             "--repair-staff-overlaps" => model.repair_staff_overlaps = true,
             "--split-midi" => {
@@ -170,6 +175,9 @@ pub fn run() -> Result<()> {
     }
     if model.classic && (model.weights.is_some() || model.bpm.is_some()) {
         return Err("--classic は --weights や --bpm と併用できません".into());
+    }
+    if !model.relaxed && (model.classic || auto_hands) {
+        return Err("--strict cannot be combined with --classic or --auto-hands".into());
     }
     if left && model.split.is_some() {
         return Err("--left and --split-midi are mutually exclusive".into());
@@ -722,6 +730,8 @@ struct Model {
     // Opt-in: move conflicting later voices to the other hand for staff-based
     // splits. Default preserves the original fixed-hand assignment.
     repair_staff_overlaps: bool,
+    // Fall back to penalized fingerings where the hard limits allow none.
+    relaxed: bool,
 }
 // A fixed staff split can put two voices of one staff in the same hand. If
 // their intervals overlap beyond the playable span, move the later voice to
@@ -1022,6 +1032,15 @@ fn simultaneous_same_key_normalization() {
     assert!(annotate(&bad, false, None).is_err());
 }
 
+fn report_relaxed(hand: usize, [released, stretched]: [i64; 2]) {
+    if released + stretched > 0 {
+        eprintln!(
+            "注意: {}は手の制約を満たす運指がないため、制約を緩めました（早めに離す音 {released}、開きの超過 {stretched}半音）",
+            ["右手", "左手"][hand]
+        );
+    }
+}
+
 fn generate(
     input: &str,
     left: bool,
@@ -1057,8 +1076,11 @@ fn generate(
                 .filter(|s| super::check(&notes, &s.path, true) == Some(s.cost))
                 .map(|s| s.path)
         } else if let Some(weights) = model.context_model {
-            bem::context::solve(&notes, &fixed, &clock, width, weights)
-                .map(|plan| Some(plan.path))
+            bem::context::solve_with(&notes, &fixed, &clock, width, weights, model.relaxed)
+                .map(|plan| {
+                    report_relaxed(hand, plan.relaxed);
+                    Some(plan.path)
+                })
                 .map_err(|e| {
                     format!(
                         "hand={}: BEM-2: {e} (left-hand model pitches are reflected: MIDI=124-p)",
@@ -1066,14 +1088,18 @@ fn generate(
                     )
                 })?
         } else {
-            bem::solve_diagnostic(
+            bem::solve_with(
                 &notes,
                 &fixed,
                 &clock,
                 width,
                 model.weights.unwrap_or(bem::DEFAULT),
+                model.relaxed,
             )
-            .map(|s| Some(s.path))
+            .map(|s| {
+                report_relaxed(hand, s.relaxed);
+                Some(s.path)
+            })
             .map_err(|e| {
                 format!(
                     "hand={}: {e} (left-hand model pitches are reflected: MIDI=124-p)",
@@ -2083,5 +2109,21 @@ fn staff_repair_destination_key_count() {
         ];
         assert_eq!(repair_fixed_staff_overlaps(&mut hands), expected);
         assert_eq!(hands[1].iter().filter(|e| e.moved).count(), expected);
+    }
+}
+
+#[test]
+fn relaxed_fallback_is_shared_by_both_models() {
+    let xml = r#"<score-partwise><part id="P"><measure><attributes><divisions>1</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note><note><chord/><pitch><step>F</step><octave>5</octave></pitch><duration>1</duration></note></measure></part></score-partwise>"#;
+    for context_model in [None, Some([bem::DEFAULT; 4])] {
+        let model = |relaxed| Model {
+            context_model,
+            relaxed,
+            ..Default::default()
+        };
+        assert!(generate(xml, false, None, model(false)).is_err());
+        let (out, count) = generate(xml, false, None, model(true)).unwrap();
+        assert_eq!(count, 2);
+        assert!(out.contains(">1</fingering>") && out.contains(">5</fingering>"));
     }
 }

@@ -288,9 +288,11 @@ def main():
     for key, notes, auto, human in load(args.root, audit, "human"):
         total += sum(v is not None for _, v in human)
         cases += [(key, s, t) for s, t in windows(notes, auto, human)]
-    systems = {"classic": bcno(binary, "--classic"), "BEM-1": bcno(binary)}
+    systems = {"classic": bcno(binary, "--classic"), "BEM-1": bcno(binary, "--strict"),
+               "BEM-1 relaxed": bcno(binary)}
     for path in args.context_model:
-        systems["BEM-2 " + path.stem] = bcno(binary, "--context-model", path.resolve())
+        systems["BEM-2 " + path.stem] = bcno(binary, "--strict", "--context-model", path.resolve())
+        systems[f"BEM-2 {path.stem} relaxed"] = bcno(binary, "--context-model", path.resolve())
     if args.pianoplayer:
         systems["PianoPlayer"] = pianoplayer(args.pianoplayer.resolve())
     if args.chirality:

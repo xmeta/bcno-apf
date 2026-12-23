@@ -52,8 +52,8 @@ def predict(source, dest, binary, classic=False, weights=None, context_model=Non
         src, out = Path(tmp)/"input.xml", Path(tmp)/"output.xml"
         src.write_bytes(score(keys))
         cmd = [binary, src, out]
-        if classic:
-            cmd.append("--classic")
+        # Keep hard-limit failures visible, as the recorded protocols expect.
+        cmd.append("--classic" if classic else "--strict")
         if weights is not None:
             cmd.extend(["--weights", weights])
         if context_model is not None:

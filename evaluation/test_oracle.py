@@ -198,8 +198,7 @@ class Oracle(unittest.TestCase):
                 for rule in ("classic", "bem"):
                     out = root/f"{pitch}-{fingers}-{rule}.xml"
                     cmd = [os.environ["BCNO_BIN"], root/"in.xml", out]
-                    if rule == "classic":
-                        cmd.append("--classic")
+                    cmd.append("--classic" if rule == "classic" else "--strict")
                     proc = subprocess.run(cmd, capture_output=True)
                     self.assertEqual(proc.returncode == 0, result[rule]["general"] == 1)
                     self.assertEqual(proc.returncode == 0, not result[rule]["press_conflicts"][0])
