@@ -32,21 +32,42 @@ def pianist(piece):
     return next(i for i, last in enumerate(LAST) if piece <= last)
 
 
-def compare(theirs, mine):
-    """Counts over the rows of for_elise.label_piece and the notes of elise_labels.label."""
+def match(theirs, mine):
+    """Maximum-cardinality ordered matching per pitch with strict tolerance."""
+    groups = defaultdict(list)
     presses = defaultdict(list)
-    for note in mine:
-        presses[note["key"] + 21].append(note)
-    count = Counter(notes=len(theirs))
-    for onset, _, pitch, left, finger in theirs:
-        count["labelled"] += finger > 0
-        near = [n for n in presses[pitch] if abs(n["frame"] / FPS - onset) < SAME]
-        if not near:
-            count["unmatched"] += 1
-            continue
-        note = min(near, key=lambda n: abs(n["frame"] / FPS - onset))
-        presses[pitch].remove(note)
+    for i, row in enumerate(theirs):
+        groups[row[2]].append((row[0], i))
+    for j, note in enumerate(mine):
+        presses[note["key"] + 21].append((note["frame"] / FPS, j))
+    for pitch, rows in groups.items():
+        rows.sort()
+        candidates = sorted(presses[pitch])
+        i = j = 0
+        while i < len(rows) and j < len(candidates):
+            t, left = rows[i]
+            u, right = candidates[j]
+            if abs(t-u) < SAME:
+                yield left, right
+                i += 1
+                j += 1
+            elif t < u:
+                i += 1
+            else:
+                j += 1
+
+
+def compare(theirs, mine):
+    """Conditional agreement of regenerated proxies, not historical labels."""
+    pairs = list(match(theirs, mine))
+    count = Counter(notes=len(theirs), labelled=sum(r[4]>0 for r in theirs),
+                    unmatched=len(theirs)-len(pairs), presses=len(mine),
+                    unmatched_presses=len(mine)-len(pairs), matched=len(pairs))
+    for i, j in pairs:
+        onset, _, pitch, left, finger = theirs[i]
+        note = mine[j]
         sure = elise_labels.sure(note)
+        count["absolute_offset_us"] += round(abs(note["frame"]/FPS-onset)*1e6)
         if not finger:
             count["added"] += sure
         elif note["finger"] is not None:
@@ -60,8 +81,10 @@ def compare(theirs, mine):
 
 
 def piece(task):
-    root, number, bounds = task
+    root, number, bounds, expected = task
     source = root/f"{number}.npz"
+    if hashlib.sha256(source.read_bytes()).hexdigest() != expected:
+        raise ValueError("input changed before processing")
     tips, valid, down = elise_labels.load(source)
     with np.load(source, allow_pickle=False) as data:
         midi = data["midi"].tobytes()
@@ -74,6 +97,8 @@ def piece(task):
         _, theirs = for_elise.label_piece((Path(tmp), str(number)))
     frames = min(len(tips), len(down))  # some recordings have one more frame of keys
     mine = elise_labels.label(tips[:frames], valid[:frames], down[:frames], bounds)
+    if hashlib.sha256(source.read_bytes()).hexdigest() != expected:
+        raise ValueError("input changed during processing")
     return number, compare(theirs, mine)
 
 
@@ -93,11 +118,16 @@ def main():
         if hashlib.sha256(data).hexdigest() != row["sha256"]:
             raise ValueError(f"piece {row['piece_id']} does not match the index")
     bounds = np.array(json.loads(read["key_bounds"])["keys"]) * 1e4
+    names = ("elise_compare.py", "elise_labels.py", "elise_contact.py", "for_elise.py")
+    def code_hashes():
+        return {name: hashlib.sha256((Path(__file__).parent/name).read_bytes()).hexdigest()
+                for name in names}
+    code = code_hashes()
     by_size = sorted(index, key=lambda row: -row["size"])
     totals = defaultdict(Counter)
     with ProcessPoolExecutor(args.jobs) as pool:
         for number, count in pool.map(
-                piece, ((args.compact, row["piece_id"], bounds) for row in by_size)):
+                piece, ((args.compact, row["piece_id"], bounds, row["sha256"]) for row in by_size)):
             who = pianist(number)
             totals["all"] += count
             totals[f"pianist {who}"] += count
@@ -105,8 +135,9 @@ def main():
                 totals["development"] += count
             if who in TESTED and number != 46:
                 totals["second test"] += count
-    code = {name: hashlib.sha256((Path(__file__).parent/name).read_bytes()).hexdigest()
-            for name in ("elise_compare.py", "elise_labels.py", "elise_contact.py", "for_elise.py")}
+    if code != code_hashes() or any((args.compact/f"{name}.json").read_bytes() != value
+                                    for name, value in read.items()):
+        raise ValueError("code or metadata changed during processing")
     with args.out.open("x", encoding="utf-8") as f:
         json.dump({"corpus_revision": for_elise.REVISION,
                    "sha256": {**{k: hashlib.sha256(v).hexdigest() for k, v in read.items()}, **code},

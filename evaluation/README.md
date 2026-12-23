@@ -559,7 +559,7 @@ pieces serve to compare its labels with those of #171, without changing the rule
 [for_elise.py](for_elise.py), behind the second test, and [elise_labels.py](elise_labels.py)
 were written separately. The second also uses the recorded key presses, gives struck and
 held keys different fingers, and measures from the frames after the onset. Its constants
-were fixed on five pieces before this comparison. On the same fingertips:
+were fixed on five pieces before this comparison. Historical greedy-matching results on regenerated compact, quantized fingertips (not the original frozen labels):
 
 | Pieces | Labelled by `for_elise.py` | Labelled by both | Same finger | Same finger where `sure` |
 |---|---:|---:|---:|---:|
@@ -571,7 +571,8 @@ By pianist, agreement is 97.9% to 99.5%. Another 6.5% of all notes get a sure la
 from `elise_labels.py`. Counts are in
 [elise_compare_aggregate.json](elise_compare_aggregate.json).
 
-- The labels hardly depend on the rule that reads them from the motion.
+- Agreement is conditional on both regenerated methods assigning a label and the historical greedy matcher finding a pair. The first method ignores the compact validity mask. The 52-piece subset contains 81,026 regenerated labels versus 80,968 historically scored labels; the difference of 58 remains unresolved. This comparison does not validate the original frozen labels.
+- The current code uses ordered maximum-cardinality matching per pitch, not minimum total time error. The archived aggregate predates this change and must not be interpreted as its output. New runs report unmatched presses and notes, matched counts and summed absolute offsets. The new run is recorded separately in [elise_compare_ordered_aggregate.json](elise_compare_ordered_aggregate.json). All 338,821 presses matched, 1,166 of 339,987 MIDI rows did not; 272,173 of 275,279 jointly labelled rows agree. Mean absolute matched offset is 8.35 ms. The 15 pianist groups map one-to-one to local metadata subject IDs (separate audit). No historical system was rescored.
 - This is not accuracy. Both rules read the same fitted hands, so an error of the motion
   is shared, and no human has checked these labels.
 - The unlabelled fifth of the notes may be harder, and is not scored in the second test.
