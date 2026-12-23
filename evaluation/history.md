@@ -295,3 +295,41 @@ Search states now use a cheaper hash, and single lines with a model use the
 dedicated monophonic search. The hash does not resist inputs crafted to collide,
 which could make a search very slow. Do not expose the CLI to untrusted scores
 without a time limit.
+
+### Recurrent model
+
+The same driver with a recurrent model (`BEM-1-recurrent-v1`). The trained model is
+private, so the model was drawn by `random_model` in `test_recurrent.py` at the usual
+size: two networks, 128 hidden units, two layers, 10.9 MB of text. Its weights do not
+change the size of the products, but zero inputs are skipped, so the share of zeros
+after the first layer changes the work and the time a little. Both binaries were
+built by `cargo build --locked --release` with rustc 1.97.0 (2d8144b78 2026-07-07),
+the profile of `Cargo.toml` and no `RUSTFLAGS`, so for baseline x86-64 without AVX.
+Median of 20 alternating runs on a shared 4-CPU Xeon 2.3 GHz under Linux 6.18. Every
+pair of outputs was byte-identical. SHA-256:
+
+    baseline, commit 706d2af  21abd357bb3c78d088d1c5374135bc1352ada1f4cf18e209d83fe1647416cfc6
+    candidate                 bc4ddb9adb51dec0ec3cedf90b860b66a763968771091e726f4e0a21493feecd
+    model                     cbadc37d51e56c51ff6e7bc3edaf69a816882bf1f0bd9832d753cc5196425db6
+
+| Synthetic right-hand score | Model | CPU before | CPU now | Sampled peak before / now |
+|---|---|---:|---:|---:|
+| 1,509 notes, chords and overlaps | none | 15.3 ms | 15.8 ms | 8.8 / 8.8 MiB |
+| 1,509 notes, chords and overlaps | recurrent | 359.9 ms | 310.9 ms | 19.2 / 19.1 MiB |
+| 3,000 notes, single line | none | 15.5 ms | 15.9 ms | 11.6 / 11.6 MiB |
+| 3,000 notes, single line | recurrent | 612.7 ms | 509.3 ms | 21.0 / 21.1 MiB |
+
+A 1,000-note line from `line(1000)` takes about 6 ms without a model and 198 ms with
+it (230 ms before; median of 9 runs). Before this change, with timers added to a test
+build, the time of that line split into about 40 ms to read and parse the model file,
+60 ms for the products of inputs and weights, 50 ms for those of states and weights,
+65 ms for sigmoid and tanh, and a few ms for the marginals and the search. This
+change makes only the products faster. The usual model needs about 1.3 million
+multiply-adds per note, so it cannot reach #16's target of 10 ms per 1,000 notes on
+one core of this machine. Getting there would need a smaller model, which changes the
+results.
+
+Only the loops of the products changed: a block of 32 outputs is held in a local
+array while every input is added, in the same order as before, so the sums are the
+same to the bit (`accumulate_keeps_every_bit`). Whether the block stays in registers,
+and so how much time is saved, depends on the compiler and the target.
