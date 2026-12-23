@@ -402,3 +402,10 @@ Inputs are converted to finite binary64 scalars; unrepresentable inputs,
 overflow and positive results rounded to zero are rejected with ValueError.
 Subnormal results may have reduced relative precision. These numerical
 checks are not physical calibration or a validated instrument range.
+
+The ideal downstroke energy helper separates constant resistance work
+(balance plus friction times travel) from final kinetic energy (mv^2/2).
+Assumes monotonic travel from rest, fixed effective mass, no damping or
+escapement. It does not predict peak force, metabolic fatigue, or key
+return time. No physical defaults are supplied; extreme intermediate
+floating-point products may be rejected.

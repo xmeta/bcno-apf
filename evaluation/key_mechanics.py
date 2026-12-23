@@ -47,3 +47,23 @@ def reflected_mass(inertia_kg_m2, lever_m):
     if mass == 0:
         raise ValueError("reflected mass underflow")
     return mass
+
+
+def downstroke_work(balance_n, friction_n, travel_m, mass_kg, speed_m_s):
+    """Ideal monotonic stroke from rest, constant resistance, no damping.
+
+    Return (resistance work, final kinetic energy) in joules.
+    Not total metabolic effort or a force-time prediction.
+    """
+    b, f, d, m, v = map(_nonnegative,
+                        (balance_n, friction_n, travel_m, mass_kg, speed_m_s))
+    if d == 0 and v != 0:
+        raise ValueError("nonzero final speed with zero travel")
+    resistance = b * d + f * d
+    kinetic = (m / 2 * v) * v
+    if not all(map(math.isfinite, (resistance, kinetic))):
+        raise ValueError("work overflow")
+    if (d > 0 and (b > 0 or f > 0) and resistance == 0
+            or m > 0 and v > 0 and kinetic == 0):
+        raise ValueError("work underflow")
+    return resistance, kinetic
