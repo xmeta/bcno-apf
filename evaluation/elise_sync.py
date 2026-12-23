@@ -1,4 +1,4 @@
-﻿"""Duration coverage audit, not a frame-alignment estimator."""
+"""Duration coverage audit, not a frame-alignment estimator."""
 import argparse
 import hashlib
 import json
@@ -14,7 +14,8 @@ def coverage(frames, notes):
         raise ValueError("invalid frame count or empty timeline")
     duration = frames * 1001 / 60000
     pairs = [(n["onset_seconds"], n["end_seconds"]) for n in notes]
-    if any(not math.isfinite(a) or not math.isfinite(b) or not 0 <= a < b
+    if any(type(a) not in (int, float) or type(b) not in (int, float)
+           or not math.isfinite(a) or not math.isfinite(b) or not 0 <= a < b
            for a, b in pairs):
         raise ValueError("invalid note interval")
     end = max(b for a, b in pairs)
@@ -26,17 +27,33 @@ def coverage(frames, notes):
 def audit(root, binary):
     rows = []
     rejected = 0
+    overlapping = 0
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    manifest = hashlib.sha256()
     for d in sorted((root / "dataset").iterdir()):
         if not d.is_dir():
             continue
-        frames = json.loads((d / "vis/metadata.json").read_bytes())["num_frames"]
+        midi = d / "midi.mid"
+        metadata = d / "vis/metadata.json"
+        before = (hashlib.sha256(midi.read_bytes()).digest(),
+                  hashlib.sha256(metadata.read_bytes()).digest())
+        frames = json.loads(metadata.read_bytes())["num_frames"]
+        if type(frames) is not int or frames <= 0:
+            raise ValueError("invalid frame count")
+        manifest.update(b"".join(before))
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "timeline.json"
             result = subprocess.run([str(binary), "midi-timeline", str(d / "midi.mid"),
                                      str(out)], capture_output=True, timeout=120)
+            after = (hashlib.sha256(midi.read_bytes()).digest(),
+                     hashlib.sha256(metadata.read_bytes()).digest())
+            if before != after:
+                raise ValueError("input changed during audit")
             if result.returncode:
+                if result.returncode != 1 or not result.stderr.rstrip().endswith(b"overlapping MIDI note-on"):
+                    raise RuntimeError("unexpected MIDI CLI failure")
                 rejected += 1
+                overlapping += 1
                 continue
             timeline = json.loads(out.read_bytes())
             if timeline["version"] != 1:
@@ -45,6 +62,7 @@ def audit(root, binary):
     if not rows or hashlib.sha256(binary.read_bytes()).hexdigest() != digest:
         raise ValueError("empty audit or changed binary")
     return {"parsed": len(rows), "rejected": rejected,
+            "overlapping_note_on_rejections": overlapping,
             "notes": sum(r[0] for r in rows),
             "duration_seconds": sum(r[1] for r in rows),
             "midi_end_seconds": sum(r[2] for r in rows),
@@ -53,7 +71,8 @@ def audit(root, binary):
                              "max": max(r[3] for r in rows)},
             "onsets_outside": sum(r[4] for r in rows),
             "ends_outside": sum(r[5] for r in rows),
-            "binary_sha256": digest}
+            "binary_sha256": digest,
+            "ordered_input_sha256": manifest.hexdigest()}
 
 
 if __name__ == "__main__":

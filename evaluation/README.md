@@ -542,3 +542,12 @@ of synchronization, contact, or fingering accuracy. The dataset revision
 and source file checksums remain unverified. The local dataset README
 reports CC BY-NC 4.0; no raw data or per-performance results are published.
 The rejected input requires separate diagnosis.
+
+### FürElise pieces and earlier use (research, #165)
+
+FürElise can no longer serve as an independent test: #171 trained on 99 of its pieces and
+scored 52 others. The owner's holdback of 142 pieces, decided on 2026-12-23 after #171 had
+fixed its split, was lifted the same day for that reason.
+
+The rules of `elise_labels.py` are set on pieces 5, 81, 146, 147 and 148 only. The other
+pieces serve to compare its labels with those of #171, without changing the rules.
