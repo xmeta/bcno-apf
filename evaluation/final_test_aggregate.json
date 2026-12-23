@@ -1,0 +1,158 @@
+{
+  "protocol": "pianovam-final-v1",
+  "source_commit": "000e8cfe647417fe484164c0c33ac4b011b41f9b",
+  "sha256": {
+    "binary": "f5c7fda5324fcab89378efe3dd212cd2b957976b9db859ddce656c0fd0195af6",
+    "network": "d467b629a0b7051228b38cfda155a87cbf2d982c0fdbf96f043175b77df876e9",
+    "statistics": "52699c04744b7575a896a898a9c38de3b87dd9502d0560007d8b09dc962f9a55",
+    "recordings": "0dc5cb40e701bbd3a1205bfec32f3f915e0b0e81f88f04551510fd00e657beb8",
+    "works": "848f69e1ab710c69e28d06a249ab7c3858ccbfb3cc80bc4f76dc19650db19fc2",
+    "audit": "066ce65c187dd13add954a2fd078691751df8c3b163d9fd4eff970eba9238a40"
+  },
+  "environment": {
+    "python": "3.13.18",
+    "machine": "x86_64",
+    "numpy": "2.5.5",
+    "torch": "2.16.0"
+  },
+  "external_commits": {
+    "chirality": "cd9c54e0dcdfaf0677690f03978cd23ecd90da22",
+    "argnn": "d0d2f433c926be5e89540cbafe38bf43820ad2d2"
+  },
+  "checkpoint_sha256": {
+    "left_ArGNN.pth": "949033ef5f8c0a2223ec9c56ec2682be98c0ddb57cfed6c616962df01191d2cf",
+    "left_ArLSTM.pth": "84924210010214cd47ab9177984eedc9979740871f5b3c992c29e01f70259f76",
+    "right_ArGNN.pth": "6430b4bbf6670571c92036298c863b69288b11d982a6b0665f1b93a7cc99f441",
+    "right_ArLSTM.pth": "87ccafbdf202e75bf937b3c52e78d9000a930f3cab63e08accc6989b504b7c90"
+  },
+  "runs": [
+    {
+      "event": "failed",
+      "scored": false,
+      "reason": "binary not executable on the shared folder"
+    },
+    {
+      "event": "finished",
+      "scored": true
+    }
+  ],
+  "labels": 13593,
+  "all_labels": 29281,
+  "works": 17,
+  "pianists": {
+    "A": {
+      "recordings": 6,
+      "all_labels": 10252,
+      "labels": 7398
+    },
+    "B": {
+      "recordings": 4,
+      "all_labels": 17646,
+      "labels": 4933
+    },
+    "C": {
+      "recordings": 1,
+      "all_labels": 893,
+      "labels": 795
+    },
+    "D": {
+      "recordings": 6,
+      "all_labels": 490,
+      "labels": 467
+    }
+  },
+  "unscored_recordings": 0,
+  "systems": {
+    "BEM-1 + network": {
+      "agreement": 0.7130140513499595,
+      "failed_windows": 0,
+      "by_pianist": {
+        "A": 0.8179237631792377,
+        "B": 0.5828096493006284,
+        "C": 0.6754716981132075,
+        "D": 0.49036402569593146
+      }
+    },
+    "BEM-1": {
+      "agreement": 0.6629883028029132,
+      "failed_windows": 0,
+      "by_pianist": {
+        "A": 0.7499324141659908,
+        "B": 0.5483478613419825,
+        "C": 0.6641509433962264,
+        "D": 0.49464668094218417
+      },
+      "gain": 0.05002574854704627,
+      "gain_ci95": [
+        0.03144078144078144,
+        0.06324415184199468
+      ],
+      "works_ahead": 13
+    },
+    "BEM-1 + statistics": {
+      "agreement": 0.6713014051349959,
+      "failed_windows": 0,
+      "by_pianist": {
+        "A": 0.7745336577453366,
+        "B": 0.5477397121427123,
+        "C": 0.6176100628930817,
+        "D": 0.43254817987152033
+      },
+      "gain": 0.04171264621496359,
+      "gain_ci95": [
+        0.028563637603108597,
+        0.05667774652688997
+      ],
+      "works_ahead": 14
+    },
+    "HMM order 2": {
+      "agreement": 0.6231884057971014,
+      "failed_windows": 0,
+      "by_pianist": {
+        "A": 0.7245201405785348,
+        "B": 0.4853030610176363,
+        "C": 0.6150943396226415,
+        "D": 0.48822269807280516
+      },
+      "gain": 0.08982564555285809,
+      "gain_ci95": [
+        0.06647354779692026,
+        0.10775427995971802
+      ],
+      "works_ahead": 14
+    },
+    "ArLSTM": {
+      "agreement": 0.620539983815199,
+      "failed_windows": 0,
+      "by_pianist": {
+        "A": 0.7380373073803731,
+        "B": 0.46726130143928646,
+        "C": 0.5622641509433962,
+        "D": 0.47751605995717344
+      },
+      "gain": 0.09247406753476053,
+      "gain_ci95": [
+        0.07048599935629224,
+        0.10798041405377545
+      ],
+      "works_ahead": 13
+    },
+    "ArGNN": {
+      "agreement": 0.6403295814021923,
+      "failed_windows": 0,
+      "by_pianist": {
+        "A": 0.7180319005136523,
+        "B": 0.5408473545509832,
+        "C": 0.5937106918238994,
+        "D": 0.5396145610278372
+      },
+      "gain": 0.07268446994776723,
+      "gain_ci95": [
+        0.04049727883897129,
+        0.09910195456946645
+      ],
+      "works_ahead": 13
+    }
+  },
+  "ahead_of_all": true
+}

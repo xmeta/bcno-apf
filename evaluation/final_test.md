@@ -1,5 +1,49 @@
 # Final test
 
+## Result (2026-12-23)
+
+The network is ahead of all five other systems on these recordings, by the rule fixed
+beforehand: every interval lies above zero.
+
+| System | Agreement | Network ahead by (points) | 95% interval | Works where network leads |
+|---|---:|---:|---:|---:|
+| BEM-1 + network | 71.3% | | | |
+| BEM-1 | 66.3% | +5.0 | +3.1 to +6.3 | 13 of 17 |
+| BEM-1 + statistics | 67.1% | +4.2 | +2.9 to +5.7 | 14 of 17 |
+| HMM order 2 | 62.3% | +9.0 | +6.6 to +10.8 | 14 of 17 |
+| ArLSTM | 62.1% | +9.2 | +7.0 to +10.8 | 13 of 17 |
+| ArGNN | 64.0% | +7.3 | +4.0 to +9.9 | 13 of 17 |
+
+13,593 notes in 1,891 windows were scored, from all 17 works and four pianists. No
+window failed. The other 15,688 of the 29,281 labels lie outside every window, because
+a missing label nearby breaks the window. Those passages may differ from the scored ones.
+
+| System | A: 6 recordings, 7,398 notes | B: 4 recordings, 4,933 notes | C: 1 recording, 795 notes | D: 6 recordings, 467 notes |
+|---|---:|---:|---:|---:|
+| BEM-1 + network | 81.8% | 58.3% | 67.5% | 49.0% |
+| BEM-1 | 75.0% | 54.8% | 66.4% | 49.5% |
+| BEM-1 + statistics | 77.5% | 54.8% | 61.8% | 43.3% |
+| HMM order 2 | 72.5% | 48.5% | 61.5% | 48.8% |
+| ArLSTM | 73.8% | 46.7% | 56.2% | 47.8% |
+| ArGNN | 71.8% | 54.1% | 59.4% | 54.0% |
+
+- The lead over BEM-1 comes from pianists A and B. It is slight on C, and on D, the
+  smallest set, BEM-1 and ArGNN are ahead of the network.
+- Every system agrees less than on the cross-validation folds ([history.md](history.md)),
+  where the network had 79.2%. These recordings may be harder, or their labels noisier.
+- This shows agreement with automatic labels. It does not show that the fingerings are
+  better to play, and the result on human labels is unknown.
+
+The run was started twice. The first start stopped before scoring anything, because the
+shared folder that held the binary does not allow execution. The second used the same
+binary, checked by its hash, from a local disk. No code, model or rule changed in
+between. It ran from commit `000e8cf`. Figures and hashes are in
+[final_test_aggregate.json](final_test_aggregate.json).
+
+These recordings are now used, and cannot serve as a final test again.
+
+# Rules
+
 These rules were fixed before any of the test recordings was scored. The test is
 `final_test.py`, and it is run once.
 
