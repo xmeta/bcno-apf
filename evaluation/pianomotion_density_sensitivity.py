@@ -2,13 +2,21 @@
 import hashlib
 import json
 import statistics
+import math
+from pianomotion_density import summarize, median
 import sys
 from pathlib import Path
 
 
 def compare(sources):
+    conditions = ("estimated", "zero", "fixed_minus_half")
+    if len(sources) != 3:
+        raise ValueError("three conditions required")
     maps = []
-    for source in sources:
+    for condition, source in zip(conditions, sources):
+        if source.get("condition") != condition or source.get("protocol") != "density-v1":
+            raise ValueError("condition or protocol mismatch")
+        summarize(source)
         rows = source["results"]
         m = {}
         for row in rows:
@@ -31,10 +39,12 @@ def compare(sources):
         for metric in ("left", "right", "paired"):
             for condition, m in zip(("estimated", "zero", "fixed_minus_half"), maps):
                 v = [m[r][low][metric] - m[r][0][metric] for r in ids]
+                if any(not math.isfinite(x) for x in v):
+                    raise ValueError("nonfinite contrast")
                 out.append(dict(low=low, metric=metric, condition=condition,
-                                mean=statistics.mean(v), median=statistics.median(v),
+                                mean=statistics.mean(v), median=median(v),
                                 positive=sum(x > 0 for x in v), negative=sum(x < 0 for x in v)))
-    return dict(common_recordings=len(ids), inventory=len(maps[0]), contrasts=out)
+    return dict(common_recordings=len(ids), inventory=len(maps[0]), excluded=len(maps[0])-len(ids), contrasts=out)
 
 
 if __name__ == "__main__":

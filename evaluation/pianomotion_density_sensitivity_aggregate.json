@@ -1,6 +1,7 @@
 {
   "common_recordings": 315,
   "inventory": 879,
+  "excluded": 564,
   "contrasts": [
     {
       "low": 1,
@@ -247,8 +248,8 @@
     }
   ],
   "source_sha256": [
-    "a131750512ad235b645a85c829710c622dc38c3e45ea746838bc735d97a1491d",
-    "fe0aeeee2d8d952064bb9bb195e9cd73f3b9cff9f164ec66b77fd8f3f8a3dd45",
-    "01ad21d8f98831029ae7c4066a2e24e7b1af3a6d86f6104ac9c31ee8a2980256"
+    "6aa651a63acfb3babdd9d59caba187e16c3f9ee47a57191137e9c4a57cd089da",
+    "3473eaf0ee67d7ae798304589cc35fbce17e67cd130c9a791e270a126e2df802",
+    "da527fe6fd85deeda54b04e6ea945e12121db2c1f1d6a3aa8168957de9b90aab"
   ]
 }
