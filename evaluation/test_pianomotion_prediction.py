@@ -19,3 +19,19 @@ class PredictionTests(unittest.TestCase):
             bad["results"][0][k]=v
             with self.assertRaises(ValueError):
                 summarize(bad,40)
+
+    def test_extreme_finite(self):
+        import sys
+        m=sys.float_info.max
+        a=dict(record=["g","a"],status="ok",count=40,mse_intercept=m,mse_density=0.,mse_extended=0.)
+        b=dict(a,record=["g","b"])
+        result=summarize({"results":[a,b]},40)
+        self.assertEqual(result["metrics"]["mse_intercept"]["median"],m)
+        self.assertEqual(result["comparisons"][0]["median"],m)
+        self.assertEqual(result["comparisons"][0]["ci95"],[m,m])
+
+    def test_invalid_status_and_type(self):
+        a=dict(record=["g","a"],status="ok",count=40,mse_intercept=4.,mse_density=2.,mse_extended=1.)
+        for k,v in (("status","unknown"),("count",True),("mse_density",True),("status","short")):
+            with self.assertRaises(ValueError):
+                summarize({"results":[dict(a,**{k:v})]},40)
