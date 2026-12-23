@@ -24,6 +24,26 @@ class ExportTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     sha256(value, "test")
 
+    def test_zero_match_offset(self):
+        values = {key: 0 for key in COUNT_KEYS}
+        values["absolute_offset_us"] = 1
+        with self.assertRaisesRegex(ValueError, "nonzero offset"):
+            checked_counts(values, "test")
+
+    def test_sure_disagreement_subset(self):
+        values = count()
+        values["sure_same"] = 4
+        with self.assertRaisesRegex(ValueError, "sure disagreement"):
+            checked_counts(values, "test")
+
+    def test_metadata_digest_rejected(self):
+        from unittest.mock import patch
+        self.full.write_bytes(b"synthetic")
+        self.meta.write_bytes(b"wrong metadata")
+        with patch("elise_compare_export.ARCHIVED_SHA256", hashlib.sha256(b"synthetic").hexdigest()):
+            with self.assertRaisesRegex(ValueError, "metadata digest"):
+                export(self.full, self.meta, self.source)
+
     def test_line_endings(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "source.py"

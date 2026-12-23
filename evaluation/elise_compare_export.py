@@ -23,6 +23,7 @@ RAW_KEYS = tuple(key for key in COUNT_KEYS if key != "unmatched_presses")
 METHOD = "ordered maximum-cardinality per pitch; strict 50ms; regenerated proxies"
 CORPUS_REVISION = "ea14b581cbc33d8f2d0aca8e609e3e5c62423e50"
 ARCHIVED_SHA256 = "61d82344e95a5af52506d946c0b20754069f8e24e6f765a070c721a92990d255"
+METADATA_SHA256 = "2bb65b24ec6dddd391333b14eb3e2a3203bd4d857d9a9f503e8188aec59feade"
 HISTORICAL_DIFFERENCE = 58  # Fixed only for this archive; not newly measured.
 LAST_PIECE = (14, 22, 29, 33, 35, 45, 67, 78, 95, 103, 104, 121, 132, 145, 152)
 SECOND_TEST_PERFORMERS = (6, 12, 13, 14)
@@ -82,12 +83,16 @@ def checked_counts(value, label):
         raise ValueError(f"other-hand count invariant failed: {label}")
     if not (result["sure_same"] <= result["sure"] <= result["both"]):
         raise ValueError(f"sure invariant failed: {label}")
+    if result["sure"] - result["sure_same"] > result["both"] - result["same"]:
+        raise ValueError(f"sure disagreement exceeds disagreement: {label}")
     if result["sure_same"] > result["same"]:
         raise ValueError(f"sure agreement exceeds agreement: {label}")
     if (result["added"] > result["matched"] - result["both"]
             or result["added"] > result["notes"] - result["labelled"]):
         raise ValueError(f"added count invariant failed: {label}")
-    if result["absolute_offset_us"] >= result["matched"] * 50000 and result["matched"]:
+    if not result["matched"] and result["absolute_offset_us"]:
+        raise ValueError(f"nonzero offset without matches: {label}")
+    if result["absolute_offset_us"] > result["matched"] * 50000:
         raise ValueError(f"offset exceeds strict 50ms window: {label}")
     if "unmatched_presses" in value and (
             type(value["unmatched_presses"]) is not int
@@ -101,10 +106,13 @@ def export(full, metadata, source):
     original_raw = full.read_bytes()
     if digest(original_raw) != ARCHIVED_SHA256:
         raise ValueError("unrecognized private archive digest")
-    return _export_verified_archive(original_raw, metadata, source)
+    metadata_raw = metadata.read_bytes()
+    if digest(metadata_raw) != METADATA_SHA256:
+        raise ValueError("unrecognized metadata digest")
+    return _export_verified_archive(original_raw, metadata, source, metadata_raw=metadata_raw)
 
 
-def _export_verified_archive(original_raw, metadata, source):
+def _export_verified_archive(original_raw, metadata, source, *, metadata_raw=None):
     """Internal verifier: synthetic tests may supply fixtures here, never CLI."""
     original = require_object(json.loads(original_raw), "full")
     if original.get("corpus_revision") != CORPUS_REVISION:
@@ -118,7 +126,8 @@ def _export_verified_archive(original_raw, metadata, source):
         for name in ("key_bounds", "index", *SOURCES)
     }
 
-    metadata_raw = metadata.read_bytes()
+    if metadata_raw is None:
+        metadata_raw = metadata.read_bytes()
     rows = json.loads(metadata_raw)
     if not isinstance(rows, list) or len(rows) != 153:
         raise ValueError("metadata must contain exactly 153 rows")
