@@ -27,3 +27,20 @@ class KeyMechanicsTests(unittest.TestCase):
             reflected_mass(1, 0)
         with self.assertRaises(ValueError):
             reflected_mass(1, 1e-300)
+
+    def test_numeric_range(self):
+        for x in (10**1000, -1, float("nan"), float("inf")):
+            with self.subTest(x=x):
+                with self.assertRaises(ValueError):
+                    touchweight_components(50, x)
+                with self.assertRaises(ValueError):
+                    reflected_mass(x, 1)
+        with self.assertRaises(ValueError):
+            touchweight_components(5e-324, 0)
+        with self.assertRaises(ValueError):
+            reflected_mass(1e-300, 1e300)
+        self.assertAlmostEqual(reflected_mass(1e300, 1e300) / 1e-300, 1)
+        self.assertAlmostEqual(reflected_mass(1e-300, 1e-300) / 1e300, 1)
+        balance, friction = touchweight_components(60, 20)
+        self.assertAlmostEqual(balance, 0.392266)
+        self.assertAlmostEqual(friction, 0.196133)
