@@ -388,6 +388,68 @@ impl std::hash::Hasher for StateHasher {
 }
 pub(crate) type Candidate = (i64, Vec<(usize, usize)>);
 
+// A state determines the cost of the next BEM transition, but not the
+// hand-conditioned model score. Keep the cheapest witness for each distinct
+// hand history, without spending beam slots on identical physical states.
+#[derive(Clone, Copy)]
+struct Prefix {
+    cost: i64,
+    trace: usize,
+    history: usize,
+}
+
+struct Extension {
+    cost: i64,
+    parent: usize,
+    key: (usize, usize),
+    assignment: [u8; 10],
+}
+
+fn extend_prefixes(
+    dest: &mut Vec<Extension>,
+    prior: &[Prefix],
+    delta: i64,
+    mask: usize,
+    assignment: [u8; 10],
+    limit: usize,
+) {
+    for prefix in prior {
+        let cost = prefix.cost + delta;
+        // Both lists are ordered. Earlier witnesses win equal-cost ties.
+        if dest.len() == limit && cost >= dest[limit - 1].cost {
+            break;
+        }
+        let key = (prefix.history, mask);
+        if let Some(i) = dest.iter().position(|e| e.key == key) {
+            if dest[i].cost <= cost {
+                continue;
+            }
+            dest.remove(i);
+        }
+        if dest.len() == limit {
+            dest.pop();
+        }
+        let at = dest.partition_point(|e| e.cost <= cost);
+        dest.insert(
+            at,
+            Extension {
+                cost,
+                parent: prefix.trace,
+                key,
+                assignment,
+            },
+        );
+    }
+}
+
+const TRACE_LIMIT: usize = 1_000_000;
+
+// Budget for the worst case where every onset fills the entire physical
+// beam. Even 4096 separate onsets at width 128 fit with one prefix per state.
+fn prefix_capacity(limit: usize, width: usize, onsets: usize) -> usize {
+    limit.min(TRACE_LIMIT / (width * onsets).max(1)).max(1)
+}
+
 fn search_with_incumbent(
     notes: &[Note],
     pins: &[Option<usize>],
@@ -408,6 +470,12 @@ fn search_with_incumbent(
     }
     let mut order: Vec<_> = (0..notes.len()).collect();
     order.sort_by_key(|&i| (notes[i].on, notes[i].p, i));
+    let capacity = if limit > 1 {
+        let onsets = order.chunk_by(|&i, &j| notes[i].on == notes[j].on).count();
+        prefix_capacity(limit, beam.ok_or(Failure::Invalid)?, onsets)
+    } else {
+        1
+    };
     let mut suffix = vec![0i64; order.len() + 1];
     if lower {
         let mut end = order.len();
@@ -423,6 +491,11 @@ fn search_with_incumbent(
     // Stable traversal retains the first equal-cost predecessor.
     // Tie order is deterministic, not the old global lexicographic path order.
     let mut layer = vec![(JointState::default(), 0i64, usize::MAX)];
+    let mut histories = vec![vec![Prefix {
+        cost: 0,
+        trace: usize::MAX,
+        history: 0,
+    }]];
     let mut trace: Vec<(usize, usize, [u8; 10])> = Vec::new();
     let mut remaining = budget;
     let mut start = 0;
@@ -435,6 +508,7 @@ fn search_with_incumbent(
         }
         let next = order.get(end).map_or(i32::MAX, |&i| notes[i].on);
         let mut dest = Vec::<(JointState, i64, usize, [u8; 10])>::new();
+        let mut extensions: Vec<Vec<Extension>> = Vec::new();
         let mut index =
             HashMap::<JointState, usize, std::hash::BuildHasherDefault<StateHasher>>::default();
         for mask in 0..(1usize << ids.len()) {
@@ -463,7 +537,7 @@ fn search_with_incumbent(
                     choices(&g.iter().map(|(i, _)| pins[*i]).collect::<Vec<_>>())
                 }
             });
-            for (old, score, parent) in &layer {
+            for (source, (old, score, parent)) in layer.iter().enumerate() {
                 let mut cached = [vec![None; cs[0].len()], vec![None; cs[1].len()]];
                 let cross = if cross_weight != 0 {
                     cross_weight * new_inversions(old, &ns)
@@ -529,10 +603,11 @@ fn search_with_incumbent(
                                     (h * 5 + f) as u8;
                             }
                         }
-                        if let Some(&k) = index.get(&state) {
+                        let k = if let Some(&k) = index.get(&state) {
                             if value < dest[k].1 {
                                 dest[k] = (state, value, *parent, candidate);
                             }
+                            k
                         } else {
                             if dest.len() >= 10_000 {
                                 return Err(if beam.is_some() {
@@ -543,6 +618,20 @@ fn search_with_incumbent(
                             }
                             index.insert(state, dest.len());
                             dest.push((state, value, *parent, candidate));
+                            if limit > 1 {
+                                extensions.push(Vec::new());
+                            }
+                            dest.len() - 1
+                        };
+                        if limit > 1 {
+                            extend_prefixes(
+                                &mut extensions[k],
+                                &histories[source],
+                                value - score,
+                                mask,
+                                candidate,
+                                capacity,
+                            );
                         }
                     }
                 }
@@ -567,11 +656,22 @@ fn search_with_incumbent(
                 ranked.truncate(width);
             }
             ranked.sort_unstable_by_key(key);
+            if limit > 1 {
+                extensions = ranked
+                    .iter()
+                    .map(|&i| std::mem::take(&mut extensions[i]))
+                    .collect();
+            }
             dest = ranked.into_iter().map(|i| dest[i]).collect();
         }
         layer.clear();
-        for (state, value, parent, assignment) in dest {
-            if trace.len() >= 1_000_000 {
+        histories.clear();
+        // Intern exact (prior history, current hand mask) pairs once per
+        // retained layer. Finger variants share an id even across states.
+        let mut ids = HashMap::new();
+        for (k, (state, value, parent, assignment)) in dest.into_iter().enumerate() {
+            let added = if limit == 1 { 1 } else { extensions[k].len() };
+            if trace.len() + added > TRACE_LIMIT {
                 return Err(if beam.is_some() {
                     Failure::TraceLimit { tick: on }
                 } else {
@@ -579,7 +679,22 @@ fn search_with_incumbent(
                 });
             }
             layer.push((state, value, trace.len()));
-            trace.push((parent, start, assignment));
+            if limit == 1 {
+                trace.push((parent, start, assignment));
+            } else {
+                let mut group = Vec::with_capacity(extensions[k].len());
+                for e in &extensions[k] {
+                    let next_id = ids.len();
+                    let history = *ids.entry(e.key).or_insert(next_id);
+                    group.push(Prefix {
+                        cost: e.cost,
+                        trace: trace.len(),
+                        history,
+                    });
+                    trace.push((e.parent, start, e.assignment));
+                }
+                histories.push(group);
+            }
         }
         start = end;
     }
@@ -591,8 +706,19 @@ fn search_with_incumbent(
             .ok_or(Failure::Infeasible)?;
         layer = vec![best];
     }
+    let finalists = if limit > 1 {
+        let mut all: Vec<_> = histories.into_iter().flatten().collect();
+        all.sort_by_key(|p| p.cost);
+        let mut seen = std::collections::HashSet::new();
+        all.into_iter()
+            .filter(|p| seen.insert(p.history))
+            .map(|p| (p.cost, p.trace))
+            .collect::<Vec<_>>()
+    } else {
+        layer.into_iter().map(|(_, cost, id)| (cost, id)).collect()
+    };
     let mut paths: Vec<Candidate> = Vec::new();
-    for (_, total, mut id) in layer {
+    for (total, mut id) in finalists.into_iter().take(limit) {
         let mut path = vec![(0, 0); notes.len()];
         let mut end = order.len();
         while id != usize::MAX {
@@ -603,17 +729,7 @@ fn search_with_incumbent(
             end = start;
             id = parent;
         }
-        // Finger-only variants decode identically after hand-conditioned inference.
-        if paths
-            .iter()
-            .any(|(_, old)| old.iter().zip(&path).all(|(a, b)| a.0 == b.0))
-        {
-            continue;
-        }
         paths.push((total, path));
-        if paths.len() == limit {
-            break;
-        }
     }
     if paths.is_empty() {
         return Err(Failure::Infeasible);
@@ -1585,6 +1701,52 @@ pub(crate) fn joint_candidates(
     }
     Ok(paths)
 }
+#[test]
+fn distinct_histories_survive_state_merges() {
+    // A final two-hand chord erases differences in both hands' previous
+    // positions. With pinned fingers there are only two final states.
+    let notes =
+        [(60, 0), (62, 1), (61, 2), (36, 3), (84, 3)].map(|(p, on)| Note { p, on, off: on + 1 });
+    let pins = [Some(0); 5];
+    let clock = Clock::default();
+    let run = |k| joint_candidates(&notes, &pins, &clock, DEFAULT, 128, 100_000, 20, k).unwrap();
+    let paths = run(8);
+    assert_eq!(paths.len(), 8);
+    assert_eq!(paths, run(8));
+    assert_eq!(paths[..1], run(1));
+    // Enumerate every hand sequence, including crossing costs. All states
+    // fit the beam here, so the best eight costs must match exactly.
+    let mut expected = Vec::new();
+    for mask in 0..32 {
+        let path: Vec<_> = (0..5).map(|i| ((mask >> i) & 1usize, 0usize)).collect();
+        if let Some(c) = replay_joint(&notes, &pins, &path, &clock, DEFAULT) {
+            expected.push(c + 20 * inverted_pairs(&notes, &path).unwrap() as i64);
+        }
+    }
+    expected.sort();
+    assert_eq!(paths.iter().map(|p| p.0).collect::<Vec<_>>(), expected[..8]);
+    let hands: std::collections::HashSet<Vec<_>> = paths
+        .iter()
+        .map(|(_, path)| path.iter().map(|p| p.0).collect())
+        .collect();
+    assert_eq!(hands.len(), 8);
+    assert!(matches!(
+        joint_candidates(&notes, &pins, &clock, DEFAULT, 128, 1, 20, 8),
+        Err(Failure::TransitionLimit { tick: 0 })
+    ));
+}
+
+#[test]
+fn prefix_budget_preserves_the_full_physical_beam() {
+    assert_eq!(prefix_capacity(8, 64, 1000), 8);
+    assert_eq!(prefix_capacity(8, 128, 4096), 1);
+    for onsets in [1, 975, 1954, 4096] {
+        for width in 1..=128 {
+            assert!(prefix_capacity(8, width, onsets) * width * onsets <= TRACE_LIMIT);
+        }
+    }
+}
+
 #[test]
 fn joint_beam_long_replay() {
     let clock = Clock {
