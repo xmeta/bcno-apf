@@ -486,3 +486,7 @@ is not performer- or composition-cluster resampling.
 ### Density alignment sensitivity
 
 Compare estimated, zero and fixed -0.5 s lag summaries in that order using pianomotion_density_sensitivity.py. Private inputs must use the same inventory and density protocol. The public aggregate contains no recording identifiers. Common four-stratum cohort: 315 of 879. All three conditions show increasing mean paired contrasts; this does not establish alignment accuracy, causal effects or fingering accuracy. No performer-cluster inference.
+
+### Translation-origin projection audit
+
+PianoMotion10M train candidate inventory (879): final interval, estimated lag, common pose support, 0.25 s bins, at least 80% adjacent-frame support and 40 bins for correlations. Use signed x/z (left negated following upstream renderer) averaged across adjacent frames and bins; correlate with mean MIDI onset pitch. This is a translation-origin proxy, not a wrist or fingertip position. No camera or keyboard calibration. The 707 complete recordings show mean center correlation 0.237 and mean left-before-right fraction 0.900. Neither identifies note-to-hand assignment. No raw records published. Run pianomotion_projection.py PRIVATE_SUMMARY PRIVATE_PIPELINE to regenerate the aggregate.
