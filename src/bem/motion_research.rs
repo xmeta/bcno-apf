@@ -189,11 +189,62 @@ fn mono_matches_exhaustive_motion_reference() {
                         |_, _| DEFAULT,
                         None,
                         None,
-                        |a, ms| weight * motion_cost(a[1] as u32, ms as u32).unwrap() as i64,
+                        |d, ms| weight * motion_cost(d as u32, ms as u32).unwrap() as i64,
                     )
                     .unwrap();
                     assert_eq!(
                         Some((plan.total_cost, plan.path)),
+                        reference(&notes, &pins, &clock, weight)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn sparse_matches_exhaustive_motion_reference() {
+    use super::sparse_objective;
+    let n = |p, on, off| Note { p, on, off };
+    for notes in [
+        vec![
+            n(60, 0, 300),
+            n(64, 0, 100),
+            n(67, 120, 220),
+            n(69, 360, 460),
+        ],
+        vec![
+            n(60, 0, 100),
+            n(64, 0, 100),
+            n(62, 120, 220),
+            n(67, 120, 220),
+        ],
+        vec![n(60, 0, 300), n(84, 120, 220)],
+        vec![n(60, 0, 1), n(72, 120000, 120001)],
+    ] {
+        for divisions in [120, 480, 960] {
+            let clock = Clock {
+                divisions,
+                ..Clock::default()
+            };
+            for weight in [0, 1, 10, 100] {
+                for pin_first in [None, Some(0), Some(4)] {
+                    let mut pins = vec![None; notes.len()];
+                    pins[0] = pin_first;
+                    let plan = sparse_objective(
+                        &notes,
+                        &pins,
+                        &clock,
+                        None,
+                        |_, _| DEFAULT,
+                        &mut None,
+                        None,
+                        None,
+                        |d, ms| weight * motion_cost(d as u32, ms as u32).unwrap() as i64,
+                    )
+                    .ok();
+                    assert_eq!(
+                        plan.map(|p| (p.total_cost, p.path)),
                         reference(&notes, &pins, &clock, weight)
                     );
                 }
