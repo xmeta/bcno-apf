@@ -1,0 +1,94 @@
+{
+  "inventory": 879,
+  "complete": 737,
+  "statuses": {
+    "guard_short": 78,
+    "insufficient": 49,
+    "midi_rejected": 2,
+    "ok": 737,
+    "short": 13
+  },
+  "metrics": {
+    "mse_density": {
+      "mean": 1.0528215462254504,
+      "median": 0.8792508917017241
+    },
+    "mse_span": {
+      "mean": 1.044341978621209,
+      "median": 0.8788188153861531
+    },
+    "mse_shift": {
+      "mean": 1.0427894856382927,
+      "median": 0.8751086017054106
+    },
+    "mse_extended": {
+      "mean": 1.0298245273530222,
+      "median": 0.862103067141108
+    }
+  },
+  "comparisons": [
+    {
+      "baseline": "mse_density",
+      "candidate": "mse_span",
+      "mean": 0.008479567604241595,
+      "median": 0.0009874225564367178,
+      "wins": 409,
+      "ties": 0,
+      "losses": 328,
+      "ci95": [
+        0.002770202848009688,
+        0.0139181152776503
+      ]
+    },
+    {
+      "baseline": "mse_density",
+      "candidate": "mse_shift",
+      "mean": 0.010032060587157868,
+      "median": 0.0015457075089045924,
+      "wins": 427,
+      "ties": 2,
+      "losses": 308,
+      "ci95": [
+        0.00467970618302435,
+        0.015355967738724793
+      ]
+    },
+    {
+      "baseline": "mse_span",
+      "candidate": "mse_extended",
+      "mean": 0.014517451268186647,
+      "median": 0.0017077862247892872,
+      "wins": 437,
+      "ties": 2,
+      "losses": 298,
+      "ci95": [
+        0.00892921183732516,
+        0.020194069959952717
+      ]
+    },
+    {
+      "baseline": "mse_shift",
+      "candidate": "mse_extended",
+      "mean": 0.012964958285270374,
+      "median": 0.0013646750812074115,
+      "wins": 411,
+      "ties": 0,
+      "losses": 326,
+      "ci95": [
+        0.007440104199670068,
+        0.01846728444313434
+      ]
+    }
+  ],
+  "seed": 42,
+  "replicates": 10000,
+  "max_shared_mse_difference": {
+    "mse_density": 0.0,
+    "mse_extended": 8.881784197001252e-16
+  },
+  "sha256": {
+    "original_summary": "28c3b5e28d8add4529dba5854837456fc1622dd69cba79e17d948ced7103d345",
+    "ablation_summary": "9950f2210704fb7930ff04235a602f72125e68ffa2529023380151358d168bcf",
+    "ablation_pipeline": "272368ac890da71881c42719bd488108036b03c46fbacf15963f3ef5caf5af63"
+  }
+}
