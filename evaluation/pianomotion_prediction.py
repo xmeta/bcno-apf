@@ -13,7 +13,7 @@ FIELDS = ("mse_intercept", "mse_density", "mse_extended")
 STATUSES = ("ok", "guard_short", "short", "insufficient", "midi_rejected")
 
 
-def summarize(source, replicates=10000):
+def summarize(source, replicates=10000, fields=FIELDS, pairs=None):
     rows = source["results"]
     if not isinstance(rows, list) or not rows:
         raise ValueError("empty inventory")
@@ -30,12 +30,12 @@ def summarize(source, replicates=10000):
             raise ValueError("invalid status")
         statuses[state] += 1
         if state != "ok":
-            if any(k in row for k in FIELDS):
+            if any(k in row for k in fields):
                 raise ValueError("unexpected metrics")
             continue
         if type(row["count"]) is not int or row["count"] < 40:
             raise ValueError("insufficient support")
-        for k in FIELDS:
+        for k in fields:
             v = row[k]
             if type(v) not in (int, float) or not math.isfinite(v) or v < 0:
                 raise ValueError("invalid MSE")
@@ -44,9 +44,9 @@ def summarize(source, replicates=10000):
         raise ValueError("no complete recordings")
     complete.sort(key=lambda r: tuple(r["record"]))
     metrics = {k: {"mean": statistics.mean(r[k] for r in complete),
-                   "median": median([r[k] for r in complete])} for k in FIELDS}
+                   "median": median([r[k] for r in complete])} for k in fields}
     comparisons = []
-    for a,b in ((FIELDS[0],FIELDS[1]),(FIELDS[1],FIELDS[2]),(FIELDS[0],FIELDS[2])):
+    for a,b in (pairs if pairs is not None else ((fields[0],fields[1]),(fields[1],fields[2]),(fields[0],fields[2]))):
         d = [r[a]-r[b] for r in complete]
         rng = random.Random(42)
         boot = sorted(statistics.mean(rng.choices(d,k=len(d))) for _ in range(replicates))
