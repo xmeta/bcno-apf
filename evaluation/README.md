@@ -386,3 +386,13 @@ Use alongside byte hashes to exclude cross-split matches before training;
 reject unparseable records and retain a private exclusion manifest.
 Transposition, ornamentation and changed onset grouping can evade detection.
 Do not use held-out notes to tune models. Keep record-level hashes private.
+
+### Instrument mechanics research (issue #127)
+
+key_mechanics.py provides idealized SI-unit conversions from nonnegative
+downweight/upweight gram-force readings to balance and friction forces,
+and rigid-lever reflected mass I/r^2. The latter assumes perpendicular
+force and a fixed pivot. These are not calibrated piano action dynamics.
+Negative upweight and reversed readings are outside this helper's domain.
+No instrument defaults or BEM cost changes are introduced. A key-only
+additive cost cannot distinguish fingerings of a fixed note sequence.
