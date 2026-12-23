@@ -183,12 +183,15 @@ misalignment reject the input. Press conflicts count overlapping pairs,
 with occupancy checked before order and span. Counts can overlap across
 pairs. They do not measure human comfort.
 
-The diagnostic mirrors the MusicXML classic span rule and BEM-1 practical
-maxima at 1a5611e. Relaxed adds two half-white-key units to each BEM maximum,
-preserving occupancy, order and the positive minimum. This sensitivity
-check never changes inference. A C4/D5 chord with fingers 1/5 has distance
-16 and exceeds the BEM limit 15. Classic and relaxed allow it. A0/C8 is
-infeasible under all three. Inspect wide chords before tuning weights.
+The diagnostic uses the MusicXML classic span rule in 14-unit keyboard
+coordinates and the BEM-1 Parncutt practical maxima in semitones (Issue #33).
+Relaxed adds two semitones to each BEM maximum, preserving occupancy, order
+and the positive minimum. This sensitivity check never changes inference.
+For right-hand fingers 1/5, a C4/D5 chord spans 14 semitones (16 classic
+units) and passes all three rules. C4/E5 spans 16 semitones (18 classic
+units) and exceeds both the BEM maximum of 15 and the classic maximum of
+16; relaxed allows it. A0/C8 is infeasible under all three. Inspect wide
+chords before tuning weights.
 
 Reproduce the synthetic case with a new destination directory:
 
