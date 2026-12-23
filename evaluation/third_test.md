@@ -28,7 +28,7 @@ A candidate is left out, in this order, if
 2. fewer than 20 notes have a label;
 3. more than 5% of its melody, as runs of 12 intervals between the top right-hand notes,
    occurs in one training recording, or the other way round;
-4. its title names a work that is in training, checked by hand;
+4. its title names a work that is in training, checked by hand (`TITLES` in the script);
 5. it shares more than 5% of its melody with a candidate that has more labels.
 
 The 5% limit was set on the training recordings: copies of one work usually share more, and
@@ -52,7 +52,8 @@ scored, in 88 groups.
 
 `third_test_corpus.json` lists every candidate with its SHA-256 and the reason if it is
 left out. Its `group` joins scores of one collection, such as the studies of one opus,
-because one editor's fingering makes them alike.
+because one editor's fingering makes them alike. `third_test.py select` makes the whole list again
+from the candidates and the training files.
 
 What this leaves is not a fair sample of piano music. The strict reader drops many of the
 harder pieces, among them Chopin's op. 25; many of the kept ones are short and easy; the
@@ -70,10 +71,12 @@ it. No result was used to choose between versions of a model.
 A new network enters only if it was chosen on folds of training recordings, trained on the
 same material, and fixed before the run. If it enters, the rules will say beforehand which
 system is under test. `models` in the corpus list then gets the SHA-256 of every model, the
-binary and the training list; until then the script refuses to score.
+binary, the training list, the FürElise labels and the PianoVAM files that training and the
+HMM read; until then the script refuses to score.
 
 The published ArLSTM and ArGNN were trained by their authors partly on scores from the
-site PDMX comes from, so they may have seen some of these scores. That can only help them.
+site PDMX comes from, so they may have seen some of these scores. This could not be checked,
+and its effect on their agreement is not known. It is a limit of the comparison with them.
 
 ## Scoring
 
@@ -84,7 +87,11 @@ site PDMX comes from, so they may have seen some of these scores. That can only 
 - Agreement is given twice: with every label weighted equally, and with every group
   weighted equally. Differences get a 95% paired bootstrap interval over groups (10,000
   draws, seed 42).
-- One run. The run log refuses a second one after scores are recorded.
+- One start. Everything is loaded and checked against the committed corpus list first. Then
+  the start is written to the one ledger of this test, in the project's shared folder, and
+  no second start is possible, whether or not the first one finished. If a run breaks off,
+  that is reported, and any further use of these scores needs a new, reviewed protocol.
+- The inputs are checked again after the predictions. If one changed, the scores are invalid.
 
 BEM-1 with the recurrent networks is called ahead of all systems tested only if the lower
 end of every interval is above zero in both weightings. The result is reported whatever it

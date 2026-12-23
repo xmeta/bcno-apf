@@ -18,7 +18,7 @@
    "composer": "Franz Liszt",
    "notes": 2884,
    "labels": 2159,
-   "shared": 0.048,
+   "shared": 0.04795,
    "group": "score 2"
   },
   {
@@ -37,7 +37,7 @@
    "composer": "F. Chopin",
    "notes": 2208,
    "labels": 881,
-   "shared": 0.002,
+   "shared": 0.00176,
    "group": "score 4"
   },
   {
@@ -72,7 +72,7 @@
    "composer": "Carl Czerny",
    "notes": 1305,
    "labels": 551,
-   "shared": 0.007,
+   "shared": 0.00654,
    "group": "score 8"
   },
   {
@@ -99,7 +99,7 @@
    "composer": "arecio smith",
    "notes": 450,
    "labels": 421,
-   "shared": 0.233,
+   "shared": 0.23288,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -110,7 +110,7 @@
    "composer": "Carl Czerny",
    "notes": 1449,
    "labels": 410,
-   "shared": 0.295,
+   "shared": 0.29524,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -121,7 +121,7 @@
    "composer": "Henry Lemoine",
    "notes": 987,
    "labels": 379,
-   "shared": 0.054,
+   "shared": 0.05376,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -132,7 +132,7 @@
    "composer": "Johann Sebastian Bach",
    "notes": 449,
    "labels": 348,
-   "shared": 0.009,
+   "shared": 0.00851,
    "group": "Bach, little preludes"
   },
   {
@@ -143,7 +143,7 @@
    "composer": "Carl Czerny(1791-1857)",
    "notes": 1168,
    "labels": 336,
-   "shared": 0.229,
+   "shared": 0.22857,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -173,7 +173,7 @@
    "composer": null,
    "notes": 290,
    "labels": 290,
-   "shared": 0.415,
+   "shared": 0.41463,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -184,7 +184,7 @@
    "composer": "Domenico Scarlatti",
    "notes": 851,
    "labels": 269,
-   "shared": 0.008,
+   "shared": 0.00826,
    "group": "score 19"
   },
   {
@@ -195,7 +195,7 @@
    "composer": "Carl Czerny(1791-1857)",
    "notes": 685,
    "labels": 266,
-   "shared": 0.007,
+   "shared": 0.00655,
    "group": "score 20"
   },
   {
@@ -233,7 +233,7 @@
    "composer": null,
    "notes": 254,
    "labels": 250,
-   "shared": 0.014,
+   "shared": 0.01408,
    "group": "score 24"
   },
   {
@@ -244,7 +244,7 @@
    "composer": null,
    "notes": 637,
    "labels": 221,
-   "shared": 0.003,
+   "shared": 0.00299,
    "group": "score 25"
   },
   {
@@ -274,7 +274,7 @@
    "composer": "Anton Diabelli",
    "notes": 579,
    "labels": 201,
-   "shared": 0.021,
+   "shared": 0.02139,
    "group": "score 28"
   },
   {
@@ -293,7 +293,7 @@
    "composer": "Johann Strauß (Sohn) Op. 314",
    "notes": 1728,
    "labels": 198,
-   "shared": 0.009,
+   "shared": 0.00883,
    "refused": "work in training by title: The Blue Danube"
   },
   {
@@ -312,7 +312,7 @@
    "composer": "Erik Satie",
    "notes": 255,
    "labels": 197,
-   "shared": 0.053,
+   "shared": 0.05263,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -331,7 +331,7 @@
    "composer": null,
    "notes": 672,
    "labels": 186,
-   "shared": 0.007,
+   "shared": 0.00685,
    "group": "score 34"
   },
   {
@@ -342,7 +342,7 @@
    "composer": "Carl Czerny1791 - 1857",
    "notes": 390,
    "labels": 175,
-   "shared": 0.031,
+   "shared": 0.03125,
    "group": "score 35"
   },
   {
@@ -391,7 +391,7 @@
    "composer": null,
    "notes": 557,
    "labels": 169,
-   "shared": 0.084,
+   "shared": 0.08403,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -410,7 +410,7 @@
    "composer": "Henry Lemoine",
    "notes": 338,
    "labels": 168,
-   "shared": 0.02,
+   "shared": 0.02027,
    "group": "Lemoine, op. 37"
   },
   {
@@ -459,7 +459,7 @@
    "composer": "Henry Lemoine",
    "notes": 542,
    "labels": 151,
-   "shared": 0.02,
+   "shared": 0.02041,
    "group": "Lemoine, op. 37"
   },
   {
@@ -470,7 +470,7 @@
    "composer": "Béla BartókRevised and Arrangedby the Composer January 1945",
    "notes": 360,
    "labels": 149,
-   "shared": 0.011,
+   "shared": 0.01053,
    "group": "Bartok, For Children"
   },
   {
@@ -481,7 +481,7 @@
    "composer": "Carl Czerny(1791-1857)",
    "notes": 368,
    "labels": 152,
-   "shared": 0.907,
+   "shared": 0.90688,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -514,7 +514,7 @@
    "composer": "Henry Lemoine",
    "notes": 315,
    "labels": 142,
-   "shared": 0.048,
+   "shared": 0.04762,
    "group": "Lemoine, op. 37"
   },
   {
@@ -604,7 +604,7 @@
    "composer": "John Legend",
    "notes": 759,
    "labels": 108,
-   "shared": 0.005,
+   "shared": 0.00469,
    "group": "score 61"
   },
   {
@@ -615,7 +615,7 @@
    "composer": "Henry Lemoine",
    "notes": 375,
    "labels": 107,
-   "shared": 0.07,
+   "shared": 0.07031,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -637,7 +637,7 @@
    "composer": "Henry Lemoine",
    "notes": 259,
    "labels": 106,
-   "shared": 0.013,
+   "shared": 0.01299,
    "group": "Lemoine, op. 37"
   },
   {
@@ -694,7 +694,7 @@
    "composer": "T.Latour",
    "notes": 362,
    "labels": 98,
-   "shared": 0.018,
+   "shared": 0.01835,
    "group": "score 70"
   },
   {
@@ -727,7 +727,7 @@
    "composer": null,
    "notes": 394,
    "labels": 89,
-   "shared": 0.009,
+   "shared": 0.00893,
    "group": "score 73"
   },
   {
@@ -749,7 +749,7 @@
    "composer": "Jean-Baptiste Duvernoy c. 1802 c. 1880",
    "notes": 479,
    "labels": 92,
-   "shared": 0.059,
+   "shared": 0.05932,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -782,7 +782,7 @@
    "composer": "gratismuziekles.nl",
    "notes": 144,
    "labels": 90,
-   "shared": 0.083,
+   "shared": 0.08333,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -932,7 +932,7 @@
    "composer": "Bach J.S.from: Etude for Anna Magdalena Bach",
    "notes": 214,
    "labels": 79,
-   "shared": 0.028,
+   "shared": 0.02804,
    "group": "score 93"
   },
   {
@@ -943,7 +943,7 @@
    "composer": null,
    "notes": 136,
    "labels": 79,
-   "shared": 0.467,
+   "shared": 0.46667,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -976,7 +976,7 @@
    "composer": "Friedrich Burgmüller",
    "notes": 219,
    "labels": 78,
-   "shared": 0.009,
+   "shared": 0.00926,
    "group": "score 97"
   },
   {
@@ -1020,7 +1020,7 @@
    "composer": null,
    "notes": 492,
    "labels": 73,
-   "shared": 0.026,
+   "shared": 0.02609,
    "group": "score 101"
   },
   {
@@ -1053,7 +1053,7 @@
    "composer": "Henry Lemoine",
    "notes": 227,
    "labels": 71,
-   "shared": 0.008,
+   "shared": 0.00833,
    "group": "Lemoine, op. 37"
   },
   {
@@ -1086,7 +1086,7 @@
    "composer": "Henry Lemoine",
    "notes": 157,
    "labels": 69,
-   "shared": 0.053,
+   "shared": 0.05263,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -1119,7 +1119,7 @@
    "composer": "Peter LiepaArranged by Zoltán Kovács",
    "notes": 170,
    "labels": 66,
-   "shared": 0.021,
+   "shared": 0.02062,
    "group": "score 110"
   },
   {
@@ -1149,7 +1149,7 @@
    "composer": null,
    "notes": 297,
    "labels": 64,
-   "shared": 0.038,
+   "shared": 0.03788,
    "group": "score 113"
   },
   {
@@ -1171,7 +1171,7 @@
    "composer": "Béla BartókRevised and Arrangedby the Composer January 1945",
    "notes": 564,
    "labels": 62,
-   "shared": 0.03,
+   "shared": 0.0303,
    "group": "Bartok, For Children"
   },
   {
@@ -1182,7 +1182,7 @@
    "composer": "Carl Czerny (Karel Äerný)",
    "notes": 152,
    "labels": 62,
-   "shared": 0.041,
+   "shared": 0.04082,
    "group": "Czerny, op. 821"
   },
   {
@@ -1231,7 +1231,7 @@
    "composer": "Carl Czerny (Karel Äerný)",
    "notes": 114,
    "labels": 59,
-   "shared": 0.089,
+   "shared": 0.08929,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -1286,7 +1286,7 @@
    "composer": "Czerny",
    "notes": 216,
    "labels": 56,
-   "shared": 0.013,
+   "shared": 0.01282,
    "group": "score 126"
   },
   {
@@ -1371,7 +1371,7 @@
    "composer": "Heinrich Germer",
    "notes": 274,
    "labels": 55,
-   "shared": 0.013,
+   "shared": 0.01282,
    "group": "score 134"
   },
   {
@@ -1541,7 +1541,7 @@
    "composer": "Chopin",
    "notes": 173,
    "labels": 46,
-   "shared": 0.253,
+   "shared": 0.25301,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -1601,7 +1601,7 @@
    "composer": "J.S. Bach",
    "notes": 102,
    "labels": 41,
-   "shared": 0.077,
+   "shared": 0.07692,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -1730,7 +1730,7 @@
    "composer": "Lavallée",
    "notes": 243,
    "labels": 28,
-   "shared": 0.027,
+   "shared": 0.02703,
    "group": "score 168"
   },
   {
@@ -1785,7 +1785,7 @@
    "composer": "Carl Czerny",
    "notes": 200,
    "labels": 33,
-   "shared": 0.163,
+   "shared": 0.16279,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -1818,7 +1818,7 @@
    "composer": null,
    "notes": 30,
    "labels": 30,
-   "shared": 0.167,
+   "shared": 0.16667,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -1840,7 +1840,7 @@
    "composer": "Carl Czerny (Karel Äerný)",
    "notes": 287,
    "labels": 29,
-   "shared": 0.073,
+   "shared": 0.07339,
    "refused": "shares its melody with a training recording"
   },
   {
@@ -1884,7 +1884,7 @@
    "composer": "Cornelius Gurlitt",
    "notes": 140,
    "labels": 28,
-   "shared": 0.016,
+   "shared": 0.01562,
    "group": "score 182"
   },
   {

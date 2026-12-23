@@ -2,13 +2,13 @@
 
 The rules are in third_test.md. Two steps, so that the corpus is fixed before scoring:
 
-    python evaluation/third_test.py select SCORES PIANOVAM FOR_ELISE works.json draft.json
-    python evaluation/third_test.py score SCORES corpus.json BINARY recurrent.model window.model rivals.pickle CHIRALITY ARGNN PIANOVAM FOR_ELISE works.json out.json
+    python evaluation/third_test.py select SCORES PIANOVAM FOR_ELISE works.json scores.json
+    python evaluation/third_test.py score SCORES BINARY recurrent.model window.model rivals.pickle CHIRALITY ARGNN PIANOVAM FOR_ELISE works.json out.json
 
 SCORES holds NNNN.mxl and index.json. `select` runs no system and prints no fingering. It
-refuses scores for the reasons in third_test.md. The draft is then checked by hand for
-known works, given a `group` for each score, and committed as the corpus list. `score` reads
-only that list, and its run log allows one scored run.
+leaves scores out for the reasons in third_test.md; its output is the `scores` part of
+third_test_corpus.json. `score` reads only that committed list. It starts once: whatever
+happens after the start is in the ledger, a second start is refused.
 """
 import argparse
 import hashlib
@@ -29,6 +29,23 @@ from second_test import SYSTEM, as_segments, passages, prepare
 LABELS = 20  # fewest labels of a score
 SHINGLE = 12  # intervals of the melody compared at a time
 SHARED = .05  # largest share of a melody that may occur in one training recording
+CORPUS = Path(__file__).with_name("third_test_corpus.json")
+# The one ledger of this protocol is LEDGER + ".runs.jsonl", in the project's shared folder.
+LEDGER = Path("/mnt/project-files/evaluation/third-test/third_test")
+# Decided by hand from titles and composers, before any system was run.
+TITLES = {30: "The Blue Danube", 87: "Ah, vous dirai-je, maman"}  # works in training
+GROUPS = {
+    "Bach, little preludes": (14, 23, 102, 117),
+    "Bartok, For Children": (48, 63, 77, 82, 115, 137, 157),
+    "Beyer": (123, 135, 146, 158),
+    "BH, chord exercises": (106, 125),
+    "Christmas carols": (98, 130, 147, 149, 151, 160),
+    "Czerny, op. 821": (116, 131, 166, 171),
+    "French children's pieces": (95, 109, 183),
+    "Lemoine, op. 37": (42, 47, 51, 52, 64, 83, 90, 104),
+    "Schumann, op. 68": (72, 84, 99, 118, 142),
+    "Tchaikovsky, op. 39": (37, 85),
+}
 
 
 def melody(rows):
@@ -73,9 +90,13 @@ def select(scores, index, training):
             row["refused"] = "too few labels"
             continue
         tune = melody(notes)
-        row["shared"] = round(max((shared(tune, k) for k in known), default=0), 3)
-        if row["shared"] > SHARED:
+        most = max((shared(tune, k) for k in known), default=0)
+        row["shared"] = round(most, 5)
+        if most > SHARED:
             row["refused"] = "shares its melody with a training recording"
+            continue
+        if row["number"] in TITLES:
+            row["refused"] = "work in training by title: " + TITLES[row["number"]]
             continue
         kept[row["number"]] = tune, row
     # Of copies of one work, only the one with the most labels stays.
@@ -85,7 +106,19 @@ def select(scores, index, training):
             if "refused" not in first and shared(tune, other) > SHARED:
                 row["refused"] = f"shares its melody with score {first['number']}"
                 break
+    group = {n: name for name, numbers in GROUPS.items() for n in numbers}
+    for row in rows:
+        if "refused" not in row:
+            row["group"] = group.get(row["number"], f"score {row['number']}")
     return rows
+
+
+def pianovam_digest(root, works):
+    """One hash over the PianoVAM files that training and the HMM read."""
+    files = {f"{part}/{key}.tsv": digest(root/part/f"{key}.tsv")
+             for key, entry in works.items() if entry["train"] and not key.startswith("fe")
+             for part in ("TSV", "Fingering")}
+    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
 
 
 def cases_of(scores, corpus):
@@ -152,42 +185,53 @@ def main():
     for name in ("scores", "pianovam", "for_elise", "works", "output"):
         one.add_argument(name, type=Path)
     two = step.add_parser("score")
-    for name in ("scores", "corpus", "binary", "recurrent", "window", "rivals", "chirality",
+    for name in ("scores", "binary", "recurrent", "window", "rivals", "chirality",
                  "argnn", "pianovam", "for_elise", "works", "output"):
         two.add_argument(name, type=Path)
     two.add_argument("--rehearse", action="store_true",
                      help="score training recordings instead, to test this code")
-    two.add_argument("--repeat", metavar="REASON", help="rerun after a run that never scored")
     two.add_argument("--jobs", type=int, default=4)
     args = p.parse_args()
     if args.output.exists() or not args.output.parent.is_dir():
         p.error("output exists or its directory does not")
-    works = json.loads(args.works.read_text(encoding="utf-8"))
-    data = load_training(args.pianovam, args.for_elise, works)
-    recordings = [rows for rows, _ in data.values()]
     if args.step == "select":
+        works = json.loads(args.works.read_text(encoding="utf-8"))
+        data = load_training(args.pianovam, args.for_elise, works)
         index = json.loads((args.scores/"index.json").read_text(encoding="utf-8"))
-        rows = select(args.scores, index, recordings)
+        rows = select(args.scores, index, [rows for rows, _ in data.values()])
         with args.output.open("x", encoding="utf-8") as f:
             json.dump(rows, f, indent=1, ensure_ascii=False)
         print(Counter(r.get("refused", "kept").split(" score ")[0] for r in rows))
         return
+
+    def measure():
+        """Hashes of everything that decides a score, apart from the pinned clones."""
+        files = {k: getattr(args, k) for k in ("binary", "recurrent", "window", "rivals", "works")}
+        files["labels"] = args.for_elise/"labels.json"
+        result = {k: digest(v) for k, v in files.items()}
+        result["pianovam"] = pianovam_digest(
+            args.pianovam, json.loads(args.works.read_text(encoding="utf-8")))
+        return result
+
+    commit = None if args.rehearse else source()  # so the corpus list is the committed one
+    listed = CORPUS.read_bytes()
+    corpus = json.loads(listed)
+    hashes = measure()
+    if not args.rehearse and hashes != corpus["models"]:
+        raise ValueError("a model or training file is not the one fixed with the corpus")
+    works = json.loads(args.works.read_text(encoding="utf-8"))
+    data = load_training(args.pianovam, args.for_elise, works)
+    recordings = [rows for rows, _ in data.values()]
     clones = {k: getattr(args, k).resolve() for k in ("chirality", "argnn")}
     for name, clone in clones.items():
         verify_clone(name, clone)
-    corpus = json.loads(args.corpus.read_text(encoding="utf-8"))
-    inputs = {k: getattr(args, k).resolve() for k in ("works", "binary", "recurrent", "window", "rivals")}
-    inputs["labels"] = (args.for_elise/"labels.json").resolve()
-    hashes = {k: digest(v) for k, v in inputs.items()}
-    if not args.rehearse and hashes != corpus["models"]:
-        raise ValueError("a model or training list is not the one fixed with the corpus")
     tuned = pickle.loads(args.rivals.read_bytes())  # hash checked above
     segments = [s for rows in recordings for s in as_segments(rows)]
-    binary = inputs["binary"]
+    binary, recurrent, window = (getattr(args, k).resolve() for k in ("binary", "recurrent", "window"))
     systems = {
-        SYSTEM: bcno(binary, "--history-model", inputs["recurrent"]),
+        SYSTEM: bcno(binary, "--history-model", recurrent),
         "BEM-1": bcno(binary),
-        "BEM-1 + window network, same data": bcno(binary, "--history-model", inputs["window"]),
+        "BEM-1 + window network, same data": bcno(binary, "--history-model", window),
         "HMM order 2, same data": chirality_hmm(clones["chirality"], 2, segments),
         "Parncutt rules, uniform": chirality_rules(clones["chirality"]),
         **{f"{kind}, published": retrain_ar.predictor(clones["argnn"], kind)
@@ -200,21 +244,23 @@ def main():
         totals = {k: sum(t is not None for t in ts) for k, _, ts in cases}
         table = count(systems, cases, totals, args.jobs)
         result = summarize(table, totals, {k: k for k in keys})
-        commit = None
     else:
-        commit = source()
-        with RunLog(inputs["works"], args.repeat, commit=commit, sha256=hashes,
-                    corpus=digest(args.corpus)) as log:
-            cases, totals = cases_of(args.scores, corpus["scores"])
-            group = {e["number"]: e["group"] for e in corpus["scores"] if "refused" not in e}
+        cases, totals = cases_of(args.scores, corpus["scores"])
+        group = {e["number"]: e["group"] for e in corpus["scores"] if "refused" not in e}
+        if measure() != hashes or CORPUS.read_bytes() != listed:
+            raise ValueError("an input changed before the run")
+        # From here on the test is spent. RunLog without a repeat refuses an existing ledger.
+        with RunLog(LEDGER, commit=commit, sha256=hashes,
+                    corpus=hashlib.sha256(listed).hexdigest()) as log:
             table = count(systems, cases, totals, args.jobs)
-            result = summarize(table, totals, group)
-            log.add("scored", result=result, table=table)
-            if {k: digest(v) for k, v in inputs.items()} != hashes:
+            log.add("counted", table=table)
+            if measure() != hashes or CORPUS.read_bytes() != listed:
                 raise ValueError("an input changed during the run, so its scores are invalid")
+            result = summarize(table, totals, group)
+            log.add("scored", result=result)
     with args.output.open("x", encoding="utf-8") as f:
         json.dump(dict(protocol="printed-fingering-v1", rehearsal=args.rehearse, commit=commit,
-                       sha256=hashes, corpus=digest(args.corpus),
+                       sha256=hashes, corpus=hashlib.sha256(listed).hexdigest(),
                        external_commits={k: COMMITS[k] for k in clones},
                        totals=totals, table=table, summary=result), f, indent=1)
     for weighting, w in result["weighting"].items():

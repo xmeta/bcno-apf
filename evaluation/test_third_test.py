@@ -74,9 +74,33 @@ class ThirdTest(unittest.TestCase):
         self.assertEqual(len({r["sha256"] for r in rows}), 218)
         for r in rows:
             self.assertNotEqual("refused" in r, bool(r.get("group")), r["number"])
+        named = {n for numbers in third_test.GROUPS.values() for n in numbers}
+        self.assertFalse(named & {r["number"] for r in rows if "refused" in r})
         kept = [r for r in rows if "refused" not in r]
         self.assertTrue(all(r["labels"] >= third_test.LABELS and r["shared"] <= third_test.SHARED
                             for r in kept))
+
+    def test_a_started_run_cannot_start_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Path(tmp)/"third_test"
+            with self.assertRaises(RuntimeError), third_test.RunLog(ledger):
+                raise RuntimeError("stopped before any score")
+            with self.assertRaises(FileExistsError):
+                third_test.RunLog(ledger)
+
+    def test_training_files_are_pinned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for part in ("TSV", "Fingering"):
+                (root/part).mkdir()
+                for key in "ab":
+                    (root/part/f"{key}.tsv").write_text(part + key)
+            works = {"a": dict(train=True), "b": dict(train=False), "fe000": dict(train=True)}
+            before = third_test.pianovam_digest(root, works)
+            (root/"TSV"/"b.tsv").write_text("not read")
+            self.assertEqual(third_test.pianovam_digest(root, works), before)
+            (root/"Fingering"/"a.tsv").write_text("changed")
+            self.assertNotEqual(third_test.pianovam_digest(root, works), before)
 
     def test_groups_are_the_unit_and_both_weightings_must_lead(self):
         totals = {1: 100, 2: 100, 3: 10}
