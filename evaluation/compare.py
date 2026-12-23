@@ -4,12 +4,30 @@ import json
 import random
 import sys
 from pathlib import Path
+from fractions import Fraction
 from statistics import mean
 
 from pig import evaluate, read
 
 
-def load_manifest(manifest, *, development=False):
+def relative_score(notes):
+    """Exact relative differences of parsed-float decimal strings, not raw times."""
+    origin = min(Fraction(str(on)) for _, on, _, _, _ in notes)
+
+    def midi(pitch):
+        return (12 * (int(pitch[-1]) + 1) + "C D EF G A B".index(pitch[0])
+                + pitch.count("#") - pitch.count("b"))
+
+    return tuple(sorted((Fraction(str(on)) - origin, Fraction(str(off)) - origin,
+                         midi(pitch)) for _, on, off, pitch, _ in notes))
+
+
+def relative_alias_groups(groups):
+    pairs = {tuple(sorted(items)) for items in groups.values() if len(items) > 1}
+    return [[{"id": p, "split": s} for p, s in group] for group in sorted(pairs)]
+
+
+def load_manifest(manifest, *, development=False, alias_report=None):
     raw = manifest.read_bytes()
     data = json.loads(raw)
     if data["version"] != 1 or not data["dataset"]:
@@ -19,6 +37,7 @@ def load_manifest(manifest, *, development=False):
     train = {}
     seen, hashes, rows = set(), set(), {}
     scores = {}
+    relative = {}
     for entry in data["pieces"]:
         piece = entry["id"]
         if not piece or piece in seen or Path(piece).name != piece:
@@ -37,6 +56,8 @@ def load_manifest(manifest, *, development=False):
             score = tuple(sorted((on, off, pitch) for _, on, off, pitch, _ in notes))
             if scores.setdefault(score, piece) != piece:
                 raise ValueError(f"{piece}: note sequence also in {scores[score]}")
+            if alias_report is not None:
+                relative.setdefault(relative_score(notes), set()).add((piece, split))
             hashes.add(digest)
             refs.append(path)
         if not refs:
@@ -48,9 +69,13 @@ def load_manifest(manifest, *, development=False):
     if development:
         if not train or not rows:
             raise ValueError("need train and validation pieces")
+        if alias_report is not None:
+            alias_report.extend(relative_alias_groups(relative))
         return data["dataset"], hashlib.sha256(raw).hexdigest(), train, rows
     if not rows:
         raise ValueError("no test pieces")
+    if alias_report is not None:
+        alias_report.extend(relative_alias_groups(relative))
     return data["dataset"], hashlib.sha256(raw).hexdigest(), rows
 
 
@@ -83,6 +108,21 @@ def bootstrap(rows, seed=42, trials=10000):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--audit-aliases":
+        groups = []
+        dataset, digest, _ = load_manifest(Path(sys.argv[2]), alias_report=groups)
+        cross_split = [group for group in groups
+                       if len({row["split"] for row in group}) > 1]
+        print(json.dumps({"dataset": dataset, "manifest_sha256": digest,
+                          "relative_alias_groups": groups,
+                          "cross_split_alias_groups": cross_split,
+                          "cross_split_group_count": len(cross_split),
+                          "note": ("Diagnostic only: grouped IDs have matching relative "
+                                   "parsed-float decimal times and MIDI pitches. "
+                                   "Same-split groups are not cross-split leakage; "
+                                   "neither grouping nor absence proves composition identity "
+                                   "or disjointness.")}, indent=2))
+        sys.exit(0)
     if len(sys.argv) != 4:
-        sys.exit("usage: compare.py MANIFEST BASE_DIR CANDIDATE_DIR")
+        sys.exit("usage: compare.py MANIFEST BASE_DIR CANDIDATE_DIR | --audit-aliases MANIFEST")
     print(json.dumps(compare(*map(Path, sys.argv[1:])), indent=2))
