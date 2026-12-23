@@ -543,14 +543,11 @@ and source file checksums remain unverified. The local dataset README
 reports CC BY-NC 4.0; no raw data or per-performance results are published.
 The rejected input requires separate diagnosis.
 
-### FürElise pieces held back for a test (research, #165)
+### FürElise pieces and earlier use (research, #165)
 
-By the owner's decision of 2026-12-23, 142 of the 153 pieces are held back until a new
-test has been scored. Until then they must not be used for training, tuning, choosing
-rules or thresholds, or looking at inferred labels. Counting files, frames and notes is
-fine.
+FürElise can no longer serve as an independent test: #171 trained on 99 of its pieces and
+scored 52 others. The owner's holdback of 142 pieces, decided on 2026-12-23 after #171 had
+fixed its split, was lifted the same day for that reason.
 
-- Development: pieces 5, 81, 146, 147 and 148, whose works were already used in earlier
-  PianoVAM experiments. Finger inference (`elise_labels.py`) is developed on these alone.
-- Exercises, in neither set: 23, 46, 86, 105, 106 and 107.
-- Held back: all others. The split was made from titles only.
+The rules of `elise_labels.py` are set on pieces 5, 81, 146, 147 and 148 only. The other
+pieces serve to compare its labels with those of #171, without changing the rules.
