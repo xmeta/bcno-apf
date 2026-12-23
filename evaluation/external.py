@@ -78,8 +78,9 @@ def group_onsets(notes, width=CHORD_SECONDS):
     return result
 
 
-# Early releases and stretches recorded in the current BCNO-APF output.
-_broken = [0, 0]
+# Broken limits in the current BCNO-APF output: early releases, stretched pairs
+# and their total excess semitones. Empty for systems that do not report them.
+_broken = []
 # Hands of the current window that a system declined to solve.
 _defaulted = []
 
@@ -119,6 +120,23 @@ def without_fingering(root):
     return [(e.tag, sorted(e.attrib.items()), (e.text or "").strip()) for e in root.iter()]
 
 
+def broken_limits(record):
+    """Validate a relaxation record; return releases, stretched pairs and excess."""
+    released = {"hand", "pitch", "finger", "onset_tick", "written_end_tick", "release_tick"}
+    stretched = {"hand", "onset_tick", "pitches", "fingers", "excess_semitones"}
+    if (set(record) != {"ticks_per_quarter", "released", "stretched"}
+            or not record["released"] and not record["stretched"]
+            or any(set(r) != released or not
+                   r["onset_tick"] < r["release_tick"] < r["written_end_tick"]
+                   for r in record["released"])
+            or any(set(r) != stretched or r["excess_semitones"] < 1
+                   or len(r["pitches"]) != 2 or len(r["fingers"]) != 2
+                   for r in record["stretched"])):
+        raise ValueError("invalid relaxation record")
+    return (len(record["released"]), len(record["stretched"]),
+            sum(r["excess_semitones"] for r in record["stretched"]))
+
+
 def bcno(binary, *options):
     def predict(notes):
         keys = [(str(i), round(on, 6), round(off, 6), name(m), str(h))
@@ -139,9 +157,7 @@ def bcno(binary, *options):
         if any(len(m) != 1 or m[0] not in ("1", "2", "3", "4", "5") for m in found):
             raise ValueError("invalid prediction")
         marks = [m[0] for m in found]
-        if record:
-            data = json.loads(record[1])
-            _broken[:] = len(data["released"]), len(data["stretched"])
+        _broken[:] = broken_limits(json.loads(record[1])) if record else (0, 0, 0)
         return [int(m) * (-1 if n[3] else 1) for m, n in zip(marks, notes)]
     return predict
 
@@ -295,7 +311,7 @@ def valid_finger(finger, hand):
 def attempt(predict, notes):
     """Return fingers or None, failure type or None, wall seconds, defaulted hands."""
     _defaulted.clear()
-    _broken[:] = 0, 0
+    _broken.clear()
     start = time.perf_counter()
     try:
         predicted, failure = predict(notes), None

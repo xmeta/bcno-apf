@@ -150,14 +150,24 @@ impl Counts {
 }
 
 impl History {
+    /// Cost of finger `f` on pitch `to` right after finger `g` on pitch `from`.
+    pub(super) fn pair(&self, from: i32, g: usize, to: i32, f: usize) -> i64 {
+        self.pair[pair_index(g, f, colours(from, to), step(from, to))]
+    }
+
+    /// Cost of finger `f` on `to` after finger `e` on `from` and then finger `g`.
+    pub(super) fn triple(&self, from: i32, e: usize, g: usize, to: i32, f: usize) -> i64 {
+        self.triple[triple_index(e, g, f, step(from, to))]
+    }
+
     /// Cost of one attack; records its notes in `state`.
     pub(super) fn advance(&self, state: &mut State, notes: &[Note], fingers: Fingers) -> i64 {
         let mut total = 0;
         for (n, f) in notes.iter().zip(fingers) {
             if let Some((p, g)) = state.recent.get(0) {
-                total += self.pair[pair_index(g, f, colours(p, n.p), step(p, n.p))];
+                total += self.pair(p, g, n.p, f);
                 if let Some((q, e)) = state.recent.get(1) {
-                    total += self.triple[triple_index(e, g, f, step(q, n.p))];
+                    total += self.triple(q, e, g, n.p, f);
                 }
             }
             state.recent.push(n.p, f);
@@ -292,6 +302,30 @@ mod tests {
                 .min();
             let found = solve(&[None; 4]).map(|p| (p.total_cost, p.path));
             assert_eq!(found, best, "case {case}");
+        }
+    }
+
+    #[test]
+    fn monophonic_search_matches_general_search() {
+        let model = model();
+        let mut seed = 11u32;
+        let mut draw = |n: u32| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            ((seed >> 12) % n) as i32
+        };
+        for case in 0..100 {
+            let notes = line(&[(); 12].map(|_| 48 + draw(30)));
+            let pins: Vec<_> = (0..12)
+                .map(|i| (case % 3 == 0 && i % 4 == 1).then(|| draw(5) as usize))
+                .collect();
+            // A beam wide enough to keep every state forces the general search.
+            let solve = |width| {
+                let clock = Clock::default();
+                let found =
+                    solve_history(&notes, &pins, &clock, width, DEFAULT, false, Some(&model));
+                found.map(|p| (p.total_cost, p.path)).unwrap()
+            };
+            assert_eq!(solve(None), solve(Some(1 << 20)), "case {case}");
         }
     }
 

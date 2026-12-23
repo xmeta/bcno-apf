@@ -6,7 +6,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from external import (COMMITS, attempt, bootstrap, by_hand, check_audit, chirality_hmm,
+from external import (COMMITS, attempt, bootstrap, broken_limits, by_hand, check_audit, chirality_hmm,
                       evaluate, fraction, group_onsets,
                       verify_clone, verify_file, without_fingering)
 from pianovam import REVISION
@@ -122,6 +122,19 @@ class ExternalTests(unittest.TestCase):
         marks = "<notations><technical><fingering>1</fingering></technical></notations>"
         self.assertEqual(parse("C"), parse("C", marks))
         self.assertNotEqual(parse("C"), parse("D", marks))
+
+    def test_relaxation_record_is_validated(self):
+        release = dict(hand="right", pitch=60, finger=1, onset_tick=0, written_end_tick=9,
+                       release_tick=4)
+        stretch = dict(hand="left", onset_tick=0, pitches=[40, 60], fingers=[5, 1],
+                       excess_semitones=5)
+        record = dict(ticks_per_quarter=1, released=[release], stretched=[stretch, stretch])
+        self.assertEqual(broken_limits(record), (1, 2, 10))
+        for bad in (dict(record, extra=1), dict(record, released=[], stretched=[]),
+                    dict(record, released=[dict(release, release_tick=9)]),
+                    dict(record, stretched=[dict(stretch, excess_semitones=0)])):
+            with self.assertRaises(ValueError):
+                broken_limits(bad)
 
     def test_provenance_is_enforced(self):
         with tempfile.TemporaryDirectory() as tmp:

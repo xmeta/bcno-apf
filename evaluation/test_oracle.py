@@ -72,6 +72,68 @@ def broken_limits(notes, path):
     return sorted(released), sorted(stretched)
 
 
+# Practical min, comfortable min, relaxed min and max, comfortable max, practical max.
+SPANS = {(1,2): (1,1,1,5,8,10), (1,3): (1,1,3,7,10,12), (1,4): (1,1,5,9,12,14),
+         (1,5): (1,1,7,10,13,15), (2,3): (1,1,1,2,3,5), (2,4): (1,1,3,4,5,7),
+         (2,5): (2,2,5,6,8,10), (3,4): (1,1,1,2,2,4), (3,5): (1,1,3,4,5,7),
+         (4,5): (1,1,1,2,3,5)}
+
+
+def bem_cost(notes, path, weights, unit_ms):
+    """BEM-1 objective of one legal path, written from its description.
+
+    notes: (on, off, pitch) in units of unit_ms, sorted. Broken limits are not
+    priced here, but notes they release stop sounding.
+    """
+    released, _ = broken_limits(notes, path)
+    ends = {(on, p): off for on, off, p in notes}
+    ends.update({(on, p): tick for on, p, tick in released})
+    total = [0]*9
+    previous_wrist = previous_on = None
+    singles = []  # (pitch, finger) of the unbroken run of single notes
+    for on in sorted({n[0] for n in notes}):
+        new = [(p, f) for (o, _, p), f in zip(notes, path) if o == on]
+        held = [(p, f) for (o, _, p), f in zip(notes, path) if o < on < ends[o, p]]
+        for i, (p, f) in enumerate(new):
+            for q, g in held + new[:i]:
+                low, high = sorted(((f, p), (g, q)))
+                d = high[1] - low[1]
+                _, cmin, lo, hi, cmax, _ = SPANS[low[0], high[0]]
+                total[0] += max(lo-d, d-hi, 0)**2 + 3*max(cmin-d, d-cmax, 0)**2
+            total[4] += f in (1, 5) and p % 12 in (1, 3, 6, 8, 10)
+        # Keyboard position with a 14-unit octave, minus each finger's offset.
+        places = [14*(p//12) + p % 12 + (p % 12 > 4) - 2*(f-1) for p, f in held + new]
+        wrist = (sum(places) + len(places)//2)//len(places)
+        total[0] += sum(abs(v - wrist) for v in places)
+        ms = max(1, unit_ms*(on - previous_on)) if previous_on is not None else 1
+        if previous_wrist is not None:
+            shift = abs(wrist - previous_wrist)
+            total[1] += shift
+            total[7] += max(0, shift*20 - ms)//20
+        if len(new) == 1:
+            p, f = new[0]
+            if singles:
+                q, g = singles[-1]
+                if p == q:
+                    total[5] += f == g and ms < 150
+                elif f == g:
+                    total[8] += 1
+                elif (p > q) != (f > g):
+                    if 1 in (f, g):
+                        total[3] += 4 if 5 in (f, g) else 1
+                    else:
+                        total[2] += 1
+                if len(singles) > 1:
+                    r, h = singles[-2]
+                    total[6] += (h == f == 1 != g and (q - r)*(p - q) > 0
+                                 or (h, g, f) in ((3, 5, 4), (4, 5, 3)))
+            singles.append((p, f))
+        else:
+            singles = []
+        previous_wrist, previous_on = wrist, on
+    return sum(a*b for a, b in zip(total, weights))
+
+
 class Oracle(unittest.TestCase):
     def test_exhaustive(self):
         rng = random.Random(42)
@@ -347,6 +409,64 @@ class Oracle(unittest.TestCase):
                 seen["held"] += any(a[1] > b[0] > a[0] for a, b in itertools.combinations(notes, 2))
         self.assertTrue(all(seen[k] >= 8 for k in
                             ("relaxed", "strict", "left", "right", "chord", "held")), seen)
+
+    @unittest.skipUnless(os.getenv("BCNO_BIN"), "requires release binary")
+    def test_full_objective_matches_independent_enumeration(self):
+        # Every weight is nonzero; 120 ms steps make the speed and repetition
+        # terms fire. Odd cases are left hand; half of the cases add a model.
+        rng = random.Random(33)
+        names = "C C# D D# E F F# G G# A A# B".split()
+        pair = [rng.randint(-300, 900) for _ in range(5*5*2*2*49)]
+        triple = [rng.randint(-300, 900) for _ in range(5*5*5*49)]
+        black = (1, 3, 6, 8, 10)
+        seen = Counter()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"m").write_text("BEM-1-history-v1\n" + "\n".join(
+                " ".join(map(str, t)) for t in (pair, triple)) + "\n")
+            for case in range(80):
+                left, learned, line = case % 2, case % 4 > 1, case % 8 > 3
+                weights = [rng.randint(1, 30) for _ in range(9)]
+                (root/"w").write_text("BEM-1-semitone-v2 " + " ".join(map(str, weights)) + "\n")
+                starts = range(4) if line else [rng.randrange(3) for _ in range(4)]
+                notes = sorted({(on, rng.randrange(56, 76)): on + (1 if line else rng.randint(1, 3))
+                                for on in starts}.items())
+                first = notes[0][0][0]
+                notes = [(on - first, off - first, p) for (on, p), off in notes]
+                midi = [124 - n[2] if left else n[2] for n in notes]
+                keys = [(str(i), round(.12*n[0], 2), round(.12*n[1], 2),
+                         names[m % 12] + str(m//12 - 1), str(left))
+                        for i, (n, m) in enumerate(zip(notes, midi))]
+                (root/"in.xml").write_bytes(score(keys))
+                out = root/f"{case}.xml"
+                subprocess.run([os.environ["BCNO_BIN"], root/"in.xml", out, "--weights", root/"w",
+                                *(["--history-model", root/"m"] if learned else [])],
+                               check=True, capture_output=True)
+                path = tuple(int(n.text) for n in ET.parse(out).findall(".//fingering"))
+                costs = {}
+                for p in itertools.product(range(1, 6), repeat=len(notes)):
+                    broken = broken_limits(notes, p)
+                    if broken is None:
+                        continue
+                    penalty = 4*len(broken[0]) + sum(s[3] for s in broken[1])
+                    value = bem_cost(notes, p, weights, 120) + sum(weights)*penalty
+                    if learned:
+                        value *= 10
+                        for i in range(1, len(notes)):
+                            a, b = notes[i-1][2], notes[i][2]
+                            row = (p[i-1] - 1)*5 + p[i] - 1
+                            colour = 2*(a % 12 in black) + (b % 12 in black)
+                            value += pair[(row*4 + colour)*49 + max(-24, min(24, b - a)) + 24]
+                            if i > 1:
+                                d = max(-24, min(24, b - notes[i-2][2])) + 24
+                                value += triple[((p[i-2] - 1)*25 + row)*49 + d]
+                    costs[p] = (penalty > 0, value)
+                feasible = [v for bad, v in costs.values() if not bad]
+                self.assertEqual(costs[path], (not feasible, min(
+                    feasible or [v for _, v in costs.values()])), (case, notes, weights, path))
+                seen["line" if line else "mixed"] += 1
+                seen["strict" if feasible else "relaxed"] += 1
+        self.assertGreater(min(seen.values()), 4)
 
     def test_report(self):
         with tempfile.TemporaryDirectory() as tmp:

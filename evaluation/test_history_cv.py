@@ -1,7 +1,11 @@
+import itertools
+import math
 import os
+import random
 import subprocess
 import tempfile
 import unittest
+from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 
@@ -23,17 +27,67 @@ class HistoryCV(unittest.TestCase):
         self.assertEqual(folds, split([str(i) for i in reversed(range(28))]))
 
     def test_summary_counts_failures_as_incorrect(self):
-        rows = [("BEM-1 + history relaxed", "a", 10, False, 8, 2, 1),
-                ("BEM-1", "a", 10, True, 0, 0, 0)]
+        rows = [("BEM-1 + history relaxed", "a", "w", 10, False, 8, (2, 1, 3)),
+                ("BEM-1", "a", "w", 10, True, 0, None),
+                ("HMM", "a", "w", 10, False, 5, None)]
         result = summarize(rows)
         learned = result["BEM-1 + history relaxed"]
-        self.assertEqual([learned[k] for k in ("covered", "released", "stretched")], [10, 2, 1])
+        self.assertEqual([learned[k] for k in ("covered", "released", "stretched_pairs",
+                                                    "excess_semitones")], [10, 2, 1, 3])
+        self.assertIsNone(result["HMM"]["released"])
         self.assertEqual(result["BEM-1"]["covered"], 0)
-        with self.assertRaises(ValueError):
-            summarize(rows + [("BEM-1", "a", 5, False, 5, 0, 0)])
         self.assertEqual(result["BEM-1"]["accuracy"], 0)
         self.assertEqual(result["BEM-1"]["failed_windows"], 1)
         self.assertEqual(result["BEM-1"]["gain_ci95"], (0.8, 0.8))
+        with self.assertRaises(ValueError):
+            summarize(rows[:1] + [("BEM-1", "a", "other", 10, False, 5, (0, 0, 0))])
+
+    @unittest.skipUnless(BIN, "BCNO_BIN not set")
+    def test_smoothing_matches_direct_formula(self):
+        rng = random.Random(5)
+        corpus = []
+        for _ in range(30):
+            pitches = [rng.randrange(48, 80) for _ in range(8)]
+            corpus.append([((Decimal(i), Decimal(i + 1), Decimal(i + 1), p, 64),
+                            rng.randint(1, 5) * rng.choice((1, 1, -1)))
+                           for i, p in enumerate(pitches)])
+        pairs, triples = [], []
+        for piece in corpus:
+            for sign in (1, -1):
+                # The left hand is reflected onto the right.
+                seq = [(k[3] if sign == 1 else 124 - k[3], abs(f)) for k, f in piece if f * sign > 0]
+                pairs += zip(seq, seq[1:])
+                triples += zip(seq, seq[1:], seq[2:])
+        black = {1, 3, 6, 8, 10}
+
+        def step(a, b):
+            return max(-24, min(24, b[0] - a[0]))
+
+        def cost(p):
+            return max(-5000, min(5000, -100 * math.log(p)))
+        fingers, steps, colours = range(1, 6), range(-24, 25), [(a, b) for a in (0, 1) for b in (0, 1)]
+        P = Counter((a[1], b[1], a[0] % 12 in black, b[0] % 12 in black, step(a, b)) for a, b in pairs)
+        G, GF = Counter(a[1] for a, _ in pairs), Counter((a[1], b[1]) for a, b in pairs)
+        GFD = Counter((a[1], b[1], step(a, b)) for a, b in pairs)
+        expected = [[], []]
+        for g, f, (x, y), d in itertools.product(fingers, fingers, colours, steps):
+            blind = (GFD[g, f, d] + .5) / (GF[g, f] + 24.5) / 4
+            expected[0].append(cost((GF[g, f] + 1) / (G[g] + 5)
+                                    * (P[g, f, x, y, d] + 5*blind) / (GF[g, f] + 5)))
+        E = Counter((a[1], b[1], c[1]) for a, b, c in triples)
+        EG, M = Counter((a[1], b[1]) for a, b, _ in triples), Counter(b[1] for _, b, _ in triples)
+        GF3, EF = Counter((b[1], c[1]) for _, b, c in triples), Counter((a[1], c[1]) for a, _, c in triples)
+        EFD = Counter((a[1], c[1], step(a, c)) for a, _, c in triples)
+        for e, g, f, d in itertools.product(fingers, fingers, fingers, steps):
+            back = (GF3[g, f] + 1) / (M[g] + 5)
+            ratio = (E[e, g, f] + 5*back) / (EG[e, g] + 5) / back
+            expected[1].append(cost(ratio * (EFD[e, f, d] + .5) / (EF[e, f] + 24.5)))
+        with tempfile.TemporaryDirectory() as tmp:
+            lines = train(BIN, corpus, Path(tmp)).read_text().splitlines()[1:]
+        for line, table in zip(lines, expected):
+            actual = [int(v) for v in line.split()]
+            self.assertEqual(len(actual), len(table))
+            self.assertLess(max(abs(a - b) for a, b in zip(actual, table)), .501)
 
     @unittest.skipUnless(BIN, "BCNO_BIN not set")
     def test_trained_model_changes_fingering(self):
