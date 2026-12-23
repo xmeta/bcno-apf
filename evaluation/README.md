@@ -577,3 +577,18 @@ from `elise_labels.py`. Counts are in
   is shared, and no human has checked these labels.
 - The unlabelled fifth of the notes may be harder, and is not scored in the second test.
 - No system was scored again.
+
+
+### Reproduce the reduced comparison export
+
+    python evaluation/elise_compare_export.py PRIVATE_FULL PRIVATE_METADATA PUBLIC_OUT
+
+The full private output is retained separately. The exporter explicitly allowlists only three cohort aggregates and 13 numeric
+fields, preventing per-pianist details and unexpected private keys from leaking.
+It checks count invariants, derives unmatched press counts, checks the 153-piece
+metadata membership and the one-to-one mapping of 15 pianist groups, and records
+the historical discrepancy of 58 labels. Source SHA-256 hashes are checked
+against raw, LF or CRLF byte representations; unrelated hashes are rejected.
+The three count dictionaries were verified against the archived ordered aggregate.
+The original full private output and metadata remain local and are never
+included in the export. This is a provenance check, not a new scoring run.
