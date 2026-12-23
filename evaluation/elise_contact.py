@@ -1,4 +1,4 @@
-﻿"""Research-only contact assignment; coordinates must share a calibrated frame."""
+"""Research-only contact assignment; coordinates must share a calibrated frame."""
 from math import isfinite
 from functools import lru_cache
 
@@ -9,6 +9,8 @@ def assign(costs, abstain):
     Rows are distinct keys; columns are the ten fingers in fixed order.
     None excludes a candidate. Ties prefer lexicographically smaller assignments
     (abstention sorts after fingers). Costs are nonnegative integer units.
+    With n keys and F=10 fingers: O(n F 2**F) transitions; cached
+    path tuples require O(n**2 2**F) storage in the worst case.
     """
     if type(abstain) is not int or abstain < 0:
         raise ValueError("invalid abstention cost")
@@ -48,4 +50,7 @@ def contact_distance(point, bounds):
         raise ValueError("nonfinite geometry")
     if not a < b or not c < d:
         raise ValueError("degenerate key")
-    return hypot(max(a-x, 0, x-b), max(c-y, 0, y-d), z-h)
+    distance = hypot(max(a-x, 0, x-b), max(c-y, 0, y-d), z-h)
+    if not isfinite(distance):
+        raise ValueError("nonfinite distance")
+    return distance
