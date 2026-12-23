@@ -60,7 +60,7 @@ def load_manifest(manifest, *, development=False, alias_report=None, reference_d
             if alias_report is not None:
                 relative.setdefault(relative_score(notes), set()).add((piece, split))
             hashes.add(digest)
-            if reference_digests is not None and split == "test":
+            if reference_digests is not None and (development or split == "test"):
                 reference_digests[path] = digest
             refs.append(path)
         if not refs:
@@ -82,18 +82,28 @@ def load_manifest(manifest, *, development=False, alias_report=None, reference_d
     return data["dataset"], hashlib.sha256(raw).hexdigest(), rows
 
 
+def freeze_references(piece, refs, reference_digests=None):
+    """Read each piece's references once; retain its first exact source bytes."""
+    frozen = []
+    first = None
+    for path in refs:
+        raw = path.read_bytes()
+        if (reference_digests is not None
+                and hashlib.sha256(raw).hexdigest() != reference_digests[path]):
+            raise ValueError(f"{piece}: changed reference")
+        if first is None:
+            first = raw
+        frozen.append((path, *parse(raw.decode("utf-8-sig"), path)))
+    return first, frozen
+
+
 def compare(manifest, base, candidate, seed=42, trials=10000):
     reference_digests = {}
     dataset, digest, tests = load_manifest(manifest, reference_digests=reference_digests)
     rows = {}
     for piece, refs in tests.items():
         # Keep only one piece's verified parsed references, shared by both models.
-        frozen = []
-        for path in refs:
-            raw = path.read_bytes()
-            if hashlib.sha256(raw).hexdigest() != reference_digests[path]:
-                raise ValueError(f"{piece}: changed reference")
-            frozen.append((path, *parse(raw.decode("utf-8-sig"), path)))
+        _, frozen = freeze_references(piece, refs, reference_digests)
         rows[piece] = [evaluate_rows(*read(folder / (piece + ".txt")), frozen)
                        for folder in (base, candidate)]
     return dict(dataset=dataset, manifest_sha256=digest, **bootstrap(rows, seed, trials))

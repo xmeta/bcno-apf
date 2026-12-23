@@ -10,7 +10,7 @@ from pathlib import Path
 from statistics import mean
 
 from batch import measure
-from compare import bootstrap, load_manifest
+from compare import bootstrap, freeze_references, load_manifest
 from pig import read
 from predict import score
 
@@ -40,15 +40,15 @@ def parse_crf_diagnostics(stderr):
     return row
 
 
-def train_model(train, binary, model, crf=False, context=False):
+def train_model(train, binary, model, crf=False, context=False, *, reference_digests=None):
     with tempfile.TemporaryDirectory() as tmp:
         files = []
         for piece, refs in sorted(train.items()):
             if (crf or context) and files:
                 files.append("--next")
-            keys = read(refs[0])[0]
-            for ref in refs:
-                notes, labels = read(ref)
+            _, frozen = freeze_references(piece, refs, reference_digests)
+            keys = frozen[0][1]
+            for ref, notes, labels in frozen:
                 if notes != keys or any("_" in f for f in labels):
                     raise ValueError(f"{piece}: unaligned or substitution training reference")
                 root = ET.fromstring(score(notes))
@@ -79,18 +79,20 @@ def train_model(train, binary, model, crf=False, context=False):
 
 
 def develop(manifest, binary, model, crf_model=None, context_model=None):
-    dataset, digest, train, validation = load_manifest(manifest, development=True)
+    reference_digests = {}
+    dataset, digest, train, validation = load_manifest(
+        manifest, development=True, reference_digests=reference_digests)
     binary = binary.resolve(strict=True)
     before = hashlib.sha256(binary.read_bytes()).hexdigest()
-    train_model(train, binary, model)
+    train_model(train, binary, model, reference_digests=reference_digests)
     configs = {"classic": None, "bem": None, "perceptron": model}
     if crf_model is not None:
-        diagnostics = train_model(train, binary, crf_model, crf=True)
+        diagnostics = train_model(train, binary, crf_model, crf=True, reference_digests=reference_digests)
         configs["crf"] = crf_model
     if context_model is not None:
-        context_diagnostics = train_model(train, binary, context_model, context=True)
+        context_diagnostics = train_model(train, binary, context_model, context=True, reference_digests=reference_digests)
         configs["context"] = context_model
-    report = measure(validation, binary, configs)
+    report = measure(validation, binary, configs, reference_digests=reference_digests)
     if context_model is not None:
         report["context_training"] = context_diagnostics
     if crf_model is not None:
