@@ -44,3 +44,26 @@ class KeyMechanicsTests(unittest.TestCase):
         balance, friction = touchweight_components(60, 20)
         self.assertAlmostEqual(balance, 0.392266)
         self.assertAlmostEqual(friction, 0.196133)
+
+
+class WorkTests(unittest.TestCase):
+    def test_energy(self):
+        from key_mechanics import downstroke_work
+        r, k = downstroke_work(0.4, 0.2, 0.01, 0.05, 0.5)
+        self.assertAlmostEqual(r, 0.006)
+        self.assertAlmostEqual(k, 0.00625)
+        self.assertEqual(downstroke_work(0, 0, 0, 0, 0), (0, 0))
+
+    def test_scaling(self):
+        from key_mechanics import downstroke_work
+        r, k = downstroke_work(0.4, 0.2, 0.01, 0.05, 0.5)
+        rr, kk = downstroke_work(0.4, 0.2, 0.02, 0.05, 1)
+        self.assertAlmostEqual(rr, 2*r)
+        self.assertAlmostEqual(kk, 4*k)
+
+    def test_invalid_work(self):
+        from key_mechanics import downstroke_work
+        for args in ((1,1,0,1,1), (-1,1,1,1,1),
+                     (1e308,1e308,10,1,1), (1,1,1,1e-300,1e-300)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                downstroke_work(*args)
