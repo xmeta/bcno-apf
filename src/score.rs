@@ -2347,3 +2347,68 @@ fn relaxed_fallback_is_shared_by_both_models() {
         assert!(out.starts_with("<score-partwise>"), "{out}");
     }
 }
+
+/// Private, opt-in evaluation. Input is a list of training-only XML paths.
+/// Output contains only aggregate counts; never use human evaluation labels here.
+#[test]
+#[ignore = "manual training-only motion evaluation"]
+fn motion_training_sweep() {
+    let list = std::env::var("BCNO_MOTION_TRAIN_LIST").expect("training list required");
+    let files = std::fs::read_to_string(list).unwrap();
+    let variants = [
+        (0, 0),
+        (1, 1),
+        (1, 2),
+        (1, 4),
+        (1, 8),
+        (2, 1),
+        (2, 2),
+        (2, 4),
+        (2, 8),
+        (3, 1),
+        (3, 2),
+        (3, 4),
+        (3, 8),
+    ];
+    let mut totals = vec![[0u64; 6]; variants.len()];
+    let mut windows = 0;
+    for file in files.lines().filter(|s| !s.trim().is_empty()) {
+        let scores = read_context_scores(&[file.to_owned()]).unwrap();
+        let score = &scores[0];
+        windows += 1;
+        for hand in 0..2 {
+            let notes = &score.notes[hand];
+            if notes.is_empty() {
+                continue;
+            }
+            let labels = &score.references[0][hand];
+            assert!(labels.iter().all(Option::is_some));
+            assert!(notes.iter().all(|n| (16..=108).contains(&n.p)));
+            for (i, &(variant, weight)) in variants.iter().enumerate() {
+                let row = &mut totals[i];
+                row[0] += notes.len() as u64;
+                row[1] += 1;
+                let start = std::time::Instant::now();
+                let result = bem::motion_evaluate(notes, &score.clock, variant, weight);
+                row[5] += start.elapsed().as_nanos() as u64;
+                match result {
+                    Ok(plan) => {
+                        row[2] += notes.len() as u64;
+                        row[3] += labels
+                            .iter()
+                            .zip(&plan.path)
+                            .filter(|(a, b)| **a == Some(**b))
+                            .count() as u64;
+                    }
+                    Err(bem::SearchFailure::NoFeasibleState { .. }) => row[4] += 1,
+                    Err(e) => panic!("unexpected search failure: {e:?}"),
+                }
+            }
+        }
+    }
+    assert!(windows > 0);
+    println!("windows={windows}; columns=notes,hands,solved_notes,matches,infeasible_hands,ns");
+    for (variant, row) in variants.iter().zip(totals) {
+        println!("{variant:?} {row:?}");
+    }
+}

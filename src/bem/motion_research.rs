@@ -7,7 +7,7 @@
 /// displacement <=116 even for rounded chord averages.
 /// Scale 10 and offset 10 ms are illustrative, not fitted.
 /// Round to nearest integer, with half ties upward.
-fn motion_cost(distance: u32, ms: u32) -> Option<u64> {
+pub(super) fn motion_cost(distance: u32, ms: u32) -> Option<u64> {
     if ms == 0 || ms > 60_000 || distance > 128 {
         return None;
     }
