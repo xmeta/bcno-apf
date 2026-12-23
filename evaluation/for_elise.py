@@ -14,8 +14,10 @@ Needs numpy and mido. Keep DEST outside the repository; nothing in it is publish
 Every member read from the archive is bounded in size and checked against the
 CRC of the archive's directory. Its SHA-256 is kept beside the converted file in
 DEST/NNN.json, and a converted file is reused only when that record still matches
-the archive and the file. The motion pickle is converted in a separate process
-with limited memory and time, and that process accepts numpy arrays only.
+the archive and the file; a copy made before these records existed is fetched
+again. `label` refuses a copy whose files do not match their records. The motion
+pickle is converted in a separate process with limited memory and time, and that
+process accepts numpy arrays only.
 
 Each note's finger is chosen on its own, so two notes that sound together can get
 the same finger of the same hand. `audit` counts such notes. The labels were made

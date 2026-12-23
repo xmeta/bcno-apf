@@ -1,6 +1,25 @@
 # Second final test
 
-## Result (2026-12-23)
+## Result (2026-12-23): retrospective and descriptive
+
+This result is reported as a description of one run, not as a confirmatory test. The rules
+below were fixed before scoring, but the protocol had gaps that were found in review only
+after the run, so the run cannot show that it scored exactly the inputs intended:
+
+- The SHA-256 of each input was computed and recorded when the run started, not fixed in
+  the rules beforehand. The run is consistent with itself, not with a precommitted list.
+- The recordings and label counts of each set were checked for separation from training,
+  but not against a complete list fixed beforehand.
+- The pianists set is scored against labels derived from motion, not human labels.
+  [for_elise.py](for_elise.py) chooses each note's finger on its own, so two notes of one
+  hand that sound together can get the same finger. `for_elise.py audit` counts such notes;
+  they have not been counted for the copy used here. Agreement on this set is agreement
+  with a proxy, not accuracy.
+- The human set had been used before to score earlier systems, so it is not a fresh holdout.
+- The fine-tuned rivals were read back with `pickle` from the file that `--fit` wrote on the
+  same machine. Its SHA-256 is recorded with the others.
+
+The material is spent. It will not be scored again, and nothing will be tuned on it.
 
 By the rule fixed beforehand, BEM-1 with the recurrent networks is ahead of all eight other
 systems on both sets, for both onset treatments. Agreement, and in brackets the lead of
