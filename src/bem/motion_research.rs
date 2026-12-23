@@ -47,3 +47,113 @@ fn candidate_dependence() {
     // A fixed score-only penalty would cancel between these candidates.
     assert_eq!(motion_cost(4, 40), Some(3));
 }
+
+use super::{choices, cost, valid, Attack, Clock, Note, State, DEFAULT};
+
+// Small exhaustive reference only; bounded to six notes (5^6 paths).
+fn reference(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weight: i64,
+) -> Option<(i64, Vec<usize>)> {
+    assert!(notes.len() <= 6 && notes.len() == pins.len());
+    assert!((0..=1000).contains(&weight));
+    fn visit(
+        notes: &[Note],
+        pins: &[Option<usize>],
+        clock: &Clock,
+        weight: i64,
+        start: usize,
+        prev: i32,
+        state: State,
+        total: i64,
+        path: &mut Vec<usize>,
+        best: &mut Option<(i64, Vec<usize>)>,
+    ) {
+        if start == notes.len() {
+            if valid(notes, pins, path) {
+                let candidate = (total, path.clone());
+                if best.as_ref().is_none_or(|old| &candidate < old) {
+                    *best = Some(candidate);
+                }
+            }
+            return;
+        }
+        let tick = notes[start].on;
+        let end = start + notes[start..].partition_point(|n| n.on == tick);
+        let attack = Attack {
+            notes: &notes[start..end],
+            ms: clock.ms(prev, tick),
+            next: notes.get(end).map_or(i32::MAX, |n| n.on),
+        };
+        for fs in choices(&pins[start..end]) {
+            if let Some((new, features)) = attack.advance(state, fs) {
+                let extra = motion_cost(features[1] as u32, attack.ms as u32).unwrap() as i64;
+                path.extend_from_slice(&fs[..end - start]);
+                visit(
+                    notes,
+                    pins,
+                    clock,
+                    weight,
+                    end,
+                    tick,
+                    new,
+                    total + cost(features, DEFAULT) + weight * extra,
+                    path,
+                    best,
+                );
+                path.truncate(start);
+            }
+        }
+    }
+    let mut best = None;
+    visit(
+        notes,
+        pins,
+        clock,
+        weight,
+        0,
+        0,
+        State::default(),
+        0,
+        &mut Vec::new(),
+        &mut best,
+    );
+    best
+}
+
+#[test]
+fn zero_weight_matches_existing_solver() {
+    use super::solve;
+    let clock = Clock {
+        divisions: 480,
+        ..Clock::default()
+    };
+    let n = |p, on, off| Note { p, on, off };
+    for notes in [
+        vec![
+            n(60, 0, 100),
+            n(64, 120, 220),
+            n(67, 240, 340),
+            n(62, 360, 460),
+        ],
+        vec![
+            n(60, 0, 300),
+            n(64, 0, 100),
+            n(67, 120, 220),
+            n(69, 360, 460),
+        ],
+        vec![n(60, 0, 1), n(72, 120000, 120001)],
+    ] {
+        let pins = vec![None; notes.len()];
+        let baseline = solve(&notes, &pins, &clock, None, DEFAULT).unwrap();
+        assert_eq!(
+            reference(&notes, &pins, &clock, 0),
+            Some((baseline.total_cost, baseline.path))
+        );
+        let (value, path) = reference(&notes, &pins, &clock, 1).unwrap();
+        assert!(valid(&notes, &pins, &path));
+        assert!(value >= baseline.total_cost);
+    }
+}
