@@ -113,6 +113,7 @@
   ],
   "private_summary_sha256": "a131750512ad235b645a85c829710c622dc38c3e45ea746838bc735d97a1491d",
   "pipeline_sha256": "1c4bfc25014c7e75b017d7186e30926ececb0f186c066dd0891c774a8aeecb69",
+  "python_version": "3.13.12",
   "within_recording": {
     "seed": 42,
     "replicates": 10000,
