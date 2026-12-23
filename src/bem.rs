@@ -5,6 +5,8 @@ pub mod history;
 #[allow(dead_code)]
 pub(crate) mod joint;
 mod window;
+#[cfg(test)]
+mod motion_research;
 use crate::{x, Note};
 use std::collections::HashMap;
 
