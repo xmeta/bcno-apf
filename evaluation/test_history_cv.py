@@ -195,6 +195,58 @@ class HistoryCV(unittest.TestCase):
             self.assertLess(max(abs(a - b) for a, b in zip(actual, table)), .501)
 
     @unittest.skipUnless(BIN, "BCNO_BIN not set")
+    def test_hand_candidates_rerank_midi(self):
+        from test_midi_cli import smf, EOT
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            model = train(BIN, [segment([2, 3, 4, 5, 5])] * 20, root)
+            src = root/"input.mid"
+            track = b"".join(bytes([0, 144, p, 64, 96, 128, p, 0]) for p in (60, 62))
+            src.write_bytes(smf(0, track + EOT))
+            dst = root/"out.json"
+            cmd = [BIN, src, dst, "--auto-hands", "--beam", "64", "--history-model", model]
+
+            def run(*options):
+                subprocess.run(cmd + list(options), check=True, capture_output=True)
+                result = json.loads(dst.read_bytes())
+                dst.unlink()
+                return result
+
+            default = run()
+            single = run("--hand-candidates", "1")
+            ranked = run("--hand-candidates", "8")
+            self.assertEqual(default["notes"], single["notes"])
+            self.assertNotEqual([n["hand"] for n in default["notes"]],
+                                [n["hand"] for n in ranked["notes"]])
+            detailed = run("--hand-candidates", "8", "--candidate-details",
+                           "--finger-bem-scale", "10", "--repeat-hand-weight", "250")
+            self.assertEqual(detailed["hand_candidate_scores"], ranked["hand_candidate_scores"])
+            for n in detailed["notes"]:
+                self.assertEqual(n["candidate_fingers"][detailed["selected_hand_candidate"]-1],
+                                 n["finger"] * (1 if n["hand"] == "right" else -1))
+            src.write_bytes(smf(0, track[:8] * 2 + EOT))
+            plain = run("--hand-candidates", "8", "--finger-bem-scale", "0")
+            repeat = run("--hand-candidates", "8", "--finger-bem-scale", "0",
+                         "--repeat-hand-weight", "250")
+            self.assertIn(1, repeat["repeat_hand_switches"])
+            self.assertEqual(repeat["hand_candidate_scores"],
+                             [s + 250 * c for s, c in zip(plain["hand_candidate_scores"],
+                                                          repeat["repeat_hand_switches"])])
+            scores = ranked["hand_candidate_scores"]
+            self.assertEqual(len(scores), 4)  # RR, RL, LR, LL despite finger variants
+            self.assertEqual(scores[0], single["hand_candidate_scores"][0])
+            self.assertEqual(scores.count(min(scores)), 2)
+            self.assertEqual(ranked["selected_hand_candidate"], scores.index(min(scores)) + 1)
+            self.assertEqual(ranked["refingering_cost"], min(scores))
+            for args in (cmd + ["--candidate-details"], cmd + ["--repeat-hand-weight", "2"],
+                         cmd + ["--finger-bem-scale", "11"],
+                         cmd[:-2] + ["--hand-candidates", "2"],
+                         cmd + ["--hand-candidates", "0"], cmd + ["--hand-candidates", "9"],
+                         cmd + ["--hand-candidates", "1", "--hand-candidates", "2"]):
+                self.assertNotEqual(subprocess.run(args, capture_output=True).returncode, 0)
+                self.assertFalse(dst.exists())
+
+    @unittest.skipUnless(BIN, "BCNO_BIN not set")
     def test_trained_model_changes_fingering(self):
         # An unusual but playable pattern, repeated until it outweighs BEM-1.
         with tempfile.TemporaryDirectory() as tmp:
@@ -210,7 +262,13 @@ class HistoryCV(unittest.TestCase):
             plain, learned = bcno(BIN)(notes), bcno(BIN, "--history-model", model)(notes)
             self.assertNotEqual(plain, learned)
             source.write_bytes((root/"0.xml").read_bytes())
-            for extra in (["--classic"], ["--auto-hands"], ["--context-model", model]):
+            joint = root/"joint.json"
+            subprocess.run([BIN, source, joint, "--auto-hands", "--history-model", model],
+                           check=True, capture_output=True)
+            data = json.loads(joint.read_bytes())
+            self.assertIn("refingering_cost", data)
+            self.assertEqual([n["finger"] for n in data["notes"]], [2, 3, 4, 5, 5])
+            for extra in (["--classic"], ["--context-model", model]):
                 run = subprocess.run([BIN, source, root/"out.xml", "--history-model", model, *extra],
                                      capture_output=True)
                 self.assertNotEqual(run.returncode, 0)
