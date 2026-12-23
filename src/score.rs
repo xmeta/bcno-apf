@@ -1045,6 +1045,9 @@ fn simultaneous_same_key_normalization() {
     assert!(annotate(&bad, false, None).is_err());
 }
 
+// Starts the XML comment that lists broken limits inside a MusicXML output.
+const RELAXATION_MARK: &str = "bcno-apf-relaxation-v1";
+
 /// Every place where the output breaks the hand limits, in written pitches.
 #[derive(Default)]
 struct RelaxationReport {
@@ -1093,12 +1096,28 @@ impl RelaxationReport {
         );
     }
 
+    fn is_empty(&self) -> bool {
+        self.released.is_empty() && self.stretched.is_empty()
+    }
+
+    fn fields(&self) -> String {
+        format!(
+            r#""ticks_per_quarter":{},"released":[{}],"stretched":[{}]"#,
+            self.divisions,
+            self.released.join(","),
+            self.stretched.join(",")
+        )
+    }
+
     /// Call right after creating `output`: if the report cannot be written, the
     /// output is removed again, so neither file is left without the other.
     fn write(&self, file: &str, input: &str, output: &str) -> Result<()> {
         self.try_write(file, input, output).map_err(|e| {
-            let _ = fs::remove_file(output);
-            format!("--relaxation-report {file}: {e}")
+            let kept = match fs::remove_file(output) {
+                Ok(()) => String::new(),
+                Err(e) => format!("; {output} was written and could not be removed: {e}"),
+            };
+            format!("--relaxation-report {file}: {e}{kept}")
         })
     }
 
@@ -1112,12 +1131,10 @@ impl RelaxationReport {
             Ok(format!("fnv1a64:{hash:016x}"))
         };
         let json = format!(
-            "{{\"schema\":\"relaxation-report-v1\",\"input\":\"{}\",\"output\":\"{}\",\"ticks_per_quarter\":{},\"released\":[{}],\"stretched\":[{}]}}\n",
+            "{{\"schema\":\"relaxation-report-v1\",\"input\":\"{}\",\"output\":\"{}\",{}}}\n",
             hash(input)?,
             hash(output)?,
-            self.divisions,
-            self.released.join(","),
-            self.stretched.join(",")
+            self.fields()
         );
         write_new_atomic(file, json.as_bytes())
     }
@@ -1228,6 +1245,19 @@ fn generate(
             if e.moved {
                 edits.push(staff_edit(e.xml, input, hand + 1)?);
             }
+        }
+    }
+    if !model.classic {
+        // The score itself always records broken limits, replacing older records.
+        for node in doc.root().children().filter(|n| n.is_comment()) {
+            if node.text().is_some_and(|t| t.starts_with(RELAXATION_MARK)) {
+                edits.push((node.range().start, node.range().end, String::new()));
+            }
+        }
+        if !report.is_empty() {
+            let at = doc.root_element().range().start;
+            let mark = format!("<!--{RELAXATION_MARK} {{{}}} -->", report.fields());
+            edits.push((at, at, mark));
         }
     }
     edits.sort_unstable_by_key(|edit| edit.0);
@@ -2222,5 +2252,16 @@ fn relaxed_fallback_is_shared_by_both_models() {
         let (out, count) = generate_quiet(xml, false, None, model(true)).unwrap();
         assert_eq!(count, 2);
         assert!(out.contains(">1</fingering>") && out.contains(">5</fingering>"));
+        let mark = r#"<!--bcno-apf-relaxation-v1 {"ticks_per_quarter":1,"released":[],"stretched":[{"hand":"right","onset_tick":0,"pitches":[60,77],"fingers":[1,5],"excess_semitones":2}]} --><score-partwise>"#;
+        assert!(out.starts_with(mark), "{out}");
+        // Solving the output again replaces the record instead of adding one.
+        assert_eq!(
+            generate_quiet(&out, false, None, model(true)).unwrap().0,
+            out
+        );
+        // A narrower chord needs no relaxation, so a stale record is dropped.
+        let narrow = out.replace("<step>F</step><octave>5", "<step>G</step><octave>4");
+        let (out, _) = generate_quiet(&narrow, false, None, model(true)).unwrap();
+        assert!(out.starts_with("<score-partwise>"), "{out}");
     }
 }

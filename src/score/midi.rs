@@ -173,8 +173,13 @@ pub(super) fn run(
     let mut file = fs::File::create_new(output).map_err(|e| e.to_string())?;
     writeln!(
         file,
-        r#"{{"ppqn":{},"notes":[{}]}}"#,
+        r#"{{"ppqn":{},{}"notes":[{}]}}"#,
         clock.divisions,
+        if report.is_empty() {
+            String::new()
+        } else {
+            format!(r#""relaxation":{{{}}},"#, report.fields())
+        },
         rows.into_iter().map(|r| r.4).collect::<Vec<_>>().join(",")
     )
     .map_err(|e| e.to_string())?;

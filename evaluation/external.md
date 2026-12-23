@@ -76,8 +76,13 @@ instruction the score itself does not show. `--relaxation-report FILE.json`
 lists each one: hand, pitch, finger, onset, written end and release tick, and
 for stretches the two pitches, fingers and excess semitones. Times are in ticks,
 with `ticks_per_quarter` given. The report names its input and output files by
-FNV-1a 64 hash, which identifies them but is not tamper-proof. The score and
-report are created together or not at all. The list is
+FNV-1a 64 hash, which identifies them but is not tamper-proof. If the report
+cannot be written, the score is removed and the command fails; if that removal
+fails too, the error says so. This is not crash-atomic: a crash between the two
+writes can leave a score without its report. The score is still marked, because
+every relaxed output lists the same broken limits itself: in a leading XML
+comment (`bcno-apf-relaxation-v1`) or, for MIDI input, in the JSON field
+`relaxation`. Software that rewrites a score may drop comments. The list is
 recomputed from note intervals without the search state, and the search result
 is rejected if the two disagree. `test_oracle.py` checks it against a separate
 Python enumeration, including that the total penalty is minimal.

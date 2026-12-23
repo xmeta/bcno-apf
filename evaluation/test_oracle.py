@@ -4,6 +4,7 @@ import os
 import subprocess
 import xml.etree.ElementTree as ET
 import random
+import re
 import tempfile
 import unittest
 from collections import Counter
@@ -265,6 +266,11 @@ class Oracle(unittest.TestCase):
                     for byte in file.read_bytes():
                         value = (value ^ byte) * 0x100000001b3 % 2**64
                     self.assertEqual(data[key], f"fnv1a64:{value:016x}")
+                # The score lists the same broken limits, or none at all.
+                mark = re.findall(r"<!--bcno-apf-relaxation-v1 (.*?) -->", out.read_text())
+                keys = ("ticks_per_quarter", "released", "stretched")
+                expected = [{k: data[k] for k in keys}] if data["released"] or data["stretched"] else []
+                self.assertEqual([json.loads(m) for m in mark], expected)
                 second = 2 * data["ticks_per_quarter"]
                 actual = (sorted((r["onset_tick"]//second, hand(r["pitch"]), r["release_tick"]//second)
                                  for r in data["released"]),
