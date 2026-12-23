@@ -367,3 +367,11 @@ MANO reconstruction requires separately authorized model assets.
 Pose estimates are not human fingering labels. Tune on training/validation only;
 evaluate on frozen independent human labels, including coverage and runtime.
 No performance gain is established by this protocol.
+
+### MIDI timeline for motion research
+
+Run `bcno-apf midi-timeline INPUT.mid OUTPUT.json` to export version 1
+note timestamps in seconds and ticks without fingering inference.
+The timeline integrates tempo changes from tick zero (default 120 BPM).
+End times represent MIDI Note Off, not pedal-extended acoustic duration.
+These timestamps alone do not establish synchronization with video or pose data.
