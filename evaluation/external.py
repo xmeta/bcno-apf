@@ -122,6 +122,14 @@ def without_fingering(root):
     return [(e.tag, sorted(e.attrib.items()), (e.text or "").strip()) for e in root.iter()]
 
 
+def unique(pairs):
+    """object_pairs_hook that refuses repeated JSON keys."""
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("repeated JSON key")
+    return result
+
+
 def path_breaks(notes, path):
     """Releases and stretches of a path from intervals alone, or None if illegal.
 
@@ -131,11 +139,10 @@ def path_breaks(notes, path):
     maxima = ((0,10,12,14,15), (0,0,5,7,10), (0,0,0,4,7),
               (0,0,0,0,5), (0,0,0,0,0))
     ends = [n[1] for n in notes]
-    released, stretched = [], []
+    released, stretched, sounding = [], [], []
     for i, (on, _, pitch) in enumerate(notes):
-        for j in range(i):
-            if ends[j] <= on:
-                continue
+        sounding = [j for j in sounding if ends[j] > on]
+        for j in sounding:
             step, rise = path[i] - path[j], pitch - notes[j][2]
             lo, hi = sorted((path[i], path[j]))
             low = 2 if (lo, hi) == (2, 5) else 1
@@ -149,6 +156,7 @@ def path_breaks(notes, path):
             elif not same_order or not low <= abs(rise) <= maxima[lo-1][hi-1]:
                 ends[j] = on
                 released.append((notes[j][0], notes[j][2], on))
+        sounding.append(i)
     return sorted(released), sorted(stretched)
 
 
@@ -189,7 +197,7 @@ def broken_limits(text, notes, fingers):
     if not marks and not released and not stretched:
         return 0, 0, 0
     match = re.fullmatch(r"-v1 (\{.*\}) ", marks[0]) if len(marks) == 1 else None
-    record = json.loads(match[1]) if match else None
+    record = json.loads(match[1], object_pairs_hook=unique) if match else None
     if (not released + stretched or type(record) is not dict
             or set(record) != {"ticks_per_quarter", "released", "stretched"}
             or json.dumps(record["ticks_per_quarter"]) != str(TICKS_PER_QUARTER)

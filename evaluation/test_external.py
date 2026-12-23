@@ -160,6 +160,16 @@ class ExternalTests(unittest.TestCase):
                 check(value)
         with self.assertRaises(ValueError):
             check(record, copies=2)
+        # The same release in the left hand, mirrored around 62.
+        left = dict(release, hand="left", pitch=64)
+        mark = "<!--bcno-apf-relaxation-v1 " + json.dumps(
+            dict(record, released=[left], stretched=[])) + " -->"
+        hand = [(0, 9, 64, 1), (4, 9, 45, 1)]
+        self.assertEqual(broken_limits(mark, hand, [1, 5]), (1, 0, 0))
+        for text in (mark.replace("left", "right"), mark.replace("64", "60"),
+                     mark.replace('"pitch": 64', '"pitch": 64, "pitch": 64')):
+            with self.assertRaises(ValueError):
+                broken_limits(text, hand, [1, 5])
         for text in ("<!--bcno-apf-relaxation-v2 {} -->", "<!--bcno-apf-relaxation-v1 {-->"):
             with self.assertRaises(ValueError):
                 broken_limits(text, notes, fingers)

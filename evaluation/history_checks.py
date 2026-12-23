@@ -1,11 +1,14 @@
-"""Two PianoVAM checks behind history.md: refitting the BEM-1 weights, and labels.
+"""PianoVAM checks behind history.md: BEM-1 weights, labels and the work manifest.
 
 refit   Nested search on training recordings. For each outer fold, coordinate
         search over the nine BEM-1 weights is scored on inner folds, then the
         chosen and default weights are scored once on the outer fold.
 labels  Agreement of automatic with human labels. No system is scored.
+works   Pitch sequences shared by each pair of training recordings, to compare
+        with the work manifest.
 """
 import argparse
+import itertools
 import json
 import random
 import tempfile
@@ -13,7 +16,7 @@ from multiprocessing import get_context
 from pathlib import Path
 
 from external import attempt, bcno, bootstrap, check_audit, digest, load, to_notes
-from history_cv import FOLDS, MIN_NOTES, WINDOWS, compositions, split, train, window_id
+from history_cv import FOLDS, MIN_NOTES, WINDOWS, load_works, split, train, window_id
 from pianovam import align, labelled_segments
 
 DEFAULT = (2, 2, 16, 3, 5, 12, 6, 2, 10)
@@ -46,10 +49,10 @@ def search(evaluate, rng, weights=DEFAULT):
 
 
 def refit_fold(task):
-    index, held, data, groups, binary = task
+    index, held, data, works, binary = task
     rng = random.Random(100 + index)
     rest = [k for k in sorted(data) if k not in held]
-    inner_folds = split({k: groups[k] for k in rest}, INNER_FOLDS, seed=100 + index)
+    inner_folds = split({k: works[k] for k in rest}, INNER_FOLDS, seed=100 + index)
     with tempfile.TemporaryDirectory() as tmp:
         root, record = Path(tmp), {}
 
@@ -88,22 +91,23 @@ def refit_fold(task):
                  windows(keys, INNER_WINDOWS, f"inner{j}", 7 + j)]
         weights, first, best = search(lambda w: accuracy(inner, w), rng)
         outer = windows(held, WINDOWS, "outer", index)
-        return dict(recordings=sorted(held), weights=weights, inner_default=first,
+        return dict(recordings={k: works[k] for k in sorted(held)},
+                    inner_folds=inner_folds, weights=weights, inner_default=first,
                     inner_refit=best, default=correct(outer, DEFAULT),
                     refit=correct(outer, weights), inputs=record)
 
 
-def refit(root, audit, binary):
+def refit(root, audit, manifest, binary):
     data = {key: list(labelled_segments(align(notes, auto)))
             for key, notes, auto, _ in load(root, audit, "train")}
-    groups = compositions(root, audit, data)
-    tasks = [(i, held, data, groups, binary) for i, held in enumerate(split(groups))]
+    works = load_works(root, audit, manifest, data)
+    tasks = [(i, held, data, works, binary) for i, held in enumerate(split(works))]
     with get_context("fork").Pool(FOLDS) as pool:
         folds = pool.map(refit_fold, tasks, chunksize=1)
     old = {k: v for f in folds for k, v in f["default"].items()}
     new = {k: v for f in folds for k, v in f["refit"].items()}
-    pieces = sorted({groups[k] for k in old})
-    labels, a, b = ([sum(t[k][i] for k in t if groups[k] == g) for g in pieces] for t, i in ((old, 0), (old, 1), (new, 1)))
+    pieces = sorted({works[k] for k in old})
+    labels, a, b = ([sum(t[k][i] for k in t if works[k] == g) for g in pieces] for t, i in ((old, 0), (old, 1), (new, 1)))
     return dict(labels=sum(labels), default=sum(a) / sum(labels), refit=sum(b) / sum(labels),
                 gain_ci95=bootstrap(b, a, labels), ahead=sum(y > x for x, y in zip(a, b)),
                 behind=sum(y < x for x, y in zip(a, b)), folds=folds)
@@ -122,26 +126,55 @@ def labels(root, audit):
             for key, _, auto, human in load(root, audit, "human")}
 
 
+def shared_sequences(pitches, works, length=8, distinct=5):
+    """Overlap of pitch sequences for every pair of recordings, largest first.
+
+    Each row: share of the smaller set, its size, same work or not, recordings.
+    Sequences with few distinct pitches, such as trills, are ignored.
+    """
+    sets = {}
+    for key, row in pitches.items():
+        grams = (tuple(row[i:i + length]) for i in range(len(row) - length + 1))
+        sets[key] = {g for g in grams if len(set(g)) >= distinct}
+    rows = []
+    for a, b in itertools.combinations(sorted(sets), 2):
+        size = min(len(sets[a]), len(sets[b]))
+        rows.append((len(sets[a] & sets[b]) / max(1, size), size, works[a] == works[b], a, b))
+    return sorted(rows, reverse=True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("check", choices=("refit", "labels"))
+    p.add_argument("check", choices=("refit", "labels", "works"))
     p.add_argument("root", type=Path)
     p.add_argument("audit", type=Path)
     p.add_argument("output", type=Path)
     p.add_argument("--binary", type=Path, help="required for refit")
+    p.add_argument("--works", type=Path, help="private work manifest, required except for labels")
     args = p.parse_args()
     before = digest(args.audit)
     audit = json.loads(args.audit.read_text(encoding="utf-8"))
     check_audit(args.root, audit)
-    result = dict(protocol=f"pianovam-history-{args.check}-v2", audit_sha256=before)
+    result = dict(protocol=f"pianovam-history-{args.check}-v3", audit_sha256=before)
     if args.check == "refit":
-        if not args.binary:
-            p.error("refit needs --binary")
+        if not args.binary or not args.works:
+            p.error("refit needs --binary and --works")
         binary = args.binary.resolve()
-        result.update(binary_sha256=digest(binary), **refit(args.root, audit, binary))
-        if digest(binary) != result["binary_sha256"]:
-            raise ValueError("binary changed during the run")
+        result.update(binary_sha256=digest(binary), works_sha256=digest(args.works))
+        result.update(refit(args.root, audit, args.works, binary))
+        if (digest(binary), digest(args.works)) != (result["binary_sha256"], result["works_sha256"]):
+            raise ValueError("binary or work manifest changed during the run")
+    elif args.check == "works":
+        if not args.works:
+            p.error("works needs --works")
+        pitches = {key: [k[3] for k, _ in sorted(notes, key=lambda n: n[0])]
+                   for key, notes, _, _ in load(args.root, audit, "train")}
+        works = load_works(args.root, audit, args.works, pitches)
+        rows = shared_sequences(pitches, works)
+        result.update(works_sha256=digest(args.works), pairs=rows, largest_share={
+            "same work": max(r[0] for r in rows if r[2]),
+            "different works": max(r[0] for r in rows if not r[2])})
     else:
         rows = labels(args.root, audit)
         result.update(recordings=rows, total={k: sum(r[k] for r in rows.values())
@@ -150,7 +183,7 @@ def main():
         raise ValueError("audit changed during the run")
     with args.output.open("x", encoding="utf-8") as f:
         json.dump(result, f, indent=2)
-    print(json.dumps({k: v for k, v in result.items() if k not in ("folds", "recordings")}, indent=2))
+    print(json.dumps({k: v for k, v in result.items() if k not in ("folds", "recordings", "pairs")}, indent=2))
 
 
 if __name__ == "__main__":

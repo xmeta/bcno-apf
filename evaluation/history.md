@@ -5,14 +5,27 @@ same exact search. `src/bem/history.rs` defines the two tables. Costs are
 natural-log probabilities with no fitted mixing weight: 100 units per nat, with
 the BEM-1 weights multiplied by 10.
 
-    python evaluation/history_cv.py ROOT split-audit.json target/release/bcno-apf out.json --chirality CLONE
+    python evaluation/history_cv.py ROOT split-audit.json works.json target/release/bcno-apf out.json --chirality CLONE
 
 The data are the 30 PianoVAM training recordings with automatic labels, split
-into five folds by composition. Up to 12 random windows of at least 25 notes are
-scored per recording: 28 recordings of 13 compositions have such windows, 11,970
+into five folds by work. Up to 12 random windows of at least 25 notes are
+scored per recording: 28 recordings of 13 works have such windows, 11,970
 notes in total.
 
-**Correction.** Until this version the folds split recordings, not compositions.
+`works.json` is a private manifest that names the work of each recording. It was
+checked by hand against the metadata, and any missing, extra or differently
+spelled entry stops the run; nothing is matched automatically. This run used
+SHA-256 `848f69e1ab71...`. The notes agree with it:
+
+    python evaluation/history_checks.py works ROOT split-audit.json out.json --works works.json
+
+Of 435 recording pairs, no two assigned to different works share more than 1.7% of
+their eight-note pitch sequences (3 of 178), while pairs of one work share up to
+41%. Some pairs of one work share none, such as separate improvisations by one
+player, so low overlap alone does not prove that works differ. "New work" below
+means new according to this manifest.
+
+**Correction.** Until this version the folds split recordings, not works.
 Pieces recorded several times, such as one with six recordings, were then in both
 training and scoring. That protocol gave 76.9% for BEM-1 + history, 74.4% for
 BEM-1 and 73.5% for the HMM, and a gain of +2.5 points that is not a gain on new
@@ -30,9 +43,9 @@ count as incorrect.
 | BEM-1 + history relaxed | 74.6% | 11,970 | 74.6% | 130 / 0 |
 | Nakamura HMM order 2 | 70.7% | 11,970 | 70.7% | not reported |
 
-No gain is shown on new compositions: BEM-1 + history relaxed is +0.4 points over
-BEM-1 relaxed (95% paired composition bootstrap -2.0 to +2.9, ahead on 7 of 13
-compositions). Against the HMM it is +3.9 (-0.8 to +7.1, ahead on 8 of 13). The
+No gain is shown on new works: BEM-1 + history relaxed is +0.4 points over
+BEM-1 relaxed (95% paired bootstrap over works -2.0 to +2.9, ahead on 7 of 13
+works). Against the HMM it is +3.9 (-0.8 to +7.1, ahead on 8 of 13). The
 HMM has no hand limits.
 
 What is minimized: the BEM-1 cost times 10, plus the history cost, plus, only in
@@ -61,14 +74,14 @@ Limits:
 
 ## Refitting the BEM-1 weights: no gain shown
 
-    python evaluation/history_checks.py refit ROOT split-audit.json out.json --binary target/release/bcno-apf
+    python evaluation/history_checks.py refit ROOT split-audit.json out.json --binary target/release/bcno-apf --works works.json
 
 The default weights were set by hand before the history model existed. A nested
 search tests whether they should change: in each outer fold, coordinate search
 over the nine weights, scored on inner folds, then one score on the outer fold.
-Inner and outer folds both split compositions. Refitted weights reach 74.7%
-against 74.6% (95% paired composition bootstrap -1.2 to +1.2 points; ahead on 8
-compositions, behind on 5; 11,970 notes). The folds picked these weights:
+Inner and outer folds both split works. Refitted weights reach 74.7%
+against 74.6% (95% paired bootstrap over works -1.2 to +1.2 points; ahead on 8
+works, behind on 5; 11,970 notes). The folds picked these weights:
 
     2 1  8  2  0 12 0 2 20
     4 4 16  3  5 12 0 2 10
