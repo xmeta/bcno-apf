@@ -470,4 +470,11 @@ uses an exclusive upper sentinel of 1000000. These are descriptive
 parameter-space results, not calibrated anatomical speeds or causal
 evidence. No raw observations or recording identifiers are published.
 Source: https://zenodo.org/records/13297386.
-Aggregate exporter: python evaluation/pianomotion_density.py PRIVATE_SUMMARY.json
+Aggregate exporter: python evaluation/pianomotion_density.py PRIVATE_SUMMARY.json PRIVATE_PIPELINE.py
+
+Within-recording contrasts subtract each recording's zero-onset stratum
+median from its other stratum medians. Units are raw rotation parameter
+rad/s. Bootstrap resamples recordings (10000 replicates, seed 42,
+order statistics 250 and 9750); composition/performer dependence and
+multiple comparisons are not adjusted. Hashes identify private inputs,
+not independently verified provenance.
