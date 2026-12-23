@@ -2,8 +2,9 @@
 
 `read` gives the rows of for_elise.label_piece: (onset, offset, pitch, left, finger),
 in seconds at a steady 120 quarter notes a minute, with finger 0 for no fingering.
-The upper staff is taken as the right hand and the lower as the left. Repeats are not
-played out. Anything this cannot read with certainty is refused.
+The upper staff is taken as the right hand and the lower as the left. That is a
+convention: notation can cross the staves, so `left` is the staff, not an observed hand.
+Repeats are not played out. Anything this cannot read with certainty is refused.
 """
 import io
 import xml.etree.ElementTree as ET
@@ -41,12 +42,17 @@ def member(archive, name):
 
 
 def parse(data):
-    if b"<!ENTITY" in data or b"<\0!\0E\0N\0T\0I\0T\0Y" in data:
-        raise Unreadable("entity declaration")
+    """The root element of UTF-8 or UTF-16 XML that declares no entities."""
+    if len(data) > MAX_XML:
+        raise Unreadable("score too large")
+    wide = data[:2] in (b"\xff\xfe", b"\xfe\xff")
     try:
-        return ET.fromstring(data)
-    except ET.ParseError as error:
-        raise Unreadable("not XML") from error
+        text = data.decode("utf-16" if wide else "utf-8-sig")
+        if "<!ENTITY" in text or "\0" in text:
+            raise Unreadable("entity declaration or null character")
+        return ET.fromstring(text)
+    except (UnicodeDecodeError, ET.ParseError) as error:
+        raise Unreadable("not UTF-8 or UTF-16 XML") from error
 
 
 def number(element, tag, default=None):
@@ -106,22 +112,19 @@ def piano_part(root):
 
 def read(data):
     """Rows of a MusicXML document (bytes), in time order."""
-    rows, open_ties = [], {}
+    rows = []
+    open_ties = {}  # (pitch, staff): row
     start = Fraction(0)  # of the measure, in quarter notes
     divisions = None
     for measure in piano_part(parse(data)).findall("measure"):
-        now = longest = chord = Fraction(0)
+        now = longest = Fraction(0)
+        chord = None  # onset of the note that a chord member would join
         for item in measure:
-            if item.tag == "attributes":
-                if item.find("divisions") is not None:
-                    divisions = number(item, "divisions")
-                    if divisions <= 0:
-                        raise Unreadable("invalid divisions")
-                continue
-            if item.tag not in ("note", "backup", "forward"):
-                continue
-            if item.tag == "note" and (item.find("grace") is not None
-                                       or item.find("cue") is not None):
+            if item.tag == "attributes" and item.find("divisions") is not None:
+                divisions = number(item, "divisions")
+                if divisions <= 0:
+                    raise Unreadable("invalid divisions")
+            if item.tag not in ("note", "backup", "forward") or item.find("grace") is not None:
                 continue
             if divisions is None:
                 raise Unreadable("missing divisions")
@@ -129,33 +132,45 @@ def read(data):
             if length < 0:
                 raise Unreadable("negative duration")
             if item.tag != "note":
+                chord = None
                 now += length if item.tag == "forward" else -length
                 if now < 0:
                     raise Unreadable("backup before the measure")
                 longest = max(longest, now)
                 continue
-            if item.find("chord") is None:
-                chord = now
-                now += length
-                longest = max(longest, now)
             p = pitch(item)
-            if p is None or not length:
+            if item.find("chord") is None:
+                onset = now
+                now += length
+                chord = None if p is None else onset
+            elif chord is None or p is None:
+                raise Unreadable("chord member without a chord")
+            else:
+                onset = chord
+            longest = max(longest, onset + length)
+            if p is None or not length or item.find("cue") is not None:
                 continue
             staff = (item.findtext("staff") or "1").strip()
             if staff not in ("1", "2"):
                 raise Unreadable("invalid staff")
-            on, off = start + chord, start + chord + length
+            on, off = start + onset, start + onset + length
             ties = {t.get("type") for t in item.findall("tie")}
-            key = p, (item.findtext("voice") or "1").strip()
-            held = open_ties.pop(key, None) if "stop" in ties else None
-            if held is not None and rows[held][1] == on:
+            key = p, staff
+            if "stop" in ties:
+                held = open_ties.pop(key, None)
+                if held is None or rows[held][1] != on:
+                    raise Unreadable("tie without its first note")
                 rows[held][1] = off  # the same press goes on
             else:
                 held = len(rows)
                 rows.append([on, off, p, int(staff == "2"), finger(item)])
             if "start" in ties:
+                if key in open_ties:
+                    raise Unreadable("two ties on one key")
                 open_ties[key] = held
         start += longest
+    if open_ties:
+        raise Unreadable("tie without its last note")
     return merge(rows)
 
 

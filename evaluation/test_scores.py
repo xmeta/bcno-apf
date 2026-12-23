@@ -1,7 +1,9 @@
 import io
 import unittest
 import zipfile
+from unittest import mock
 
+import scores
 from scores import Unreadable, read, unpack
 
 
@@ -39,6 +41,48 @@ class ScoreTests(unittest.TestCase):
                           note("C", 4, 4, fingering=[1])))
         self.assertEqual(rows, [(0, 2, 60, 0, 2), (2, 3, 60, 0, 1)])
 
+    def test_ties_are_matched_or_refused(self):
+        start, stop = '<tie type="start"/>', '<tie type="stop"/>'
+        low = dict(staff=2)
+        # A tie may end in another voice of the staff, but not on the other staff.
+        self.assertEqual(read(score(note("C", 4, 4, start), note("C", 4, 4, stop, voice=2))),
+                         [(0, 2, 60, 0, 0)])
+        for measures in (
+                [note("C", 4, 4, stop)], [note("C", 4, 4, start)],
+                [note("C", 4, 4, start), note("C", 4, 4, stop, **low)],
+                [note("C", 4, 2, start) + note("D", 4, 2), note("C", 4, 4, stop)],
+                [note("C", 4, 4, start) + BACK + note("C", 4, 4, start, voice=2),
+                 note("C", 4, 4, stop)]):
+            with self.assertRaises(Unreadable):
+                read(score(*measures))
+
+    def test_chord_context(self):
+        # The longer chord member sets the length of the measure.
+        rows = read(score(note("C", 4, 2) + note("E", 4, 4, chord=True), note("G", 4, 4)))
+        self.assertEqual(rows, [(0, .5, 60, 0, 0), (0, 1, 64, 0, 0), (1, 2, 67, 0, 0)])
+        rest = "<note><rest/><duration>2</duration></note>"
+        member = note("E", 4, 4, chord=True)
+        for measures in ([member], [note("C", 4, 4) + BACK + member], [rest + member],
+                         [note("C", 4, 4), member],
+                         [note("C", 4, 2) + "<forward><duration>2</duration></forward>" + member]):
+            with self.assertRaises(Unreadable):
+                read(score(*measures))
+
+    def test_cue_takes_time(self):
+        cue = "<note><cue/><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration></note>"
+        self.assertEqual(read(score(cue + note("C", 4, 2))), [(.5, 1, 60, 0, 0)])
+
+    def test_encodings_and_size(self):
+        text = score(note("C", 4, 4)).decode()
+        entity = '<!DOCTYPE a [<!ENTITY b "c">]>' + text
+        for encoding in ("utf-8", "utf-8-sig", "utf-16"):
+            self.assertEqual(len(read(text.encode(encoding))), 1)
+        for encoding in ("utf-8", "utf-16", "utf-16-be", "utf-16-le"):
+            with self.assertRaises(Unreadable):
+                read(entity.encode(encoding))
+        with mock.patch.object(scores, "MAX_XML", 100), self.assertRaises(Unreadable):
+            read(text.encode())
+
     def test_grace_and_rest(self):
         grace = "<note><grace/><pitch><step>D</step><octave>4</octave></pitch></note>"
         rest = "<note><rest/><duration>2</duration></note>"
@@ -64,7 +108,6 @@ class ScoreTests(unittest.TestCase):
                 score(note("C", 4, 4), staves=1), score(note("C", 9, 4)),
                 score(note("C", 4, 4, alter=".5")), score(BACK),
                 score(note("C", 4, 4) + BACK + note("C", 4, 4, staff=2)),
-                b'<!DOCTYPE a [<!ENTITY b "c">]>' + score(note("C", 4, 4)),
                 score(note("C", 4, 4)).replace(b"<divisions>2</divisions>", b"")):
             with self.assertRaises(Unreadable):
                 read(data)
