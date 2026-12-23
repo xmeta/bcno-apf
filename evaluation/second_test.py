@@ -2,6 +2,10 @@
 
 The rules are in second_test.md. --rehearse scores training material instead, to test
 this code; its numbers mean nothing.
+
+The test was scored once, on 2026-12-23, and its material is spent. The final scoring
+is therefore refused: a repeat could no longer be told apart from a second try. The code
+that scored it is kept below, as it ran, for the record.
 """
 import argparse
 import json
@@ -21,6 +25,7 @@ from pianovam_human import windows
 from recurrent_model import load as load_training
 
 SYSTEM = "BEM-1 + recurrent"
+SPENT = True  # scored at commit e70c23d; see second_test.md
 HELD = (6, 12, 13, 14)  # FurElise pianists, drawn by random.Random(0).sample(range(15), 4)
 SCALES = "fe046"  # scales also occur in training
 PASSAGE = 300  # notes
@@ -155,6 +160,9 @@ def main():
     p.add_argument("--repeat", metavar="REASON", help="rerun after a run that never scored")
     p.add_argument("--jobs", type=int, default=4)
     args = p.parse_args()
+    if SPENT and not (args.fit or args.rehearse):
+        p.error("the second final test was scored on 2026-12-23 and is spent; "
+                "only --fit and --rehearse may run")
     works = json.loads(args.works.read_text(encoding="utf-8"))
     data = load_training(args.pianovam, args.for_elise, works)
     clones = {k: getattr(args, k).resolve() for k in ("chirality", "argnn")}

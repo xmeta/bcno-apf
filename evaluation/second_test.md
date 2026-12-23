@@ -69,6 +69,11 @@ now used, and cannot serve as a final test again.
     python evaluation/second_test.py PIANOVAM FOR_ELISE works.json BINARY recurrent.model window.model rivals.pickle CHIRALITY ARGNN out.json --fit
     python evaluation/second_test.py (the same arguments)
 
+The second command is now refused, since the material is spent. Only `--fit` and
+`--rehearse` still run. The run log allowed a repeat after a run that never recorded
+scores, and it recorded scores only once both sets were scored; the refusal closes that
+path for this protocol. The run here scored both sets on its first start.
+
 ## Rules
 
 Fixed before any system was scored for this test (commit `e093d16`). The script is `second_test.py`,

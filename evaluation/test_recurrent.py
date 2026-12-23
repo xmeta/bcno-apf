@@ -293,6 +293,18 @@ class Recurrent(unittest.TestCase):
             Arrays(io.BytesIO(pickle.dumps(os.system))).load()
 
     @unittest.skipUnless(HAS_TORCH, "requires torch")
+    def test_spent_second_test_refuses_final_scoring(self):
+        from unittest import mock
+
+        import second_test
+        names = [str(Path("missing")/n) for n in "abcdefghij"]
+        for extra in ([], ["--repeat", "again"]):
+            with mock.patch("sys.argv", ["second_test.py", *names, *extra]), \
+                    mock.patch("sys.stderr"), self.assertRaises(SystemExit) as stop:
+                second_test.main()
+            self.assertEqual(stop.exception.code, 2)
+
+    @unittest.skipUnless(HAS_TORCH, "requires torch")
     def test_second_test_refuses_overlap_and_counts_failures(self):
         from second_test import SYSTEM, check_separation, passages, score, summarize
         works = {k: dict(work=w, train=t) for k, w, t in (

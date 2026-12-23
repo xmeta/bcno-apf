@@ -15,9 +15,14 @@ Every member read from the archive is bounded in size and checked against the
 CRC of the archive's directory. Its SHA-256 is kept beside the converted file in
 DEST/NNN.json, and a converted file is reused only when that record still matches
 the archive and the file; a copy made before these records existed is fetched
-again. `label` refuses a copy whose files do not match their records. The motion
-pickle is converted in a separate process with limited memory and time, and that
-process accepts numpy arrays only.
+again. `label` refuses a copy whose files do not match their records. Members are
+streamed to disk in bounded chunks, and the number of pieces handled at once is set
+so that their memory limits fit in MEMORY_BUDGET.
+
+The motion pickle is converted in a separate process with limited memory and time,
+and that process accepts numpy arrays only. This is not a security sandbox: the
+process has the same files and network as the user. Run `fetch` only on the pinned
+revision of the upstream corpus, a source trusted to this extent.
 
 Each note's finger is chosen on its own, so two notes that sound together can get
 the same finger of the same hand. `audit` counts such notes. The labels were made
@@ -56,8 +61,10 @@ NEAR = CLEAR = .004  # metres: largest miss of the finger, smallest lead over th
 MAX_MEMBER = 4 << 30
 MAX_DIRECTORY_READ = 64 << 20
 MAX_METADATA = 16 << 20
-# Limits of the process that unpickles one motion file.
-CONVERT_MEMORY, CONVERT_SECONDS = 16 << 30, 1800
+# Limits of the process that unpickles one motion file, and of all pieces at once.
+CONVERT_MEMORY, CONVERT_SECONDS = 8 << 30, 1800
+MEMORY_BUDGET = 24 << 30
+CHUNK = 64 << 20  # bytes of the archive requested, and inflated, at a time
 PIECE = re.compile(r"\d{3}")
 ARRAYS = {("numpy", "ndarray"), ("numpy", "dtype")} | {
     (f"numpy.{core}.{module}", name) for core in ("core", "_core") for module, name in (
@@ -138,30 +145,56 @@ def entry(info):
                 method=info.compress_type, size=info.file_size, crc=info.CRC)
 
 
-def inflate(data, method, size, crc):
-    """Contents of a member, refused unless its size and CRC are the directory's."""
-    if method == zipfile.ZIP_DEFLATED:
-        inflater = zlib.decompressobj(-15)
-        out = inflater.decompress(data, size + 1)
-        if len(out) > size or not inflater.eof or inflater.unconsumed_tail:
+def inflate(chunks, method, size, crc, out):
+    """Write a member's contents to `out` from its compressed `chunks`.
+
+    Refused unless its size and CRC are the directory's. At most CHUNK bytes of
+    output are held at a time. Returns the SHA-256 of the contents.
+    """
+    digest, check, total = hashlib.sha256(), 0, 0
+    inflater = zlib.decompressobj(-15) if method == zipfile.ZIP_DEFLATED else None
+
+    def emit(block):
+        nonlocal check, total
+        total += len(block)
+        if total > size:
             raise ValueError("member larger than its directory entry")
-        data = out
-    if len(data) != size or zlib.crc32(data) != crc:
+        digest.update(block)
+        check = zlib.crc32(block, check)
+        out.write(block)
+
+    for chunk in chunks:
+        if inflater is None:
+            emit(chunk)
+            continue
+        if inflater.eof and chunk:
+            raise ValueError("data after the end of the member")
+        while True:  # also drains output held back by the CHUNK limit
+            block = inflater.decompress(chunk, CHUNK)
+            emit(block)
+            chunk = inflater.unconsumed_tail
+            if not chunk and len(block) < CHUNK:
+                break
+    if inflater is not None and (not inflater.eof or inflater.unused_data):
+        raise ValueError("member is cut short or has trailing data")
+    if total != size or check != crc:
         raise ValueError("member does not match its CRC")
-    return data
+    return digest.hexdigest()
 
 
-def member(m):
-    """Contents of the member that `entry` described."""
+def member(m, target):
+    """Write the member that `entry` described to `target`; its SHA-256."""
     header = get(m["offset"], 30)
     if header[:4] != b"PK\x03\x04":
         raise ValueError("no local header at the member's offset")
-    data = get(m["offset"] + 30 + sum(struct.unpack("<HH", header[26:30])), m["compressed"])
-    return inflate(data, m["method"], m["size"], m["crc"])
-
-
-def sha256(data):
-    return hashlib.sha256(data).hexdigest()
+    start = m["offset"] + 30 + sum(struct.unpack("<HH", header[26:30]))
+    chunks = (get(at, min(CHUNK, start + m["compressed"] - at))
+              for at in range(start, start + m["compressed"], CHUNK))
+    part = target.with_name(target.name + ".part")
+    with part.open("wb") as out:
+        found = inflate(chunks, m["method"], m["size"], m["crc"], out)
+    part.rename(target)
+    return found
 
 
 def file_sha256(path):
@@ -201,11 +234,10 @@ def convert(source, target):
     np.savez(target, **joints(data))
 
 
-def isolated_convert(raw, target):
-    """Convert `raw` motion pickle bytes to an npz in a limited child process."""
-    with tempfile.TemporaryDirectory() as work:
-        source = Path(work)/"motion.pkl"
-        source.write_bytes(raw)
+def isolated_convert(source, target):
+    """Convert the motion pickle at `source` to an npz in a limited child process."""
+    source, target = Path(source).resolve(), Path(target).resolve()
+    with tempfile.TemporaryDirectory(dir=target.parent) as work:
         done = subprocess.run([sys.executable, str(Path(__file__).resolve()), "convert",
                                str(source), str(target)], preexec_fn=limits,
                               timeout=CONVERT_SECONDS + 60, cwd=work, capture_output=True,
@@ -240,13 +272,17 @@ def fetch_piece(task):
     members = {"motion.pkl": motion, "midi.mid": midi}
     if provenance(dest, piece, members) is not None:
         return
-    for stale in (f"{piece}.json", f"{piece}.npz", f"{piece}.mid"):
+    for stale in (f"{piece}.json", f"{piece}.npz", f"{piece}.mid", f"{piece}.mid.part",
+                  f"{piece}.motion.pkl", f"{piece}.motion.pkl.part", f"{piece}.part.npz"):
         (dest/stale).unlink(missing_ok=True)
-    music, raw = member(midi), member(motion)
-    digests = {"midi.mid": sha256(music), "motion.pkl": sha256(raw)}
+    raw = dest/f"{piece}.motion.pkl"
     part = dest/f"{piece}.part.npz"
-    isolated_convert(raw, part)
-    (dest/f"{piece}.mid").write_bytes(music)
+    try:
+        digests = {"midi.mid": member(midi, dest/f"{piece}.mid"),
+                   "motion.pkl": member(motion, raw)}
+        isolated_convert(raw, part)
+    finally:
+        raw.unlink(missing_ok=True)
     part.rename(dest/f"{piece}.npz")
     files = {name: file_sha256(dest/name) for name in (f"{piece}.mid", f"{piece}.npz")}
     (dest/f"{piece}.json").write_text(json.dumps(dict(
@@ -270,6 +306,11 @@ def pieces_of(infos):
     return found
 
 
+def workers(jobs):
+    """Pieces handled at once, so that their memory limits fit the budget."""
+    return max(1, min(jobs, MEMORY_BUDGET // (CONVERT_MEMORY + 2*CHUNK)))
+
+
 def fetch(dest, jobs=5):
     dest.mkdir(exist_ok=True)
     with urllib.request.urlopen(URL + "metadata.json", timeout=60) as response:
@@ -279,7 +320,7 @@ def fetch(dest, jobs=5):
     if ids != set(found):
         raise ValueError("metadata and archive list different pieces")
     (dest/"metadata.json").write_bytes(metadata)
-    with ProcessPoolExecutor(jobs) as pool:
+    with ProcessPoolExecutor(workers(jobs)) as pool:
         list(pool.map(fetch_piece, ((dest, k, v["motion.pkl"], v["midi.mid"])
                                     for k, v in sorted(found.items()))))
 

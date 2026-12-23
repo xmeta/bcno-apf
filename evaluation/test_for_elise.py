@@ -1,6 +1,9 @@
+import hashlib
 import io
 import json
+import os
 import pickle
+import struct
 import tempfile
 import unittest
 import zipfile
@@ -21,18 +24,46 @@ def deflated(data):
     return z.compress(data) + z.flush()
 
 
+def inflated(chunks, method, size, crc):
+    out = io.BytesIO()
+    digest = for_elise.inflate(chunks, method, size, crc, out)
+    return out.getvalue(), digest
+
+
 class Member(unittest.TestCase):
     def test_deflated_member_must_match_size_and_crc(self):
         data = b"motion" * 100
         packed = deflated(data)
-        self.assertEqual(for_elise.inflate(packed, zipfile.ZIP_DEFLATED, len(data),
-                                           zlib.crc32(data)), data)
+        crc = zlib.crc32(data)
+        pieces = [packed[:3], packed[3:9], packed[9:]]
+        got, digest = inflated(pieces, zipfile.ZIP_DEFLATED, len(data), crc)
+        self.assertEqual(got, data)
+        self.assertEqual(digest, hashlib.sha256(data).hexdigest())
         with self.assertRaises(ValueError):
-            for_elise.inflate(packed, zipfile.ZIP_DEFLATED, len(data), zlib.crc32(data) ^ 1)
+            inflated([packed], zipfile.ZIP_DEFLATED, len(data), crc ^ 1)
         with self.assertRaises(ValueError):  # more than the directory says: not read out
-            for_elise.inflate(packed, zipfile.ZIP_DEFLATED, len(data) - 1, zlib.crc32(data))
+            inflated([packed], zipfile.ZIP_DEFLATED, len(data) - 1, crc)
+        with self.assertRaises(ValueError):  # cut short
+            inflated([packed[:-3]], zipfile.ZIP_DEFLATED, len(data), crc)
+        with self.assertRaises(ValueError):  # trailing data
+            inflated([packed, b"more"], zipfile.ZIP_DEFLATED, len(data), crc)
         with self.assertRaises(ValueError):
-            for_elise.inflate(data, zipfile.ZIP_STORED, len(data) + 1, zlib.crc32(data))
+            inflated([data], zipfile.ZIP_STORED, len(data) + 1, crc)
+
+    def test_output_is_held_in_bounded_blocks(self):
+        data = bytes(range(256)) * 4096
+        packed = deflated(data)
+        sizes = []
+
+        class Out(io.BytesIO):
+            def write(self, block):
+                sizes.append(len(block))
+                return super().write(block)
+
+        with mock.patch.object(for_elise, "CHUNK", 1000):
+            for_elise.inflate([packed], zipfile.ZIP_DEFLATED, len(data), zlib.crc32(data), Out())
+        self.assertLessEqual(max(sizes), 1000)
+        self.assertEqual(sum(sizes), len(data))
 
     def test_ranges_are_bounded(self):
         with self.assertRaises(ValueError):
@@ -47,9 +78,36 @@ class Member(unittest.TestCase):
 
     def test_member_needs_a_local_header(self):
         m = dict(offset=0, compressed=4, method=zipfile.ZIP_STORED, size=4, crc=0)
-        with mock.patch.object(for_elise, "get", return_value=b"\0" * 30):
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(for_elise, "get", return_value=b"\0" * 30):
             with self.assertRaises(ValueError):
-                for_elise.member(m)
+                for_elise.member(m, Path(d)/"x")
+
+    def test_member_is_streamed_in_chunks_to_its_file(self):
+        data = b"midi" * 1000
+        packed = deflated(data)
+        archive = b"PK\x03\x04" + b"\0" * 22 + struct.pack("<HH", 2, 0) + b"ab" + packed
+        asked = []
+
+        def get(start, size):
+            asked.append(size)
+            return archive[start:start + size]
+
+        m = dict(offset=0, compressed=len(packed), method=zipfile.ZIP_DEFLATED,
+                 size=len(data), crc=zlib.crc32(data))
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(for_elise, "get", get), \
+                mock.patch.object(for_elise, "CHUNK", 16):
+            target = Path(d)/"001.mid"
+            self.assertEqual(for_elise.member(m, target), hashlib.sha256(data).hexdigest())
+            self.assertEqual(target.read_bytes(), data)
+            self.assertEqual(sorted(p.name for p in Path(d).iterdir()), ["001.mid"])
+        self.assertLessEqual(max(asked[1:]), 16)
+
+    def test_workers_fit_the_memory_budget(self):
+        n = for_elise.workers(5)
+        self.assertGreaterEqual(n, 1)
+        self.assertLessEqual(n * (for_elise.CONVERT_MEMORY + 2 * for_elise.CHUNK),
+                             for_elise.MEMORY_BUDGET)
 
 
 def info(name, method=zipfile.ZIP_DEFLATED, size=10):
@@ -95,18 +153,35 @@ class Conversion(unittest.TestCase):
 
     def test_converts_in_a_child_process(self):
         with tempfile.TemporaryDirectory() as d:
-            target = Path(d)/"001.part.npz"
-            for_elise.isolated_convert(self.motion(), target)
+            source, target = Path(d)/"001.motion.pkl", Path(d)/"001.part.npz"
+            source.write_bytes(self.motion())
+            for_elise.isolated_convert(source, target)
             with np.load(target, allow_pickle=False) as data:
                 self.assertEqual(data["left"].shape, (4, 21, 3))
+
+    def test_relative_paths_are_resolved(self):
+        with tempfile.TemporaryDirectory() as d:
+            here = os.getcwd()
+            os.chdir(d)
+            try:
+                Path("dest").mkdir()
+                Path("dest/001.motion.pkl").write_bytes(self.motion())
+                for_elise.isolated_convert(Path("dest/001.motion.pkl"), Path("dest/001.part.npz"))
+                self.assertTrue(Path("dest/001.part.npz").exists())
+                self.assertEqual(sorted(p.name for p in Path("dest").iterdir()),
+                                 ["001.motion.pkl", "001.part.npz"])
+            finally:
+                os.chdir(here)
 
     def test_refuses_anything_but_arrays(self):
         class Call:
             def __reduce__(self):
                 return (print, ("ran",))
         with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(Exception):
-                for_elise.isolated_convert(pickle.dumps({"left": Call()}), Path(d)/"x.npz")
+            source = Path(d)/"x.pkl"
+            source.write_bytes(pickle.dumps({"left": Call()}))
+            with self.assertRaises(ValueError):
+                for_elise.isolated_convert(source, Path(d)/"x.npz")
 
     def test_refuses_bad_joints(self):
         with self.assertRaises(ValueError):
