@@ -2,6 +2,8 @@
 
 Maximize cardinality, then minimize total absolute offset. Inputs are sorted
 within one pitch. The cell budget bounds quadratic traceback storage.
+With audit=True, exact distinct solution counts use arbitrary-precision integers;
+the cell budget does not bound their bit complexity.
 """
 def optimal_match(left, right, tolerance=50000, max_cells=1000000, *, audit=False):
     if type(tolerance) is not int or tolerance <= 0:
@@ -18,10 +20,10 @@ def optimal_match(left, right, tolerance=50000, max_cells=1000000, *, audit=Fals
         raise ValueError("cell budget exceeded")
     trace = bytearray((n + 1) * (m + 1))
     prev = [(0, 0)] * (m + 1)
-    ways = [1] * (m + 1)
+    ways = [1] * (m + 1) if audit else None
     for i, t in enumerate(left, 1):
         cur = [(0, 0)]
-        next_ways = [1]
+        next_ways = [1] if audit else None
         for j, u in enumerate(right, 1):
             best, action = prev[j], 1
             if cur[j-1] > best:
@@ -32,15 +34,16 @@ def optimal_match(left, right, tolerance=50000, max_cells=1000000, *, audit=Fals
                 candidate = (k+1, neg-d)
                 if candidate >= best:
                     best, action = candidate, 3
-            # Skip-left and skip-right overlap exactly in the diagonal
-            # subproblem; match-ending solutions are disjoint from both.
-            count = (ways[j] if prev[j] == best else 0)
-            count += next_ways[j-1] if cur[j-1] == best else 0
-            if prev[j-1] == best:
-                count -= ways[j-1]
-            if d < tolerance and candidate == best:
-                count += ways[j-1]
-            next_ways.append(count)
+            if audit:
+                # Skip-left and skip-right overlap exactly in the diagonal
+                # subproblem; match-ending solutions are disjoint from both.
+                count = (ways[j] if prev[j] == best else 0)
+                count += next_ways[j-1] if cur[j-1] == best else 0
+                if prev[j-1] == best:
+                    count -= ways[j-1]
+                if d < tolerance and candidate == best:
+                    count += ways[j-1]
+                next_ways.append(count)
             cur.append(best)
             trace[i*(m+1)+j] = action
         prev = cur

@@ -27,6 +27,7 @@ class MatchingTests(unittest.TestCase):
             for b in seqs:
                 for tolerance in (1,2,4):
                     pairs, count = optimal_match(a,b,tolerance,audit=True)
+                    self.assertEqual(pairs, optimal_match(a,b,tolerance))
                     self.assertEqual(pairs, sorted(set(pairs)))
                     self.assertTrue(all(i<k and j<l for (i,j),(k,l) in zip(pairs,pairs[1:])))
                     offsets = [abs(a[i]-b[j]) for i,j in pairs]
