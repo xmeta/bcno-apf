@@ -36,7 +36,7 @@ What limits this result:
   the training labels, so a bias of that method would favour every system trained on them.
 - The published networks were made for scores. Their fine-tuning was tried with one setting
   on development data; it did not help everywhere, and a better recipe may exist.
-- Pieces overlap other corpora: whether the published networks saw these works is unknown.
+- Whether the published networks saw these works in their own training is unknown.
 
 With grouped onsets, 7 of the 362 passages of the pianists set failed, the same ones for
 all three BEM-1 systems, and count as incorrect. Each holds six notes attacked together
