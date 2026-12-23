@@ -92,7 +92,25 @@ cargo run --release -- train-context model.bem2 piece1.musicxml --next piece2.mu
 
     python evaluation/window_model.py PIANOVAM_ROOT split-audit.json model.window
 
-どちらのモデルでも、手の制約と、解がないときの緩和の条件は変わりません。
+曲全体を読む再帰型ニューラルネットも使えます。いまのところ一致率が最も高い方式です。学習データの準備を含む手順は[評価記録](evaluation/history.md)にあります。
+
+    python evaluation/recurrent_model.py PIANOVAM FOR_ELISE works.json model.recurrent
+    bcno-apf input.musicxml output.musicxml --history-model model.recurrent
+
+採点前に規則を固定し、1回だけ採点した第2回最終テストの一致率は次のとおりです（演奏どおりの打鍵時刻）。
+
+| 方式 | 人手ラベル（11曲・1,800音） | 未使用の奏者4人（52曲・80,968音） |
+|---|---:|---:|
+| BEM-1＋再帰型ネット | 77.8% | 79.0% |
+| BEM-1＋前後4音のネット | 74.9% | 76.4% |
+| BEM-1 | 69.1% | 71.0% |
+| 中村HMM 2次 | 68.8% | 69.1% |
+| ArGNN（同じデータで再学習） | 68.2% | 68.0% |
+| ArLSTM（同じデータで再学習） | 67.8% | 67.7% |
+
+どの方式との差も95%区間が0を上回りました。ただし、標準ベンチマークのPIGでの結果ではなく、比べた方式の中での最高です。奏者4人のラベルは手の動きから導いたもので、人手ではありません。人手ラベルの奏者は学習データにも登場します。1,000音の処理に約0.4秒かかります。学習データは非営利ライセンス（CC-BY-NC-4.0）で、モデルは同梱していません。詳細は[第2回最終テストの記録](evaluation/second_test.md)を参照してください。
+
+どのモデルでも、手の制約と、解がないときの緩和の条件は変わりません。
 
 PianoVAMの学習用録音を曲ごとに分けた交差検証での、自動ラベルとの一致率は次のとおりです。
 

@@ -249,6 +249,9 @@ networks (the networks only on the first 300 notes of each recording):
 | ArGNN, published / fine-tuned on the same data | 61.2% / 68.0% | 71.1% / 71.9% |
 | ArLSTM, published / fine-tuned on the same data | 64.7% / 66.8% | 67.8% / 69.6% |
 
+A synthetic score of 1,000 notes takes 0.37 s with two networks (13 MB), 0.02 s with the
+window network and 0.01 s without a model, on one core of a shared machine.
+
 All of this is exploratory: the same folds served to choose the network. The final test
 is in [second_test.md](second_test.md).
 

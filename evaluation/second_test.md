@@ -1,8 +1,58 @@
 # Second final test
 
+## Result (2026-12-23)
+
+By the rule fixed beforehand, BEM-1 with the recurrent networks is ahead of all eight other
+systems on both sets, for both onset treatments. Agreement, and in brackets the lead of
+the recurrent networks in points with its 95% interval:
+
+| System | Human, as played | Human, grouped | Pianists, as played | Pianists, grouped |
+|---|---:|---:|---:|---:|
+| BEM-1 + recurrent | 77.8% | 78.9% | 79.0% | 77.6% |
+| BEM-1 | 69.1% (+8.8; +5.1 to +12.7) | 69.4% (+9.4; +6.0 to +13.9) | 71.0% (+8.0; +7.0 to +8.9) | 70.2% (+7.4; +6.3 to +8.4) |
+| BEM-1 + window network, same data | 74.9% (+2.9; +0.1 to +6.1) | 75.8% (+3.1; +0.9 to +5.5) | 76.4% (+2.6; +1.9 to +3.2) | 74.8% (+2.8; +2.1 to +3.4) |
+| HMM order 2, same data | 68.8% (+9.1; +6.7 to +11.6) | 69.1% (+9.8; +6.6 to +13.5) | 69.1% (+9.8; +8.7 to +11.1) | 70.1% (+7.5; +5.5 to +9.2) |
+| Parncutt rules, uniform | 66.6% (+11.3; +5.8 to +17.8) | 68.6% (+10.3; +5.0 to +17.1) | 68.0% (+11.0; +9.9 to +12.3) | 69.2% (+8.4; +6.6 to +10.0) |
+| ArLSTM, published | 67.8% (+10.1; +6.3 to +15.2) | 68.2% (+10.7; +4.9 to +18.0) | 68.7% (+10.3; +9.4 to +11.5) | 69.7% (+7.9; +6.0 to +9.7) |
+| ArGNN, published | 66.1% (+11.7; +7.6 to +15.5) | 66.6% (+12.3; +8.9 to +15.5) | 66.7% (+12.3; +11.3 to +13.3) | 68.0% (+9.6; +7.9 to +11.2) |
+| ArLSTM, fine-tuned on same data | 67.8% (+10.0; +5.8 to +14.8) | 71.1% (+7.8; +4.1 to +12.2) | 67.7% (+11.3; +10.2 to +12.7) | 68.6% (+9.0; +7.1 to +10.8) |
+| ArGNN, fine-tuned on same data | 68.2% (+9.7; +5.9 to +14.0) | 68.0% (+10.9; +7.8 to +14.2) | 68.0% (+11.0; +10.2 to +11.9) | 69.1% (+8.4; +6.7 to +9.9) |
+
+| Pianists set, as played | 6 | 12 | 13 | 14 |
+|---|---:|---:|---:|---:|
+| BEM-1 + recurrent | 79.6% | 78.5% | 75.7% | 81.3% |
+| BEM-1 + window network | 77.1% | 75.8% | 74.0% | 78.0% |
+| BEM-1 | 71.7% | 71.5% | 68.1% | 72.2% |
+| ArGNN, fine-tuned | 69.1% | 66.4% | 65.2% | 70.7% |
+
+What limits this result:
+
+- It is not a result on PIG, the usual benchmark. It does not show the best system in the
+  world, only the best of those tested here.
+- The human set has 1,800 labels of 11 recordings. On it the lead over our own window
+  network is barely above zero as played (+0.1 at the lower end). Its pianists were heard
+  in training.
+- The labels of the pianists set are derived from motion, by the same method as part of
+  the training labels, so a bias of that method would favour every system trained on them.
+- The published networks were made for scores. Their fine-tuning was tried with one setting
+  on development data; it did not help everywhere, and a better recipe may exist.
+- Pieces overlap other corpora: whether the published networks saw these works is unknown.
+
+With grouped onsets, 7 of the 362 passages of the pianists set failed, the same ones for
+all three BEM-1 systems, and count as incorrect. Each holds six notes attacked together
+in one hand, for which BEM-1 has no answer. The cause was looked up after the result.
+
+The test ran once, from commit `e70c23d`, and scored everything on the first start. A
+rehearsal on training recordings came before it. Counts per recording, without names, and
+hashes are in [second_test_aggregate.json](second_test_aggregate.json). This material is
+now used, and cannot serve as a final test again.
+
+    python evaluation/second_test.py PIANOVAM FOR_ELISE works.json BINARY recurrent.model window.model rivals.pickle CHIRALITY ARGNN out.json --fit
+    python evaluation/second_test.py (the same arguments)
+
 ## Rules
 
-Fixed before any system in it was scored on this material. The script is `second_test.py`,
+Fixed before any system was scored for this test (commit `e093d16`). The script is `second_test.py`,
 and it is run once.
 
 ### Material
