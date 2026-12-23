@@ -12,11 +12,11 @@ pub(super) const FORMAT: &str = "BEM-1-window-v1";
 const REACH: isize = 4;
 // One hot distances for the two nearest notes on each side.
 const EXACT: [i32; 8] = [0, 1, 2, 3, 4, 5, 7, 12];
-const INPUTS: usize = 2 + 8 * 2 * REACH as usize + 4 * EXACT.len();
+pub(super) const INPUTS: usize = 2 + 8 * 2 * REACH as usize + 4 * EXACT.len();
 const WIDE: usize = 96;
 const NARROW: usize = 48;
 // Five finger scores, then 25 scores for (previous finger, finger).
-const OUTPUTS: usize = 30;
+pub(super) const OUTPUTS: usize = 30;
 /// Far above real scores; bounds the memory used per hand.
 const MAX_NOTES: usize = 1_000_000;
 /// Notes closer than this count as one chord when the network looks at them.
@@ -51,14 +51,14 @@ pub struct Window {
 }
 
 const SHAPES: [(usize, usize); 3] = [(INPUTS, WIDE), (WIDE, NARROW), (NARROW, OUTPUTS)];
-const PAIR: usize = 2 * STEPS * 4 * 25;
-const TRIPLE: usize = STEPS * 125;
+pub(super) const PAIR: usize = 2 * STEPS * 4 * 25;
+pub(super) const TRIPLE: usize = STEPS * 125;
 
 fn black(p: i32) -> bool {
     matches!(p.rem_euclid(12), 1 | 3 | 6 | 8 | 10)
 }
 
-fn inputs(notes: &[Note], ms: &[i64], t: usize) -> [f32; INPUTS] {
+pub(super) fn inputs(notes: &[Note], ms: &[i64], t: usize) -> [f32; INPUTS] {
     let mut x = [0.; INPUTS];
     let n = notes[t];
     x[0] = f32::from(u8::from(black(n.p)));
@@ -90,6 +90,24 @@ fn inputs(notes: &[Note], ms: &[i64], t: usize) -> [f32; INPUTS] {
     x
 }
 
+/// Onset of each note in ms. Separate attacks are at least 1 ms apart.
+/// A failed allocation is reported as an error.
+pub(super) fn times(notes: &[Note], clock: &Clock) -> Result<Vec<i64>, String> {
+    let mut ms = Vec::new();
+    ms.try_reserve_exact(notes.len())
+        .map_err(|e| format!("network model: {e}"))?;
+    let mut now = 0;
+    let mut last = notes.first().map_or(0, |n| n.on);
+    for n in notes {
+        if n.on != last {
+            now += clock.ms(last, n.on);
+            last = n.on;
+        }
+        ms.push(now);
+    }
+    Ok(ms)
+}
+
 /// Table units, rounded and bounded like the statistics' costs.
 fn cost(score: f32) -> i16 {
     let units = (-f64::from(score) * UNITS).round() as i64;
@@ -105,17 +123,10 @@ impl Window {
                 "network model: more than {MAX_NOTES} notes in one hand"
             ));
         }
-        let (mut ms, mut pair) = (Vec::new(), Vec::new());
-        ms.try_reserve_exact(notes.len())
-            .and_then(|()| pair.try_reserve_exact(notes.len()))
+        let ms = times(notes, clock)?;
+        let mut pair = Vec::new();
+        pair.try_reserve_exact(notes.len())
             .map_err(|e| format!("network model: {e}"))?;
-        for (t, n) in notes.iter().enumerate() {
-            ms.push(match t.checked_sub(1) {
-                None => 0,
-                Some(b) if notes[b].on == n.on => ms[b],
-                Some(b) => ms[b] + clock.ms(notes[b].on, n.on),
-            });
-        }
         let (mut wide, mut narrow, mut out) = ([0.; WIDE], [0.; NARROW], [0.; OUTPUTS]);
         for (t, n) in notes.iter().enumerate() {
             self.layers[0].apply(&inputs(notes, &ms, t), &mut wide);
@@ -271,7 +282,7 @@ mod tests {
             })
             .collect();
         let clock = Clock::default();
-        let costs: Potentials = model.potentials(&notes, &clock).unwrap();
+        let costs: Potentials = model.potentials(&notes, &[None; 40], &clock).unwrap();
         for t in 2..notes.len() {
             for k in 0..125 {
                 assert!(costs.pair(t, k / 5 % 5, k % 5).abs() <= MAX_COST);

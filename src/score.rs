@@ -21,7 +21,8 @@ bcno-apf release-context REF.xml
 bcno-apf export-partial-context REF.xml OUTPUT.xml
 bcno-apf train-history MODEL SCORE1.xml [SCORE2.xml ...] | --score-list FILE
   指の移り方の統計を学習し、--history-model で BEM-1 に加える。
-  前後の音も見るモデルは evaluation/window_model.py で学習する。
+  前後の音も見るモデルは evaluation/window_model.py、曲の流れ全体を見るモデルは
+  evaluation/recurrent_model.py で学習する。
   文脈依存CRF学習（train-context）。単一REFは未指定指を自由ラベル、複数REFは同曲の完全な代替。
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
   手の制約を満たす運指がない場合は制約を緩めて出力。--strict でエラーにする。

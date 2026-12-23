@@ -1,7 +1,8 @@
 # Learned models added to BEM-1 (2026-12-23)
 
-Two models can be given to `--history-model`: a table of finger statistics, and a
-small network. Both add costs inside the same exact search.
+Three models can be given to `--history-model`: a table of finger statistics, a small
+network over neighbouring notes, and a recurrent network over the whole score. Each adds
+costs inside the same exact search.
 
 ## Finger statistics
 
@@ -213,6 +214,46 @@ works, behind on 5; 11,970 notes). The folds picked these weights:
 
 The defaults stay. This is exploratory: the same recordings served to
 choose the history model.
+
+## Recurrent network over the whole score
+
+    python evaluation/for_elise.py fetch FOR_ELISE
+    python evaluation/for_elise.py label FOR_ELISE
+    python evaluation/recurrent_model.py PIANOVAM FOR_ELISE works.json model.recurrent
+
+A bidirectional LSTM (two layers of 128 units each way) reads all notes of a hand and
+scores each finger and each pair of successive fingers; tables add the interval to the
+last note and the one before it. `src/bem/recurrent.rs` runs it. The search does not use
+these scores as they are: it pays for the probability that the finger is wrong, given the
+fixed fingers in the score, plus BEM-1's costs, under BEM-1's hand limits.
+
+Training adds FürElise, whose finger labels [for_elise.py](for_elise.py) derives from
+hand motion. Agreement on the 166 training recordings in four folds, which share no work
+between training and scoring and no FürElise pianist (PianoVAM pianists do recur). The
+network alone, without BEM-1:
+
+| Trained on | PianoVAM, 265,944 labels | FürElise, 193,702 labels |
+|---|---:|---:|
+| PianoVAM | 69.8% | 74.8% |
+| both | 71.7% | 79.3% |
+| both, mean of two networks | 72.0% | 79.6% |
+
+These cover every labelled note, so they are not comparable with the 79.2% above, which
+is for passages without a missing label. On one of the folds, the CLI and the published
+networks (the networks only on the first 300 notes of each recording):
+
+| System | PianoVAM | FürElise |
+|---|---:|---:|
+| BEM-1 + recurrent network | 78.4% | 80.6% |
+| BEM-1 | 69.6% | 71.2% |
+| ArGNN, published / fine-tuned on the same data | 61.2% / 68.0% | 71.1% / 71.9% |
+| ArLSTM, published / fine-tuned on the same data | 64.7% / 66.8% | 67.8% / 69.6% |
+
+A synthetic score of 1,000 notes takes 0.37 s with two networks (13 MB), 0.02 s with the
+window network and 0.01 s without a model, on one core of a shared machine.
+
+All of this is exploratory: the same folds served to choose the network. The final test
+is in [second_test.md](second_test.md).
 
 ## Agreement of automatic with human labels
 

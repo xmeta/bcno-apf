@@ -6,6 +6,7 @@ pub mod history;
 pub(crate) mod joint;
 #[cfg(test)]
 mod motion_research;
+mod recurrent;
 mod window;
 use crate::{x, Note};
 use std::collections::HashMap;
@@ -736,7 +737,7 @@ pub fn solve_history(
         return Err("note/pin length mismatch".into());
     }
     if let Some(learned) = history {
-        let costs = learned.potentials(notes, clock)?;
+        let costs = learned.potentials(notes, pins, clock)?;
         let history = Some(&costs);
         let weights = weights.map(|w| w * history::WEIGHT_FACTOR);
         let model = |_: &Attack, _| weights;
