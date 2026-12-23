@@ -517,3 +517,5 @@ controls were collected. The selected complete-label cohort is not
 representative of infeasible scores. Timings are single-pass accumulated
 search durations in fixed variant order, excluding parsing, not a speedup
 benchmark. No raw labels or individual results are published.
+
+The follow-up `motion_training_controls_aggregate.json` adds zero-weight removal controls. All 13 previous match counts reproduced exactly. Removing speed excess lost 138 matches; removing both displacement and speed excess lost 3288. Adding nonlinear weight 4 to the speed-removed model recovered 567 matches; adding weight 8 to the both-removed model recovered 2983. These are descriptive training contrasts, not held-out effects. The list digest refers to the prior run; XML and binary hashes were not captured.
