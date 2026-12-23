@@ -195,6 +195,42 @@ class HistoryCV(unittest.TestCase):
             self.assertLess(max(abs(a - b) for a, b in zip(actual, table)), .501)
 
     @unittest.skipUnless(BIN, "BCNO_BIN not set")
+    def test_hand_candidates_rerank_midi(self):
+        from test_midi_cli import smf, EOT
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            model = train(BIN, [segment([2, 3, 4, 5, 5])] * 20, root)
+            src = root/"input.mid"
+            track = b"".join(bytes([0, 144, p, 64, 96, 128, p, 0]) for p in (60, 62))
+            src.write_bytes(smf(0, track + EOT))
+            dst = root/"out.json"
+            cmd = [BIN, src, dst, "--auto-hands", "--beam", "64", "--history-model", model]
+
+            def run(*options):
+                subprocess.run(cmd + list(options), check=True, capture_output=True)
+                result = json.loads(dst.read_bytes())
+                dst.unlink()
+                return result
+
+            default = run()
+            single = run("--hand-candidates", "1")
+            ranked = run("--hand-candidates", "8")
+            self.assertEqual(default["notes"], single["notes"])
+            self.assertNotEqual([n["hand"] for n in default["notes"]],
+                                [n["hand"] for n in ranked["notes"]])
+            scores = ranked["hand_candidate_scores"]
+            self.assertEqual(len(scores), 4)  # RR, RL, LR, LL despite finger variants
+            self.assertEqual(scores[0], single["hand_candidate_scores"][0])
+            self.assertEqual(scores.count(min(scores)), 2)
+            self.assertEqual(ranked["selected_hand_candidate"], scores.index(min(scores)) + 1)
+            self.assertEqual(ranked["refingering_cost"], min(scores))
+            for args in (cmd[:-2] + ["--hand-candidates", "2"],
+                         cmd + ["--hand-candidates", "0"], cmd + ["--hand-candidates", "9"],
+                         cmd + ["--hand-candidates", "1", "--hand-candidates", "2"]):
+                self.assertNotEqual(subprocess.run(args, capture_output=True).returncode, 0)
+                self.assertFalse(dst.exists())
+
+    @unittest.skipUnless(BIN, "BCNO_BIN not set")
     def test_trained_model_changes_fingering(self):
         # An unusual but playable pattern, repeated until it outweighs BEM-1.
         with tempfile.TemporaryDirectory() as tmp:

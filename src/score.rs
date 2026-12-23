@@ -14,8 +14,8 @@ bcno-apf INPUT.{mid,midi} OUTPUT.json (--left | --split-midi N) [--beam N] [--bp
   MIDI 入力は実験的。指番号を JSON で出力する。
 bcno-apf midi-timeline INPUT.mid OUTPUT.json [--repair-midi]
   --repair-midi は同じ鍵の重なりや閉じていない音などを直し、直した件数を JSON の midi_repairs に書く。
-bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE]
-bcno-apf INPUT.{mid,midi} OUTPUT.json --auto-hands [--repair-midi] [--release-on-block] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE]
+bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8]
+bcno-apf INPUT.{mid,midi} OUTPUT.json --auto-hands [--repair-midi] [--release-on-block] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8]
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
 bcno-apf train-context OUTPUT.model [--budget TRANSITIONS] [--iterations COUNT] REF.xml [REF2.xml ...] [--next REF.xml ...]
@@ -172,6 +172,17 @@ pub fn run() -> Result<()> {
             }
             "--two-parts" => model.two_parts = true,
             "--repair-staff-overlaps" => model.repair_staff_overlaps = true,
+            "--hand-candidates" => {
+                if model.hand_candidates.is_some() {
+                    return Err("duplicate --hand-candidates".into());
+                }
+                model.hand_candidates = Some(
+                    opts.next()
+                        .and_then(|s| s.parse().ok())
+                        .filter(|k| (1..=bem::joint::MAX_CANDIDATES).contains(k))
+                        .ok_or("--hand-candidates requires integer 1..8")?,
+                );
+            }
             "--release-on-block" => model.release_on_block = true,
             "--repair-midi" => model.repair_midi = true,
             "--split-midi" => {
@@ -223,6 +234,9 @@ pub fn run() -> Result<()> {
             || midi::is_midi(&args[0]))
     {
         return Err("--repair-staff-overlaps requires staff-based MusicXML/MXL without --left, --split-midi, --two-parts, --auto-hands or --classic".into());
+    }
+    if model.hand_candidates.is_some() && (!auto_hands || model.history.is_none()) {
+        return Err("--hand-candidates requires --auto-hands and --history-model".into());
     }
     if model.release_on_block && (!auto_hands || !midi::is_midi(&args[0]) || adaptive) {
         return Err("--release-on-block requires MIDI --auto-hands without --adaptive-beam".into());
@@ -789,6 +803,7 @@ struct Model {
     // Opt-in: normalize common malformed MIDI (#181). Default rejects it.
     repair_midi: bool,
     release_on_block: bool,
+    hand_candidates: Option<usize>,
 }
 // A fixed staff split can put two voices of one staff in the same hand. If
 // their intervals overlap beyond the playable span, move the later voice to
@@ -2287,7 +2302,7 @@ fn solve_joint(
     let mut result = None;
     for w in widths {
         attempts.push(w);
-        match bem::joint::joint_beam_cross(
+        match bem::joint::joint_candidates(
             &physical,
             &fixed,
             clock,
@@ -2301,9 +2316,10 @@ fn solve_joint(
                 20_000_000
             },
             cross_weight,
+            model.hand_candidates.unwrap_or(1),
         ) {
-            Ok((cost, path)) => {
-                result = Some((cost, path, w));
+            Ok(paths) => {
+                result = Some((paths, w));
                 break;
             }
             Err(e @ bem::joint::Failure::BeamExhausted { tick, .. })
@@ -2324,25 +2340,41 @@ fn solve_joint(
             Err(e) => return Err(format!("joint search: {e:?}; attempted beams {attempts:?}")),
         }
     }
-    let (seed_cost, mut path, width) = result.ok_or("joint search exhausted")?;
-    let inversions =
-        bem::joint::inverted_pairs(&physical, &path).ok_or("invalid joint diagnostic")?;
-    let penalty = cross_weight * inversions as i64;
+    let (paths, width) = result.ok_or("joint search exhausted")?;
     let mut fields = String::new();
-    let base = if let Some(learned) = model.history {
-        let (base, total) = bem::joint::refinger(
-            &physical,
-            &fixed,
-            &mut path,
-            clock,
-            model.weights.unwrap_or(bem::DEFAULT),
-            learned,
-        )?;
+    let mut scores = Vec::new();
+    let mut best = None;
+    for (rank, (seed_cost, mut path)) in paths.into_iter().enumerate() {
+        let inversions =
+            bem::joint::inverted_pairs(&physical, &path).ok_or("invalid joint diagnostic")?;
+        let penalty = cross_weight * inversions as i64;
+        let (base, total) = if let Some(learned) = model.history {
+            bem::joint::refinger(
+                &physical,
+                &fixed,
+                &mut path,
+                clock,
+                model.weights.unwrap_or(bem::DEFAULT),
+                learned,
+            )?
+        } else {
+            (seed_cost - penalty, 0)
+        };
+        // The per-hand learned solve includes scaled BEM but no inter-hand penalty.
+        let score = total + penalty * bem::history::WEIGHT_FACTOR;
+        if scores.iter().all(|&previous| score < previous) {
+            best = Some((path, seed_cost, base, total, rank, inversions, penalty));
+        }
+        scores.push(score);
+    }
+    let (path, seed_cost, base, total, rank, inversions, penalty) =
+        best.ok_or("empty joint beam")?;
+    if model.history.is_some() {
         fields = format!(r#""assignment_cost":{seed_cost},"refingering_cost":{total},"#);
-        base
-    } else {
-        seed_cost - penalty
-    };
+    }
+    if let Some(limit) = model.hand_candidates {
+        fields.push_str(&format!(r#""hand_candidate_limit":{limit},"hand_candidate_scores":{scores:?},"selected_hand_candidate":{},"#,rank+1));
+    }
     if model.release_on_block {
         if !releases.is_empty() {
             eprintln!(

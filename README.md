@@ -128,6 +128,8 @@ bcno-apf input.mid output.json --auto-hands --beam 64 --cross-weight 20 --repair
 ```
 
 - `--history-model` を付けると、まずBEMで両手を割り当て、その手を固定して左右別に学習モデルとBEMで運指を解き直します。BiLSTMは各手の全音列を参照します。ビーム幅は最初の割り当てだけに適用します。再計算では制約を緩めず、失敗時はエラーにします。交差の減点がないと左右が逆になることがあります。
+- `--auto-hands --history-model model.recurrent --hand-candidates 8` で、BiLSTMの評価を手の選択にも使えます（実験的、1〜8、既定1）。最終ビームから手の割り当てが異なる候補をコスト順に最大指定数だけ取り出し、各候補で両手の運指を解き直します。同じ手の割り当ては1回だけ評価します。探索途中で消えた候補は復元できず、候補が1つしか残らない場合もあります。再計算の時間は候補数に応じて増えます。
+- 指定時のJSONで `hand_candidate_scores` は各候補の再計算コストに交差の減点（学習モデル単位に換算した `10 × cross_weight × inverted_key_pairs`）を加えた値です。`selected_hand_candidate` は最小値を取る最初の候補の番号（1始まり）です。これは運指の推定コストによる比較で、手の正解確率ではありません。
 - 学習モデル併用時のJSONでは、`assignment_cost` が初回の探索コスト、`refingering_cost` が左右の再計算コストの合計（学習モデルの単位、交差分を除く）、`cost` が最終運指のBEMと交差分の合計です。
 - MIDIで保持音のため探索が行き詰まる場合、`--release-on-block` を付けると最初の BeamExhausted の時刻をまたぐ全保持音をそこで離し、同じ幅で1度だけ再試行します。各試行は遷移1,000万回までです。`--adaptive-beam` とは併用できません。探索幅の不足でも起こり得るため、JSONの `early_releases` を確認してください。`end_tick` はMIDI読み込み後の値を残し、実際の離鍵は `physical_end_tick` に記録します。
 
