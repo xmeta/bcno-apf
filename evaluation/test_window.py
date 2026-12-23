@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from array import array
 from collections import Counter
 from decimal import Decimal
 from pathlib import Path
@@ -27,7 +28,17 @@ def random_model(rng, scale=1):
     for a, b in SHAPES:
         rows += [[round(rng.gauss(0, 1.5/math.sqrt(a)), 5) for _ in range(a*b)],
                  [round(rng.gauss(0, .3), 5) for _ in range(b)]]
-    return rows + [[round(rng.gauss(0, scale), 7) for _ in range(n)] for n in (2*49*4*25, 49*125)]
+    rows += [[round(rng.gauss(0, scale), 7) for _ in range(n)] for n in (2*49*4*25, 49*125)]
+    return [[f32(v) for v in row] for row in rows]
+
+
+_cell = array("f", [0])
+
+
+def f32(value):
+    """Round to a 32-bit float; exact for one sum or product of such floats."""
+    _cell[0] = value
+    return _cell[0]
 
 
 def step(a, b):
@@ -37,12 +48,13 @@ def step(a, b):
 def potentials(rows, notes, onsets):
     """Scores (first[f], pair[t][g][f], triple[t][e][g][f]) from the model's description.
 
-    Written without the training code or the solver. notes: (on, off, pitch),
+    Written without the training code or the solver. Every operation rounds to a
+    32-bit float, in the order the solver uses. notes: (on, off, pitch),
     onsets: their times in ms.
     """
     first, pairs, triples = None, [], []
     for t, (on, off, p) in enumerate(notes):
-        x = [float(p % 12 in BLACK), (p - 62)/24]
+        x = [float(p % 12 in BLACK), f32((p - 62)/24)]
         for k in (-4, -3, -2, -1, 1, 2, 3, 4):
             j, exact = t + k, (0, 1, 2, 3, 4, 5, 7, 12) if abs(k) < 3 else ()
             if not 0 <= j < len(notes):
@@ -51,13 +63,16 @@ def potentials(rows, notes, onsets):
             on2, off2, q = notes[j]
             ms = abs(onsets[j] - onsets[t])
             d = q - p
-            x += [1., max(-24, min(24, d))/12, (d > 0) - (d < 0), min(abs(d), 4)/4,
+            x += [1., f32(max(-24, min(24, d))/12), (d > 0) - (d < 0), min(abs(d), 4)/4,
                   float(ms < 30), float(off2 > on if k < 0 else off > on2),
-                  math.log(ms/1000 + .03) + 1.5, float(q % 12 in BLACK)]
+                  f32(f32(math.log(f32(f32(ms/1000) + f32(.03)))) + 1.5), float(q % 12 in BLACK)]
             x += [float(abs(d) == e) for e in exact]
         for i, (a, b) in enumerate(SHAPES):
-            weights, bias = rows[2*i], rows[2*i + 1]
-            x = [bias[c] + sum(x[r]*weights[r*b + c] for r in range(a)) for c in range(b)]
+            weights, y = rows[2*i], rows[2*i + 1]
+            for r in range(a):
+                if x[r]:
+                    y = [f32(v + f32(x[r]*w)) for v, w in zip(y, weights[r*b:(r + 1)*b])]
+            x = y
             if i < 2:
                 x = [max(v, 0) for v in x]
         if t == 0:
@@ -67,7 +82,7 @@ def potentials(rows, notes, onsets):
             before = notes[t-1]
             colour = 2*(before[2] % 12 in BLACK) + (p % 12 in BLACK)
             at = (((before[0] == on)*49 + step(before[2], p))*4 + colour)*25
-            pair = [[x[f] + x[5 + 5*g + f] + rows[6][at + 5*g + f] for f in range(5)]
+            pair = [[f32(f32(x[f] + x[5 + 5*g + f]) + rows[6][at + 5*g + f]) for f in range(5)]
                     for g in range(5)]
         if t > 1:
             at = step(notes[t-2][2], p)*125
@@ -83,17 +98,11 @@ def flat(value):
 
 
 def quantize(scores):
-    """Whole cost units bounded to 5000, and whether any rounding is too close to call.
-
-    The solver computes in 32-bit floats, so a score next to a rounding boundary
-    may differ from this 64-bit result by one unit.
-    """
+    """Whole cost units, ties away from zero, bounded to 5000."""
     if isinstance(scores, list):
-        parts = [quantize(v) for v in scores]
-        return [v for v, _ in parts], any(u for _, u in parts)
+        return [quantize(v) for v in scores]
     units = -100*scores
-    near = abs(units - math.floor(units) - .5) < 1e-6*max(100, abs(units))
-    return max(-5000, min(5000, round(units))), near and abs(units) < 5001
+    return max(-5000, min(5000, int(math.copysign(math.floor(abs(units) + .5), units))))
 
 
 def annotate(xml, pins, change):
@@ -154,7 +163,7 @@ class Window(unittest.TestCase):
                     ms.append(ms[-1] + round((b[0] - a[0])*unit*1000*(2.5 if slow else 1)))
                     slow = tempo and b[0] >= notes[change][0]
                 first, pair, triple = potentials(rows, notes, ms)
-                units, unsure = quantize([first, pair[1:], triple[2:]])
+                units = quantize([first, pair[1:], triple[2:]])
                 first, pair, triple = units[0], [None] + units[1], [None]*2 + units[2]
                 costs = {}
                 for path in itertools.product(range(1, 6), repeat=len(notes)):
@@ -173,9 +182,6 @@ class Window(unittest.TestCase):
                     seen["impossible pins"] += 1
                     continue
                 self.assertEqual(done.returncode, 0, done.stderr)
-                if unsure:
-                    seen["unsure"] += 1
-                    continue
                 found = tuple(int(n.text) for n in ET.parse(out).findall(".//fingering"))
                 feasible = [v for bad, v in costs.values() if not bad]
                 self.assertEqual(costs[found], (not feasible, min(
@@ -186,7 +192,6 @@ class Window(unittest.TestCase):
                     seen[label] += bool(true)
         self.assertGreater(min(seen[k] for k in (
             "relaxed", "strict", "line", "mixed", "tempo", "pins", "bounded")), 4, seen)
-        self.assertLess(seen["unsure"], 40, seen)
 
     @unittest.skipUnless(BIN, "requires release binary")
     def test_malformed_models_are_refused(self):
@@ -236,7 +241,9 @@ class Window(unittest.TestCase):
                         crossed = 6 if together and f <= g else 0
                         self.assertAlmostEqual(got[1][t][g][f], want[1][t][g][f] - crossed, 3)
                     if t > 1:
-                        self.assertAlmostEqual(got[2][t][g][f][0], want[2][t][g][f][0], 3)
+                        for last in range(5):
+                            self.assertAlmostEqual(got[2][t][g][f][last],
+                                                   want[2][t][g][f][last], 3)
             for f in range(5):
                 self.assertAlmostEqual(got[0][0][f], want[0][f], 3)
             self.assertEqual(len(fingers), len(notes))
@@ -310,6 +317,28 @@ class Window(unittest.TestCase):
             self.assertEqual(len(seen), len(set(seen)))
             # Only single notes, which have no transition, may be left out.
             self.assertGreaterEqual(len(seen), start - len(data))
+        self.assertEqual(list(batches(data[-1:], random.Random(0))), [])
+
+    @unittest.skipUnless(HAS_TORCH, "requires torch")
+    def test_chunks_are_scored_as_separate_sequences(self):
+        import torch
+
+        from window_model import loss
+        torch.manual_seed(2)
+        shapes = ((1, 7, 5), (1, 7, 5, 5), (1, 7, 5, 5, 5))
+        scores = [torch.randn(s, dtype=torch.float64) for s in shapes]
+        y = torch.randint(5, (1, 7))
+
+        def part(a, b, size):
+            cut = [torch.zeros(1, size, *v.shape[2:], dtype=torch.float64) for v in scores]
+            labels, mask = torch.zeros(1, size, dtype=int), torch.arange(size)[None] < b - a
+            for new, old in zip((*cut, labels), (*scores, y)):
+                new[:, :b - a] = old[:, a:b]
+            return *cut, labels, mask
+        # Cut after four notes: the transitions across the cut are not scored.
+        apart = [loss(*part(a, b, b - a)).item()*(b - a) for a, b in ((0, 4), (4, 7))]
+        batch = [torch.cat(v) for v in zip(part(0, 4, 4), part(4, 7, 4))]
+        self.assertAlmostEqual(loss(*batch).item()*7, sum(apart), 10)
 
 
 if __name__ == "__main__":

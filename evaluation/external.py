@@ -294,6 +294,7 @@ def neural(root, kind, beam):
     import torch
     from nns import common, seq2seq_model
     from nns.GGCN import edges_to_matrix
+    torch.set_num_threads(1)  # run() forks, and a forked child hangs on torch's thread pool
     models = {}
     for hand, side in ((0, "right"), (1, "left")):
         if kind == "ArGNN":
