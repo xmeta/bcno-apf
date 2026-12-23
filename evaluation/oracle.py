@@ -125,6 +125,26 @@ def overlap_frontier(notes):
     return last, overlaps
 
 
+def reference_frontier(layer, refs, previous, soft, hard):
+    """Minimize reference switches for each common held-note state."""
+    grouped = {}
+    for (held, r), cost in layer.items():
+        grouped.setdefault(held, {})[r] = cost
+    for held, costs in grouped.items():
+        best = min(costs.values())
+        if previous is None:
+            yield held, [best] * len(refs)
+            continue
+        agreement = {}
+        for r, cost in costs.items():
+            label = refs[r][previous]
+            agreement[label] = min(agreement.get(label, float("inf")), cost)
+        yield held, [min(costs.get(q, float("inf")), best + hard,
+                         agreement[ref[previous]] + min(soft, hard)
+                     if ref[previous] in agreement else float("inf"))
+                     for q, ref in enumerate(refs)]
+
+
 def press_oracle(notes, labels, rule, soft, hard, *, max_states=100000, stats=None):
     """Exact product DP in evaluator order, including out-of-order attacks."""
     notes = sorted(notes, key=lambda note: note[3])
@@ -139,9 +159,23 @@ def press_oracle(notes, labels, rule, soft, hard, *, max_states=100000, stats=No
     refs = [[abs(int(f.split("_")[0])) for f in row] for row in labels]
     layer = {((), r): 0 for r in range(len(refs))}
     previous = None
+    # Only optimize the ordinary integer penalties and complete indexed labels.
+    # On malformed direct calls, keep reference indexing lazy as before.
+    fast_switches = (type(soft) is int and type(hard) is int and min(soft, hard) >= 0
+                     and all(type(i) is int for _, _, _, i in notes))
+    if fast_switches:
+        first = min(i for _, _, _, i in notes)
+        last_index = max(i for _, _, _, i in notes)
+        fast_switches = all(-len(ref) <= first and last_index < len(ref) for ref in refs)
     for t, (_, _, x, i) in enumerate(notes):
         nxt = {}
-        for (held, r), cost in layer.items():
+        if fast_switches:
+            transitions = ((held, costs, None) for held, costs in
+                           reference_frontier(layer, refs, previous, soft, hard))
+        else:
+            # Keep the exact evaluation order for unsupported direct-call penalties.
+            transitions = ((held, cost, r) for (held, r), cost in layer.items())
+        for held, cost, r in transitions:
             assigned = dict(held)
             for f in range(1, 6):
                 if any(conflict(x, f, notes[j][2], assigned[j], rule)
@@ -150,11 +184,14 @@ def press_oracle(notes, labels, rule, soft, hard, *, max_states=100000, stats=No
                 state = tuple((j, g) for j, g in held + ((t, f),)
                               if last[j] > t)
                 for q, ref in enumerate(refs):
-                    penalty = (0 if previous is None or r == q else
-                               min(soft, hard) if refs[r][previous] == ref[previous]
-                               else hard)
+                    if fast_switches:
+                        value = cost[q] + (f != ref[i])
+                    else:
+                        penalty = (0 if previous is None or r == q else
+                                   min(soft, hard) if refs[r][previous] == ref[previous]
+                                   else hard)
+                        value = cost + penalty + (f != ref[i])
                     key = state, q
-                    value = cost + penalty + (f != ref[i])
                     if value < nxt.get(key, float("inf")):
                         nxt[key] = value
                         if len(nxt) > max_states:
