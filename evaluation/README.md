@@ -457,3 +457,17 @@ Generate aggregate with python evaluation/pianomotion_sync_summary.py PRIVATE_V7
 (Python standard library only; seeded MT19937 bootstrap). No raw observations or record identifiers are published.
 Source: PianoMotion10M v1, https://zenodo.org/records/13297386.
 The exporter does not reproduce the private raw-corpus pipeline.
+
+Exploratory PianoMotion10M onset-density analysis: 250 ms bins in the
+guarded final interval, total MIDI onset count (not hand-specific),
+v6 selected lag, common valid adjacent pose pairs, mean local rotation
+parameter speed across 15 joints per hand. Each recording contributes
+a median per stratum with at least 20 valid bins. The paired statistic
+is the median of within-bin left-minus-right speeds, not the difference
+of marginal medians. Common-four cohort requires all four lower strata;
+no recording met the minimum for the >=8 stratum. The highest stratum
+uses an exclusive upper sentinel of 1000000. These are descriptive
+parameter-space results, not calibrated anatomical speeds or causal
+evidence. No raw observations or recording identifiers are published.
+Source: https://zenodo.org/records/13297386.
+Aggregate exporter: python evaluation/pianomotion_density.py PRIVATE_SUMMARY.json

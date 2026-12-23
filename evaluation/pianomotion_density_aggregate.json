@@ -1,0 +1,107 @@
+{
+  "recordings": 879,
+  "all": [
+    {
+      "low": 0,
+      "high": 1,
+      "recordings": 619,
+      "bins": 40074,
+      "median": {
+        "left": 0.7830605952663491,
+        "right": 0.8059527018260678,
+        "paired": 0.0043845372593745435
+      }
+    },
+    {
+      "low": 1,
+      "high": 2,
+      "recordings": 608,
+      "bins": 38406,
+      "median": {
+        "left": 1.0316799906278555,
+        "right": 0.9400183186815356,
+        "paired": 0.0629234864009986
+      }
+    },
+    {
+      "low": 2,
+      "high": 4,
+      "recordings": 688,
+      "bins": 49924,
+      "median": {
+        "left": 1.1019138919444074,
+        "right": 0.9910843477979339,
+        "paired": 0.10272982089695314
+      }
+    },
+    {
+      "low": 4,
+      "high": 8,
+      "recordings": 424,
+      "bins": 18596,
+      "median": {
+        "left": 1.5181703973734793,
+        "right": 1.1903045554659948,
+        "paired": 0.20726505720844063
+      }
+    },
+    {
+      "low": 8,
+      "high": 1000000,
+      "recordings": 0,
+      "bins": 0,
+      "median": {
+        "left": null,
+        "right": null,
+        "paired": null
+      }
+    }
+  ],
+  "common_four_recordings": 324,
+  "common_four": [
+    {
+      "low": 0,
+      "high": 1,
+      "recordings": 324,
+      "bins": 21691,
+      "median": {
+        "left": 0.9014290590144958,
+        "right": 0.9227821123242266,
+        "paired": 0.009378877248687176
+      }
+    },
+    {
+      "low": 1,
+      "high": 2,
+      "recordings": 324,
+      "bins": 22320,
+      "median": {
+        "left": 1.146642961599008,
+        "right": 1.0119492891282253,
+        "paired": 0.0913973005663545
+      }
+    },
+    {
+      "low": 2,
+      "high": 4,
+      "recordings": 324,
+      "bins": 28281,
+      "median": {
+        "left": 1.2570696920440219,
+        "right": 1.0949713708716802,
+        "paired": 0.13481702379525026
+      }
+    },
+    {
+      "low": 4,
+      "high": 8,
+      "recordings": 324,
+      "bins": 13665,
+      "median": {
+        "left": 1.444520715121733,
+        "right": 1.152326982254492,
+        "paired": 0.20748272369903822
+      }
+    }
+  ]
+}
