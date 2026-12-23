@@ -154,5 +154,249 @@
       "works_ahead": 13
     }
   },
-  "ahead_of_all": true
+  "ahead_of_all": true,
+  "by_work": [
+    {
+      "pianist": "B",
+      "all_labels": 2788,
+      "labels": 594,
+      "windows": 173,
+      "correct": {
+        "BEM-1 + network": 338,
+        "BEM-1": 334,
+        "BEM-1 + statistics": 279,
+        "HMM order 2": 245,
+        "ArLSTM": 245,
+        "ArGNN": 314
+      }
+    },
+    {
+      "pianist": "D",
+      "all_labels": 69,
+      "labels": 69,
+      "windows": 7,
+      "correct": {
+        "BEM-1 + network": 13,
+        "BEM-1": 16,
+        "BEM-1 + statistics": 11,
+        "HMM order 2": 10,
+        "ArLSTM": 12,
+        "ArGNN": 10
+      }
+    },
+    {
+      "pianist": "A",
+      "all_labels": 933,
+      "labels": 538,
+      "windows": 81,
+      "correct": {
+        "BEM-1 + network": 468,
+        "BEM-1": 459,
+        "BEM-1 + statistics": 455,
+        "HMM order 2": 406,
+        "ArLSTM": 424,
+        "ArGNN": 439
+      }
+    },
+    {
+      "pianist": "D",
+      "all_labels": 76,
+      "labels": 75,
+      "windows": 14,
+      "correct": {
+        "BEM-1 + network": 26,
+        "BEM-1": 27,
+        "BEM-1 + statistics": 32,
+        "HMM order 2": 32,
+        "ArLSTM": 29,
+        "ArGNN": 37
+      }
+    },
+    {
+      "pianist": "C",
+      "all_labels": 893,
+      "labels": 795,
+      "windows": 49,
+      "correct": {
+        "BEM-1 + network": 537,
+        "BEM-1": 528,
+        "BEM-1 + statistics": 491,
+        "HMM order 2": 489,
+        "ArLSTM": 447,
+        "ArGNN": 472
+      }
+    },
+    {
+      "pianist": "D",
+      "all_labels": 44,
+      "labels": 36,
+      "windows": 10,
+      "correct": {
+        "BEM-1 + network": 28,
+        "BEM-1": 31,
+        "BEM-1 + statistics": 29,
+        "HMM order 2": 27,
+        "ArLSTM": 28,
+        "ArGNN": 27
+      }
+    },
+    {
+      "pianist": "D",
+      "all_labels": 142,
+      "labels": 139,
+      "windows": 7,
+      "correct": {
+        "BEM-1 + network": 93,
+        "BEM-1": 87,
+        "BEM-1 + statistics": 83,
+        "HMM order 2": 98,
+        "ArLSTM": 83,
+        "ArGNN": 94
+      }
+    },
+    {
+      "pianist": "A",
+      "all_labels": 1158,
+      "labels": 1034,
+      "windows": 23,
+      "correct": {
+        "BEM-1 + network": 941,
+        "BEM-1": 862,
+        "BEM-1 + statistics": 863,
+        "HMM order 2": 851,
+        "ArLSTM": 879,
+        "ArGNN": 867
+      }
+    },
+    {
+      "pianist": "A",
+      "all_labels": 2517,
+      "labels": 1773,
+      "windows": 139,
+      "correct": {
+        "BEM-1 + network": 1422,
+        "BEM-1": 1301,
+        "BEM-1 + statistics": 1384,
+        "HMM order 2": 1284,
+        "ArLSTM": 1282,
+        "ArGNN": 1217
+      }
+    },
+    {
+      "pianist": "D",
+      "all_labels": 102,
+      "labels": 94,
+      "windows": 16,
+      "correct": {
+        "BEM-1 + network": 49,
+        "BEM-1": 42,
+        "BEM-1 + statistics": 23,
+        "HMM order 2": 36,
+        "ArLSTM": 51,
+        "ArGNN": 56
+      }
+    },
+    {
+      "pianist": "B",
+      "all_labels": 3597,
+      "labels": 1451,
+      "windows": 266,
+      "correct": {
+        "BEM-1 + network": 805,
+        "BEM-1": 735,
+        "BEM-1 + statistics": 791,
+        "HMM order 2": 748,
+        "ArLSTM": 679,
+        "ArGNN": 768
+      }
+    },
+    {
+      "pianist": "B",
+      "all_labels": 8993,
+      "labels": 2383,
+      "windows": 662,
+      "correct": {
+        "BEM-1 + network": 1399,
+        "BEM-1": 1320,
+        "BEM-1 + statistics": 1304,
+        "HMM order 2": 1161,
+        "ArLSTM": 1105,
+        "ArGNN": 1294
+      }
+    },
+    {
+      "pianist": "B",
+      "all_labels": 2268,
+      "labels": 505,
+      "windows": 142,
+      "correct": {
+        "BEM-1 + network": 333,
+        "BEM-1": 316,
+        "BEM-1 + statistics": 328,
+        "HMM order 2": 240,
+        "ArLSTM": 276,
+        "ArGNN": 292
+      }
+    },
+    {
+      "pianist": "D",
+      "all_labels": 57,
+      "labels": 54,
+      "windows": 7,
+      "correct": {
+        "BEM-1 + network": 20,
+        "BEM-1": 28,
+        "BEM-1 + statistics": 24,
+        "HMM order 2": 25,
+        "ArLSTM": 20,
+        "ArGNN": 28
+      }
+    },
+    {
+      "pianist": "A",
+      "all_labels": 804,
+      "labels": 297,
+      "windows": 50,
+      "correct": {
+        "BEM-1 + network": 231,
+        "BEM-1": 223,
+        "BEM-1 + statistics": 228,
+        "HMM order 2": 205,
+        "ArLSTM": 203,
+        "ArGNN": 216
+      }
+    },
+    {
+      "pianist": "A",
+      "all_labels": 1292,
+      "labels": 811,
+      "windows": 87,
+      "correct": {
+        "BEM-1 + network": 608,
+        "BEM-1": 540,
+        "BEM-1 + statistics": 553,
+        "HMM order 2": 571,
+        "ArLSTM": 594,
+        "ArGNN": 571
+      }
+    },
+    {
+      "pianist": "A",
+      "all_labels": 3548,
+      "labels": 2945,
+      "windows": 158,
+      "correct": {
+        "BEM-1 + network": 2381,
+        "BEM-1": 2163,
+        "BEM-1 + statistics": 2247,
+        "HMM order 2": 2043,
+        "ArLSTM": 2078,
+        "ArGNN": 2002
+      }
+    }
+  ],
+  "private_sha256": {
+    "result": "a14680783b042106aa8ba221fe3a19d0ad1fbbcf10b2a2b790ddb3d71232cf6c",
+    "run_log": "9f7553a5372fb642bca0b762da5c972f94d2a6322fb409f227cabbc098159b96"
+  }
 }
