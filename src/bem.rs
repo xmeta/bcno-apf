@@ -6,6 +6,7 @@ pub mod history;
 pub(crate) mod joint;
 #[cfg(test)]
 mod motion_research;
+mod window;
 use crate::{x, Note};
 use std::collections::HashMap;
 
@@ -429,7 +430,7 @@ fn mono_limited(
     clock: &Clock,
     model: impl Fn(&Attack, bool) -> Features,
     limits: Option<SearchLimits>,
-    history: Option<&history::History>,
+    history: Option<&history::Potentials>,
 ) -> Result<Plan, SearchFailure> {
     mono_objective(notes, pins, clock, model, limits, history, |_, _| 0)
 }
@@ -440,7 +441,7 @@ fn mono_objective(
     clock: &Clock,
     model: impl Fn(&Attack, bool) -> Features,
     mut limits: Option<SearchLimits>,
-    history: Option<&history::History>,
+    history: Option<&history::Potentials>,
     extra_cost: impl Fn(i64, i64) -> i64,
 ) -> Result<Plan, SearchFailure> {
     let capacity = limits.map_or(notes.len(), |l| notes.len().min(l.trace));
@@ -486,8 +487,8 @@ fn mono_objective(
                     state.prior = None;
                     next[f] = state;
                     let learned = match history {
-                        Some(h) if t > 0 => h.pair(notes[t - 1].p, j, n.p, f),
-                        _ => 0,
+                        Some(h) => h.pair(t, j, f),
+                        None => 0,
                     };
                     cost(a, weights) + learned + extra_cost(a[1], attack.ms)
                 });
@@ -496,7 +497,7 @@ fn mono_objective(
                 } else {
                     let e = id / 5;
                     turn(notes[t - 2].p, notes[t - 1].p, n.p, e, j, f) * weights[6]
-                        + history.map_or(0, |h| h.triple(notes[t - 2].p, e, j, n.p, f))
+                        + history.map_or(0, |h| h.triple(t, e, j, f))
                 };
                 let v = costs[id] + edge + extra;
                 let k = j * 5 + f;
@@ -550,7 +551,7 @@ fn mono_objective(
             .advance(state, [f; 5])
             .ok_or(SearchFailure::VerificationFailed)?;
         if let Some(history) = history {
-            replay += history.advance(&mut new, attack.notes, [f; 5]);
+            replay += history.advance(&mut new, t, &[f]);
         }
         replay += cost(a, model(&attack, t == 0)) + extra_cost(a[1], attack.ms);
         state = new;
@@ -612,12 +613,14 @@ pub fn solve_history(
     width: Option<usize>,
     weights: Features,
     relaxed: bool,
-    history: Option<&history::History>,
+    history: Option<&history::Learned>,
 ) -> Result<Plan, String> {
     if notes.len() != pins.len() {
         return Err("note/pin length mismatch".into());
     }
-    if history.is_some() {
+    if let Some(learned) = history {
+        let costs = learned.potentials(notes, clock)?;
+        let history = Some(&costs);
         let weights = weights.map(|w| w * history::WEIGHT_FACTOR);
         let model = |_: &Attack, _| weights;
         if width.is_none() && monophonic(notes) {
@@ -779,7 +782,7 @@ fn sparse_or_relaxed(
     model: impl Fn(&Attack, bool) -> Features,
     mut limits: Option<SearchLimits>,
     relaxed: bool,
-    history: Option<&history::History>,
+    history: Option<&history::Potentials>,
 ) -> Result<Plan, SearchFailure> {
     let hard = sparse_search(
         notes,
@@ -824,7 +827,7 @@ fn sparse_search(
     model: impl Fn(&Attack, bool) -> Features,
     limits: &mut Option<SearchLimits>,
     relax: Option<Relaxation>,
-    history: Option<&history::History>,
+    history: Option<&history::Potentials>,
 ) -> Result<Plan, SearchFailure> {
     sparse_objective(
         notes,
@@ -848,7 +851,7 @@ fn sparse_objective(
     model: impl Fn(&Attack, bool) -> Features,
     limits: &mut Option<SearchLimits>,
     relax: Option<Relaxation>,
-    history: Option<&history::History>,
+    history: Option<&history::Potentials>,
     extra_cost: impl Fn(i64, i64) -> i64,
 ) -> Result<Plan, SearchFailure> {
     let mut truncated = false;
@@ -899,7 +902,7 @@ fn sparse_objective(
                     }
                 };
                 if let Some(history) = history {
-                    extra += history.advance(&mut s, attack.notes, fs);
+                    extra += history.advance(&mut s, start, &fs[..end - start]);
                 }
                 {
                     let item = (
@@ -986,7 +989,7 @@ fn sparse_objective(
         };
         replay += cost(a, weights) + extra_cost(a[1], attack.ms);
         if let Some(history) = history {
-            replay += history.advance(&mut next, attack.notes, fs);
+            replay += history.advance(&mut next, path.len(), &fs[..attack.notes.len()]);
         }
         state = next;
         for (v, t) in features.iter_mut().zip(a) {

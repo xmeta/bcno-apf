@@ -10,3 +10,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --locked --release
       - run: BCNO_BIN="$PWD/target/release/bcno-apf" python3 -B -m unittest discover -s evaluation
+  training:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install numpy==2.5.5 torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - run: cargo build --locked --release
+      - run: BCNO_BIN="$PWD/../target/release/bcno-apf" python -B -m unittest -v test_window
+        working-directory: evaluation
