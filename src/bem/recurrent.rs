@@ -67,11 +67,35 @@ pub struct Recurrent {
     triple: Vec<f32>,
 }
 
+/// Outputs that [`accumulate`] keeps in registers while it reads every input.
+const LANES: usize = 32;
+
 /// `out += rows' * input`, with one row of `rows` per input.
+///
+/// Each output adds the inputs in their order and skips the inputs that are
+/// zero, so the sums equal those of one input at a time. Only the loops are
+/// swapped: a block of outputs stays in registers instead of being loaded and
+/// stored again for every input.
 fn accumulate(rows: &[f32], input: &[f32], out: &mut [f32]) {
-    for (&x, row) in input.iter().zip(rows.chunks_exact(out.len())) {
+    let width = out.len();
+    let mut blocks = out.chunks_exact_mut(LANES);
+    for (b, block) in (&mut blocks).enumerate() {
+        let mut sums = [0.; LANES];
+        sums.copy_from_slice(block);
+        for (&x, row) in input.iter().zip(rows.chunks_exact(width)) {
+            if x != 0. {
+                for (s, w) in sums.iter_mut().zip(&row[b * LANES..][..LANES]) {
+                    *s += x * w;
+                }
+            }
+        }
+        block.copy_from_slice(&sums);
+    }
+    let rest = blocks.into_remainder();
+    let start = width - rest.len();
+    for (&x, row) in input.iter().zip(rows.chunks_exact(width)) {
         if x != 0. {
-            for (o, w) in out.iter_mut().zip(row) {
+            for (o, w) in rest.iter_mut().zip(&row[start..]) {
                 *o += x * w;
             }
         }
@@ -434,6 +458,45 @@ mod tests {
             members: (0..members).map(|_| member()).collect(),
             pair: Vec::new(),
             triple: Vec::new(),
+        }
+    }
+
+    /// The loops of `accumulate` before they were swapped.
+    fn accumulate_by_input(rows: &[f32], input: &[f32], out: &mut [f32]) {
+        for (&x, row) in input.iter().zip(rows.chunks_exact(out.len())) {
+            if x != 0. {
+                for (o, w) in out.iter_mut().zip(row) {
+                    *o += x * w;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn accumulate_keeps_every_bit() {
+        // A small generator, so that the test needs no crate.
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut draw = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            match seed % 11 {
+                0 => 0.,
+                1 => -0.,
+                _ => ((seed >> 11) as f32 / (1u64 << 53) as f32 - 0.5) * 7.,
+            }
+        };
+        for width in [1, 5, LANES - 1, LANES, LANES + 3, 96, 120, 512] {
+            for inputs in [0, 1, 7, 98, 256] {
+                let rows: Vec<f32> = (0..inputs * width).map(|_| draw()).collect();
+                let input: Vec<f32> = (0..inputs).map(|_| draw()).collect();
+                let start: Vec<f32> = (0..width).map(|_| draw()).collect();
+                let (mut fast, mut slow) = (start.clone(), start);
+                accumulate(&rows, &input, &mut fast);
+                accumulate_by_input(&rows, &input, &mut slow);
+                let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                assert_eq!(bits(&fast), bits(&slow), "{width} outputs, {inputs} inputs");
+            }
         }
     }
 
