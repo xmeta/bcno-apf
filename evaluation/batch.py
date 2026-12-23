@@ -9,14 +9,16 @@ import tempfile
 import time
 from pathlib import Path
 
-from compare import bootstrap, load_manifest
-from pig import evaluate, read
+from compare import bootstrap, freeze_references, load_manifest
+from pig import evaluate, evaluate_rows, read
 from predict import predict
 
 
 def run(manifest, binary, weights=None):
-    dataset, digest, tests = load_manifest(manifest)
-    result = measure(tests, binary, {"classic": None, "bem": weights})
+    reference_digests = {}
+    dataset, digest, tests = load_manifest(manifest, reference_digests=reference_digests)
+    result = measure(tests, binary, {"classic": None, "bem": weights},
+                     reference_digests=reference_digests)
     if load_manifest(manifest)[:2] != (dataset, digest):
         raise ValueError("evaluation inputs changed during run")
     return dict(dataset=dataset, manifest_sha256=digest, **result)
@@ -36,7 +38,7 @@ def common_timings(rows, models):
     return {m: timing_percentiles(r[m]["ms"] for r in eligible) for m in models}
 
 
-def measure(tests, binary, configurations):
+def measure(tests, binary, configurations, *, reference_digests=None):
     binary = binary.resolve(strict=True)
     binary_hash = hashlib.sha256(binary.read_bytes()).hexdigest()
     def hashes():
@@ -48,27 +50,33 @@ def measure(tests, binary, configurations):
     rows, paired = {}, {}
     timings = {m: [] for m in models}
     for i, (piece, refs) in enumerate(sorted(tests.items())):
-        keys, _ = read(refs[0])
-        if any(read(path)[0] != keys for path in refs[1:]):
+        raw, frozen = freeze_references(piece, refs, reference_digests)
+        keys = frozen[0][1]
+        if any(other != keys for _, other, _ in frozen[1:]):
             raise ValueError(f"{piece}: fixed-hand references disagree on notes or hands")
-        row = rows[piece] = {}
-        for model in (models if i % 2 == 0 else models[::-1]):
-            with tempfile.TemporaryDirectory() as tmp:
-                out = Path(tmp) / "prediction.txt"
-                start = time.perf_counter_ns()
-                try:
-                    if model == "context":
-                        predict(refs[0], out, binary, context_model=configurations[model])
-                    else:
-                        predict(refs[0], out, binary, model == "classic",
-                                configurations[model])
-                except (ValueError, subprocess.CalledProcessError) as exc:
-                    row[model] = {"failure": str(exc) if isinstance(exc, ValueError)
-                                  else f"CLI exit {exc.returncode}"}
-                    continue
-                elapsed = (time.perf_counter_ns() - start) / 1e6
-                row[model] = {"ms": elapsed, "scores": evaluate(out, refs)}
-                timings[model].append(elapsed)
+        # Snapshot first reference once outside the timed interval. All models
+        # still parse and convert the same source from disk inside predict().
+        with tempfile.TemporaryDirectory() as input_tmp:
+            source = Path(input_tmp) / "input.txt"
+            source.write_bytes(raw)
+            row = rows[piece] = {}
+            for model in (models if i % 2 == 0 else models[::-1]):
+                with tempfile.TemporaryDirectory() as tmp:
+                    out = Path(tmp) / "prediction.txt"
+                    start = time.perf_counter_ns()
+                    try:
+                        if model == "context":
+                            predict(source, out, binary, context_model=configurations[model])
+                        else:
+                            predict(source, out, binary, model == "classic",
+                                    configurations[model])
+                    except (ValueError, subprocess.CalledProcessError) as exc:
+                        row[model] = {"failure": str(exc) if isinstance(exc, ValueError)
+                                      else f"CLI exit {exc.returncode}"}
+                        continue
+                    elapsed = (time.perf_counter_ns() - start) / 1e6
+                    row[model] = {"ms": elapsed, "scores": evaluate_rows(*read(out), frozen)}
+                    timings[model].append(elapsed)
         if all("scores" in row[m] for m in models):
             paired[piece] = [row[m]["scores"] for m in models]
 
