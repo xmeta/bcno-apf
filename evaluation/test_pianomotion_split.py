@@ -59,3 +59,29 @@ class SplitAuditTests(unittest.TestCase):
                 pass
             with self.assertRaisesRegex(ValueError,"empty split"):
                 audit(root)
+
+    def test_invalid_inputs(self):
+        import warnings
+        for case in ("empty_train","empty_valid","empty_test","malformed","duplicate_row","missing_member","duplicate_member"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp)
+                for split in ("train","valid","test"):
+                    row=f"{split} r0"
+                    if case=="empty_"+split:
+                        row=""
+                    elif split=="train" and case=="malformed":
+                        row="train ../r0"
+                    elif split=="train" and case=="duplicate_row":
+                        row=row+"\n"+row
+                    (root/(split+".txt")).write_text(row,encoding="utf-8")
+                with zipfile.ZipFile(root/"midi.zip","w") as z:
+                    for split in ("train","valid","test"):
+                        if case=="missing_member" and split=="train":
+                            continue
+                        z.writestr(f"midi/{split}/r0.mid",split.encode())
+                    if case=="duplicate_member":
+                        with warnings.catch_warnings():
+                            warnings.simplefilter("ignore",UserWarning)
+                            z.writestr("midi/train/r0.mid",b"duplicate")
+                with self.assertRaises(ValueError):
+                    audit(root)
