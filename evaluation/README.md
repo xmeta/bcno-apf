@@ -498,3 +498,22 @@ Exploratory PianoMotion10M train candidates: per-record ordinary least squares f
 The prediction bootstrap interval estimates the mean paired recording-level MSE difference. NumPy lstsq with rcond=None uses its numerical rank threshold and minimum-norm solution for rank-deficient designs. The original private run took 283.68 s on the development machine; this is not inference latency. The summary records final support counts only; fit counts are not recoverable from this summary. Hashes identify supplied private files, not independently verified provenance.
 
 Motion feature ablation: compare density alone, density plus span, density plus shift, and all three using the same guarded intervals and OLS protocol. Run pianomotion_ablation.py ORIGINAL_SUMMARY ABLATION_SUMMARY ABLATION_PIPELINE. Require identical inventory, statuses and final support counts; shared MSE tolerance rel=1e-10, abs=1e-12 (array layout changed in regression implementation). Runtime 346.10 s. The four paired intervals are exploratory, unadjusted for multiple comparisons and composition/performer dependence. Pitch range within a bin is not chord span; adjacent-bin mean pitch change is not wrist displacement. Neither is a candidate-dependent fingering cost.
+
+### Exploratory nonlinear motion sweep
+
+The aggregate in `motion_training_aggregate.json` records one private PianoVAM
+automatic-label training-only run of `score::motion_training_sweep` at the
+specified commit. Set BCNO_MOTION_TRAIN_LIST to the audited complete training
+XML list, then run cargo test --release --locked --offline
+score::motion_training_sweep -- --ignored --nocapture.
+Variants 0/1/2/3 mean baseline/additive/remove speed excess/remove speed
+excess and displacement. All 64523 normalized notes were solved in all
+configurations. Best observed training agreement was 41210/64523 versus
+40767/64523 baseline (+443 notes, +0.687 percentage points).
+This is exploratory, not independent accuracy or evidence of SOTA.
+The list hash identifies the private list bytes, not XML content or binary.
+No work-level uncertainty, held-out validation, or zero-weight ablation
+controls were collected. The selected complete-label cohort is not
+representative of infeasible scores. Timings are single-pass accumulated
+search durations in fixed variant order, excluding parsing, not a speedup
+benchmark. No raw labels or individual results are published.
