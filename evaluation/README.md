@@ -409,3 +409,9 @@ Assumes monotonic travel from rest, fixed effective mass, no damping or
 escapement. It does not predict peak force, metabolic fatigue, or key
 return time. No physical defaults are supplied; extreme intermediate
 floating-point products may be rejected.
+
+The ideal return-time helper solves constant positive net return force
+from rest with fixed effective mass and no damping. The caller supplies
+the travel required for the hypothetical return, not necessarily full
+key travel. Actual grand action repetition can occur before full return;
+this helper is not a maximum repetition rate or a fingering constraint.

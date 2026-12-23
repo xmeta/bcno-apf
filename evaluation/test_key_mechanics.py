@@ -67,3 +67,21 @@ class WorkTests(unittest.TestCase):
                      (1e308,1e308,10,1,1), (1,1,1,1e-300,1e-300)):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 downstroke_work(*args)
+
+
+class ReturnTests(unittest.TestCase):
+    def test_kinematics(self):
+        from key_mechanics import ideal_return_time
+        t = ideal_return_time(0.005, 0.05, 0.2)
+        self.assertAlmostEqual(t, 0.05)
+        self.assertAlmostEqual(0.5 * (0.2 / 0.05) * t*t, 0.005)
+        self.assertAlmostEqual(ideal_return_time(0.02, 0.05, 0.2), 2*t)
+        self.assertAlmostEqual(ideal_return_time(0.005, 0.05, 0.8), t/2)
+
+    def test_boundaries(self):
+        from key_mechanics import ideal_return_time
+        self.assertEqual(ideal_return_time(0, 1, 1), 0)
+        for args in ((1,0,1), (1,1,0), (-1,1,1), (1,1,float("nan"))):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                ideal_return_time(*args)
+        self.assertAlmostEqual(ideal_return_time(1e300,1e300,1e300)/1e150, 2**0.5)
