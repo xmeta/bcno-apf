@@ -22,6 +22,20 @@ def run(manifest, binary, weights=None):
     return dict(dataset=dataset, manifest_sha256=digest, **result)
 
 
+def timing_percentiles(values):
+    ordered = sorted(values)
+    if not ordered:
+        return {}
+    return {f"p{q}_ms": ordered[math.ceil(len(ordered)*q/100)-1]
+            for q in (50, 95)}
+
+
+def common_timings(rows, models):
+    """End-to-end timing percentiles on the same all-model-success cohort."""
+    eligible = [r for r in rows.values() if all("scores" in r[m] for m in models)]
+    return {m: timing_percentiles(r[m]["ms"] for r in eligible) for m in models}
+
+
 def measure(tests, binary, configurations):
     binary = binary.resolve(strict=True)
     binary_hash = hashlib.sha256(binary.read_bytes()).hexdigest()
@@ -60,12 +74,9 @@ def measure(tests, binary, configurations):
 
     summary = {}
     for model, values in timings.items():
-        values.sort()
         failures = len(tests) - len(values)
-        stats = summary[model] = dict(failures=failures, failure_rate=failures/len(tests))
-        if values:
-            for q in (50, 95):
-                stats[f"p{q}_ms"] = values[math.ceil(len(values)*q/100)-1]
+        summary[model] = dict(failures=failures, failure_rate=failures/len(tests),
+                              **timing_percentiles(values))
     if (hashlib.sha256(binary.read_bytes()).hexdigest() != binary_hash
             or hashes() != weights):
         raise ValueError("evaluation inputs changed during run")
@@ -74,6 +85,7 @@ def measure(tests, binary, configurations):
                 model_hashes=weights,
                 system=platform.platform(), processor=platform.processor(),
                 total=len(tests), paired_count=len(paired), models=summary, pieces=rows,
+                paired_timing_ms=common_timings(rows, models),
                 paired=bootstrap(paired) if len(models) == 2 and len(paired) >= 2 else None)
 
 
