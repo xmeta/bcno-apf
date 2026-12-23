@@ -422,3 +422,10 @@ pitches are rejected; missing pitches are not interpolated. This is
 an in-memory research primitive, not a calibrated instrument file
 format. Measurement provenance, uncertainty, contact position and
 dynamic action parameters require separate future schema design.
+
+For paired motion summaries, pianomotion_paired.py requires matching
+observation indices and uses only jointly valid pairs. The median of
+paired differences is distinct from the difference of marginal medians.
+The caller must establish shared recording, timestamps, units, joint
+representation and validity masks. This descriptive statistic does not
+control musical role, establish anatomical asymmetry or infer fingering.
