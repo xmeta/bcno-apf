@@ -482,3 +482,7 @@ not independently verified provenance.
 The percentile bootstrap interval is for the arithmetic mean of
 recording-level contrasts, not their median. Recording resampling
 is not performer- or composition-cluster resampling.
+
+### Density alignment sensitivity
+
+Compare estimated, zero and fixed -0.5 s lag summaries in that order using pianomotion_density_sensitivity.py. Private inputs must use the same inventory and density protocol. The public aggregate contains no recording identifiers. Common four-stratum cohort: 315 of 879. All three conditions show increasing mean paired contrasts; this does not establish alignment accuracy, causal effects or fingering accuracy. No performer-cluster inference.
