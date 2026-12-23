@@ -92,6 +92,9 @@ fn accumulate(rows: &[f32], input: &[f32], out: &mut [f32]) {
         block.copy_from_slice(&sums);
     }
     let rest = blocks.into_remainder();
+    if rest.is_empty() {
+        return;
+    }
     let start = width - rest.len();
     for (&x, row) in input.iter().zip(rows.chunks_exact(width)) {
         if x != 0. {
@@ -486,9 +489,10 @@ mod tests {
                 _ => ((seed >> 11) as f32 / (1u64 << 53) as f32 - 0.5) * 7.,
             }
         };
-        for width in [1, 5, LANES - 1, LANES, LANES + 3, 96, 120, 512] {
-            for inputs in [0, 1, 7, 98, 256] {
-                let rows: Vec<f32> = (0..inputs * width).map(|_| draw()).collect();
+        for width in [1, 5, OUTPUTS, LANES - 1, LANES, LANES + 3, INNER, 120, 512] {
+            for inputs in [0, 1, 7, INPUTS, 256] {
+                // One row more than there are inputs: both versions ignore it.
+                let rows: Vec<f32> = (0..(inputs + 1) * width).map(|_| draw()).collect();
                 let input: Vec<f32> = (0..inputs).map(|_| draw()).collect();
                 let start: Vec<f32> = (0..width).map(|_| draw()).collect();
                 let (mut fast, mut slow) = (start.clone(), start);

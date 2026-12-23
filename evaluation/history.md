@@ -301,11 +301,11 @@ without a time limit.
 The same driver with a recurrent model (`BEM-1-recurrent-v1`). The trained model is
 private, so the model was drawn by `random_model` in `test_recurrent.py` at the usual
 size: two networks, 128 hidden units, two layers, 10.9 MB of text. Its weights do not
-change the amount of arithmetic, but the share of zeros after the first layer can
-change the time a little. Baseline is commit 706d2af (binary `21abd357bb3c...`),
-candidate the version that added this section (binary `3239a177645b...`), model
-`cbadc37d51e5...`: median of 20 alternating runs on a shared 4-CPU Xeon 2.3 GHz.
-Every pair of outputs was byte-identical.
+change the size of the products, but zero inputs are skipped, so the share of zeros
+after the first layer changes the work and the time a little. Baseline is commit
+706d2af (binary `21abd357bb3c...`), candidate the version that added this section
+(binary `3239a177645b...`), model `cbadc37d51e5...`: median of 20 alternating runs on
+a shared 4-CPU Xeon 2.3 GHz. Every pair of outputs was byte-identical.
 
 | Synthetic right-hand score | Model | CPU before | CPU now | Sampled peak before / now |
 |---|---|---:|---:|---:|
@@ -314,14 +314,14 @@ Every pair of outputs was byte-identical.
 | 3,000 notes, single line | none | 15.1 ms | 15.3 ms | 11.6 / 11.6 MiB |
 | 3,000 notes, single line | recurrent | 627.2 ms | 545.4 ms | 21.1 / 21.1 MiB |
 
-A 1,000-note line takes about 6 ms without a model and 194 ms with it (225 ms before).
-With timers added to a test build, the time of that line splits into about 40 ms to
-read and parse the model file, 60 ms for the products of inputs and weights, 50 ms
-for those of states and weights, 65 ms for sigmoid and tanh, and a few ms for the
-marginals and the search; the products are now faster. The usual model needs about
-1.3 million multiply-adds per note, so it cannot reach #16's target of 10 ms per
-1,000 notes on one core of this machine. Getting there would need a smaller model,
-which changes the results.
+A 1,000-note line takes about 6 ms without a model and 194 ms with it (225 ms
+before). Before this change, with timers added to a test build, the time of that line
+split into about 40 ms to read and parse the model file, 60 ms for the products of
+inputs and weights, 50 ms for those of states and weights, 65 ms for sigmoid and
+tanh, and a few ms for the marginals and the search. This change makes only the
+products faster. The usual model needs about 1.3 million multiply-adds per note, so
+it cannot reach #16's target of 10 ms per 1,000 notes on one core of this machine.
+Getting there would need a smaller model, which changes the results.
 
 Only the loops of the products changed: a block of 32 outputs stays in registers
 while every input is added, in the same order as before, so the sums are the same to
