@@ -47,14 +47,20 @@ def exact_shim(main_source):
     return "".join(extracted)
 
 
+def compiler_command(name):
+    compiler = shutil.which(name)
+    if compiler is None:
+        raise SystemExit("Rust compiler not found")
+    # rustup selects its tool by the invoked proxy basename. Make a relative
+    # compiler path absolute before changing cwd, but do not follow symlinks.
+    return os.path.abspath(compiler)
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--rustc", default="rustc", help="existing Rust compiler")
     args = parser.parse_args()
-    compiler = shutil.which(args.rustc)
-    if compiler is None:
-        raise SystemExit("Rust compiler not found")
-    compiler = str(Path(compiler).resolve())
+    compiler = compiler_command(args.rustc)
     research = Path(__file__).resolve().parent
     repo = research.parents[1]
     bem = repo / "src" / "bem"

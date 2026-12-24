@@ -20,7 +20,9 @@ jobs:
           rustc --edition=2021 --test -O research/hand_repair/controller.rs -o "$RUNNER_TEMP/hand-repair-research-tests"
           "$RUNNER_TEMP/hand-repair-research-tests"
       - name: Native BEM hand-repair research replay
-        run: python3 -B research/hand_repair/run_native_replay.py
+        run: |
+          python3 -B -m unittest discover -s research/hand_repair -p test_run_native_replay.py
+          python3 -B research/hand_repair/run_native_replay.py
       - name: Benchmark harness regression tests
         run: python3 -B bench/test_real.py
       - name: MusicXML CLI smoke test
