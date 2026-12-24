@@ -119,6 +119,30 @@ class Oracle(unittest.TestCase):
             for rule in ("bem", "classic", "relaxed"):
                 self.assertEqual(solve(notes, votes, rule), exhaustive(notes, votes, rule))
 
+    def test_compact_trace_preserves_layer_indices_and_ties(self):
+        from unittest.mock import patch
+
+        # A note index is not a trace-node index. These values also exercise
+        # the unbounded Python integer contract for the original indices.
+        indices = (10**100, -3, 8, 12)
+        notes = [(0, 2, 2, indices[0]), (0, 1, 4, indices[1]),
+                 (1, 3, 5, indices[2]), (2, 3, 7, indices[3])]
+        votes = {i: Counter() for i in indices}
+        for rule in ("bem", "classic", "relaxed"):
+            expected = exhaustive(notes, votes, rule)
+            self.assertIsNotNone(expected)
+            result = solve(notes, votes, rule)
+            self.assertEqual(result, expected)
+            self.assertEqual(tuple(result[1]), indices[::-1])
+            # Unbounded parent representation for hypothetical wider Python.
+            with patch("oracle.sys.maxsize", 1 << 70):
+                self.assertEqual(solve(notes, votes, rule), expected)
+        self.assertEqual(solve([], {}, "bem"), (0, {}))
+        with self.assertRaises(KeyError):
+            solve(notes, {}, "bem")
+        with self.assertRaisesRegex(RuntimeError, "oracle replay failed"):
+            solve([(0, 1, 0, 0), (1, 2, 0, 0)], {0: Counter({1: 1})}, "bem")
+
     def test_product_oracle(self):
         rng = random.Random(73)
         for _ in range(40):
