@@ -59,11 +59,26 @@ fn decode<R: Read + std::io::Seek>(reader: R) -> Result<String> {
     }
     entry(&mut zip, path, LIMIT)
 }
+fn plain(reader: impl Read, limit: u64) -> Result<String> {
+    let mut bytes = Vec::new();
+    reader.take(limit + 1).read_to_end(&mut bytes).map_err(err)?;
+    if bytes.len() as u64 > limit {
+        return Err("MusicXML input exceeds 64 MiB size limit".into());
+    }
+    String::from_utf8(bytes).map_err(err)
+}
+fn read_plain(path: &str) -> Result<String> {
+    let file = fs::File::open(path).map_err(err)?;
+    if file.metadata().map_err(err)?.len() > LIMIT {
+        return Err("MusicXML input exceeds 64 MiB size limit".into());
+    }
+    plain(file, LIMIT)
+}
 pub fn read(path: &str) -> Result<String> {
     if is_mxl(path) {
         decode(fs::File::open(path).map_err(err)?)
     } else {
-        fs::read_to_string(path).map_err(err)
+        read_plain(path)
     }
     .map_err(|e| format!("{path}: {e}"))
 }
@@ -105,6 +120,17 @@ fn write_limited(path: &str, xml: &str, limit: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn plain_input_bounds_and_utf8() {
+        let xml = b"<score-partwise/>";
+        assert_eq!(plain(Cursor::new(xml), xml.len() as u64).unwrap(), "<score-partwise/>");
+        assert!(plain(Cursor::new(xml), xml.len() as u64 - 1).is_err());
+        assert!(plain(Cursor::new([255]), 1).is_err());
+        assert_eq!(plain(Cursor::new([]), 1).unwrap(), "");
+        let short = std::io::repeat(b' ').take(LIMIT);
+        assert_eq!(plain(short, LIMIT).unwrap().len() as u64, LIMIT);
+        assert!(plain(std::io::repeat(b' ').take(LIMIT + 1), LIMIT).is_err());
+    }
     #[test]
     fn atomic_publication_preserves_existing_output() {
         let dir = std::env::temp_dir().join(format!(
