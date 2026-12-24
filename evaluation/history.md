@@ -317,7 +317,8 @@ of the CLI with the hands given, in passages of about 300 notes:
 
 So the pair is ahead by 0.2 points of the model used so far, not by one. On FürElise alone
 the interval (-0.1 to +0.3) includes zero. No passage failed. 1,000 notes take 0.44 s of
-CPU with the pair, 0.25 s with two LSTMs and 0.01 s without a network.
+CPU with the pair, 0.25 s with two LSTMs and 0.01 s without a network. These times are from
+before the change under [Vector instructions and threads](#vector-instructions-and-threads).
 
 Before a hand is computed, the multiply-adds of all networks of the file are added up and checked
 against one limit, and so is the memory of the largest network with the mean. The pair
@@ -405,3 +406,73 @@ Only the loops of the products changed: a block of 32 outputs is held in a local
 array while every input is added, in the same order as before, so the sums are the
 same to the bit (`accumulate_keeps_every_bit`). Whether the block stays in registers,
 and so how much time is saved, depends on the compiler and the target.
+
+### Vector instructions and threads
+
+The networks now use the widest vectors the processor has (AVX-512 or AVX2 with fused
+products, SSE2 or NEON otherwise), chosen when the program runs
+([kernel.rs](../src/bem/kernel.rs)). Sequences are multiplied several notes at a time,
+sigmoid, tanh and exp are computed in vectors, the chain is summed without logarithms, and
+the last block of the Transformer skips the notes that only give context. The networks, the
+two directions of an LSTM and the windows of the Transformer run on up to 8 threads.
+
+Baseline is commit 66f9c20 (binary `100d4a96cd1c...`), candidate commit f7f1614 (binary
+`ebeafc680696...`), with the chosen pair (model `c8c960feb041...`, private). Wall time of
+the whole program, with reading the model: median of 15 alternating runs on a shared 4-CPU
+Xeon 2.3 GHz with AVX-512, whose timings vary by 20% and more between sessions.
+
+| Input | Model | 1 CPU before | 1 CPU now | 4 CPUs before | 4 CPUs now |
+|---|---|---:|---:|---:|---:|
+| `line(1000)` | pair | 386 ms | 111 ms | 362 ms | 58 ms |
+| `line(3000)` | pair | 1,367 ms | 286 ms | 1,219 ms | 115 ms |
+| `line(1000)` | its LSTM alone | 125 ms | 42 ms | 125 ms | 35 ms |
+| 8 notes: mostly reading the model | pair | 74 ms | 35 ms | 71 ms | 27 ms |
+
+CPU time and memory of `speed.py` (20 runs, 4 CPUs, every pair of outputs byte-identical):
+
+| Synthetic right-hand score | Model | CPU before | CPU now | Sampled peak before / now |
+|---|---|---:|---:|---:|
+| 1,509 notes, chords and overlaps | none | 15.7 ms | 15.5 ms | 9.1 / 9.1 MiB |
+| 1,509 notes, chords and overlaps | pair | 565.0 ms | 199.5 ms | 22.9 / 34.0 MiB |
+| 3,000 notes, single line | none | 18.8 ms | 19.6 ms | 11.6 / 11.8 MiB |
+| 3,000 notes, single line | pair | 1,333.8 ms | 339.9 ms | 22.9 / 41.9 MiB |
+
+**No finger changed on the recordings below. That is a measurement, not a guarantee for every
+score**, because the networks' numbers are not the same to the bit:
+
+- `exp` is a polynomial instead of the system's, and stops at `e^-87` and `e^88`. GELU keeps
+  its approximate formula and takes this `exp`.
+- Sums over a row are taken in 16 parts, so in another order.
+- Products are rounded once with their sum where the processor can (AVX2, AVX-512, NEON), and
+  twice where it cannot (SSE2).
+- The probabilities of the fingers come from scaled products instead of sums of logarithms.
+
+On 238 recordings of PianoVAM and FürElise with both hands (281 scores, 770,371 notes) every
+output file was byte-identical to the baseline's. The probabilities of the fingers differed by
+at most 7.9e-7. The search takes them as costs in whole thousandths, and 91 of 3,851,855 costs
+fell on the other side of a boundary, each by one unit. None of these changed a finger here,
+but where two fingerings cost almost the same, one could. A test holds probabilities at such
+boundaries: a cost moves by at most one unit, the other fingering found costs at most two units
+per note more, and some fingerings do change.
+
+On a sixth of the scores (139,556 notes), builds held to AVX2 and to SSE2 also changed no
+finger. No label was read. With NEON, under emulation (qemu), the 24 shortest scores (6,112
+notes) had the same output files; its speed was not measured. Unit tests run each set of
+instructions that the processor has, against sums with that set's rounding. They also pass on
+an emulated processor without AVX and FMA (qemu, Nehalem).
+
+Before a hand is computed, the bytes of all buffers are counted, with those of a fixed size and
+those that threads hold at the same time. A test compares the count with the bytes in use,
+for sizes around those of a window.
+
+#16's target of 10 ms per 1,000 notes is still missed. It needs a smaller model, which
+changes the results. Measured on that sixth, against the pair:
+
+| Change | 1,000 notes, 1 CPU, fastest of 60 runs | Fingers that change |
+|---|---:|---:|
+| none | 99 ms | |
+| Transformer windows with 32 notes of context instead of 64 | 86 ms | 1.0% |
+| the LSTM alone (77.3% instead of 77.7% [in cross-validation](#two-kinds-of-network-in-the-cli)) | 36 ms | 4.6% |
+
+So neither reaches it. About 30 ms of the first row, and 15 ms of the last, are spent reading
+the model from text, which a binary file could mostly save. The default is unchanged.

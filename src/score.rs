@@ -1689,9 +1689,11 @@ fn load_weights(file: &str) -> Result<bem::Features> {
 
 fn read_model(file: &str, limit: usize) -> Result<String> {
     use std::io::Read;
-    let mut bytes = Vec::new();
-    fs::File::open(file)
-        .map_err(|e| format!("{file}: {e}"))?
+    let input = fs::File::open(file).map_err(|e| format!("{file}: {e}"))?;
+    // One allocation for the usual file; pipes and the like report no length.
+    let size = input.metadata().map_or(0, |m| m.len());
+    let mut bytes = Vec::with_capacity(size.min(limit as u64) as usize + 1);
+    input
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| format!("{file}: {e}"))?;
