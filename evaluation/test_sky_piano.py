@@ -1,13 +1,18 @@
 import importlib.util
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 BIN = os.getenv("BCNO_BIN")
 HAS_TORCH = importlib.util.find_spec("torch") is not None
 if HAS_TORCH:
+    import hand_model
+    import recurrent_model
     import sky_piano
+    import torch
 
 HEAD = "onset,offset,pitch,hand,finger,finger_name,distance_mm\n"
 
@@ -26,15 +31,69 @@ class SkyPianoTest(unittest.TestCase):
         self.assertEqual(rows, [(.5, .9, 40, 1, 5), (1., 1.5, 43, 1, 0), (1., 1.5, 64, 0, 2),
                                 (1., 1.2, 66, 0, 0)])
 
+    def test_rows_of_one_attack_are_joined(self):
+        for text, expected in (
+                # An exact copy, and one in the same millisecond that is held longer.
+                ("0.5,0.9,60,R,1,RTF,\n0.5,0.9,60,R,1,RTF,\n", (.5, .9, 60, 0, 1)),
+                ("0.5001,0.9,60,R,1,RTF,\n0.5003,1.2,60,R,1,RTF,\n", (.5, 1.2, 60, 0, 1)),
+                # One label is enough; two different ones are none.
+                ("0.5,0.9,60,,,LTF,\n0.5,0.9,60,R,1,RTF,\n", (.5, .9, 60, 0, 1)),
+                ("0.5,0.9,60,R,2,RIF,\n0.5,0.9,60,R,1,RTF,\n", (.5, .9, 60, 0, 0))):
+            for lines in (text, "".join(reversed(text.splitlines(True)))):
+                self.assertEqual(self.rows(lines), [expected])
+        # Different hands leave the hand to the nearest labelled note.
+        self.assertEqual(self.rows("0.5,0.9,60,R,2,RIF,\n0.5,0.9,60,L,2,LIF,\n"
+                                   "0.6,0.9,55,L,4,LRF,\n")[0], (.5, .9, 60, 1, 0))
+        # The next millisecond is another attack, and ends the one before.
+        self.assertEqual(self.rows("0.5,0.9,60,R,1,RTF,\n0.501,0.8,60,R,2,RIF,\n"),
+                         [(.5, .501, 60, 0, 1), (.501, .8, 60, 0, 2)])
+
+    def test_passages_keep_onsets_whole(self):
+        rows = [(i//3, i//3 + 1, 60 + i % 3, 0, 1) for i in range(800)]
+        parts = list(sky_piano.cut(rows))
+        self.assertEqual(sum(parts, []), rows)
+        self.assertLessEqual(max(map(len, parts)), hand_model.PASSAGE)
+        self.assertTrue(all(a[-1][0] < b[0][0] for a, b in zip(parts, parts[1:])))
+
     @unittest.skipUnless(BIN, "needs BCNO_BIN")
-    def test_a_note_listed_twice_does_not_lose_the_passage(self):
-        rows = self.rows("0.0,0.4,60,R,1,RTF,\n0.0,0.4,60,R,1,RTF,\n"
-                         "0.5,0.9,62,R,2,RIF,\n0.5,0.9,40,L,3,LMF,\n")
-        found = sky_piano.given(BIN, rows, [])
-        self.assertEqual(len(found), 4)
-        self.assertEqual(found[0], found[1])
-        self.assertEqual([f < 0 for f in found], [False, False, True, False])
-        self.assertTrue(all(found))
+    def test_every_method_answers_every_attack_and_a_record_scores_once(self):
+        torch.manual_seed(0)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"sky/a").mkdir(parents=True)
+            text = "".join(f"{i*.5},{i*.5 + .4},{60 + i % 5},R,{i % 5 + 1},RTF,\n"*(1 + i % 2)
+                           + f"{i*.5},{i*.5 + .4},{45 + i % 3},L,2,LIF,\n" for i in range(20))
+            piece = root/"sky/a/fingering_events.csv"
+            piece.write_text(HEAD + text)
+            (root/"hands").write_text(hand_model.dump([hand_model.HandNetwork(4)]))
+            (root/"net").write_text(recurrent_model.dump([recurrent_model.Network()]))
+            (root/"works").write_text("{}")
+            files = dict(binary=Path(BIN).resolve(), hands=root/"hands", networks=root/"net",
+                         recurrent=root/"net", works=root/"works")
+            row = sky_piano.evaluate(files["binary"], sky_piano.read(piece), files)
+            self.assertEqual((row["attacks"], row["labels"]), (40, 40))
+            for name in sky_piano.FREE:
+                self.assertEqual(row["right"][f"answered, {name}"], 40, name)
+            self.assertFalse(any(t.get("failed") for t in row["tally"].values()))
+
+            def main(step, output=()):
+                argv = ["x", step, root/"sky", root/"record", *output,
+                        *(v for k, f in files.items() for v in (f"--{k}", f))]
+                with patch.object(sys, "argv", list(map(str, argv))), \
+                        patch.object(sky_piano, "source", return_value="commit"), \
+                        patch("builtins.print"):
+                    sky_piano.main()
+            main("freeze")
+            with self.assertRaises(FileExistsError):
+                main("freeze")
+            piece.write_text(HEAD + text + "20,21,60,R,1,RTF,\n")
+            with self.assertRaises(ValueError):
+                main("score", output=[root/"o1"])
+            piece.write_text(HEAD + text)
+            main("score", output=[root/"o1"])
+            with self.assertRaises(FileExistsError):
+                main("score", output=[root/"o2"])
+            self.assertFalse((root/"o2").exists())
 
 
 if __name__ == "__main__":
