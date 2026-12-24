@@ -1,5 +1,5 @@
 //! Exact nonnegative sum of finite f32 logit magnitudes in units of 2^-149.
-//! Private research candidate, not wired to inference. No runtime measurement.
+//! Exact objective for bounded hand-repair candidates, not a physical cost model.
 use std::cmp::Ordering;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

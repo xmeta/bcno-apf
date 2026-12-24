@@ -1,5 +1,5 @@
-//! Private research sketch: exact feasibility of one normalized fixed hand.
-//! No movement/history objective, witness, output, or CLI. Not compiled.
+//! Exact feasibility of one normalized fixed hand.
+//! No movement/history objective, witness, output, or CLI.
 const EMPTY: u32 = u32::MAX;
 const MAX_NOTES: usize = 100_000;
 type Held = [u32; 5];

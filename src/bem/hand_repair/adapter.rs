@@ -1,6 +1,6 @@
-//! Research adapter only: canonical attack identity and constraints; no parser or score I/O.
+//! Canonical attack identity and constraints; no parser or score I/O.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Source {pub(super) id:u64,pub(super) on:i32,pub(super) off:i32,pub(super) p:i32,pub(super) pin:Option<u8>,pub(super) lock:Option<bool>}
+pub(crate) struct Source {pub(crate) id:u64,pub(crate) on:i32,pub(crate) off:i32,pub(crate) p:i32,pub(crate) pin:Option<u8>,pub(crate) lock:Option<bool>}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Attack {pub(super) on:i32,pub(super) p:i32,pub(super) off:i32,pub(super) pin:Option<u8>,pub(super) lock:Option<bool>}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +47,7 @@ pub(super) struct Score{pub(super) attack:Attack,pub(super) logit:f32,pub(super)
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(super) struct Assignment{pub(super) attack:Attack,pub(super) hand:bool,pub(super) finger:u8}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(super) struct Output{pub(super) id:u64,pub(super) hand:bool,pub(super) finger:u8}
+pub(crate) struct Output{pub(crate) id:u64,pub(crate) hand:bool,pub(crate) finger:u8}
 impl Canonical{
     pub(super) fn attacks(&self)->&[Attack]{&self.attacks}
     /// Input must come from the exact ordered canonical vector. No score or

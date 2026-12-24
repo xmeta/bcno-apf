@@ -73,18 +73,22 @@ def main():
     # original module layout because rustc resolves BEM's child modules there.
     with TemporaryDirectory(prefix="bcno-hand-native-replay-") as temp:
         work = Path(temp)
-        copy_source(repo / "src" / "bem.rs", work / "bem.rs")
-        copy_source(repo / "src" / "main.rs", work / "source_main.rs")
-        shim = exact_shim(work / "source_main.rs")
-        with (work / "source_shim.rs").open("x", encoding="utf-8", newline="\n") as output:
+        src = work / "src"
+        study = work / "research" / "hand_repair"
+        # A path-attributed module resolves children relative to its file;
+        # stage the exact bem.rs bytes as bem/mod.rs for this replay only.
+        copy_source(repo / "src" / "bem.rs", src / "bem" / "mod.rs")
+        copy_source(repo / "src" / "main.rs", src / "main.rs")
+        shim = exact_shim(src / "main.rs")
+        study.mkdir(parents=True)
+        with (study / "source_shim.rs").open("x", encoding="utf-8", newline="\n") as output:
             output.write(shim)
         for source in sorted(bem.rglob("*.rs")):
-            copy_source(source, work / "bem" / source.relative_to(bem))
-        for name in ("controller.rs", "geometry.rs", "hand_loss.rs",
-                     "fixtures.rs", "native_replay.rs", "adapter.rs", "locked_replay.rs", "preflight.rs", "candidate_cheap.rs"):
-            copy_source(research / name, work / name)
+            copy_source(source, src / "bem" / source.relative_to(bem))
+        for name in ("controller.rs", "fixtures.rs", "native_replay.rs", "locked_replay.rs"):
+            copy_source(research / name, study / name)
         binary = work / ("native_replay.exe" if os.name == "nt" else "native_replay")
-        subprocess.run([compiler, "--edition=2021", "-O", str(work / "controller.rs"),
+        subprocess.run([compiler, "--edition=2021", "-O", str(study / "controller.rs"),
                         "-o", str(binary)], cwd=work, check=True, timeout=120)
         subprocess.run([str(binary)], cwd=work, check=True, timeout=60)
 
