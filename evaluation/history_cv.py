@@ -2,8 +2,10 @@
 
 Folds split works, as named in a hand-checked private manifest, so none is in both
 training and scoring. Performers do overlap, unless --hold-pianists makes one fold of
-each pianist and also leaves the fold's works out of training. Labels are PianoVAM's automatic ones;
-human-labelled recordings are never read.
+each normalized pianist name and also leaves the fold's works out of training.
+Only case and whitespace variants are grouped; aliases and actual identities
+are not resolved, and identical normalized names are conservatively grouped.
+Labels are PianoVAM's automatic ones; human-labelled recordings are never read.
 "strict" keeps the hard limits; "relaxed" is the CLI default, which penalizes
 broken limits when a hand has no other solution. Needs a platform with fork.
 """
@@ -26,6 +28,8 @@ from pianovam import align, labelled_segments, segment_xml
 FOLDS = 5
 MIN_NOTES = 25
 WINDOWS = 12
+WORK_PROTOCOL = "pianovam-history-cv-v8"
+PIANIST_PROTOCOL = "pianovam-history-cv-v9"
 
 
 def load_works(root, audit, manifest, keys):
@@ -70,18 +74,33 @@ def split(works, folds=FOLDS, seed=3):
     return result
 
 
+def pianist_key(name):
+    """Conservative spelling equivalence, not proof of a performer's identity."""
+    if type(name) is not str:
+        raise ValueError("each recording needs one named pianist")
+    key = " ".join(name.casefold().split())
+    if key in ("", "none", "nan", "n/a", "-", "noinfo", "unknown"):
+        raise ValueError("each recording needs one named pianist")
+    return key
+
+
 def by_pianist(root, audit, keys):
-    """One fold per pianist. A work may be in two folds; run_fold leaves it out of training."""
+    """Group equal normalized names; run_fold additionally holds out their works."""
     data = (root/"metadata.json").read_bytes()
     if hashlib.sha256(data).hexdigest() != audit["sha256"]["metadata.json"]:
         raise ValueError("metadata differs from audit")
     rows = [r for r in json.loads(data, object_pairs_hook=unique).values()
             if r["record_time"] in keys]
-    pianist = {r["record_time"]: r["P1_name"] for r in rows}
-    if (len(rows) != len(keys) or set(pianist) != set(keys) or any(r["P2_name"] for r in rows)
-            or any(type(n) is not str or not n.strip() for n in pianist.values())):
+    if (len(rows) != len(keys) or any("P2_name" not in r
+                                    or r["P2_name"] not in (None, "") for r in rows)):
         raise ValueError("each recording needs one entry and exactly one pianist")
-    return [sorted(k for k in keys if pianist[k] == p) for p in sorted(set(pianist.values()))]
+    pianist = {r["record_time"]: pianist_key(r.get("P1_name")) for r in rows}
+    if set(pianist) != set(keys):
+        raise ValueError("each recording needs one entry and exactly one pianist")
+    names = sorted(set(pianist.values()))
+    if len(names) < 2:
+        raise ValueError("pianist holdout needs at least two normalized names")
+    return [sorted(k for k in keys if pianist[k] == p) for p in names]
 
 
 def check_folds(folds, works):
@@ -185,6 +204,13 @@ def summarize(rows, works, system="BEM-1 + history relaxed"):
     return result
 
 
+def fold_protocol(hold_pianists):
+    if hold_pianists:
+        return dict(protocol=PIANIST_PROTOCOL, folds_by="pianist",
+                    performer_identity_rule="casefold-whitespace-v1")
+    return dict(protocol=WORK_PROTOCOL, folds_by="work")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("root", type=Path)
@@ -217,8 +243,7 @@ def main():
     rows = [row for part, _ in parts for row in part]
     if (digest(binary), digest(args.works), digest(args.audit)) != (before, manifest, audited):
         raise ValueError("binary, work manifest or audit changed during the run")
-    result = dict(protocol="pianovam-history-cv-v8",
-                  folds_by="pianist" if args.hold_pianists else "work", binary_sha256=before,
+    result = dict(**fold_protocol(args.hold_pianists), binary_sha256=before,
                   audit_sha256=audited, seed=args.seed,
                   environment=dict(python=platform.python_version(), machine=platform.machine(),
                                    **{k: version(k) for k in ("numpy", "torch") if args.window}),

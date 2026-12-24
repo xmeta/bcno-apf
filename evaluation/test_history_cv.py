@@ -60,6 +60,68 @@ class HistoryCV(unittest.TestCase):
             with self.assertRaises(ValueError):
                 by_pianist(Path(tmp), dict(sha256={"metadata.json": "0"}), set())
 
+    def test_pianist_spelling_variants_never_train_across_held_fold(self):
+        from unittest.mock import patch
+        from history_cv import run_fold, fold_protocol
+        self.assertEqual(fold_protocol(False), dict(protocol="pianovam-history-cv-v8", folds_by="work"))
+        self.assertEqual(fold_protocol(True), dict(protocol="pianovam-history-cv-v9", folds_by="pianist",
+                                                 performer_identity_rule="casefold-whitespace-v1"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            metadata = root/"metadata.json"
+            rows = [
+                ("a", "PERFORMER A", None),
+                ("b", " performer  a ", ""),
+                ("c", "Performer B", None),
+                ("d", "Performer C", None),
+            ]
+            metadata.write_text(json.dumps({str(i): dict(record_time=k, P1_name=n, P2_name=p)
+                                            for i, (k, n, p) in enumerate(rows)}))
+            audit = dict(sha256={"metadata.json": digest(metadata)})
+            keys = {r[0] for r in rows}
+            folds = by_pianist(root, audit, keys)
+            self.assertEqual(folds, [["a", "b"], ["c"], ["d"]])
+            self.assertEqual(sorted(k for fold in folds for k in fold), sorted(keys))
+            works = {"a": "work-a", "b": "work-b", "c": "work-c", "d": "work-a"}
+            # Opaque short segment markers; no model, score or notes needed.
+            data = {k: [(f"segment-{k}",)] for k in keys}
+            seen = []
+
+            def fake_train(binary, fitting, directory):
+                seen.extend(fitting)
+                model = directory/"model"
+                model.write_bytes(b"placeholder")
+                return model
+
+            with patch("history_cv.train", side_effect=fake_train), patch("history_cv.bcno"):
+                _, info = run_fold((0, folds[0], data, works, "unused", None, False, 0))
+            self.assertEqual(seen, [("segment-c",)])
+            self.assertEqual(info["recordings"], {"a": "work-a", "b": "work-b"})
+            self.assertEqual(info["excluded_from_training"], ["d"])
+
+    def test_pianist_unknown_or_ambiguous_metadata_rejected(self):
+        from history_cv import pianist_key
+        for unknown in ("", "  ", " N/A ", "None", "nAn", "-", "NOINFO", "unknown", 0, None):
+            with self.subTest(value=unknown), self.assertRaises(ValueError):
+                pianist_key(unknown)
+        self.assertEqual(pianist_key(" Performer\t A "), "performer a")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            metadata = root/"metadata.json"
+            row = dict(record_time="a", P1_name="Performer A", P2_name=False)
+            metadata.write_text(json.dumps({"0": row}))
+            with self.assertRaises(ValueError):
+                by_pianist(root, dict(sha256={"metadata.json": digest(metadata)}), {"a"})
+            row["P2_name"] = None
+            second = dict(record_time="b", P1_name=" performer a ", P2_name=None)
+            metadata.write_text(json.dumps({"0": row, "1": second}))
+            with self.assertRaisesRegex(ValueError, "at least two normalized"):
+                by_pianist(root, dict(sha256={"metadata.json": digest(metadata)}), {"a", "b"})
+            del row["P2_name"]
+            metadata.write_text(json.dumps({"0": row}))
+            with self.assertRaises(ValueError):
+                by_pianist(root, dict(sha256={"metadata.json": digest(metadata)}), {"a"})
+
     def test_work_manifest_fails_closed(self):
         rows = {"0": dict(record_time="a", composer="W. A. Mozart", piece="K. 545"),
                 "1": dict(record_time="b", composer="Mozart", piece="Sonata K.545")}
