@@ -59,11 +59,28 @@ fn decode<R: Read + std::io::Seek>(reader: R) -> Result<String> {
     }
     entry(&mut zip, path, LIMIT)
 }
+fn read_plain(path: &str, limit: u64) -> Result<String> {
+    let file = fs::File::open(path).map_err(err)?;
+    if file.metadata().map_err(err)?.len() > limit {
+        return Err("MusicXML input exceeds size limit".into());
+    }
+    read_plain_bytes(file, limit)
+}
+
+fn read_plain_bytes(reader: impl Read, limit: u64) -> Result<String> {
+    let mut bytes = Vec::new();
+    reader.take(limit + 1).read_to_end(&mut bytes).map_err(err)?;
+    if bytes.len() as u64 > limit {
+        return Err("MusicXML input exceeds size limit".into());
+    }
+    String::from_utf8(bytes).map_err(err)
+}
+
 pub fn read(path: &str) -> Result<String> {
     if is_mxl(path) {
         decode(fs::File::open(path).map_err(err)?)
     } else {
-        fs::read_to_string(path).map_err(err)
+        read_plain(path, LIMIT)
     }
     .map_err(|e| format!("{path}: {e}"))
 }
@@ -105,6 +122,38 @@ fn write_limited(path: &str, xml: &str, limit: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn plain_input_byte_limit_and_utf8() {
+        // Small limits exercise the same reader policy without musical material.
+        struct OneByte<R>(R);
+        impl<R: Read> Read for OneByte<R> {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                let n = out.len().min(1);
+                self.0.read(&mut out[..n])
+            }
+        }
+        assert_eq!(read_plain_bytes(OneByte(Cursor::new(b"abc")), 3).unwrap(), "abc");
+        assert!(read_plain_bytes(OneByte(Cursor::new(b"abcd")), 3)
+            .unwrap_err().contains("MusicXML input exceeds size limit"));
+        assert!(read_plain_bytes(Cursor::new([0xff]), 1).is_err());
+        assert_eq!(read_plain_bytes(Cursor::new(b""), 0).unwrap(), "");
+        let dir = std::env::temp_dir().join(format!(
+            "bcno-plain-input-limit-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .unwrap().as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("metadata.musicxml");
+        let xml = "<score-partwise/>";
+        fs::write(&path, xml).unwrap();
+        let name = path.to_str().unwrap();
+        assert_eq!(read_plain(name, xml.len() as u64).unwrap(), xml);
+        assert!(read_plain(name, xml.len() as u64 - 1)
+            .unwrap_err().contains("MusicXML input exceeds size limit"));
+        fs::write(&path, [0xff]).unwrap();
+        assert!(read_plain(name, 1).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn atomic_publication_preserves_existing_output() {
         let dir = std::env::temp_dir().join(format!(

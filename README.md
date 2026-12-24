@@ -81,7 +81,7 @@ cargo build --release
     bcno-apf train-crf model.weights annotated.mxl
     bcno-apf train-context model.bem2 annotated.mxl
 
-MXLの入力は `META-INF/container.xml` の最初の rootfile を使います。出力は入力アーカイブの複製ではなく、楽譜1つだけを収めた新しいMXLです。画像などの付属ファイル、ほかの rootfile、埋め込まれた資源は残りません。楽譜のXMLは、非圧縮の入力と同じくUTF-8が必要です。展開後の大きさは container.xml が1 MiB、楽譜のXMLが64 MiBまでです。これはプロセス全体のメモリの上限ではありません。既存の出力ファイルは上書きしません。
+MXLの入力は `META-INF/container.xml` の最初の rootfile を使います。出力は入力アーカイブの複製ではなく、楽譜1つだけを収めた新しいMXLです。画像などの付属ファイル、ほかの rootfile、埋め込まれた資源は残りません。楽譜のXMLは、非圧縮の入力と同じくUTF-8が必要です。展開後の大きさは container.xml が1 MiB、楽譜のXMLが64 MiBまでです。非圧縮のMusicXML入力も64 MiBまでです（実際に読み込むUTF-8バイト数の制限です）。これはプロセス全体のメモリ、ZIPアーカイブ全体、CPU時間の上限ではありません。既存の出力ファイルは上書きしません。
 
 ### MIDI入力（実験的）
 
