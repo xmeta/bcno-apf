@@ -15,6 +15,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Unit and regression tests
         run: cargo test --locked --release
+      - name: Standalone hand-repair research tests
+        run: |
+          rustc --edition=2021 --test -O research/hand_repair/controller.rs -o "$RUNNER_TEMP/hand-repair-research-tests"
+          "$RUNNER_TEMP/hand-repair-research-tests"
       - name: Benchmark harness regression tests
         run: python3 -B bench/test_real.py
       - name: MusicXML CLI smoke test
