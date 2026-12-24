@@ -32,8 +32,8 @@ The last two rows are our own earlier networks, which the rule leaves out.
   agrees as often (67.6% against 67.3%, zero inside the interval).
 - Fine-tuning ArLSTM and ArGNN on our motion-derived labels made them worse here than as
   published. The published versions are the stronger rivals.
-- Agreement is lower than in the second test for most systems. The labels differ in kind, so the numbers
-  cannot be compared: editors mark some notes only, and other fingers may be as good.
+- These numbers cannot be compared with those of the second test, because the labels differ
+  in kind: editors mark only some notes, and other fingers may be as good.
 - One score, Liszt's Gnomenreigen, has 16% of the labels. The second column does not depend
   on it to that degree.
 - This is agreement on public scores that lean towards short, easy pieces, and not a result
