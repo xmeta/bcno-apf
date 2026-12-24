@@ -21,7 +21,7 @@ import numpy as np
 
 from control import MuscleTracker
 from model import FINGERS, POSTURE, lowest_tip
-from repetition import (CONTROL_S, SCORED, START, WARMUP, Condition, Recorder, build, effort_scale, judge)
+from repetition import (CONTROL_S, SCORED, START, WARMUP, Condition, Recorder, build, effort_scale, judge, rollout)
 
 BINS = 10
 
@@ -110,6 +110,9 @@ def refine(job):
         used += len(points)
         search.tell(points, costs)
     after = open_loop(sim, condition, rows, posture, best_x, fingers=True)
+    fine = build(condition, timestep=0.0005)
+    fine.model.body_pos[fine.model.body("key0").id, 0] += shift
+    after["half_step_feasible"] = open_loop(fine, condition, rows, posture, best_x)["task"]["feasible"]
     return {"method": "refine", "start": name, "ioi": condition.ioi, "speed": condition.speed, "seed": seed,
             "rollouts": used, "before": before, "after": after}
 
@@ -307,11 +310,14 @@ def refine_jobs(grid_path, budget=3000):
     results = [json.loads(line) for line in Path(grid_path).read_text(encoding="utf-8").splitlines()]
     for ioi in (0.15, 0.2):
         for fingers in ((3,), (2, 3)):
-            found = min((r for r in results if r["condition"]["ioi"] == ioi and r["condition"]["speed"] == 0.25
-                         and tuple(r["condition"]["fingers"]) == fingers), key=lambda r: r["best"]["cost"])
-            best = found["best"]
-            yield ("fingers " + "-".join(map(str, fingers)), Condition(fingers, ioi, 0.25), best["replay"]["excitations"],
-                   best["replay"]["posture"], best["parameters"]["shift"], budget, 0)
+            condition = Condition(fingers, ioi, 0.25)
+            plans = [r["sturdy"]["coarse"] for r in results if r["name"] == "grid" and r["sturdy"]
+                     and r["condition"]["ioi"] == ioi and r["condition"]["speed"] == 0.25
+                     and tuple(r["condition"]["fingers"]) == fingers]
+            if plans:
+                played = rollout(build(condition), condition, min(plans, key=lambda p: p["cost"])["x"], keep=True)
+                yield ("fingers " + "-".join(map(str, fingers)), condition, played["excitations"], played["posture"],
+                       played["parameters"]["shift"], budget, 0)
         yield "holding still", Condition((2, 3), ioi, 0.25), None, None, 0.0, budget, 0
 
 
