@@ -287,15 +287,20 @@ impl Sizes {
     }
 
     /// Bytes and multiply-adds one sequence of `notes` notes needs, at most.
-    /// Every buffer is counted as if all were held at once.
+    /// Every buffer is counted as if all were held at once, also those of a
+    /// fixed size and those of the two directions that run at the same time.
+    /// Stacks of threads are not counted.
     pub(super) fn needs(&self, notes: usize) -> Option<(usize, u64)> {
         let hidden = self.hidden;
         let widest = INNER.max(2 * hidden);
-        let floats = widest.checked_add(2 * hidden)? + self.inputs + self.outputs;
-        // ms; pair and before of the chain; marginals; the costs handed on.
-        let other = 8 + 2 * 25 * 8 + 5 * 8 + 25 * 2;
-        let per_note = floats * 4 + other;
-        let memory = per_note.checked_mul(notes)?;
+        // The scores of one network, and their sum.
+        let floats = widest.checked_add(2 * hidden)? + self.inputs + 2 * self.outputs;
+        let per_note = floats * 4 + CHAIN_PER_NOTE;
+        // State, cell and gates of each direction.
+        let directions = 2 * 4 * (2 * hidden + TOGETHER * 4 * hidden);
+        let memory = per_note
+            .checked_mul(notes)?
+            .checked_add(directions + CHAIN_FIXED)?;
         let mut work = (self.inputs * INNER + 2 * hidden * self.outputs) as u64;
         for layer in 0..self.layers {
             let width = if layer == 0 { INNER } else { 2 * hidden };
@@ -338,6 +343,12 @@ pub(super) fn allow(
         None => Err("recurrent model: resource count overflows".into()),
     }
 }
+
+/// Bytes the chain takes for each note: the time; the pair scores, their
+/// products and the paths before; the marginals; the costs handed on.
+pub(super) const CHAIN_PER_NOTE: usize = 8 + 3 * 25 * 8 + 5 * 8 + 25 * 2;
+/// Bytes of its table without logarithms.
+pub(super) const CHAIN_FIXED: usize = TRIPLE * 8;
 
 /// `ln(sum(exp(v)))`, or negative infinity when no path is open.
 fn log_sum(values: impl Iterator<Item = f64> + Clone) -> f64 {
@@ -682,8 +693,10 @@ mod tests {
     fn usual_model_fits_the_longest_hand() {
         let model = sized(2, 128, 2);
         assert_eq!(check(&model, MAX_NOTES), Ok(()));
+        let (fixed, _) = model.needs(0).unwrap();
         let (memory, work) = model.needs(1).unwrap();
-        assert!((2_500..3_500).contains(&memory), "{memory}");
+        let memory = memory - fixed;
+        assert!((2_500..3_600).contains(&memory), "{memory}");
         assert!((1_200_000..1_400_000).contains(&work), "{work}");
     }
 

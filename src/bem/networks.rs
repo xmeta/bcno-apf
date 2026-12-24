@@ -9,7 +9,8 @@ use super::kernel::{
     Blocks, LANES,
 };
 use super::recurrent::{
-    allow, costs, filled, row, threads, Chain, Dense, Member, Sizes, MAX_MEMORY, MAX_THREADS,
+    allow, costs, filled, row, threads, Chain, Dense, Member, Sizes, CHAIN_FIXED, CHAIN_PER_NOTE,
+    MAX_MEMORY, MAX_THREADS,
 };
 use super::window::{inputs, times, INPUTS, OUTPUTS, PAIR, TRIPLE};
 use super::Clock;
@@ -39,6 +40,8 @@ const PLACES: usize = 2 * NEAR + 1;
 const INTERVALS: usize = 2 * WIDEST as usize + 1;
 const GAPS: usize = 2 * GAPS_MS.len() + 1;
 const HELD: usize = 4;
+/// Most different pitches: a hand's own frame may reflect the MIDI range.
+const PITCHES: usize = 128;
 /// Numbers of one head that attention sums together.
 const PART: usize = 16;
 
@@ -290,10 +293,12 @@ struct Room {
     bias: Vec<f32>,
 }
 
-/// The first `len` numbers of `v`, which hold anything.
+/// The first `len` numbers of `v`, which hold anything. A longer `v` replaces
+/// the old one, so that no more than `len` numbers are ever held.
 fn take(v: &mut Vec<f32>, len: usize) -> &mut [f32] {
     if v.len() < len {
-        v.resize(len, 0.);
+        drop(std::mem::take(v));
+        *v = vec![0.; len];
     }
     &mut v[..len]
 }
@@ -343,9 +348,18 @@ impl Mixed {
         let width = self.width;
         // The rows and biases of a window for each thread, and per note its
         // inputs, scores, chain and costs.
-        let window = MAX_THREADS * 4 * WINDOW * (8 * width + WINDOW * (self.heads + 1));
-        let per_note = 4 * (inputs + OUTPUTS) + 8 + 2 * 25 * 8 + 5 * 8 + 25 * 2;
-        let memory = per_note.checked_mul(notes)?.checked_add(window)?;
+        let part = width / self.heads;
+        // The rows, `Room`, and the blocks of keys and values.
+        let rows = 5 * width + part + part.next_multiple_of(PART) + 1;
+        // The biases and weights: a number for each other note.
+        let pairs = (self.heads + 1) * WINDOW;
+        // The intervals from every pitch, two places, the end, the pitch and the
+        // spans of gaps.
+        let small = 4 * (PITCHES + 2 + 1 + 1) + 8 * (GAPS + 1);
+        let window = WINDOW * (4 * (rows + pairs) + small);
+        let fixed = MAX_THREADS * window + CHAIN_FIXED;
+        let per_note = 4 * (inputs + OUTPUTS) + CHAIN_PER_NOTE;
+        let memory = per_note.checked_mul(notes)?.checked_add(fixed)?;
         let block = 11 * width * width + KERNEL * width + 2 * WINDOW * width;
         let each = inputs * width + width * OUTPUTS + self.blocks.len() * block;
         // Every note is read once and is context for at most another window.
@@ -587,9 +601,11 @@ impl Networks {
 
     /// Whether all networks may be in memory at the same time.
     fn fit_together(&self, notes: usize) -> bool {
+        let mean = notes.checked_mul(size_of::<[f64; 5]>());
         self.0
             .iter()
-            .try_fold(0usize, |sum, n| sum.checked_add(n.needs(notes)?.0))
+            .try_fold(mean, |sum, n| Some(sum?.checked_add(n.needs(notes)?.0)))
+            .flatten()
             .is_some_and(|sum| sum <= MAX_MEMORY)
     }
 
@@ -697,6 +713,11 @@ mod tests {
 
     /// The lines of a small network with drawn weights.
     fn lines(kind: &str) -> Vec<String> {
+        sized_lines(kind, 12, 3)
+    }
+
+    /// As `lines`, of a given width and number of heads.
+    fn sized_lines(kind: &str, width: usize, heads: usize) -> Vec<String> {
         let mut seed = 5u64;
         let mut line = |len: usize| {
             let number = |_| {
@@ -707,7 +728,6 @@ mod tests {
             };
             (0..len).map(number).collect::<Vec<_>>().join(" ")
         };
-        let width = 12;
         let dense = |inputs: usize, outputs: usize| vec![inputs * outputs, outputs];
         let (first, mut lengths) = match kind {
             "lstm" => {
@@ -720,7 +740,7 @@ mod tests {
             }
             _ => {
                 let mut all = dense(INPUTS + OTHERS, width);
-                all.extend([PLACES, INTERVALS, GAPS, HELD].map(|n| n * 3));
+                all.extend([PLACES, INTERVALS, GAPS, HELD].map(|n| n * heads));
                 for _ in 0..2 {
                     all.extend([width; 2]);
                     all.extend([dense(width, 3 * width), dense(width, width)].concat());
@@ -733,7 +753,7 @@ mod tests {
                 }
                 all.extend([width; 2]);
                 all.extend(dense(width, OUTPUTS));
-                (format!("mixed {width} 2 3 1"), all)
+                (format!("mixed {width} 2 {heads} 1"), all)
             }
         };
         lengths.extend([PAIR, TRIPLE]);
@@ -755,6 +775,63 @@ mod tests {
             let mut bad = all.clone();
             bad[i].push_str(" 1");
             assert_eq!(decode(&bad), None, "line {i}");
+        }
+    }
+
+    /// Bytes held by one thread at most while `run` works, beyond those before.
+    fn peak(run: impl FnOnce()) -> usize {
+        crate::allocations::peak(run)
+    }
+
+    #[test]
+    fn memory_in_use_stays_within_the_count() {
+        let clock = Clock {
+            divisions: 480,
+            ..Clock::default()
+        };
+        // Small networks, one with many heads, and the usual size.
+        for (kind, width, heads) in [
+            ("lstm", 12, 1),
+            ("lstm", 128, 1),
+            ("mixed", 12, 3),
+            ("mixed", 16, 16),
+            ("mixed", 128, 8),
+        ] {
+            let lines = sized_lines(kind, width, heads);
+            let network = Network::decode(&mut lines.iter().map(String::as_str)).unwrap();
+            // Around the sizes of a window, its stride and a block of gates.
+            for size in [1, 31, 32, 33, 127, 128, 129, 255, 256, 257, 3000] {
+                // All pitches of the piano within one window.
+                let notes: Vec<Note> = (0..size)
+                    .map(|t| Note {
+                        p: 16 + t * 37 % 93,
+                        on: t * 90,
+                        off: t * 90 + 400,
+                    })
+                    .collect();
+                let pins = vec![None; notes.len()];
+                let used = peak(|| {
+                    // One thread, so that all is allocated on this one.
+                    let found = network.marginals(&notes, &notes, &pins, &clock, 1).unwrap();
+                    costs(&found).unwrap();
+                });
+                let (counted, _) = network.needs(notes.len()).unwrap();
+                // Of the threads that are counted, only one ran.
+                let (fixed, _) = network.needs(0).unwrap();
+                let counted = match kind {
+                    "mixed" => counted - fixed + (fixed - CHAIN_FIXED) / MAX_THREADS + CHAIN_FIXED,
+                    _ => counted,
+                };
+                assert!(
+                    used <= counted,
+                    "{kind} {width}, {size}: {used} of {counted}"
+                );
+                // The count is not far above what is needed, either.
+                assert!(
+                    size < 3000 || counted < 3 * used,
+                    "{kind}: {used} of {counted}"
+                );
+            }
         }
     }
 

@@ -441,7 +441,12 @@ CPU time and memory of `speed.py` (20 runs, 4 CPUs, every pair of outputs byte-i
 this was checked and is not guaranteed. On 238 recordings of PianoVAM and FürElise with both
 hands (281 scores, 770,371 notes) every output file was byte-identical to the baseline's. On a
 sixth of the scores (139,556 notes), builds held to AVX2 and to SSE2 also changed no finger.
-No label was read. NEON was compiled but not run.
+No label was read. With NEON, under emulation (qemu), the 24 shortest scores (6,112 notes)
+had the same output files; its speed was not measured.
+
+Before a hand is computed, the bytes of all buffers are counted, with those of a fixed size and
+those that threads hold at the same time. A test compares the count with the bytes in use,
+for sizes around those of a window.
 
 #16's target of 10 ms per 1,000 notes is still missed. It needs a smaller model, which
 changes the results. Measured on that sixth, against the pair:
