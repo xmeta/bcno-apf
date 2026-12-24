@@ -96,14 +96,25 @@ class SkyPianoTest(unittest.TestCase):
                         *(v for k, f in files.items() for v in (f"--{k}", f))]
                 with patch.object(sys, "argv", list(map(str, argv))), \
                         patch.object(sky_piano, "source", return_value="commit"), \
-                        patch("builtins.print"):
+                        patch("builtins.print") as shown:
                     sky_piano.main()
+                return [" ".join(map(str, c.args)) for c in shown.call_args_list]
+            # A piece without accepted labels is N/A; without any label, nothing starts.
+            other = root/"sky/b/fingering_events.csv"
+            other.parent.mkdir()
+            other.write_text(HEAD + "0.5,0.9,60,,,RTF,\n0.6,0.9,62,,,RIF,\n")
+            (root/"same").write_text(json.dumps({"a": ["q"], "b": []}))
+            piece.write_text(other.read_text())
+            with self.assertRaisesRegex(ValueError, "no piece has an accepted label"):
+                main("freeze")
             for same in ({"a": ["p"]}, {"a": ["unknown"]}, {}):
+                same = same and {**same, "b": []}
                 (root/"same").write_text(json.dumps(same))
                 with self.assertRaises(ValueError):
                     main("freeze")
             self.assertFalse((root/"record").exists())
-            (root/"same").write_text(json.dumps({"a": ["q"]}))
+            piece.write_text(HEAD + text)
+            (root/"same").write_text(json.dumps({"a": ["q"], "b": []}))
             main("freeze")
             with self.assertRaises(FileExistsError):
                 main("freeze")
@@ -111,7 +122,10 @@ class SkyPianoTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 main("score", output=[root/"o1"])
             piece.write_text(HEAD + text)
-            main("score", output=[root/"o1"])
+            lines = main("score", output=[root/"o1"])
+            self.assertIn("b 2 attacks 0 labels", lines)
+            self.assertIn("all 42 attacks 40 labels", lines)
+            self.assertEqual(sum("N/A" in v for v in lines), len(row["right"]))
             with self.assertRaises(FileExistsError):
                 main("score", output=[root/"o2"])
             self.assertFalse((root/"o2").exists())

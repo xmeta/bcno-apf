@@ -137,6 +137,19 @@ def describe(files, pieces):
                 options=json.loads(json.dumps(dict(given=GIVEN, free=FREE, passage=PASSAGE))))
 
 
+def show(result):
+    total = dict(attacks=0, labels=0, right={})
+    for row in result.values():
+        for k in ("attacks", "labels"):
+            total[k] += row[k]
+        for k, v in row["right"].items():
+            total["right"][k] = total["right"].get(k, 0) + v
+    for name, row in [*result.items(), ("all", total)]:
+        print(name, row["attacks"], "attacks", row["labels"], "labels")
+        for k, v in row["right"].items():
+            print(f"  {v/row['labels']*100:5.1f}%  {k}" if row["labels"] else f"    N/A   {k}")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -154,6 +167,10 @@ def main():
     if not pieces:
         p.error("no pieces")
     now = describe(files, pieces)
+    # Read before anything is written, so that bad input does not use up the record.
+    attacks = {p.parent.name: read(p) for p in pieces}
+    if not any(finger for rows in attacks.values() for *_, finger in rows):
+        raise ValueError("no piece has an accepted label")
     if a.step == "freeze":
         with a.record.open("x", encoding="utf-8") as f:
             json.dump(now, f, indent=1)
@@ -163,22 +180,13 @@ def main():
     if a.output.exists():
         p.error("output exists")
     with RunLog(a.record, sha256=external.digest(a.record)) as log:
-        result = {p.parent.name: evaluate(files["binary"], read(p), files) for p in pieces}
+        result = {k: evaluate(files["binary"], rows, files) for k, rows in attacks.items()}
         if describe(files, pieces) != now:
             raise ValueError("a file changed during the run")
         log.add("scored", result=result)
     with a.output.open("x", encoding="utf-8") as f:
         json.dump(result, f, indent=1)
-    total = dict(attacks=0, labels=0, right={})
-    for row in result.values():
-        for k in ("attacks", "labels"):
-            total[k] += row[k]
-        for k, v in row["right"].items():
-            total["right"][k] = total["right"].get(k, 0) + v
-    for name, row in [*result.items(), ("all", total)]:
-        print(name, row["attacks"], "attacks", row["labels"], "labels")
-        for k, v in row["right"].items():
-            print(f"  {v/row['labels']*100:5.1f}%  {k}")
+    show(result)
 
 
 if __name__ == "__main__":

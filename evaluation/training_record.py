@@ -26,10 +26,12 @@ def file(model):
 
 def save(model, make):
     """Write a new model file and its record. `make` returns the model's text and the record."""
-    with model.open("x", encoding="utf-8") as f, file(model).open("x", encoding="utf-8") as g:
+    # Bytes, because a text file would get other line ends, so another hash, on Windows.
+    with model.open("xb") as f, file(model).open("x", encoding="utf-8") as g:
         text, about = make()
-        f.write(text)
-        json.dump(dict(model=hashlib.sha256(text.encode()).hexdigest(), **about), g, indent=1)
+        data = text.encode()
+        f.write(data)
+        json.dump(dict(model=hashlib.sha256(data).hexdigest(), **about), g, indent=1)
 
 
 def about(data, works_file, works, **settings):

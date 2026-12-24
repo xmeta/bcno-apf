@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import training_record as record
 
@@ -56,6 +57,23 @@ class TrainingRecordTest(unittest.TestCase):
         self.file.write_text(json.dumps(self.works))
         with self.assertRaisesRegex(ValueError, "is scored"):
             self.check(self.model("n"))
+
+    def test_model_is_written_as_the_bytes_that_were_hashed(self):
+        text, opened = "BEM-1\n1 2\n\n3\n", []
+        real = Path.open
+
+        def spy(path, mode="r", *args, **kwargs):
+            opened.append((path.name, mode))
+            return real(path, mode, *args, **kwargs)
+        with patch.object(Path, "open", spy):
+            path = self.model("m", text=text)
+        # Text mode would change the line ends on Windows, which no run on Linux can show.
+        self.assertIn(("m", "xb"), opened)
+        self.assertEqual(path.read_bytes(), text.encode())
+        self.check(path)
+        path.write_bytes(text.replace("\n", "\r\n").encode())
+        with self.assertRaisesRegex(ValueError, "not the model"):
+            record.load(path)
 
     def test_changed_or_unrecorded_model_is_refused(self):
         path = self.model("m")
