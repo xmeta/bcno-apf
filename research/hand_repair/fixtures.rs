@@ -45,7 +45,7 @@ pub(super) fn limits()->Limits {Limits{states:1000, transitions:20_000, candidat
 pub(super) fn caps(r:&Report,l:Limits) {
     assert!(r.used<=l.transitions && r.attempts<=l.candidates && r.state_peak<=l.states && r.queue_peak<=l.queue && r.index_peak<=l.indices);
 }
-pub(super) fn row(on:i32,off:i32,p:i32,v:f32,baseline:bool)->Row {Row{on,off,p,logit:v,baseline}}
+pub(super) fn row(on:i32,off:i32,p:i32,v:f32,baseline:bool)->Row {Row{on,off,p,logit:v,baseline,pin:None,lock:None}}
 pub(super) struct Lcg(pub(super) u32);
 impl Lcg {pub(super) fn pick(&mut self,n:u32)->u32{self.0=self.0.wrapping_mul(1664525).wrapping_add(1013904223);self.0%n}}
 pub(super) fn baseline(rows:&mut [Row]) {

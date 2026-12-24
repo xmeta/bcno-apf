@@ -2,6 +2,9 @@
 mod hand_loss;
 mod geometry;
 mod fixtures;
+mod adapter;
+#[cfg(not(test))]
+mod locked_replay;
 #[cfg(not(test))]
 #[allow(dead_code)]
 mod bem;
@@ -14,7 +17,7 @@ use geometry::{geometry, Decision, ProofNote, TransitionBudget};
 use std::{cmp::Reverse, collections::BinaryHeap};
 
 #[derive(Clone,Copy,Debug)]
-struct Row { on:i32, off:i32, p:i32, logit:f32, baseline:bool }
+struct Row { on:i32, off:i32, p:i32, logit:f32, baseline:bool, pin:Option<u8>, lock:Option<bool> }
 #[derive(Clone,Copy,Debug)]
 struct Limits { states:usize, transitions:u64, candidates:usize, queue:usize, indices:usize }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -30,7 +33,7 @@ fn validate(rows:&[Row],lim:Limits)->bool {
     let mut last=None;
     for r in rows {
         if r.on<0 || r.off<=r.on || !(21..=108).contains(&r.p) || !r.logit.is_finite()
-            || last.is_some_and(|k| k>(r.on,r.p)) { return false; }
+            || r.pin.is_some_and(|f|f>=5) || r.lock.is_some_and(|h|h!=r.baseline) || last.is_some_and(|k| k>(r.on,r.p)) { return false; }
         let i=(r.p-21) as usize;
         if ends[i]>r.on { return false; }
         ends[i]=r.off;
@@ -45,7 +48,7 @@ fn span(i:usize,j:usize,d:i32)->bool {
 fn check(rows:&[Row],hands:&[bool],buf:&mut [Vec<ProofNote>;2],lim:Limits,budget:&mut TransitionBudget,peak:&mut usize)->Decision {
     for v in buf.iter_mut() {v.clear();}
     for (r,&left) in rows.iter().zip(hands) {
-        buf[left as usize].push(ProofNote{on:r.on,off:r.off,p:if left {124-r.p} else {r.p},pin:None});
+        buf[left as usize].push(ProofNote{on:r.on,off:r.off,p:if left {124-r.p} else {r.p},pin:r.pin});
     }
     buf[1].sort_unstable_by_key(|r|(r.on,r.p));
     for v in buf.iter() {
@@ -71,9 +74,16 @@ fn repair(rows:&[Row],lim:Limits)->Report {
         || heap.try_reserve_exact(lim.queue).is_err() {
         out.status=Status::Allocation;return out;
     }
+    let mut forced_loss=Loss::ZERO;
     for (i,r) in rows.iter().enumerate() {
-        raw.push(r.logit>0.0);hands.push(r.baseline);
-        sorted.push((Loss::from_f32(r.logit).unwrap(),i));
+        let preferred=r.logit>0.0;
+        let magnitude=Loss::from_f32(r.logit).unwrap();
+        raw.push(r.lock.unwrap_or(preferred));hands.push(r.baseline);
+        if let Some(locked)=r.lock {
+            if locked!=preferred {forced_loss=forced_loss.checked_add(magnitude).unwrap();}
+        }else{
+            sorted.push((magnitude,i));
+        }
     }
     let loss=rows.iter().zip(&hands).try_fold(Loss::ZERO,|sum,(r,h)| {
         if *h==(r.logit>0.0) {Some(sum)} else {sum.checked_add(Loss::from_f32(r.logit).unwrap())}
@@ -89,7 +99,7 @@ fn repair(rows:&[Row],lim:Limits)->Report {
         _=>{out.status=Status::Limit;return out;},
     }
     sorted.sort_unstable();
-    heap.push(Reverse((Loss::ZERO,Vec::new())));
+    heap.push(Reverse((forced_loss,Vec::new())));
     out.queue_peak=1;
     let mut live_indices=0usize;
     let mut unresolved=false;
@@ -149,4 +159,4 @@ fn repair(rows:&[Row],lim:Limits)->Report {
 mod tests;
 
 #[cfg(not(test))]
-fn main(){native_replay::run();}
+fn main(){native_replay::run();locked_replay::run();}
