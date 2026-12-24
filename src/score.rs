@@ -1894,12 +1894,12 @@ fn place_in(lists: &[&[Event<'_, '_>]], tick: i32) -> Option<String> {
 
 /// Puts the measure and notes in front of a joint (`--auto-hands`) failure.
 fn joint_located(hands: &[Vec<Event<'_, '_>>], error: bem::SolveError) -> String {
-    let detail = error.message;
+    let detail = &error.message;
     let lists: Vec<&[Event]> = hands.iter().map(Vec::as_slice).collect();
     let Some(place) = error.tick.and_then(|tick| place_in(&lists, tick)) else {
-        return detail;
+        return detail.clone();
     };
-    let hint = if detail.contains("IntrinsicAttack") {
+    let hint = if error.unsplittable {
         "左右どちらにどう分けても、この打鍵は手の制約を満たせません。"
     } else {
         ""
@@ -3347,6 +3347,7 @@ fn solve_joint(
     .map_err(|e| bem::SolveError {
         message: format!("joint preflight: {e:?}"),
         tick: e.tick(),
+        unsplittable: matches!(e, bem::joint::Failure::IntrinsicAttack { .. }),
     })?;
     let mut releases = Vec::new();
     let widths = if model.release_on_block {
@@ -3397,6 +3398,7 @@ fn solve_joint(
                     return Err(bem::SolveError {
                         message: format!("joint search: {e:?}; attempted beams {attempts:?}"),
                         tick: e.tick(),
+                        ..bem::SolveError::default()
                     });
                 }
             }
@@ -3405,6 +3407,7 @@ fn solve_joint(
                 return Err(bem::SolveError {
                     message: format!("joint search: {e:?}; attempted beams {attempts:?}"),
                     tick: e.tick(),
+                    ..bem::SolveError::default()
                 })
             }
         }
@@ -4029,6 +4032,7 @@ fn joint_beam_and_resource_failures_name_the_measure() {
         let error = bem::SolveError {
             message: detail.to_string(),
             tick: Some(tick),
+            ..bem::SolveError::default()
         };
         assert_eq!(
             joint_located(&hands, error),
@@ -4098,6 +4102,7 @@ fn joint_failure_tick_comes_from_the_search() {
         Ok(_) => panic!("eleven keys at once must fail"),
     };
     assert_eq!(error.tick, Some(8), "{}", error.message);
+    assert!(error.unsplittable);
     assert!(
         error
             .message
@@ -4105,4 +4110,65 @@ fn joint_failure_tick_comes_from_the_search() {
         "{}",
         error.message
     );
+}
+
+#[test]
+fn joint_hint_and_position_come_only_from_typed_fields() {
+    let xml = wide_chord_score(r#"number="6""#);
+    let doc = parse_xml(&xml).unwrap();
+    let mut clock = bem::Clock::default();
+    let hands = extract(&doc, false, &mut clock, None).unwrap();
+    // A tick written in the text alone gives no position.
+    let fake = "joint search: Budget (tick=4, tick: 4, IntrinsicAttack)";
+    assert_eq!(joint_located(&hands, fake.into()), fake);
+    // The hint follows the typed flag, not the words in the message.
+    let error = |unsplittable| bem::SolveError {
+        message: "joint preflight: IntrinsicAttack { tick: 4, pitches: [25, 75] }".into(),
+        tick: Some(4),
+        unsplittable,
+    };
+    assert!(joint_located(&hands, error(true)).contains("左右どちらにどう分けても"));
+    assert!(!joint_located(&hands, error(false)).contains("左右どちらにどう分けても"));
+    let error = bem::SolveError {
+        message: "hand=right: tick=4".into(),
+        tick: None,
+        ..bem::SolveError::default()
+    };
+    let events = &hands[0];
+    assert_eq!(
+        located(0, events, error.tick, error.message.clone()),
+        error.message
+    );
+}
+
+#[test]
+fn joint_beam_exhaustion_reports_its_attack() {
+    // A beam of 1 keeps a state that later blocks the key at tick 8; a wide
+    // beam finds a split. Found by a seeded random search over small scores.
+    let notes: Vec<Note> = [
+        (98, 0, 1),
+        (56, 2, 4),
+        (61, 2, 3),
+        (60, 4, 9),
+        (70, 4, 5),
+        (67, 6, 11),
+        (70, 6, 10),
+        (72, 6, 9),
+        (32, 8, 10),
+    ]
+    .map(|(p, on, off)| Note { p, on, off })
+    .to_vec();
+    let pins = vec![None; notes.len()];
+    let clock = bem::Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    let model = Model::default();
+    assert!(solve_joint(&notes, &pins, &clock, &model, 128, false, 0, false).is_ok());
+    let Err(error) = solve_joint(&notes, &pins, &clock, &model, 1, false, 0, false) else {
+        panic!("a beam of 1 must run out here");
+    };
+    assert!(error.message.contains("BeamExhausted"), "{}", error.message);
+    assert_eq!(error.tick, Some(8));
+    assert!(!error.unsplittable);
 }
