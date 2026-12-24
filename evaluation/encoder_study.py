@@ -14,19 +14,27 @@ difference comes from the encoder and its training length:
 
     python evaluation/encoder_study.py run PIANOVAM LABELS works.json OUT --encoder graph --seed 0
     python evaluation/encoder_study.py report works.json OUT lstm-0 graph-0 lstm-0+graph-0
+    python evaluation/encoder_study.py cli PIANOVAM LABELS works.json OUT BINARY lstm-0 lstm-0+mixed-0
+    python evaluation/encoder_study.py fit PIANOVAM LABELS works.json lstm.network --encoder lstm
+    python evaluation/encoder_study.py join final.networks lstm.network mixed.network
 
 works.json is a private map from recording to {"work", "player", "train"}. Folds share no
 work, and no FurElise player. `run` writes each held-out note's finger probabilities, and
 `report` scores them; a+b averages the probabilities of two runs. It refuses runs that were
-not made on the same notes, labels and folds, in the same order. The folds choose the
-model, so their numbers are exploratory. Data and results stay outside the repository.
+not made on the same notes, labels and folds, in the same order. For the kinds lstm and
+mixed, `run` also writes each fold's network, and `cli` scores the fingers of the CLI with
+them. `fit` trains one network on every recording, and `join` makes the file that
+`--history-model` reads (format BEM-1-networks-v1, src/bem/networks.rs). The folds choose
+the model, so their numbers are exploratory. Data and results stay outside the repository.
 Needs numpy and torch.
 """
 import argparse
 import hashlib
 import json
 import random
+import tempfile
 import time
+import types
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -35,7 +43,9 @@ import numpy as np
 import torch
 from torch import nn
 
-from recurrent_model import BATCH, CHORD, CHUNK, RATE, loss, pianovam_rows, parts, read_notes
+import external
+from recurrent_model import BATCH, CHORD, CHUNK, RATE, loss, pianovam_rows, parts, read_notes, text, weights
+from second_test import passages, prepare
 from window_model import CROSSED, INPUTS, STEPS, encode
 
 FOLDS = 4
@@ -323,6 +333,40 @@ def predict(model, rows, device):
     return result
 
 
+def norm(m):
+    return m.weight, m.bias
+
+
+def dense(m):
+    return m.weight.T, m.bias
+
+
+def section(model):
+    """One network in the text form that src/bem/networks.rs reads."""
+    e = model.encoder
+    beside = int(e.inner.in_features > INPUTS)
+    if e.kind == "lstm":
+        head = f"lstm {e.lstm.hidden_size} {e.lstm.num_layers} {beside}\n"
+        rows = [*dense(e.inner), *list(weights(types.SimpleNamespace(
+            inner=e.inner, lstm=e.lstm, outer=model.outer)))[2:]]
+    else:
+        place = e.relation.place.weight
+        head = f"mixed {len(e.norm.weight)} {len(e.blocks)} {place.shape[1]} {beside}\n"
+        rows = [*dense(e.inner), place, *(getattr(e.relation, k).weight
+                                          for k in ("interval", "gap", "held"))]
+        for b in e.blocks:
+            rows += [*norm(b.norms[0]), *dense(b.attend.enter), *dense(b.attend.leave),
+                     *norm(b.norms[1]), *dense(b.along.enter), b.along.along.weight[:, 0].T,
+                     b.along.along.bias, *norm(b.along.norm), *dense(b.along.leave),
+                     *norm(b.norms[2]), *dense(b.mix[0]), *dense(b.mix[3])]
+        rows += [*norm(e.norm), *dense(model.outer)]
+    return head + text([*rows, model.pair + model.near[:, :, None], model.triple + model.any])
+
+
+def join(sections):
+    return f"BEM-1-networks-v1\n{len(sections)}\n" + "".join(sections)
+
+
 def load(root, labels, works):
     derived = json.loads(labels.read_text(encoding="utf-8"))
     return {k: derived[k[2:]] if k.startswith("fe") else pianovam_rows(root, k)
@@ -335,7 +379,9 @@ def run_fold(task):
     model = train([rows for k, rows in data.items() if k not in held], options)
     middle = time.time()
     out = {k: predict(model, data[k], options.device) for k in held}
-    return out, sum(p.numel() for p in model.parameters()), middle - began, time.time() - middle
+    seconds = middle - began, time.time() - middle
+    network = section(model) if options.encoder in ("lstm", "mixed") else None
+    return out, network, sum(p.numel() for p in model.parameters()), *seconds
 
 
 def digest(value):
@@ -354,13 +400,18 @@ def run(options):
     name = options.name or f"{options.encoder}-{options.seed}"
     data, found = load(options.pianovam, options.labels, works), {}
     tasks = [(data, held, options) for held in folds(works)]
+    options.out.mkdir(exist_ok=True)
+    networks = []
     with ProcessPoolExecutor(options.jobs) as pool:
-        for i, (out, size, fit, score) in enumerate(pool.map(run_fold, tasks)):
+        for i, (out, network, size, fit, score) in enumerate(pool.map(run_fold, tasks)):
             found |= out
+            if network:
+                (options.out/f"{name}.{i}.network").write_text(network)
+                networks.append(digest(network))
             print(f"{name} fold {i}: {size} parameters, {fit:.0f} s training, {score:.0f} s scoring",
                   flush=True)
-    options.out.mkdir(exist_ok=True)
-    np.savez(options.out/f"{name}.npz", **found, identity=json.dumps(identity(data, works)),
+    about = {**identity(data, works), "networks": networks}
+    np.savez(options.out/f"{name}.npz", **found, identity=json.dumps(about),
              **{f"{k}/finger": np.array([abs(r[4]) - 1 for r in rows]) for k, rows in data.items()})
 
 
@@ -397,6 +448,54 @@ def read_runs(out, names, works):
     return runs
 
 
+def fit(options):
+    works = json.loads(options.works.read_text(encoding="utf-8"))
+    data = load(options.pianovam, options.labels, works)
+    with options.out.open("x") as f:
+        f.write(section(train(list(data.values()), options)))
+
+
+def fold_networks(out, name, now):
+    """The network of each fold, if it comes from this run and the run from this input."""
+    with np.load(out/f"{name}.npz") as saved:
+        about = json.loads(str(saved["identity"]))
+    sections = [(out/f"{name}.{i}.network").read_text() for i in range(FOLDS)]
+    if {k: about[k] for k in now} != now or about["networks"] != [digest(s) for s in sections]:
+        raise ValueError(f"{name}: the networks were not trained on these folds")
+    return sections
+
+
+def cli(options):
+    """Agreement of the CLI, given the hands, with the networks of each fold."""
+    works = json.loads(options.works.read_text(encoding="utf-8"))
+    data = load(options.pianovam, options.labels, works)
+    now = json.loads(json.dumps(identity(data, works)))
+    saved = {part: fold_networks(options.out, part, now)
+             for part in {p for name in options.names for p in name.split("+")}}
+    cases, tasks, systems = [], [], {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in options.names:
+            for i, held in enumerate(folds(works)):
+                path = Path(tmp)/f"{name}.{i}"
+                path.write_text(join([saved[part][i] for part in name.split("+")]))
+                systems[name, i] = external.bcno(options.binary, "--history-model", path)
+                for key in held:
+                    for part in passages(sorted(data[key])):
+                        notes, truth = prepare(part)
+                        cases.append((name, key, truth))
+                        tasks.append(((name, i), notes))
+        right = {name: defaultdict(int) for name in options.names}
+        failed, total = defaultdict(int), defaultdict(int)
+        for (name, key, truth), (found, failure, *_) in zip(
+                cases, external.run(systems, tasks, options.jobs)):
+            if failure:
+                failed[name] += 1
+            right[name][key] += sum(t is not None and t == f for t, f in zip(truth, found or []))
+            total[key] += sum(t is not None for t in truth) if name == options.names[0] else 0
+    print("failed passages:", dict(failed))
+    table(works, right, total, options.names)
+
+
 def report(options):
     works = json.loads(options.works.read_text(encoding="utf-8"))
     runs = read_runs(options.out, sorted({p for n in options.names for p in n.split("+")}), works)
@@ -404,6 +503,11 @@ def report(options):
     total = {k: int((y >= 0).sum()) for k, y in labels.items()}
     right = {name: {k: int((sum(runs[part][k][0] for part in name.split("+")).argmax(-1) == y)
                            [y >= 0].sum()) for k, y in labels.items()} for name in options.names}
+    table(works, right, total, options.names)
+
+
+def table(works, right, total, names):
+    """Agreement of each name, and its lead over the first with a 95% interval."""
     for title, keep in (("PianoVAM", lambda k: not k.startswith("fe")),
                         ("FurElise", lambda k: k.startswith("fe")), ("all", lambda k: True)):
         groups = defaultdict(list)
@@ -411,8 +515,8 @@ def report(options):
             groups[works[key]["work"]].append(key)
         count = sum(total[k] for g in groups.values() for k in g)
         print(f"{title}: {count} labels, {len(groups)} works")
-        base = right[options.names[0]]
-        for name in options.names:
+        base = right[names[0]]
+        for name in names:
             low, high = interval(right[name], base, total, list(groups.values()),
                                  np.random.default_rng(42))
             rate = sum(right[name][k] for g in groups.values() for k in g)/count*100
@@ -423,28 +527,43 @@ def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = p.add_subparsers(dest="command", required=True)
-    c = commands.add_parser("run")
-    for name in ("pianovam", "labels", "works", "out"):
+    for command in ("run", "fit"):
+        c = commands.add_parser(command)
+        for name in ("pianovam", "labels", "works", "out"):
+            c.add_argument(name, type=Path)
+        c.add_argument("--encoder", required=True, choices=("lstm", "mixed") if command == "fit"
+                       else ("lstm", "conv", "attn", "graph", "mixed", "joined"))
+        c.add_argument("--across", action="store_true",
+                       help="also read the notes of the other hand")
+        c.add_argument("--seed", type=int, default=0)
+        c.add_argument("--width", type=int, default=256)
+        c.add_argument("--layers", type=int, default=4)
+        c.add_argument("--epochs", type=int, default=6)
+        c.add_argument("--chunk", type=int, default=CHUNK)
+        c.add_argument("--rate", type=float, default=RATE)
+        c.add_argument("--warm", type=int, default=50)
+        c.add_argument("--device", default="cpu")
+        if command == "run":
+            c.add_argument("--name")
+            c.add_argument("--jobs", type=int, default=FOLDS)
+    c = commands.add_parser("cli")
+    for name in ("pianovam", "labels", "works", "out", "binary"):
         c.add_argument(name, type=Path)
-    c.add_argument("--encoder", required=True,
-                   choices=("lstm", "conv", "attn", "graph", "mixed", "joined"))
-    c.add_argument("--name")
-    c.add_argument("--across", action="store_true", help="also read the notes of the other hand")
-    c.add_argument("--seed", type=int, default=0)
-    c.add_argument("--width", type=int, default=256)
-    c.add_argument("--layers", type=int, default=4)
-    c.add_argument("--epochs", type=int, default=6)
-    c.add_argument("--chunk", type=int, default=CHUNK)
-    c.add_argument("--rate", type=float, default=RATE)
-    c.add_argument("--warm", type=int, default=50)
-    c.add_argument("--jobs", type=int, default=FOLDS)
-    c.add_argument("--device", default="cpu")
+    c.add_argument("names", nargs="+")
+    c.add_argument("--jobs", type=int, default=4)
+    c = commands.add_parser("join")
+    c.add_argument("out", type=Path)
+    c.add_argument("parts", type=Path, nargs="+")
     c = commands.add_parser("report")
     c.add_argument("works", type=Path)
     c.add_argument("out", type=Path)
     c.add_argument("names", nargs="+")
     options = p.parse_args()
-    {"run": run, "report": report}[options.command](options)
+    if options.command == "join":
+        with options.out.open("x") as f:
+            f.write(join([part.read_text() for part in options.parts]))
+        return
+    {"run": run, "fit": fit, "cli": cli, "report": report}[options.command](options)
 
 
 if __name__ == "__main__":

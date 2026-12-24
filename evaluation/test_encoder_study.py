@@ -1,17 +1,21 @@
 import importlib.util
 import itertools
 import json
+import os
 import random
 import tempfile
 import types
 import unittest
 from pathlib import Path
 
+BIN = os.getenv("BCNO_BIN")
 HAS_TORCH = importlib.util.find_spec("torch") is not None
 if HAS_TORCH:
     import numpy as np
     import torch
     import encoder_study as study
+    import hand_model
+    torch.set_num_threads(1)
 
 KINDS = ("lstm", "conv", "attn", "graph", "mixed", "joined")
 
@@ -88,6 +92,54 @@ class EncoderStudyTest(unittest.TestCase):
         ways = [{notes[0][2]: study.across(notes, other).tolist()
                  for _, notes, _, other in study.both(r)} for r in (data, mirrored)]
         self.assertEqual(*ways)
+
+    @unittest.skipUnless(BIN, "needs BCNO_BIN")
+    def test_cli_agrees_with_torch(self):
+        rng = np.random.default_rng(3)
+        # One line per hand, so that the hand limits leave every finger free.
+        data = []
+        for hand, low in ((0, 60), (1, 48)):
+            at = np.cumsum(rng.integers(17, 600, 300))
+            data += [(int(a), int(a) + 15, low + int(p), hand, 1)
+                     for a, p in zip(at, rng.integers(0, 12, 300))]
+        data = [(a/1000, b/1000, *rest) for a, b, *rest in sorted(data)]
+        models = []
+        for seed, (kind, beside) in enumerate(itertools.product(("lstm", "mixed"), (0, 1))):
+            torch.manual_seed(seed)
+            model = study.Tagger(kind, 32, 2, study.INPUTS + study.ACROSS*beside).eval()
+            with torch.no_grad():
+                for p in (model.pair, model.near, model.triple, model.any):
+                    p.normal_(0, .2)
+                if kind == "mixed":
+                    for p in model.encoder.relation.parameters():
+                        p.normal_(0, .5)
+                model.outer.weight *= 30 if kind == "lstm" else 3
+            models.append(model)
+        parts = list(hand_model.passages(data))
+        with tempfile.TemporaryDirectory() as tmp:
+            path, light = Path(tmp)/"model", Path(tmp)/"weights"
+            light.write_text("BEM-1-semitone-v2 0 0 0 0 0 0 0 0 1\n")
+            for group in ([0], [1], [2], [3], [0, 3]):
+                path.write_text(study.join([study.section(models[i]) for i in group]))
+                p = sum(np.concatenate([study.predict(models[i], part, "cpu") for part in parts])
+                        for i in group)/len(group)
+                found, _ = hand_model.ask(BIN, data, [
+                    "--split-midi", "60", "--history-model", path, "--weights", light])
+                found = np.abs(found) - 1
+                lost = p.max(-1) - p[np.arange(len(p)), found]
+                self.assertGreater(np.median(p.max(-1) - p.min(-1)), .3)
+                # Costs are rounded to a thousandth, and the light weight adds a little.
+                self.assertLess(lost.max(), .02, group)
+                self.assertGreater((lost == 0).mean(), .9, group)
+            good = path.read_text()
+            for bad in (good + "1\n", good[:-30], good.replace("\n2\n", "\n0\n", 1),
+                        good.replace("lstm 16 2 0", "lstm 16 2 2"),
+                        good.replace("mixed 32 2 8 1", "mixed 32 2 5 1"),
+                        good.replace("mixed 32 2 8 1", "mixed 32 2 0 1")):
+                path.write_text(bad)
+                _, tally = hand_model.ask(BIN, data[:4], ["--split-midi", "60",
+                                                          "--history-model", path])
+                self.assertEqual(tally["failed"], 1)
 
     def test_folds_keep_works_and_players_together(self):
         works = {f"p{i}": dict(work=f"w{i % 6}", player="a", train=True) for i in range(12)}

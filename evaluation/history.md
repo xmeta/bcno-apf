@@ -278,6 +278,46 @@ whether it helps more than two LSTMs is not settled by this table. Settings of t
 Transformers were set once, not searched. The folds and recordings differ from the table
 above, so compare only within this one.
 
+### Two kinds of network in the CLI
+
+    python evaluation/encoder_study.py run PIANOVAM LABELS works.json OUT --encoder lstm --name lstm-0
+    python evaluation/encoder_study.py run PIANOVAM LABELS works.json OUT --encoder mixed --across --width 128 --epochs 10 --rate 1e-3 --warm 200 --name mixacross-0
+    python evaluation/encoder_study.py cli PIANOVAM LABELS works.json OUT BINARY lstm-0 lstm-0+lstm-1 lstm-0+mixacross-0
+
+The format `BEM-1-networks-v1` ([networks.rs](../src/bem/networks.rs)) holds LSTMs and
+graph Transformers with convolution, and averages their finger probabilities. With
+`--across` a network also reads the two notes the other hand struck last and the next two.
+On the same folds, networks alone, all 583,870 labels:
+
+| Networks | Agreement | Lead over the LSTM |
+|---|---:|---:|
+| LSTM | 76.2% | |
+| Graph Transformer with convolution and the other hand | 76.6% | -0.1 to +0.7 |
+| two LSTMs | 76.5% | +0.2 to +0.4 |
+| LSTM and Graph Transformer with convolution | 77.0% | +0.6 to +0.9 |
+| the same, the Transformer with the other hand | 77.3% | +0.8 to +1.3 |
+| the same, both with the other hand | 77.3% | +0.6 to +1.4 |
+
+The fifth row was chosen. BEM-1's own terms already make up for part of its lead. Fingers
+of the CLI with the hands given, in passages of about 300 notes:
+
+| Networks in the CLI | PianoVAM | FürElise | All | Lead over two LSTMs, all |
+|---|---:|---:|---:|---:|
+| one LSTM | 74.8% | 80.3% | 77.3% | |
+| two LSTMs, as `recurrent_model.py` trains | 74.9% | 80.5% | 77.5% | |
+| LSTM and Transformer, the chosen pair | **75.2%** | **80.6%** | **77.7%** | +0.1 to +0.3 |
+
+So the pair is ahead by 0.2 points of the model used so far, not by one. On FürElise alone
+the interval (-0.1 to +0.3) includes zero. No passage failed. 1,000 notes take 0.44 s of
+CPU with the pair, 0.25 s with two LSTMs and 0.01 s without a network.
+
+The runs behind this were made before runs recorded their input, except both LSTMs of the
+CLI table. For the Transformer of the pair, notes and labels were checked against the
+record of the LSTM afterwards; the folds were not recorded at the time. An LSTM trained
+again gave the same probabilities bit for bit.
+
+The pair was then scored on six pieces of another data set: [sky_piano.md](sky_piano.md).
+
 ## Agreement of automatic with human labels
 
     python evaluation/history_checks.py labels ROOT split-audit.json out.json
