@@ -38,6 +38,10 @@ pub(super) struct Diagnostic {
 }
 
 impl Diagnostic {
+    #[cfg(test)]
+    pub(super) fn used_transitions(&self) -> u64 {
+        self.usage.baseline + self.usage.geometry + self.usage.replay
+    }
     pub(super) fn line(&self) -> String {
         format!(
             r#"HAND_REPAIR {{"version":1,"status":"{}","baseline_transitions":{},"geometry_transitions":{},"replay_transitions":{},"remaining":{}}}"#,

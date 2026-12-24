@@ -2085,20 +2085,31 @@ mod tests {
     }
     #[test]
     fn learned_repair_keeps_existing_score_and_marks_for_strict_baseline() {
-        // Reuse the already present SCORE fixture, without creating a new score.
+        // This is the exact existing tie/second-voice fixture. Its ordinary
+        // all-right strict assignment is feasible (unlike SCORE).
+        let xml = tied_voice_fixture();
         let hm = || learned_repair::test_model();
-        let original = generate_quiet(SCORE, false, None, Model {
+        // Preserve the original negative observation: this existing fixture
+        // cannot be solved with the ordinary all-right strict assignment.
+        assert!(generate_quiet(SCORE, false, None, Model {
+            hands: Some(hm()), relaxed: false, ..Default::default()
+        }).is_err());
+        assert!(generate_quiet(SCORE, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(1), relaxed: false,
+            ..Default::default()
+        }).is_err());
+        let original = generate_quiet(&xml, false, None, Model {
             hands: Some(hm()), relaxed: false, ..Default::default()
         }).unwrap();
         let mut report = RelaxationReport::default();
-        let repaired = generate(SCORE, false, None, Model {
+        let repaired = generate(&xml, false, None, Model {
             hands: Some(hm()), learned_repair_budget: Some(1_000_000), relaxed: false,
             ..Default::default()
         }, &mut report).unwrap();
         assert_eq!(original, repaired);
         assert!(report.learned_repair.unwrap().line().contains(r#""status":"preserved""#));
         assert!(report.is_empty());
-        assert!(generate_quiet(SCORE, false, None, Model {
+        assert!(generate_quiet(&xml, false, None, Model {
             hands: Some(hm()), learned_repair_budget: Some(1), relaxed: false,
             ..Default::default()
         }).is_err());
@@ -2106,6 +2117,44 @@ mod tests {
             hands: Some(hm()), learned_repair_budget: Some(1_000_000), relaxed: false,
             ..Default::default()
         }).is_err(), "existing learned hand markers must not be silently reused");
+    }
+    #[test]
+    fn learned_repair_changes_only_metadata_on_existing_tie_fixture() {
+        // Reuse the existing fixture unchanged except fixed fingering metadata:
+        // the held first attack and later attack are pinned to the same finger.
+        let metadata = "<notations><technical><fingering>1</fingering></technical></notations>";
+        let mut xml = tied_voice_fixture();
+        let start = xml.find(r#"<tie type="start"/>"#).unwrap() + r#"<tie type="start"/>"#.len();
+        xml.insert_str(start, metadata);
+        let end = xml.rfind("</note>").unwrap();
+        xml.insert_str(end, metadata);
+        let hm = || learned_repair::test_model();
+        assert!(generate_quiet(&xml, false, None, Model {
+            hands: Some(hm()), relaxed: false, ..Default::default()
+        }).is_err());
+        let mut report = RelaxationReport::default();
+        let (out, count) = generate(&xml, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(1_000_000), relaxed: false,
+            ..Default::default()
+        }, &mut report).unwrap();
+        assert_eq!(count, 0); // both original finger pins are retained
+        assert!(report.learned_repair.unwrap().line().contains(r#""status":"repaired_optimal""#));
+        assert!(report.is_empty());
+        assert_eq!(marks(&out), "11");
+        assert_eq!(out.matches("bcno-apf:hand=left").count(), 1);
+        assert_eq!(out.matches("bcno-apf:hand=right").count(), 1);
+        // Only hand markers may differ because both fingers were already set.
+        assert_eq!(out.replace(&hand_mark(0), "").replace(&hand_mark(1), ""), xml);
+        let exact = report.learned_repair.unwrap().used_transitions();
+        let exact_result = generate_quiet(&xml, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(exact), relaxed: false,
+            ..Default::default()
+        }).unwrap();
+        assert_eq!(exact_result, (out, count));
+        assert!(generate_quiet(&xml, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(exact - 1), relaxed: false,
+            ..Default::default()
+        }).is_err());
     }
     #[test]
     fn scale_and_chord() {
@@ -2152,15 +2201,18 @@ mod tests {
         assert_eq!(marks(&out), "54");
         assert!(out.contains("</notations><lyric>"));
     }
-    #[test]
-    fn tie_across_bar_and_second_voice() {
-        let xml = simple(
+    fn tied_voice_fixture() -> String {
+        simple(
             &(note("C", r#"<tie type="start"/>"#)
                 + "</measure><measure>"
                 + &note("C", r#"<tie type="stop"/>"#)
                 + "<backup><duration>1</duration></backup>"
                 + &note("E", "")),
-        );
+        )
+    }
+    #[test]
+    fn tie_across_bar_and_second_voice() {
+        let xml = tied_voice_fixture();
         let (out, count) = annotate(&xml, false, None).unwrap();
         assert_eq!(count, 2);
         assert_eq!(marks(&out), "13");
