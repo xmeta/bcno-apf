@@ -70,7 +70,7 @@ def summarise(results):
                 "seed": r["seed"], "rollouts": r["rollouts"], "first_feasible": r["first_feasible"],
                 "feasible_rollouts": r["feasible_rollouts"], "feasible": bool(plan),
                 "one_step_only": r["best"]["task"]["feasible"] and not plan, "rank": plan and plan["rank"],
-                "checked_half_step": min(TRIES, r["feasible_rollouts"]),
+                "checked_half_step": plan["rank"] + 1 if plan else min(TRIES, r["feasible_rollouts"]),
                 "half_step": {m: plan["fine"]["effort"][m] for m in MEASURES} if plan else None,
                 "best_without_controller": replay.get("same_step", {}).get("feasible", False),
                 "missed": best["task"]["missed"], "violation": best["task"]["violation"],
@@ -158,10 +158,39 @@ def leap_table(rows):
     print()
 
 
+def choices(rows):
+    """One row per search that picked the fingers itself: what it kept and which patterns it tried."""
+    found = []
+    for r in sorted(rows, key=lambda r: (r["ioi"], r["seed"])):
+        kept, names = r["sturdy"] and r["sturdy"]["coarse"], [name for _, name, _ in r["history"]]
+        settled = next(i for i in range(len(names)) if len(set(names[i:])) == 1)
+        shown = kept or r["best"]
+        found.append({
+            "revision": r["revision"], "ioi": r["ioi"], "speed": r["speed"], "seed": r["seed"], "searched": r["searched"],
+            "feasible": bool(kept), "fingers": shown["fingers"], **{m: shown["effort"].get(m) for m in MEASURES},
+            "onset_errors": shown["task"]["onset_errors"], "speed_errors": shown["task"]["speed_errors"],
+            "parameters": shown["parameters"], "settled_after": r["history"][settled][0], "tried": r["tried"]})
+    return found
+
+
+def choice_table(rows, grid):
+    """Next to each search, the best plan of the middle finger alone from the grid."""
+    print("| IOI (ms) | Seed | Kept | Activation | Middle finger alone | Playable, one finger | Playable, changing | Best pattern fixed after |")
+    print("| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |")
+    for r in rows:
+        alone = [s["activation"] for g in grid if (g["ioi"], g["speed"], g["fingers"]) == (r["ioi"], r["speed"], [3])
+                 for s in g["seeds"] if s["feasible"]]
+        count = [" of ".join(str(sum(t[k] for name, t in r["tried"].items() if ("-" in name) == many)) for k in ("playable", "plans"))
+                 for many in (False, True)]
+        kept = (label(r["fingers"]), f"{r['activation'] * 1000:.0f}") if r["feasible"] else ("–", "–")
+        print(f"| {r['ioi'] * 1000:.0f} | {r['seed']} | {kept[0]} | {kept[1]} | {min(alone) * 1000:.0f} | {count[0]} | {count[1]} | {r['settled_after']} |")
+    print()
+
+
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
     grid, ablations = load(folder / "grid.jsonl"), load(folder / "ablations.jsonl")
-    for name, rows in (("grid", grid), ("ablations", ablations)):
+    for name, rows in (("grid", grid), ("ablations", ablations), *((n, load(folder / f"{n}.jsonl")) for n in ("choice", "leap"))):
         if len({r.get("revision") for r in rows}) > 1:
             raise SystemExit(f"{name}: results of different code are mixed")
     summary = {"grid": summarise(grid), "ablations": summarise(ablations)}
@@ -177,3 +206,7 @@ if __name__ == "__main__":
     if jumps:
         (REFERENCE / "leap.json").write_text(json.dumps(jumps, separators=(",", ":")) + "\n", encoding="utf-8")
         leap_table(jumps)
+    picked = choices(load(folder / "choice.jsonl"))
+    if picked:
+        (REFERENCE / "choice.json").write_text(json.dumps(picked, separators=(",", ":")) + "\n", encoding="utf-8")
+        choice_table(picked, summary["grid"])

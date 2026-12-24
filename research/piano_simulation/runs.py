@@ -1,15 +1,18 @@
 """Files of finished searches, one JSON line each, that never mix results of different code or budgets."""
 import hashlib
+from importlib.metadata import version
 import json
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+PACKAGES = ("mujoco", "myo-sim", "numpy", "scipy", "cma")
 
 
 def revision(*names, budget):
-    """Short hash of the code and numbers that decide a result, and of the budget of a search."""
+    """Short hash of the code, numbers and package versions that decide a result, and of the budget of a search."""
+    packages = " ".join(f"{name}={version(name)}" for name in PACKAGES)
     text = b"".join((HERE / name).read_bytes().replace(b"\r\n", b"\n") for name in names)
-    return hashlib.sha256(text + str(budget).encode()).hexdigest()[:12]
+    return hashlib.sha256(text + f"{budget} {packages}".encode()).hexdigest()[:12]
 
 
 def finished(path, wanted):

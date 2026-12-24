@@ -134,9 +134,15 @@ def decode(names, x):
     return result
 
 
+def until_next(fingers, i):
+    """Notes from note i of a repeated pattern to the next one that the same finger plays."""
+    cycle = len(fingers)
+    return next(n for n in range(1, cycle + 1) if fingers[(i + n) % cycle] == fingers[i % cycle])
+
+
 def rollout(sim, condition, x, keep=False):
-    """Play one plan. Returns task errors, effort and a single cost."""
-    p = decode(parameters(condition), x)
+    """Play one plan, given as search point or as {parameter: value}. Returns task errors, effort and a cost."""
+    p = x if isinstance(x, dict) else decode(parameters(condition), x)
     ioi, count = condition.ioi, WARMUP + SCORED
     wanted = START + ioi * np.arange(count)
     strokes = []
@@ -144,7 +150,7 @@ def rollout(sim, condition, x, keep=False):
         f = condition.fingers[i % len(condition.fingers)]
         strokes.append(Stroke(
             f, float(onset + p.get(f"delay_of_{f}", 0.0)), condition.speed * p["speed"] * p.get(f"speed_of_{f}", 1.0),
-            lift=p["lift"], hold=p["hold"] * ioi, up=p["up"] * len(condition.fingers) * ioi))
+            lift=p["lift"], hold=p["hold"] * ioi, up=p["up"] * until_next(condition.fingers, i) * ioi))
     key = sim.model.body("key0").id
     home = sim.model.body_pos[key, 0]
     stiffness = math.exp(p["log_stiffness"])
@@ -167,7 +173,8 @@ def rollout(sim, condition, x, keep=False):
     effort = {} if failed else recorder.effort(begin, end, SCORED)
     found = {"parameters": p, "failed": failed, "task": task, "effort": effort}
     if failed or not effort:
-        found["cost"] = 1e4
+        # Notes struck before a breakdown do not make a plan playable.
+        task["feasible"], found["cost"] = False, 1e4
     else:
         found["cost"] = 100 * task["violation"] + effort[condition.effort] / effort_scale(condition.effort)
     diagnostics = sim.diagnostics() if not failed else {}
