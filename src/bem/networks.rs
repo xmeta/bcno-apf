@@ -1040,7 +1040,9 @@ mod tests {
     #[test]
     fn counted_history_setup_failure_does_not_enter_geometry() {
         use super::super::history::Learned;
-        use super::super::{solve_counted_history_strict, CountedStrictFailure, DEFAULT};
+        use super::super::{
+            solve_counted_history_strict, CountedStrictFailure, StateCaps, DEFAULT,
+        };
         // The existing memory/work test intentionally supplies the smallest
         // decoded weights billed as two large networks: preflight must stop
         // before using those arrays. This is a setup failure, not no path.
@@ -1064,8 +1066,10 @@ mod tests {
             DEFAULT,
             Some((&model, &[])),
             &mut remaining,
-            10000,
-            100000,
+            StateCaps {
+                states: 10000,
+                trace: 100000,
+            },
         );
         assert!(
             matches!(result, Err(CountedStrictFailure::History(ref e)) if e.contains("multiply-adds"))

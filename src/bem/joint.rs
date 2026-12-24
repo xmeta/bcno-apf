@@ -343,12 +343,14 @@ fn event_dp_bounds(
         pins,
         clock,
         weights,
-        budget,
-        upper.as_ref(),
-        lower,
-        None,
-        0,
-        1,
+        SearchOptions {
+            budget,
+            upper: upper.as_ref(),
+            lower,
+            beam: None,
+            cross_weight: 0,
+            limit: 1,
+        },
     )
     .map(|mut paths| paths.remove(0))
 }
@@ -450,18 +452,31 @@ fn prefix_capacity(limit: usize, width: usize, onsets: usize) -> usize {
     limit.min(TRACE_LIMIT / (width * onsets).max(1)).max(1)
 }
 
+/// How one exact or beam search runs: its budget, bounds, beam and kept candidates.
+struct SearchOptions<'a> {
+    budget: usize,
+    upper: Option<&'a (i64, Vec<(usize, usize)>)>,
+    lower: bool,
+    beam: Option<usize>,
+    cross_weight: i64,
+    limit: usize,
+}
+
 fn search_with_incumbent(
     notes: &[Note],
     pins: &[Option<usize>],
     clock: &Clock,
     weights: Features,
-    budget: usize,
-    upper: Option<&(i64, Vec<(usize, usize)>)>,
-    lower: bool,
-    beam: Option<usize>,
-    cross_weight: i64,
-    limit: usize,
+    options: SearchOptions<'_>,
 ) -> Result<Vec<Candidate>, Failure> {
+    let SearchOptions {
+        budget,
+        upper,
+        lower,
+        beam,
+        cross_weight,
+        limit,
+    } = options;
     if cross_weight != 0 && upper.is_some() {
         return Err(Failure::Invalid);
     }
@@ -803,16 +818,23 @@ fn hand_notes(notes: &[Note], path: &[(usize, usize)], hand: usize) -> Vec<(usiz
 
 // A bidirectional network needs a complete, ordered sequence for each hand.
 // Keep the beam's hand decisions and solve each finger sequence under hard constraints.
+/// A learned history model, with the factor that scales BEM weights beside it.
+#[derive(Clone, Copy)]
+pub(crate) struct ScaledHistory<'a> {
+    pub(crate) learned: &'a history::Learned,
+    pub(crate) scale: i64,
+}
+
 pub(crate) fn refinger(
     notes: &[Note],
     pins: &[Option<usize>],
     path: &mut [(usize, usize)],
     clock: &Clock,
     weights: Features,
-    learned: &history::Learned,
-    scale: i64,
+    model: ScaledHistory<'_>,
     mut alternative: Option<&mut [i8]>,
 ) -> Result<(i64, i64), String> {
+    let ScaledHistory { learned, scale } = model;
     let mut total = 0;
     for hand in 0..2 {
         let group = hand_notes(notes, path, hand);
@@ -1394,12 +1416,14 @@ fn physical_anytime(
         pins,
         clock,
         weights,
-        budget,
-        upper.as_ref(),
-        false,
-        None,
-        0,
-        1,
+        SearchOptions {
+            budget,
+            upper: upper.as_ref(),
+            lower: false,
+            beam: None,
+            cross_weight: 0,
+            limit: 1,
+        },
     )
     .map(|mut paths| paths.remove(0))
     {
@@ -1688,22 +1712,38 @@ pub(crate) fn joint_beam_cross(
     budget: usize,
     cross_weight: i64,
 ) -> Result<(i64, Vec<(usize, usize)>), Failure> {
-    joint_candidates(notes, pins, clock, weights, width, budget, cross_weight, 1)
+    let limits = JointLimits {
+        width,
+        budget,
+        candidates: 1,
+    };
+    joint_candidates(notes, pins, clock, weights, cross_weight, limits)
         .map(|mut paths| paths.remove(0))
 }
 
 pub(crate) const MAX_CANDIDATES: usize = 8;
+
+/// Resource limits of a joint beam search, and how many candidates it returns.
+#[derive(Clone, Copy)]
+pub(crate) struct JointLimits {
+    pub(crate) width: usize,
+    pub(crate) budget: usize,
+    pub(crate) candidates: usize,
+}
 
 pub(crate) fn joint_candidates(
     notes: &[Note],
     pins: &[Option<usize>],
     clock: &Clock,
     weights: Features,
-    width: usize,
-    budget: usize,
     cross_weight: i64,
-    limit: usize,
+    limits: JointLimits,
 ) -> Result<Vec<Candidate>, Failure> {
+    let JointLimits {
+        width,
+        budget,
+        candidates: limit,
+    } = limits;
     if !(1..=MAX_CANDIDATES).contains(&limit) || !(0..=1000).contains(&cross_weight) {
         return Err(Failure::Invalid);
     }
@@ -1717,12 +1757,14 @@ pub(crate) fn joint_candidates(
         pins,
         clock,
         weights,
-        budget,
-        None,
-        false,
-        Some(width),
-        cross_weight,
-        limit,
+        SearchOptions {
+            budget,
+            upper: None,
+            lower: false,
+            beam: Some(width),
+            cross_weight,
+            limit,
+        },
     )?;
     for (c, path) in &paths {
         if replay_joint(notes, pins, path, clock, weights)
@@ -1743,7 +1785,14 @@ fn distinct_histories_survive_state_merges() {
         [(60, 0), (62, 1), (61, 2), (36, 3), (84, 3)].map(|(p, on)| Note { p, on, off: on + 1 });
     let pins = [Some(0); 5];
     let clock = Clock::default();
-    let run = |k| joint_candidates(&notes, &pins, &clock, DEFAULT, 128, 100_000, 20, k).unwrap();
+    let run = |k| {
+        let limits = JointLimits {
+            width: 128,
+            budget: 100_000,
+            candidates: k,
+        };
+        joint_candidates(&notes, &pins, &clock, DEFAULT, 20, limits).unwrap()
+    };
     let paths = run(8);
     assert_eq!(paths.len(), 8);
     assert_eq!(paths, run(8));
@@ -1765,7 +1814,18 @@ fn distinct_histories_survive_state_merges() {
         .collect();
     assert_eq!(hands.len(), 8);
     assert!(matches!(
-        joint_candidates(&notes, &pins, &clock, DEFAULT, 128, 1, 20, 8),
+        joint_candidates(
+            &notes,
+            &pins,
+            &clock,
+            DEFAULT,
+            20,
+            JointLimits {
+                width: 128,
+                budget: 1,
+                candidates: 8,
+            },
+        ),
         Err(Failure::TransitionLimit { tick: 0 })
     ));
 }

@@ -3337,21 +3337,24 @@ fn solve_joint(
     let mut result = None;
     for w in widths {
         attempts.push(w);
-        match bem::joint::joint_candidates(
-            &physical,
-            &fixed,
-            clock,
-            model.weights.unwrap_or(bem::DEFAULT),
-            w,
-            if adaptive {
+        let limits = bem::joint::JointLimits {
+            width: w,
+            budget: if adaptive {
                 5_000_000
             } else if model.release_on_block {
                 10_000_000
             } else {
                 20_000_000
             },
+            candidates: model.hand_candidates.unwrap_or(1),
+        };
+        match bem::joint::joint_candidates(
+            &physical,
+            &fixed,
+            clock,
+            model.weights.unwrap_or(bem::DEFAULT),
             cross_weight,
-            model.hand_candidates.unwrap_or(1),
+            limits,
         ) {
             Ok(paths) => {
                 result = Some((paths, w));
@@ -3400,8 +3403,10 @@ fn solve_joint(
                 &mut path,
                 clock,
                 model.weights.unwrap_or(bem::DEFAULT),
-                learned,
-                model.finger_scale.unwrap_or(bem::history::WEIGHT_FACTOR),
+                bem::joint::ScaledHistory {
+                    learned,
+                    scale: model.finger_scale.unwrap_or(bem::history::WEIGHT_FACTOR),
+                },
                 alternative,
             )?
         } else {

@@ -505,7 +505,7 @@ fn partition_recorded(
         let c = context(&attack, start == 0);
         let candidates = choices(&pins[start..end]);
         let mut indices = HashMap::new();
-        let mut next: Vec<(State, (f64, [[f64; 9]; 4]))> = Vec::new();
+        let mut next: Vec<(State, Value)> = Vec::new();
         let prior_states = layer.len();
         let (mut occupied, mut geometry) = (0, 0);
         let before = budget.transitions;
