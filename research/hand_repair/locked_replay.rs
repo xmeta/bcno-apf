@@ -99,6 +99,7 @@ fn samples()->Vec<(Vec<Source>,Canonical,Vec<Score>)>{
 }
 pub(super) fn run(){
     preserve_and_proof_panel();
+    cheap_panel();
     let mut counts=[0;3];let mut caps=[0;2];let mut cases=0;let mut ids=0;let mut pinned=0;let mut locked=0;
     for (source,c,s) in samples(){
         let want=reference(c.attacks(),&s);
@@ -309,3 +310,85 @@ fn preserve_and_proof_panel(){
     println!("capacity24: old 12 infeasible/12 unknown vs both 24 proof, 243600→3600 trials");
     if std::env::var_os("BCNO_PREFLIGHT_BENCH").is_some(){clock_bench(&dense,panel_limits(),"capacity24");}
 }
+
+fn fixed_pair_boundaries(){
+    let r=|on:i32,off:i32,p:i32,pin:Option<u8>,lock:Option<bool>|Row{on,off,p,logit:-1.,baseline:lock.unwrap_or(false),pin,lock};
+    let fixtures=[
+        (vec![r(0,3,60,None,None),r(1,4,75,None,None)],vec![false,false],true),
+        (vec![r(0,3,60,None,None),r(1,4,76,None,None)],vec![false,false],false),
+        (vec![r(0,3,60,Some(0),None),r(1,4,64,Some(0),None)],vec![false,false],false),
+        (vec![r(0,3,60,Some(0),None),r(3,4,60,Some(0),None)],vec![false,false],true),
+        (vec![r(0,3,60,Some(1),None),r(1,4,61,Some(4),None)],vec![false,false],false),
+        (vec![r(0,3,60,Some(0),None),r(1,4,64,None,None)],vec![true,true],false),
+        (vec![r(0,3,60,Some(4),None),r(1,4,64,None,None)],vec![true,true],true),
+    ];
+    for (r,h,expect) in fixtures{
+        for screen in [false,true]{
+            let (d,_,_)=candidate_status(&r,&h,screen);
+            assert_eq!(d=="Feasible",expect);
+        }
+    }
+}
+fn cheap_panel(){
+    fixed_pair_boundaries();
+    let mut count=0;let mut false_proofs=0;let mut rejected=0;let mut full=0;let mut exact_lost=0;let mut low=[0;3];let mut rows=Vec::new();let mut old_trials=0u64;let mut new_trials=0u64;
+    for (source,c,s) in samples(){
+        let rs=as_rows(&s);let w=reference(c.attacks(),&s);
+        for mask in 0..1usize<<rs.len(){
+            let h=(0..rs.len()).map(|i|mask>>i&1!=0).collect::<Vec<_>>();
+            if rs.iter().zip(&h).any(|(r,&h)|r.lock.is_some_and(|v|v!=h)){continue;}
+            let f=feasible(c.attacks(),&h);
+            let (a,_,_)=candidate_status(&rs,&h,false);
+            let (b,_,reject)=candidate_status(&rs,&h,true);
+            assert_eq!(a,b);assert_eq!(a=="Feasible",f);
+            count+=1;rejected+=usize::from(reject);
+            false_proofs+=usize::from(reject&&f);
+        }
+        let old=repair(&rs,panel_limits());let new=repair_cheap(&rs,panel_limits());
+        assert_eq!((old.status,old.best.as_ref().map(|x|x.1.clone())),w);
+        assert_eq!((new.status,new.best.as_ref().map(|x|x.1.clone())),w);
+        assert!(new.used<=old.used);old_trials+=old.used;new_trials+=new.used;
+        if let Some((_,h))=new.best.as_ref(){assert_eq!(replay(&c,h).len(),source.len());}
+        let cap=Limits{transitions:old.used.max(1),..panel_limits()};
+        let exact=repair_cheap(&rs,cap);
+        if exact.status!=old.status{exact_lost+=1;}else{assert_eq!(exact.best.as_ref().map(|x|x.1.clone()),old.best.as_ref().map(|x|x.1.clone()));}
+        for cap in [Limits{states:1,transitions:1,candidates:1,queue:1,indices:0},Limits{states:4,transitions:40,candidates:4,queue:2,indices:2},Limits{states:20,transitions:1000,candidates:8,queue:5,indices:4}]{
+            let a=repair(&rs,cap);let b=repair_cheap(&rs,cap);let complete=|x:Status|matches!(x,Status::Preserved|Status::Optimal|Status::Infeasible);
+            assert!(b.used<=cap.transitions && b.attempts<=cap.candidates && b.state_peak<=cap.states&&b.queue_peak<=cap.queue&&b.index_peak<=cap.indices);
+            if complete(b.status){assert_eq!((b.status,b.best.as_ref().map(|x|x.1.clone())),w);}
+            let j=match(complete(a.status),complete(b.status)){(false,true)=>0,(true,false)=>1,_=>2};low[j]+=1;
+        }
+        rows.push(rs);full+=1;
+    }
+    assert_eq!((count,rejected,false_proofs,full,exact_lost,low),(4426,2157,0,840,0,[5,0,2515]));
+    println!("direct candidates {count} cheap proofs {rejected} false {false_proofs}; full {full}, exact cap loss {exact_lost}, low gain/loss/same {low:?}, charged trials {old_trials}→{new_trials}");
+    fn perf(rows:&[Vec<Row>],lim:Limits,name:&str){
+        let mut times=[Vec::new(),Vec::new()];
+        let mut stats=[(0u64,0usize,0u64,0u64,0u64,0u64,0usize);2];
+        for k in 0..9 {for mode in [k%2,1-k%2]{
+            let start=std::time::Instant::now();let mut st=(0u64,0usize,0u64,0u64,0u64,0u64,0usize);
+            for x in rows{
+                let x=if mode==0{repair(std::hint::black_box(x),lim)}else{repair_cheap(std::hint::black_box(x),lim)};
+                st.0+=x.used;st.1+=x.attempts;st.2+=x.candidate_work.rows;st.3+=x.candidate_work.pairs;st.4+=x.candidate_work.finger_pairs;st.5+=x.candidate_work.rejected;st.6+=usize::from(matches!(x.status,Status::Limit|Status::FeasibleUnproven));std::hint::black_box(x);
+            }
+            times[mode].push(start.elapsed().as_nanos());if k==0{stats[mode]=st;}else{assert_eq!(stats[mode],st);}
+        }}
+        for m in 0..2{times[m].sort_unstable();println!("{name} mode{m} median_us {:.3} trials/attempts/scan/pairs/predicates/rejected/unknown {:?}",times[m][4] as f64/1000.,stats[m]);}
+    }
+    if std::env::var_os("BCNO_CANDIDATE_BENCH").is_some(){perf(&rows,panel_limits(),"normal840");}
+    let dense=fixtures::stress();
+    for r in &dense{let a=repair(r,panel_limits());let b=repair_cheap(r,panel_limits());assert_eq!((a.status,a.best.as_ref().map(|x|x.1.clone())),(b.status,b.best.as_ref().map(|x|x.1.clone())));}
+    if std::env::var_os("BCNO_CANDIDATE_BENCH").is_some(){perf(&dense,panel_limits(),"dense200");}
+    let mut long=Vec::new();
+    for n in [128,256,512,1024]{
+        for _ in 0..5{
+            let mut r=vec![Row{on:0,off:4,p:60,logit:-1.,baseline:false,pin:Some(0),lock:None},Row{on:1,off:4,p:64,logit:-2.,baseline:false,pin:Some(0),lock:None}];
+            for i in 0..n{let on=4+i*2;r.push(Row{on,off:on+1,p:60,logit:-1.,baseline:false,pin:None,lock:Some(false)});}
+            long.push(r);
+        }
+    }
+    let lim=Limits{transitions:100_000,..panel_limits()};
+    for r in &long{let a=repair(r,lim);let b=repair_cheap(r,lim);assert_eq!((a.status,a.best.as_ref().map(|x|x.1.clone())),(b.status,b.best.as_ref().map(|x|x.1.clone())));}
+    if std::env::var_os("BCNO_CANDIDATE_BENCH").is_some(){perf(&long,lim,"long20");}
+}
+

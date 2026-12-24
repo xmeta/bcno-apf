@@ -4,6 +4,7 @@ mod geometry;
 mod fixtures;
 mod adapter;
 mod preflight;
+mod candidate_cheap;
 #[cfg(not(test))]
 mod locked_replay;
 #[cfg(not(test))]
@@ -24,7 +25,7 @@ struct Limits { states:usize, transitions:u64, candidates:usize, queue:usize, in
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 enum Status { Preserved, Optimal, FeasibleUnproven, Infeasible, Limit, Invalid, Allocation }
 #[derive(Debug)]
-struct Report { status:Status, best:Option<(Loss,Vec<bool>)>, used:u64, attempts:usize, state_peak:usize, queue_peak:usize, index_peak:usize, screen_trials:u64, screen_snapshots:u64, obstruction:Option<preflight::Obstruction> }
+struct Report { status:Status, best:Option<(Loss,Vec<bool>)>, used:u64, attempts:usize, state_peak:usize, queue_peak:usize, index_peak:usize, screen_trials:u64, screen_snapshots:u64, obstruction:Option<preflight::Obstruction>, candidate_work:candidate_cheap::Work }
 fn validate(rows:&[Row],lim:Limits)->bool {
     if rows.len()>100_000 || lim.states==0 || lim.states>100_000
         || lim.transitions==0 || lim.transitions>100_000_000
@@ -46,12 +47,15 @@ fn span(i:usize,j:usize,d:i32)->bool {
     const MAX:[[i32;5];5]=[[0,10,12,14,15],[10,0,5,7,10],[12,5,0,4,7],[14,7,4,0,5],[15,10,7,5,0]];
     d >= if (i,j)==(1,4) {2} else {1} && d<=MAX[i][j]
 }
-fn check(rows:&[Row],hands:&[bool],buf:&mut [Vec<ProofNote>;2],lim:Limits,budget:&mut TransitionBudget,peak:&mut usize)->Decision {
+fn check(rows:&[Row],hands:&[bool],buf:&mut [Vec<ProofNote>;2],lim:Limits,budget:&mut TransitionBudget,peak:&mut usize,work:Option<&mut candidate_cheap::Work>)->Decision {
     for v in buf.iter_mut() {v.clear();}
     for (r,&left) in rows.iter().zip(hands) {
         buf[left as usize].push(ProofNote{on:r.on,off:r.off,p:if left {124-r.p} else {r.p},pin:r.pin});
     }
     buf[1].sort_unstable_by_key(|r|(r.on,r.p));
+    if let Some(work)=work {
+        if buf.iter().any(|v|candidate_cheap::impossible(v,work)){return Decision::Infeasible;}
+    }
     for v in buf.iter() {
         let r=geometry(v,lim.states,budget,span);
         *peak=(*peak).max(r.peak_states);
@@ -59,11 +63,13 @@ fn check(rows:&[Row],hands:&[bool],buf:&mut [Vec<ProofNote>;2],lim:Limits,budget
     }
     Decision::Feasible
 }
-fn repair(rows:&[Row],lim:Limits)->Report {repair_impl(rows,lim,None)}
+fn repair(rows:&[Row],lim:Limits)->Report {repair_impl(rows,lim,None,false)}
 #[cfg(not(test))]
-fn repair_screened(rows:&[Row],lim:Limits,local:bool)->Report {repair_impl(rows,lim,Some(local))}
-fn repair_impl(rows:&[Row],lim:Limits,screened:Option<bool>)->Report {
-    let mut out=Report{status:Status::Invalid,best:None,used:0,attempts:0,state_peak:0,queue_peak:0,index_peak:0,screen_trials:0,screen_snapshots:0,obstruction:None};
+fn repair_screened(rows:&[Row],lim:Limits,local:bool)->Report {repair_impl(rows,lim,Some(local),false)}
+#[cfg(not(test))]
+fn repair_cheap(rows:&[Row],lim:Limits)->Report {repair_impl(rows,lim,None,true)}
+fn repair_impl(rows:&[Row],lim:Limits,screened:Option<bool>,cheap:bool)->Report {
+    let mut out=Report{status:Status::Invalid,best:None,used:0,attempts:0,state_peak:0,queue_peak:0,index_peak:0,screen_trials:0,screen_snapshots:0,obstruction:None,candidate_work:candidate_cheap::Work::default()};
     if !validate(rows,lim) {return out;}
     let mut budget=TransitionBudget{remaining:lim.transitions};
     let mut buf=[Vec::new(),Vec::new()];
@@ -93,7 +99,7 @@ fn repair_impl(rows:&[Row],lim:Limits,screened:Option<bool>)->Report {
         if *h==(r.logit>0.0) {Some(sum)} else {sum.checked_add(Loss::from_f32(r.logit).unwrap())}
     }).unwrap();
     out.attempts=1;
-    let first=check(rows,&hands,&mut buf,lim,&mut budget,&mut out.state_peak);
+    let first=check(rows,&hands,&mut buf,lim,&mut budget,&mut out.state_peak,None);
     out.used=lim.transitions-budget.remaining;
     match first {
         Decision::Feasible=>{out.status=Status::Preserved;out.best=Some((loss,hands));return out;},
@@ -124,7 +130,7 @@ fn repair_impl(rows:&[Row],lim:Limits,screened:Option<bool>)->Report {
         hands.copy_from_slice(&raw);
         for &k in &subset {hands[sorted[k].1]^=true;}
         out.attempts+=1;
-        match check(rows,&hands,&mut buf,lim,&mut budget,&mut out.state_peak) {
+        match check(rows,&hands,&mut buf,lim,&mut budget,&mut out.state_peak,if cheap{Some(&mut out.candidate_work)}else{None}) {
             Decision::Feasible=>{
                 if out.best.as_ref().is_none_or(|x| cost<x.0 || (cost==x.0 && hands<x.1)) {
                     let mut winner=Vec::new();
@@ -173,3 +179,13 @@ mod tests;
 
 #[cfg(not(test))]
 fn main(){native_replay::run();locked_replay::run();}
+
+#[cfg(not(test))]
+fn candidate_status(rows:&[Row],hands:&[bool],screen:bool)->(String,u64,bool){
+    let mut buf=[Vec::with_capacity(rows.len()),Vec::with_capacity(rows.len())];
+    let lim=Limits{states:100_000,transitions:1_000_000,candidates:1,queue:1,indices:1};
+    let mut budget=TransitionBudget{remaining:lim.transitions};let mut peak=0;
+    let mut work=candidate_cheap::Work::default();
+    let d=check(rows,hands,&mut buf,lim,&mut budget,&mut peak,if screen{Some(&mut work)}else{None});
+    (format!("{d:?}"),lim.transitions-budget.remaining,work.rejected>0)
+}
