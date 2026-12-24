@@ -1,0 +1,13 @@
+{
+  "comment": "Standard piano keyboard. Lengths in m. DIN: DIN 8996, January 1985, sections 1 to 3. Any program may read this file; keyboard.py shows how the values combine.",
+  "pitch": {"value": 0.0236, "basis": "standard", "source": "DIN: a white key with machining allowance; seven make the octave of 165.2 mm."},
+  "white_width": {"value": 0.0230, "basis": "derived", "source": "Pitch less the gap. DIN gives no finished width."},
+  "gap": {"value": 0.0006, "basis": "assumed", "source": "Suggested in #227 with a patent (JP2024080713A, 0.5 to 0.7 mm); we could not open the patent."},
+  "white_length": {"value": 0.150, "basis": "standard", "source": "DIN: covering 150 to 155 mm long."},
+  "head_length": {"value": 0.050, "basis": "standard", "source": "DIN: wide front part of a white key, up to the black keys."},
+  "black_width": {"value": 0.0115, "basis": "standard", "source": "DIN. Black keys narrow towards the top; the taper is not specified and left out."},
+  "black_length": {"value": 0.095, "basis": "standard", "source": "DIN."},
+  "black_front_height": {"value": 0.013, "basis": "standard", "source": "DIN: height at the front, read as height above the white keys."},
+  "black_back_height": {"value": 0.011, "basis": "standard", "source": "DIN: height at the back, read as height above the white keys."},
+  "black_offsets": {"value": {"1": -0.00202, "3": 0.00202, "6": -0.00303, "8": 0.0, "10": 0.00303}, "basis": "assumed", "source": "Middle of each black key against the line between its white neighbours, by pitch class, positive towards higher notes. DIN leaves it to the maker. Chosen so that the narrow parts of C, D, E are equally wide, and those of F, G, A, B too."}
+}

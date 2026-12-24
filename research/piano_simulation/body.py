@@ -24,8 +24,8 @@ SEGMENTS = {"neck": "head", "humerus": "arm", "ulna": "forearm", "lunate": "hand
 OVERSTRETCHED = ("rect_abd_r", "rect_abd_l", "EO1_r", "EO1_l")
 
 
-def share(A, b, effort=1e-3, start=None, top=1.0, tolerance=1e-8):
-    """x in [0, top] minimising |A x - b|^2 + effort |x|^2, and the multipliers to start the next call.
+def share(A, b, effort=1e-3, start=None, top=1.0, bottom=0.0, tolerance=1e-8):
+    """x in [bottom, top] minimising |A x - b|^2 + effort |x|^2, and the multipliers to start the next call.
 
     A x = b is therefore met only nearly: what is left shrinks with `effort`.
 
@@ -39,15 +39,15 @@ def share(A, b, effort=1e-3, start=None, top=1.0, tolerance=1e-8):
     def newton(y, effort, rounds):
         for _ in range(rounds):
             z = -(A.T @ y) / effort
-            slope = y + b - A @ np.clip(z, 0, top)
+            slope = y + b - A @ np.clip(z, bottom, top)
             if np.abs(slope).max() <= limit:
                 return y, True
-            F = A[:, (z > 0) & (z < top)]
+            F = A[:, (z > bottom) & (z < top)]
             step = -cho_solve(cho_factor(eye + F @ F.T / effort), slope)
             dz, by, bb = -(A.T @ step) / effort, step @ (y + b), step @ step
 
             def along(size):
-                return by + size * bb + effort * (dz @ np.clip(z + size * dz, 0, top))
+                return by + size * bb + effort * (dz @ np.clip(z + size * dz, bottom, top))
 
             low, high = 0.0, 1.0
             while along(high) < 0 and high < 1e6:
@@ -61,7 +61,7 @@ def share(A, b, effort=1e-3, start=None, top=1.0, tolerance=1e-8):
     if start is not None:
         y, done = newton(start, effort, 40)
         if done:
-            return np.clip(-(A.T @ y) / effort, 0, top), y
+            return np.clip(-(A.T @ y) / effort, bottom, top), y
     # From scratch: make effort dear first, then cheaper in steps.
     y, scale = np.zeros(len(b)), 1e6
     while scale >= 1:
@@ -71,7 +71,7 @@ def share(A, b, effort=1e-3, start=None, top=1.0, tolerance=1e-8):
         y, scale = y / 10, scale / 10
     if not done:
         raise ArithmeticError("load sharing did not converge")
-    return np.clip(-(A.T @ y) / effort, 0, top), y
+    return np.clip(-(A.T @ y) / effort, bottom, top), y
 
 
 def whole(duration, unit, name):
@@ -104,6 +104,7 @@ class SeatedBody:
                 pos=[0, edge + 0.17, bench - 0.02], contype=0, conaffinity=1, friction=[0.6, 0.005, 0.0001])
             for side in SIDES:
                 spec.geom(f"femur1_col_{side}").size[0] = THIGH
+            self._extend(spec)
             self.model = m = spec.compile()
         self.bench = bench
         m.opt.timestep = timestep
@@ -111,7 +112,8 @@ class SeatedBody:
         if not (m.eq_type == mujoco.mjtEq.mjEQ_JOINT).all():
             raise ValueError("only joints tied to joints are supported")
         tied = {int(m.jnt_dofadr[j]) for j in m.eq_obj1id}
-        self.free = np.array([i for i in range(m.nv) if i not in tied])
+        self.free = np.array([i for i in range(m.nv)
+                              if i not in tied and not m.joint(m.dof_jntid[i]).name.startswith("key")])
         self.names = [m.joint(m.dof_jntid[i]).name for i in self.free]
         self.mass = float(m.body_subtreemass[0])
         if not as_shipped:
@@ -125,6 +127,9 @@ class SeatedBody:
             mujoco.mj_setConst(m, self.data)
             for name in OVERSTRETCHED:
                 m.actuator_biasprm[m.actuator(name).id, 7] = 0   # no passive force
+
+    def _extend(self, spec):
+        """For subclasses: add to the model before it is compiled."""
 
     def segment(self, body):
         """The segment of MASS that a body belongs to."""
@@ -377,32 +382,58 @@ class Holder:
         mujoco.mj_fwdPosition(body.model, self.scratch)
         self.com = self.scratch.subtree_com[0].copy()
 
-    def excitation(self, target=None):
-        """416 excitations for the next interval, and the activations they aim at."""
-        b = self.body
-        m, d, s = b.model, b.data, self.scratch
-        s.qpos[:], s.qvel[:], s.ctrl[:] = d.qpos, d.qvel, 0
-        slack, gain, R = b.muscles(s)
-        G = b.tangent(s.qpos)
-        off = np.zeros(m.nv)
-        mujoco.mj_differentiatePos(m, off, 1.0, s.qpos, self.q if target is None else target)
-        wanted = self.kp * off - self.kd * s.qvel
-        full = np.zeros(m.nv)
-        mujoco.mj_mulM(m, s, full, G @ wanted[b.free] + b.drift(s.qpos, s.qvel))
-        need = G.T @ (full + s.qfrc_bias - s.qfrc_passive - R.T @ slack)
-        columns, _ = b.support_columns(s, self.friction)
+    def equations(self, data, target, speed=0.0, acceleration=0.0, push=0.0):
+        """What the muscles and supports must do now: (A, need) with A x = need, one row per free coordinate.
+
+        x holds activations, then support forces in units of SUPPORT. The third result weighs
+        the rows by the inertia of their coordinate.
+        """
+        b, m = self.body, self.body.model
+        slack, gain, R = b.muscles(data)
+        G = b.tangent(data.qpos)
+        off, full = np.zeros(m.nv), np.zeros(m.nv)
+        mujoco.mj_differentiatePos(m, off, 1.0, data.qpos, target)
+        wanted = acceleration + self.kp * off[b.free] + self.kd * (speed - data.qvel[b.free])
+        mujoco.mj_mulM(m, data, full, G @ wanted + b.drift(data.qpos, data.qvel))
+        need = G.T @ (full + data.qfrc_bias - data.qfrc_passive - R.T @ slack - push)
+        columns, _ = b.support_columns(data, self.friction)
         A = G.T @ np.column_stack([R.T * gain, columns * SUPPORT])
         M = np.zeros((m.nv, m.nv))
-        mujoco.mj_fullM(m, s, M)
-        weight = 1 / np.sqrt(np.diag(G.T @ M @ G))
-        x, self.start = share(A * weight[:, None], need * weight, self.effort, self.start,
-                              b.bounds(columns, SUPPORT))
+        mujoco.mj_fullM(m, data, M)
+        return A, need, 1 / np.sqrt(np.diag(G.T @ M @ G))
+
+    def excitation(self, target=None, speed=0.0, acceleration=0.0, push=0.0):
+        """416 excitations for the next interval, and the activations they aim at.
+
+        target: joint positions (default: the posture); speed and acceleration: of the free
+        coordinates; push: expected torques on all joints from things other than the supports.
+        """
+        m, d, s = self.body.model, self.body.data, self.scratch
+        s.qpos[:], s.qvel[:], s.ctrl[:] = d.qpos, d.qvel, 0
+        A, need, weight = self.equations(s, self.q if target is None else target, speed, acceleration, push)
+        # Muscles rise and fall at a limited rate, so plan only with what the next interval can reach.
+        act, slow, prm = d.act, 0.5 + 1.5 * np.clip(d.act, 0, 1), m.actuator_dynprm
+        rise = np.minimum(1, self.interval / (prm[:, 0] * slow))
+        fall = np.minimum(1, self.interval * slow / prm[:, 1])
+        top = self.body.bounds(A[:, m.nu:], SUPPORT)
+        bottom = np.zeros_like(top)
+        top[:m.nu], bottom[:m.nu] = act + (1 - act) * rise, act * (1 - fall)
+        x, self.start = share(A * weight[:, None], need * weight, self.effort, self.start, top, bottom)
         self.unmet = max(self.unmet, float(np.abs(A @ x - need)[6:].max()))
         goal = x[:m.nu]
-        slow = 0.5 + 1.5 * np.clip(d.act, 0, 1)
-        prm = m.actuator_dynprm
-        constant = np.where(goal > d.act, prm[:, 0] * slow, prm[:, 1] / slow)
-        return np.clip(d.act + (goal - d.act) * constant / self.interval, 0, 1), goal
+        return np.clip(act + (goal - act) / np.where(goal > act, rise, fall), 0, 1), goal
+
+    def settle(self, rounds=4, seconds=0.25):
+        """Hold still and take the posture reached as the new one, a few times over.
+
+        A computed posture presses into bench and floor a little differently from the simulated
+        one. Pulling back to it for ever costs several times the effort of sitting.
+        """
+        for _ in range(rounds):
+            self.hold(seconds, record=seconds)
+            self.q = self.body.data.qpos.copy()
+        self.com = self.body.data.subtree_com[0].copy()
+        return self.q, self.body.data.act.copy()
 
     def hold(self, seconds, record=0.05):
         """Run from the current state of `body.data`; return a row every `record` s."""
