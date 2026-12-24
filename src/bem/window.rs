@@ -232,9 +232,17 @@ mod tests {
                 .map(|_| (draw(4) == 0).then(|| draw(5) as usize))
                 .collect();
             let solve = |pins: &[Option<usize>]| {
-                solve_history(&notes, pins, &clock, None, DEFAULT, false, Some(&model))
-                    .map(|p| (p.total_cost, p.path))
-                    .ok()
+                solve_history(
+                    &notes,
+                    pins,
+                    &clock,
+                    None,
+                    DEFAULT,
+                    false,
+                    Some((&model, &[])),
+                )
+                .map(|p| (p.total_cost, p.path))
+                .ok()
             };
             let best = (0..625usize)
                 .map(|c| [c / 125, c / 25 % 5, c / 5 % 5, c % 5])
@@ -266,7 +274,7 @@ mod tests {
             None,
             DEFAULT,
             false,
-            Some(&model),
+            Some((&model, &[])),
         );
         assert!(error.err().unwrap().contains("more than"));
     }
@@ -282,7 +290,7 @@ mod tests {
             })
             .collect();
         let clock = Clock::default();
-        let costs: Potentials = model.potentials(&notes, &[None; 40], &clock).unwrap();
+        let costs: Potentials = model.potentials(&notes, &[], &[None; 40], &clock).unwrap();
         for t in 2..notes.len() {
             for k in 0..125 {
                 assert!(costs.pair(t, k / 5 % 5, k % 5).abs() <= MAX_COST);

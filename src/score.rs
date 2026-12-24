@@ -1392,8 +1392,9 @@ fn generate(
     }
     let mut edits = Vec::new();
     let mut fingering_count = 0usize;
+    let parts = [normalize_attacks(&hands[0])?, normalize_attacks(&hands[1])?];
     for (hand, events) in hands.iter().enumerate() {
-        let (notes, fixed, mapping) = normalize_attacks(events)?;
+        let (notes, fixed, mapping) = &parts[hand];
         let path = if model.classic {
             super::search(&notes, width, Some(&fixed))
                 .filter(|s| super::check(&notes, &s.path, true) == Some(s.cost))
@@ -1418,7 +1419,7 @@ fn generate(
                 width,
                 model.weights.unwrap_or(bem::DEFAULT),
                 model.relaxed,
-                model.history,
+                model.history.map(|h| (h, &parts[1 - hand].0[..])),
             )
             .map(|s| {
                 report.add(hand, &notes, &s.path, &s.relaxed);
@@ -1442,7 +1443,7 @@ fn generate(
             None => String::new(),
         };
         for (e, index) in events.iter().zip(mapping) {
-            let f = path[index];
+            let f = path[*index];
             if let Some(pin) = e.fixed {
                 if pin != f {
                     return Err("指定された指番号と一致しません".into());

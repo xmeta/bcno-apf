@@ -821,7 +821,11 @@ pub(crate) fn refinger(
         }
         let ns: Vec<_> = group.iter().map(|(_, n)| *n).collect();
         let ps: Vec<_> = group.iter().map(|(i, _)| pins[*i]).collect();
-        let mut costs = learned.potentials(&ns, &ps, clock)?;
+        let other: Vec<_> = hand_notes(notes, path, 1 - hand)
+            .iter()
+            .map(|(_, n)| *n)
+            .collect();
+        let mut costs = learned.potentials(&ns, &other, &ps, clock)?;
         let decode = |potentials: &history::Potentials| {
             solve_learned(
                 &ns,

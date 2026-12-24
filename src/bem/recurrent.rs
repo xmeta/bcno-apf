@@ -35,7 +35,7 @@ const DOUBT: f64 = 1000.;
 static NO_TRIPLE: [i16; TRIPLE] = [0; TRIPLE];
 
 #[derive(Clone, Debug, PartialEq)]
-struct Dense {
+pub(super) struct Dense {
     // Row per input.
     weights: Vec<f32>,
     bias: Vec<f32>,
@@ -64,7 +64,8 @@ pub(super) struct Sizes {
     pub(super) members: usize,
     pub(super) hidden: usize,
     layers: usize,
-    /// Scores each network gives a note.
+    /// Numbers that describe a note, and scores each network gives it.
+    pub(super) inputs: usize,
     outputs: usize,
 }
 
@@ -116,7 +117,7 @@ fn accumulate(rows: &[f32], input: &[f32], out: &mut [f32]) {
 }
 
 /// `len` copies of `value`, or an error if the memory cannot be had.
-fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>, String> {
+pub(super) fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>, String> {
     let mut v = Vec::new();
     v.try_reserve_exact(len)
         .map_err(|e| format!("recurrent model: {e}"))?;
@@ -124,12 +125,23 @@ fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>, String> {
     Ok(v)
 }
 
-fn sigmoid(x: f32) -> f32 {
+pub(super) fn sigmoid(x: f32) -> f32 {
     1. / (1. + (-x).exp())
 }
 
 impl Dense {
-    fn apply(&self, input: &[f32], out: &mut [f32]) {
+    pub(super) fn decode<'a>(
+        lines: &mut impl Iterator<Item = &'a str>,
+        inputs: usize,
+        outputs: usize,
+    ) -> Option<Self> {
+        Some(Self {
+            weights: row(lines, inputs * outputs)?,
+            bias: row(lines, outputs)?,
+        })
+    }
+
+    pub(super) fn apply(&self, input: &[f32], out: &mut [f32]) {
         out.copy_from_slice(&self.bias);
         accumulate(&self.weights, input, out);
     }
@@ -164,23 +176,28 @@ impl Lstm {
 }
 
 impl Member {
-    /// Add this network's scores for each note to `scores`.
+    /// Add this network's scores for each note to `scores`. `x` holds the inputs
+    /// of one note after another.
     pub(super) fn score<const N: usize>(
         &self,
-        x: &[[f32; INPUTS]],
-        hidden: usize,
+        x: &[f32],
+        sizes: &Sizes,
         scores: &mut [[f32; N]],
     ) -> Result<(), String> {
+        let (notes, hidden) = (scores.len(), sizes.hidden);
         let mut width = INNER;
-        let mut rows = filled(x.len() * INNER, 0.)?;
-        for (row, x) in rows.chunks_exact_mut(INNER).zip(x) {
+        let mut rows = filled(notes * INNER, 0.)?;
+        for (row, x) in rows
+            .chunks_exact_mut(INNER)
+            .zip(x.chunks_exact(sizes.inputs))
+        {
             self.inner.apply(x, row);
             row.iter_mut().for_each(|v| *v = v.max(0.));
         }
         for [forward, backward] in &self.layers {
-            let mut next = filled(x.len() * 2 * hidden, 0.)?;
-            forward.run(&rows, width, &mut next, 0, 0..x.len());
-            backward.run(&rows, width, &mut next, hidden, (0..x.len()).rev());
+            let mut next = filled(notes * 2 * hidden, 0.)?;
+            forward.run(&rows, width, &mut next, 0, 0..notes);
+            backward.run(&rows, width, &mut next, hidden, (0..notes).rev());
             (rows, width) = (next, 2 * hidden);
         }
         let mut out = [0.; N];
@@ -199,10 +216,7 @@ impl Member {
         sizes: &Sizes,
     ) -> Option<Self> {
         let hidden = sizes.hidden;
-        let inner = Dense {
-            weights: row(lines, INPUTS * INNER)?,
-            bias: row(lines, INNER)?,
-        };
+        let inner = Dense::decode(lines, sizes.inputs, INNER)?;
         let mut layers = Vec::with_capacity(sizes.layers);
         for layer in 0..sizes.layers {
             let width = if layer == 0 { INNER } else { 2 * hidden };
@@ -215,10 +229,7 @@ impl Member {
             };
             layers.push([lstm()?, lstm()?]);
         }
-        let output = Dense {
-            weights: row(lines, 2 * hidden * sizes.outputs)?,
-            bias: row(lines, sizes.outputs)?,
-        };
+        let output = Dense::decode(lines, 2 * hidden, sizes.outputs)?;
         Some(Self {
             inner,
             layers,
@@ -228,7 +239,7 @@ impl Member {
 }
 
 /// The next line, as `len` numbers.
-fn row<'a>(lines: &mut impl Iterator<Item = &'a str>, len: usize) -> Option<Vec<f32>> {
+pub(super) fn row<'a>(lines: &mut impl Iterator<Item = &'a str>, len: usize) -> Option<Vec<f32>> {
     let values: Vec<f32> = lines
         .next()?
         .split(' ')
@@ -249,6 +260,16 @@ impl Sizes {
         let &[members, hidden, layers] = sizes.as_slice() else {
             return None;
         };
+        Self::new(members, hidden, layers, INPUTS, outputs)
+    }
+
+    pub(super) fn new(
+        members: usize,
+        hidden: usize,
+        layers: usize,
+        inputs: usize,
+        outputs: usize,
+    ) -> Option<Self> {
         let valid = (1..=MAX_MEMBERS).contains(&members)
             && (1..=MAX_HIDDEN).contains(&hidden)
             && (1..=MAX_LAYERS).contains(&layers);
@@ -256,21 +277,22 @@ impl Sizes {
             members,
             hidden,
             layers,
+            inputs,
             outputs,
         })
     }
 
     /// Bytes and multiply-adds one sequence of `notes` notes needs, at most.
     /// Every buffer is counted as if all were held at once.
-    fn needs(&self, notes: usize) -> Option<(usize, u64)> {
+    pub(super) fn needs(&self, notes: usize) -> Option<(usize, u64)> {
         let hidden = self.hidden;
         let widest = INNER.max(2 * hidden);
-        let floats = widest.checked_add(2 * hidden)? + INPUTS + self.outputs;
+        let floats = widest.checked_add(2 * hidden)? + self.inputs + self.outputs;
         // ms; pair and before of the chain; marginals; the costs handed on.
         let other = 8 + 2 * 25 * 8 + 5 * 8 + 25 * 2;
         let per_note = floats * 4 + other;
         let memory = per_note.checked_mul(notes)?;
-        let mut work = (INPUTS * INNER + 2 * hidden * self.outputs) as u64;
+        let mut work = (self.inputs * INNER + 2 * hidden * self.outputs) as u64;
         for layer in 0..self.layers {
             let width = if layer == 0 { INNER } else { 2 * hidden };
             work += 2 * (4 * hidden * (width + hidden)) as u64;
@@ -285,12 +307,20 @@ impl Sizes {
 /// Refuse a sequence that would take too much memory or time, before any of it
 /// is allocated or computed.
 pub(super) fn check(sizes: &Sizes, notes: usize) -> Result<(), String> {
+    allow(notes, || sizes.needs(notes))
+}
+
+/// As `check`, for any model, given its bytes and multiply-adds.
+pub(super) fn allow(
+    notes: usize,
+    needs: impl FnOnce() -> Option<(usize, u64)>,
+) -> Result<(), String> {
     if notes > MAX_NOTES {
         return Err(format!(
             "recurrent model: more than {MAX_NOTES} notes in one hand"
         ));
     }
-    match sizes.needs(notes) {
+    match needs() {
         Some((memory, _)) if memory > MAX_MEMORY => Err(format!(
             "recurrent model: {notes} notes in one hand need {} MiB, more than {} MiB",
             memory >> 20,
@@ -316,20 +346,61 @@ fn log_sum(values: impl Iterator<Item = f64> + Clone) -> f64 {
 
 /// Scores of [previous finger, finger] for each note, and of the two notes
 /// before it. Fixed fingers close every other path.
-struct Chain<'a> {
+pub(super) struct Chain<'a> {
     pair: Vec<[f64; 25]>,
     notes: &'a [Note],
     triple: &'a [f32],
 }
 
-impl Chain<'_> {
+impl<'a> Chain<'a> {
+    /// The chain of `scores`, which are sums over `members` networks, and of
+    /// tables laid out as in the window network.
+    pub(super) fn new(
+        scores: &[[f32; OUTPUTS]],
+        members: usize,
+        tables: [&'a [f32]; 2],
+        notes: &'a [Note],
+        pins: &[Option<usize>],
+    ) -> Result<Self, String> {
+        let [pairs, triple] = tables;
+        let members = members as f64;
+        let mut pair = Vec::new();
+        pair.try_reserve_exact(notes.len())
+            .map_err(|e| format!("recurrent model: {e}"))?;
+        pair.extend((0..notes.len()).map(|t| {
+            let score = |i: usize| f64::from(scores[t][i]) / members;
+            let link = t.checked_sub(1).map(|i| {
+                let (v, n) = (notes[i], notes[t]);
+                let row = usize::from(v.on == n.on) * STEPS + step(v.p, n.p);
+                let table = &pairs[(row * 4 + colours(v.p, n.p)) * 25..][..25];
+                (table, v.on == n.on)
+            });
+            std::array::from_fn(|k| {
+                let (g, f) = (k / 5, k % 5);
+                if pins[t].is_some_and(|pin| pin != f) {
+                    return f64::NEG_INFINITY;
+                }
+                score(f)
+                    + link.map_or(0., |(table, same)| {
+                        let crossed = if same && f <= g { CROSSED } else { 0. };
+                        score(5 + k) + f64::from(table[k]) - crossed
+                    })
+            })
+        }));
+        Ok(Self {
+            pair,
+            notes,
+            triple,
+        })
+    }
+
     fn triple(&self, t: usize, e: usize, k: usize) -> f64 {
         let step = step(self.notes[t - 2].p, self.notes[t].p);
         self.triple[(step * 5 + e) * 25 + k].into()
     }
 
     /// Probability of each finger on each note.
-    fn marginals(&self) -> Result<Vec<[f64; 5]>, String> {
+    pub(super) fn marginals(&self) -> Result<Vec<[f64; 5]>, String> {
         let n = self.pair.len();
         // before[t][5 g + f]: all paths up to note t that end in g, f.
         // The first note has no previous finger, so only g = 0 is open there.
@@ -379,6 +450,21 @@ impl Chain<'_> {
     }
 }
 
+/// Costs of every note, given the probability of each finger.
+pub(super) fn costs(marginals: &[[f64; 5]]) -> Result<Source<'static>, String> {
+    let mut pair = Vec::new();
+    pair.try_reserve_exact(marginals.len())
+        .map_err(|e| format!("recurrent model: {e}"))?;
+    pair.extend(marginals.iter().map(|row| {
+        let units = row.map(|p| (DOUBT * (1. - p)).round() as i64);
+        std::array::from_fn(|k| units[k % 5].clamp(0, MAX_COST) as i16)
+    }));
+    Ok(Source::Network {
+        pair,
+        triple: &NO_TRIPLE,
+    })
+}
+
 impl Recurrent {
     fn chain<'a>(
         &'a self,
@@ -394,37 +480,10 @@ impl Recurrent {
         x.extend((0..notes.len()).map(|t| inputs(notes, &ms, t)));
         let mut scores = filled(notes.len(), [0.; OUTPUTS])?;
         for member in &self.members {
-            member.score(&x, self.sizes.hidden, &mut scores)?;
+            member.score(x.as_flattened(), &self.sizes, &mut scores)?;
         }
-        let members = self.members.len() as f64;
-        let mut pair = Vec::new();
-        pair.try_reserve_exact(notes.len())
-            .map_err(|e| format!("recurrent model: {e}"))?;
-        pair.extend((0..notes.len()).map(|t| {
-            let score = |i: usize| f64::from(scores[t][i]) / members;
-            let link = t.checked_sub(1).map(|i| {
-                let (v, n) = (notes[i], notes[t]);
-                let row = usize::from(v.on == n.on) * STEPS + step(v.p, n.p);
-                let table = &self.pair[(row * 4 + colours(v.p, n.p)) * 25..][..25];
-                (table, v.on == n.on)
-            });
-            std::array::from_fn(|k| {
-                let (g, f) = (k / 5, k % 5);
-                if pins[t].is_some_and(|pin| pin != f) {
-                    return f64::NEG_INFINITY;
-                }
-                score(f)
-                    + link.map_or(0., |(table, same)| {
-                        let crossed = if same && f <= g { CROSSED } else { 0. };
-                        score(5 + k) + f64::from(table[k]) - crossed
-                    })
-            })
-        }));
-        Ok(Chain {
-            pair,
-            notes,
-            triple: &self.triple,
-        })
+        let tables = [&self.pair[..], &self.triple[..]];
+        Chain::new(&scores, self.members.len(), tables, notes, pins)
     }
 
     /// Costs of every note, given the fixed fingers.
@@ -434,18 +493,7 @@ impl Recurrent {
         pins: &[Option<usize>],
         clock: &Clock,
     ) -> Result<Source<'static>, String> {
-        let marginals = self.chain(notes, pins, clock)?.marginals()?;
-        let mut pair = Vec::new();
-        pair.try_reserve_exact(marginals.len())
-            .map_err(|e| format!("recurrent model: {e}"))?;
-        pair.extend(marginals.iter().map(|row| {
-            let units = row.map(|p| (DOUBT * (1. - p)).round() as i64);
-            std::array::from_fn(|k| units[k % 5].clamp(0, MAX_COST) as i16)
-        }));
-        Ok(Source::Network {
-            pair,
-            triple: &NO_TRIPLE,
-        })
+        costs(&self.chain(notes, pins, clock)?.marginals()?)
     }
 
     /// Lines after the format name: the numbers of networks, hidden units and
@@ -474,6 +522,7 @@ mod tests {
             members,
             hidden,
             layers,
+            inputs: INPUTS,
             outputs: OUTPUTS,
         }
     }

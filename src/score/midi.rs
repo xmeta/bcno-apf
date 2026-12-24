@@ -310,7 +310,11 @@ pub(super) fn run(
     let (events, clock, repairs) = read_events(input, &model)?;
     if model.context_model.is_some() {
         // Contextual MIDI inference uses the same tempo range as MusicXML.
-        if clock.changes.values().any(|bpm| !(1.0..=1000.0).contains(bpm)) {
+        if clock
+            .changes
+            .values()
+            .any(|bpm| !(1.0..=1000.0).contains(bpm))
+        {
             return Err("context MIDI tempo outside 1..1000 BPM".into());
         }
         // Strict SMF pairing is per track/channel. Reject overlapping copies
@@ -339,7 +343,7 @@ pub(super) fn run(
             .collect(),
     };
     let mut rows = vec![];
-    for hand in 0..2 {
+    let groups = [0, 1].map(|hand| {
         let mut group: Vec<_> = events
             .iter()
             .zip(&lefts)
@@ -353,29 +357,33 @@ pub(super) fn run(
             })
             .collect();
         group.sort_by_key(|(_, n)| (n.on, n.p));
+        group
+    });
+    let parts = [0, 1].map(|hand| groups[hand].iter().map(|(_, n)| *n).collect::<Vec<_>>());
+    for (hand, group) in groups.iter().enumerate() {
         if group.is_empty() {
             continue;
         }
-        let notes: Vec<_> = group.iter().map(|(_, n)| *n).collect();
+        let notes = &parts[hand];
         let pins = vec![None; notes.len()];
         let (path, relaxed) = if let Some(weights) = model.context_model {
-            bem::context::solve_with(&notes, &pins, &clock, width, weights, model.relaxed)
+            bem::context::solve_with(notes, &pins, &clock, width, weights, model.relaxed)
                 .map(|p| (p.path, p.relaxed))
                 .map_err(|e| format!("MIDI hand {hand}: BEM-2: {e}"))?
         } else {
             let plan = bem::solve_history(
-                &notes,
+                notes,
                 &pins,
                 &clock,
                 width,
                 model.weights.unwrap_or(bem::DEFAULT),
                 model.relaxed,
-                model.history,
+                model.history.map(|h| (h, &parts[1 - hand][..])),
             )
             .map_err(|e| format!("MIDI hand {hand}: no fingering (or beam exhausted): {e}"))?;
             (plan.path, plan.relaxed)
         };
-        report.add(hand, &notes, &path, &relaxed);
+        report.add(hand, notes, &path, &relaxed);
         for ((e, _), f) in group.iter().zip(path) {
             rows.push((e.note.on,e.note.p,e.track,e.channel,format!(
                 r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}}}"#,

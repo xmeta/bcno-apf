@@ -7,6 +7,7 @@ pub mod history;
 pub(crate) mod joint;
 #[cfg(test)]
 mod motion_research;
+mod networks;
 mod recurrent;
 mod window;
 use crate::{x, Note};
@@ -742,7 +743,8 @@ fn solve_learned(
         .map_err(|e| e.to_string())
 }
 
-/// `solve_with` plus learned costs from the fingers of the last two notes.
+/// `solve_with` plus learned costs from the fingers of the last two notes. With
+/// the model come the notes of the other hand, in that hand's own frame.
 /// `total_cost` is then in history units, with BEM weights scaled to match.
 pub fn solve_history(
     notes: &[Note],
@@ -751,12 +753,12 @@ pub fn solve_history(
     width: Option<usize>,
     weights: Features,
     relaxed: bool,
-    history: Option<&history::Learned>,
+    history: Option<(&history::Learned, &[Note])>,
 ) -> Result<Plan, String> {
     if notes.len() != pins.len() {
         return Err("note/pin length mismatch".into());
     }
-    if let Some(learned) = history {
+    if let Some((learned, other)) = history {
         return solve_learned(
             notes,
             pins,
@@ -764,7 +766,7 @@ pub fn solve_history(
             width,
             weights.map(|w| w * history::WEIGHT_FACTOR),
             relaxed,
-            &learned.potentials(notes, pins, clock)?,
+            &learned.potentials(notes, other, pins, clock)?,
         );
     }
     if width.is_none() && monophonic(notes) {

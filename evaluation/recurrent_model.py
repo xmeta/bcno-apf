@@ -13,7 +13,8 @@ averages the networks and searches with the probability of each finger.
 
 works.json is a private map from recording to {"work": name, "train": true or false}, and
 only recordings marked for training are read. FurElise pieces are named fe000 to fe152. Both corpora are
-CC-BY-NC-4.0: keep the resulting model private. Needs numpy and torch.
+CC-BY-NC-4.0: keep the resulting model private. OUT.training.json records what it was
+trained on. Needs numpy and torch.
 """
 import argparse
 import json
@@ -24,6 +25,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+import training_record
 from pianovam import align, read
 from window_model import CROSSED, INPUTS, STEPS, encode
 
@@ -237,9 +239,13 @@ def main():
     p.add_argument("--seeds", type=int, nargs="+", default=[0, 1])
     args = p.parse_args()
     works = json.loads(args.works.read_text(encoding="utf-8"))
-    recordings = [rows for rows, _ in load(args.pianovam, args.for_elise, works).values()]
-    with args.output.open("x", encoding="utf-8") as f, ProcessPoolExecutor(4) as pool:
-        f.write(dump(list(pool.map(train, [recordings]*len(args.seeds), args.seeds))))
+    data = {k: rows for k, (rows, _) in load(args.pianovam, args.for_elise, works).items()}
+
+    def make():
+        with ProcessPoolExecutor(4) as pool:
+            fits = pool.map(train, [list(data.values())]*len(args.seeds), args.seeds)
+            return dump(list(fits)), training_record.about(data, args.works, works, seeds=args.seeds)
+    training_record.save(args.output, make)
 
 
 if __name__ == "__main__":
