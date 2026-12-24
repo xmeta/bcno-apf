@@ -1693,13 +1693,13 @@ fn generate(
         let path = if let Some(fingers) = &repaired_fingers {
             Some(learned_repair::normalized_path(notes.len(), mapping, &fingers[hand])?)
         } else if model.classic {
-            super::search(&notes, width, Some(&fixed))
-                .filter(|s| super::check(&notes, &s.path, true) == Some(s.cost))
+            super::search(notes, width, Some(fixed))
+                .filter(|s| super::check(notes, &s.path, true) == Some(s.cost))
                 .map(|s| s.path)
         } else if let Some(weights) = model.context_model {
-            bem::context::solve_with(&notes, &fixed, &clock, width, weights, model.relaxed)
+            bem::context::solve_with(notes, fixed, &clock, width, weights, model.relaxed)
                 .map(|plan| {
-                    report.add(hand, &notes, &plan.path, &plan.relaxed, events);
+                    report.add(hand, notes, &plan.path, &plan.relaxed, events);
                     Some(plan.path)
                 })
                 .map_err(|e| {
@@ -1714,8 +1714,8 @@ fn generate(
                 })?
         } else {
             bem::solve_history(
-                &notes,
-                &fixed,
+                notes,
+                fixed,
                 &clock,
                 width,
                 model.weights.unwrap_or(bem::DEFAULT),
@@ -1723,7 +1723,7 @@ fn generate(
                 model.history.map(|h| (h, &parts[1 - hand].0[..])),
             )
             .map(|s| {
-                report.add(hand, &notes, &s.path, &s.relaxed, events);
+                report.add(hand, notes, &s.path, &s.relaxed, events);
                 Some(s.path)
             })
             .map_err(|e| {
@@ -3003,7 +3003,7 @@ fn normalize_joint(
         } else {
             if let Some(last) = merged.last_mut().filter(|v| v.p == n.p && v.off > n.on) {
                 if !reattack {
-                    return Err(format!("overlapping key {} at tick {}", n.p, n.on).into());
+                    return Err(format!("overlapping key {} at tick {}", n.p, n.on));
                 }
                 last.off = n.on;
             }
