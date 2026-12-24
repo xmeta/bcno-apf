@@ -288,6 +288,13 @@ pub(super) fn joint(
     write_new_atomic(output, json.as_bytes())
 }
 
+// Keep one shared MIDI output representation for old and opt-in inference.
+fn fingering_row(e: &Event, left: bool, finger: usize) -> (i32, i32, usize, u8, String) {
+    (e.note.on,e.note.p,e.track,e.channel,format!(
+        r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}}}"#,
+        e.note.p,e.note.on,e.note.off,e.track,e.channel,e.velocity,if left{"left"}else{"right"},finger+1))
+}
+
 pub(super) fn run(
     input: &str,
     output: &str,
@@ -329,6 +336,40 @@ pub(super) fn run(
                 return Err("context MIDI overlapping copies of the same key".into());
             }
         }
+    }
+    if let Some(budget) = model.learned_repair_budget {
+        super::learned_repair::mode(model.hands.is_some(), !model.relaxed, width)?;
+        if report_file.is_some() {
+            return Err("learned-hand repair does not support a relaxation report".into());
+        }
+        let learned = model.hands.as_ref().ok_or("missing hand model")?;
+        let inputs = events.iter().map(|e| super::learned_repair::Input {
+            note: e.note, pin: None,
+        }).collect::<Vec<_>>();
+        super::learned_repair::validate_midi(&inputs)?;
+        let (choices, diagnostic) = super::learned_repair::solve(
+            &inputs, learned, model.history, &clock,
+            model.weights.unwrap_or(bem::DEFAULT), budget,
+        )?;
+        if choices.len() != events.len() {
+            return Err("hand repair event count mismatch".into());
+        }
+        let mut rows = events.iter().zip(choices).map(|(e, choice)|
+            fingering_row(e, choice.left, choice.finger)).collect::<Vec<_>>();
+        rows.sort();
+        let text = format!(
+            r#"{{"ppqn":{},{}"notes":[{}]}}"#,
+            clock.divisions,
+            if model.repair_midi {
+                format!(r#""midi_repairs":{},"#, repairs.json())
+            } else {
+                String::new()
+            },
+            rows.into_iter().map(|r| r.4).collect::<Vec<_>>().join(",")
+        ) + "\n";
+        super::write_new_atomic(output, text.as_bytes())?;
+        eprintln!("{}", diagnostic.line());
+        return Ok(());
     }
     let mut report = super::RelaxationReport {
         divisions: clock.divisions,
@@ -385,9 +426,7 @@ pub(super) fn run(
         };
         report.add(hand, notes, &path, &relaxed);
         for ((e, _), f) in group.iter().zip(path) {
-            rows.push((e.note.on,e.note.p,e.track,e.channel,format!(
-                r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}}}"#,
-                e.note.p,e.note.on,e.note.off,e.track,e.channel,e.velocity,if hand==0{"right"}else{"left"},f+1)));
+            rows.push(fingering_row(e, hand == 1, f));
         }
     }
     rows.sort();
@@ -415,9 +454,40 @@ pub(super) fn run(
     Ok(())
 }
 
+#[cfg(test)]
+const SINGLE_EVENT_FIXTURE: &[u8] = b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00\x0c\x00\x90\x3c\x40\x60\x90\x3c\x00\x00\xff\x2f\x00";
+
+#[test]
+fn learned_repair_preserves_midi_json_and_refuses_failed_output() {
+    // Reuse the existing opaque single-event SMF parser test fixture bytes.
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = std::env::temp_dir().join(format!("bcno-hand-repair-{}-{stamp}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let input = root.join("input.mid");
+    fs::write(&input, SINGLE_EVENT_FIXTURE).unwrap();
+    let old = root.join("old.json");
+    let new = root.join("new.json");
+    let failed = root.join("failed.json");
+    let run_test = |path: &std::path::Path, repair| run(
+        input.to_str().unwrap(), path.to_str().unwrap(), false, None,
+        Model { hands: Some(super::learned_repair::test_model()),
+                learned_repair_budget: repair, relaxed: false, ..Default::default() },
+        None
+    );
+    run_test(&old, None).unwrap();
+    run_test(&new, Some(1000)).unwrap();
+    let expected = fs::read(&old).unwrap();
+    assert_eq!(fs::read(&new).unwrap(), expected);
+    assert!(run_test(&failed, Some(1)).is_err());
+    assert!(!failed.exists());
+    assert!(run_test(&new, Some(1000)).is_err());
+    assert_eq!(fs::read(&new).unwrap(), expected);
+    fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn parse_velocity_zero() {
-    let bytes=b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00\x0c\x00\x90\x3c\x40\x60\x90\x3c\x00\x00\xff\x2f\x00";
+    let bytes=SINGLE_EVENT_FIXTURE;
     let (events, clock, _) = parse(bytes, false).unwrap();
     assert_eq!(clock.divisions, 96);
     assert_eq!(events.len(), 1);

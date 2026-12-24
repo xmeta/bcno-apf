@@ -2,6 +2,7 @@ use super::Note;
 use crate::bem;
 use roxmltree::{Document, Node};
 use std::{cmp::Reverse, collections::HashMap, fs, io::Write};
+mod learned_repair;
 mod midi;
 mod mxl;
 
@@ -28,6 +29,7 @@ bcno-apf train-history MODEL SCORE1.xml [SCORE2.xml ...] | --score-list FILE
   前後の音も見るモデルは evaluation/window_model.py、曲の流れ全体を見るモデルは
   evaluation/recurrent_model.py で学習する。
   --hand-model FILE は左右の手を学習モデルで割り当てる。evaluation/hand_model.py で学習する。
+  --repair-learned-hands TRANSITIONS は --hand-model と --strict でのみ、beam なしの厳密手修復を試す (1..100000000 DP trials)。
   文脈依存CRF学習（train-context）。単一REFは未指定指を自由ラベル、複数REFは同曲の完全な代替。
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
   手の制約を満たす運指がない場合は制約を緩めて出力。--strict でエラーにする。
@@ -171,6 +173,12 @@ pub fn run() -> Result<()> {
             "--history-model" => {
                 model.history = Some(load_history(opts.next().ok_or(HELP)?)?);
             }
+            "--repair-learned-hands" => {
+                if model.learned_repair_budget.is_some() {
+                    return Err("duplicate --repair-learned-hands".into());
+                }
+                model.learned_repair_budget = Some(learned_repair::budget(opts.next().ok_or(HELP)?)?);
+            }
             "--hand-model" => {
                 if model.hands.is_some() {
                     return Err("duplicate --hand-model".into());
@@ -249,6 +257,9 @@ pub fn run() -> Result<()> {
     }
     if model.history.is_some() && (model.classic || model.context_model.is_some()) {
         return Err("--history-model cannot be combined with --classic or --context-model".into());
+    }
+    if model.learned_repair_budget.is_some() {
+        learned_repair::mode(model.hands.is_some(), !model.relaxed, width)?;
     }
     if model.hands.is_some()
         && (left
@@ -377,9 +388,16 @@ pub fn run() -> Result<()> {
     let input = mxl::read(&args[0])?;
     let mut report = RelaxationReport::default();
     let (output, count) = generate(&input, left, width, model, &mut report)?;
-    mxl::write(&args[1], &output)?;
+    if report.learned_repair.is_some() {
+        mxl::write_atomic(&args[1], &output)?;
+    } else {
+        mxl::write(&args[1], &output)?;
+    }
     if let Some(file) = report_file {
         report.write(file, &args[0], &args[1])?;
+    }
+    if let Some(diagnostic) = report.learned_repair {
+        eprintln!("{}", diagnostic.line());
     }
     println!("指番号を{count}個追加しました → {}", args[1]);
     Ok(())
@@ -894,6 +912,8 @@ struct Model {
     relaxed: bool,
     // Learned hand of each note, instead of the staff or a fixed key.
     hands: Option<bem::hands::Hands>,
+    // Explicit opt-in; never use a hidden fallback in the ordinary inference path.
+    learned_repair_budget: Option<u64>,
     // Learned finger-history costs added to BEM-1.
     history: Option<&'static bem::history::Learned>,
     // Opt-in: normalize common malformed MIDI (#181). Default rejects it.
@@ -1075,6 +1095,44 @@ fn reassign(
         events.sort_by_key(|e| (e.note.on, e.note.p));
     }
     Ok(())
+}
+
+// Derive source IDs before hand reassignment; a staff is not a hand lock.
+// Preserve alias identity and digit pins for the existing edit/scatter path.
+fn reassign_with_repair(
+    hands: &mut [Vec<Event<'_, '_>>; 2],
+    model: &bem::hands::Hands,
+    history: Option<&bem::history::Learned>,
+    clock: &bem::Clock,
+    weights: bem::Features,
+    transitions: u64,
+) -> Result<([Vec<usize>; 2], learned_repair::Diagnostic)> {
+    let mut events = std::mem::take(&mut hands[0]);
+    events.extend(std::mem::take(&mut hands[1]).into_iter().map(|mut e| {
+        e.note.p = 124 - e.note.p;
+        e
+    }));
+    let inputs = events.iter().map(|e| learned_repair::Input {
+        note: e.note, pin: e.fixed,
+    }).collect::<Vec<_>>();
+    let (choices, diagnostic) = learned_repair::solve(
+        &inputs, model, history, clock, weights, transitions,
+    )?;
+    if choices.len() != events.len() { return Err("hand repair event count mismatch".into()); }
+    let mut groups = [Vec::new(), Vec::new()];
+    for (mut event, choice) in events.into_iter().zip(choices) {
+        if choice.left { event.note.p = 124 - event.note.p; }
+        groups[usize::from(choice.left)].push((event, choice.finger));
+    }
+    let mut fingers = [Vec::new(), Vec::new()];
+    for (hand, group) in groups.iter_mut().enumerate() {
+        group.sort_by_key(|(e, _)| (e.note.on, e.note.p));
+        for (event, finger) in group.drain(..) {
+            hands[hand].push(event);
+            fingers[hand].push(finger);
+        }
+    }
+    Ok((fingers, diagnostic))
 }
 
 // Collapse only simultaneous attacks on the same key within one assigned hand.
@@ -1260,6 +1318,7 @@ struct RelaxationReport {
     divisions: i32,
     released: Vec<String>,
     stretched: Vec<String>,
+    learned_repair: Option<learned_repair::Diagnostic>,
 }
 impl RelaxationReport {
     fn add(&mut self, hand: usize, notes: &[Note], path: &[usize], relaxed: &[bem::Relaxed]) {
@@ -1384,18 +1443,33 @@ fn generate(
     // MusicXML without an explicit divisions element defaults to 1 quarter note/unit.
     clock.divisions = clock.divisions.max(1);
     report.divisions = clock.divisions;
+    if model.learned_repair_budget.is_some() {
+        learned_repair::mode(model.hands.is_some(), !model.relaxed, width)?;
+    }
+    let mut repaired_fingers = None;
     if let Some(learned) = &model.hands {
         if doc.descendants().any(is_hand_mark) {
             return Err("existing BCNO hand metadata: use original score".into());
         }
-        reassign(&mut hands, learned, &clock)?;
+        if let Some(budget) = model.learned_repair_budget {
+            let (fingers, diagnostic) = reassign_with_repair(
+                &mut hands, learned, model.history, &clock,
+                model.weights.unwrap_or(bem::DEFAULT), budget,
+            )?;
+            repaired_fingers = Some(fingers);
+            report.learned_repair = Some(diagnostic);
+        } else {
+            reassign(&mut hands, learned, &clock)?;
+        }
     }
     let mut edits = Vec::new();
     let mut fingering_count = 0usize;
     let parts = [normalize_attacks(&hands[0])?, normalize_attacks(&hands[1])?];
     for (hand, events) in hands.iter().enumerate() {
         let (notes, fixed, mapping) = &parts[hand];
-        let path = if model.classic {
+        let path = if let Some(fingers) = &repaired_fingers {
+            Some(learned_repair::normalized_path(notes.len(), mapping, &fingers[hand])?)
+        } else if model.classic {
             super::search(&notes, width, Some(&fixed))
                 .filter(|s| super::check(&notes, &s.path, true) == Some(s.cost))
                 .map(|s| s.path)
@@ -2010,6 +2084,79 @@ mod tests {
             .collect()
     }
     #[test]
+    fn learned_repair_keeps_existing_score_and_marks_for_strict_baseline() {
+        // This is the exact existing tie/second-voice fixture. Its ordinary
+        // all-right strict assignment is feasible (unlike SCORE).
+        let xml = tied_voice_fixture();
+        let hm = || learned_repair::test_model();
+        // Preserve the original negative observation: this existing fixture
+        // cannot be solved with the ordinary all-right strict assignment.
+        assert!(generate_quiet(SCORE, false, None, Model {
+            hands: Some(hm()), relaxed: false, ..Default::default()
+        }).is_err());
+        assert!(generate_quiet(SCORE, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(1), relaxed: false,
+            ..Default::default()
+        }).is_err());
+        let original = generate_quiet(&xml, false, None, Model {
+            hands: Some(hm()), relaxed: false, ..Default::default()
+        }).unwrap();
+        let mut report = RelaxationReport::default();
+        let repaired = generate(&xml, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(1_000_000), relaxed: false,
+            ..Default::default()
+        }, &mut report).unwrap();
+        assert_eq!(original, repaired);
+        assert!(report.learned_repair.unwrap().line().contains(r#""status":"preserved""#));
+        assert!(report.is_empty());
+        assert!(generate_quiet(&xml, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(1), relaxed: false,
+            ..Default::default()
+        }).is_err());
+        assert!(generate_quiet(&repaired.0, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(1_000_000), relaxed: false,
+            ..Default::default()
+        }).is_err(), "existing learned hand markers must not be silently reused");
+    }
+    #[test]
+    fn learned_repair_changes_only_metadata_on_existing_tie_fixture() {
+        // Reuse the existing fixture unchanged except fixed fingering metadata:
+        // the held first attack and later attack are pinned to the same finger.
+        let metadata = "<notations><technical><fingering>1</fingering></technical></notations>";
+        let mut xml = tied_voice_fixture();
+        let start = xml.find(r#"<tie type="start"/>"#).unwrap() + r#"<tie type="start"/>"#.len();
+        xml.insert_str(start, metadata);
+        let end = xml.rfind("</note>").unwrap();
+        xml.insert_str(end, metadata);
+        let hm = || learned_repair::test_model();
+        assert!(generate_quiet(&xml, false, None, Model {
+            hands: Some(hm()), relaxed: false, ..Default::default()
+        }).is_err());
+        let mut report = RelaxationReport::default();
+        let (out, count) = generate(&xml, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(1_000_000), relaxed: false,
+            ..Default::default()
+        }, &mut report).unwrap();
+        assert_eq!(count, 0); // both original finger pins are retained
+        assert!(report.learned_repair.unwrap().line().contains(r#""status":"repaired_optimal""#));
+        assert!(report.is_empty());
+        assert_eq!(marks(&out), "11");
+        assert_eq!(out.matches("bcno-apf:hand=left").count(), 1);
+        assert_eq!(out.matches("bcno-apf:hand=right").count(), 1);
+        // Only hand markers may differ because both fingers were already set.
+        assert_eq!(out.replace(&hand_mark(0), "").replace(&hand_mark(1), ""), xml);
+        let exact = report.learned_repair.unwrap().used_transitions();
+        let exact_result = generate_quiet(&xml, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(exact), relaxed: false,
+            ..Default::default()
+        }).unwrap();
+        assert_eq!(exact_result, (out, count));
+        assert!(generate_quiet(&xml, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(exact - 1), relaxed: false,
+            ..Default::default()
+        }).is_err());
+    }
+    #[test]
     fn scale_and_chord() {
         let (xml, count) = annotate(SCORE, false, None).unwrap();
         assert_eq!(count, 11);
@@ -2054,15 +2201,18 @@ mod tests {
         assert_eq!(marks(&out), "54");
         assert!(out.contains("</notations><lyric>"));
     }
-    #[test]
-    fn tie_across_bar_and_second_voice() {
-        let xml = simple(
+    fn tied_voice_fixture() -> String {
+        simple(
             &(note("C", r#"<tie type="start"/>"#)
                 + "</measure><measure>"
                 + &note("C", r#"<tie type="stop"/>"#)
                 + "<backup><duration>1</duration></backup>"
                 + &note("E", "")),
-        );
+        )
+    }
+    #[test]
+    fn tie_across_bar_and_second_voice() {
+        let xml = tied_voice_fixture();
         let (out, count) = annotate(&xml, false, None).unwrap();
         assert_eq!(count, 2);
         assert_eq!(marks(&out), "13");
