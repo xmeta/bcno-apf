@@ -229,6 +229,36 @@ bb166a52), the grouped version was faster but traced Python allocations
 had a slightly larger peak. This is not real-piece latency or process RSS;
 real-corpus runtime and RSS profiling remain follow-up work.
 
+### Masked single-reference diagnostic (Issue #12)
+
+`oracle.masked_reference_bound(rows, rule="bem", max_states=100000)` is
+an in-memory diagnostic for independently supplied fixed hands on permitted
+development inputs. Rows have fields (on, off, MIDI pitch, hand, target):
+nonnegative integer ticks with on < off, MIDI 21–108, hand "L" or "R" (or
+None for unknown), and signed finger −5..−1 or 1..5 (or None for unobserved).
+It does not derive the hand from the target or inspect a dataset/split.
+
+Every row stays in the per-hand occupancy/order/span constraints. Only
+observed labels count in the denominator; observed labels on the opposite
+hand count but cannot match. The zero sentinel is never an allowed press
+finger, so the existing one-reference exact product DP with both switch
+penalties zero counts every masked/opposite-hand row as a constant
+mismatch. The maximum number of observed matches is notes minus the exact
+mismatch cost. Dropping an unobserved row would be unsound: a lower
+overlapping key on the same hand can prevent an observed upper key from
+using finger 1.
+
+Read status separately: exact returns matches and an upper_bound, with
+upper_bound null when the observed count is zero; infeasible and
+resource_limit leave both null. Unknown fixed hand returns unsupported_hand
+without attempting the DP. The existing per-hand logical frontier limit
+and peak count apply, not a wall-clock or RSS limit. A resource-limited
+hand prevents an exact result. No cross-hand collision, native solver
+parity, physical comfort or human-accuracy claim follows from this
+diagnostic. No data adapter or held-out evaluation is invoked; actual
+development use requires a separately verified split and fixed-hand
+policy. No model selection may use held-out human labels.
+
 ## Exact CRF training (Issue #13)
 
     bcno-apf train-crf model.weights ref1.xml ref2.xml --next other.xml

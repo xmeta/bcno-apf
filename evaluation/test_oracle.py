@@ -143,6 +143,79 @@ class Oracle(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "oracle replay failed"):
             solve([(0, 1, 0, 0), (1, 2, 0, 0)], {0: Counter({1: 1})}, "bem")
 
+    def test_masked_reference_bound_keeps_unobserved_occupancy(self):
+        from oracle import masked_reference_bound
+
+        # The unobserved lower key occupies a finger, so the upper key
+        # cannot use right-hand finger 1. Dropping the masked row lies.
+        rows = [(0, 1, 60, "R", None), (0, 1, 64, "R", 1)]
+        for rule in ("bem", "classic", "relaxed"):
+            actual = masked_reference_bound(rows, rule)
+            self.assertEqual((actual["status"], actual["observed"], actual["matches"],
+                              actual["upper_bound"]), ("exact", 1, 0, 0.0))
+            self.assertEqual(masked_reference_bound(rows[1:], rule)["matches"], 1)
+            other = masked_reference_bound([(0, 1, 60, "R", -1)], rule)
+            self.assertEqual((other["observed"], other["matches"], other["upper_bound"]),
+                             (1, 0, 0.0))
+            unobserved = masked_reference_bound([(0, 1, 60, "L", None)], rule)
+            self.assertEqual((unobserved["status"], unobserved["observed"],
+                              unobserved["upper_bound"]), ("exact", 0, None))
+            missing_hand = masked_reference_bound([(0, 1, 60, None, 1)], rule)
+            self.assertEqual((missing_hand["status"], missing_hand["observed"],
+                              missing_hand["upper_bound"]), ("unsupported_hand", 1, None))
+            infeasible = masked_reference_bound([(0, 1, 60, "R", 1),
+                                                  (0, 1, 60, "R", None)], rule)
+            self.assertEqual((infeasible["status"], infeasible["matches"]),
+                             ("infeasible", None))
+            cap = masked_reference_bound(rows, rule, max_states=1)
+            self.assertEqual((cap["status"], cap["peak_states"], cap["matches"]),
+                             ("resource_limit", 2, None))
+        self.assertEqual(masked_reference_bound([])["upper_bound"], None)
+        for invalid in ((-1, 1, 60, "R", 2), (1, 1, 60, "R", 2),
+                        (0, 1, 109, "R", 2), (0, 1, 60, "?", 2),
+                        (0, 1, 60, "R", 0), (0, 1, 60, "R", True),
+                        (0.0, 1, 60, "R", 2)):
+            with self.assertRaises(ValueError):
+                masked_reference_bound([invalid])
+        for cap in (-1, False, 1.0):
+            with self.assertRaises(ValueError):
+                masked_reference_bound(rows, max_states=cap)
+
+    def test_masked_reference_bound_matches_exhaustive(self):
+        from oracle import masked_reference_bound
+
+        def coordinate(pitch, hand, rule):
+            x = 124 - pitch if hand == "L" else pitch
+            return (14 * (x // 12) + (0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12)[x % 12]
+                    if rule == "classic" else x)
+
+        rng = random.Random(213)
+        for _ in range(100):
+            rows = []
+            for _ in range(4):
+                on = rng.randrange(4)
+                rows.append((on, on + rng.randrange(1, 4), rng.randrange(54, 70),
+                             rng.choice(("L", "R")), rng.choice((None, -5, -1, 1, 3, 5))))
+            rng.shuffle(rows)
+            observed = sum(r[-1] is not None for r in rows)
+            votes = [Counter({abs(target): 1}) if target is not None
+                     and (target < 0) == (hand == "L") else Counter()
+                     for _, _, _, hand, target in rows]
+            for rule in ("bem", "classic", "relaxed"):
+                expected = []
+                for hand in ("R", "L"):
+                    notes = sorted((on, off, coordinate(pitch, h, rule), i)
+                                   for i, (on, off, pitch, h, _) in enumerate(rows) if h == hand)
+                    expected.append(exhaustive(notes, votes, rule))
+                out = masked_reference_bound(rows, rule)
+                self.assertEqual(out["observed"], observed)
+                if None in expected:
+                    self.assertEqual((out["status"], out["matches"]), ("infeasible", None))
+                else:
+                    hits = sum(x[0] for x in expected)
+                    self.assertEqual((out["status"], out["matches"], out["upper_bound"]),
+                                     ("exact", hits, hits / observed if observed else None))
+
     def test_product_oracle(self):
         rng = random.Random(73)
         for _ in range(40):
