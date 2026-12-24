@@ -1,6 +1,16 @@
 {
  "source": "https://zenodo.org/records/15571083",
- "models": null,
+ "models": {
+  "binary": "9d2ab0626437cfd33db2f086a7c39349920db2059825228f022bccf2ebe2aae6",
+  "networks": "c8c960feb0419e366b6f62182002140ba6694d00193fc174acad116a822e24d9",
+  "recurrent": "aad4c8bb7467b90793930ef6d3a3058724b75e47653de6f080f2d77a58ef98b8",
+  "window": "3b672b9c27978faef9597324d209b7247efd7b08c9d251dc9f0d17908df9fb83",
+  "rivals": "b21e78724d02d7211905408b9cac29a5d76a19b05c5630d8759c67a0b49c594e",
+  "works": "7239f6436581bc2c30d3cd562237d9ea42482da895de8120f31a2a10c9f29e86",
+  "labels": "f0402caacc552bb8c7bab522bc1199c1895deb17e228f5cb67ef11084a97233d",
+  "networks_record": "af31392ab7990ae897c1944789ef93ea82ae3aa065f77d93a05d2fb4ae072ed9",
+  "pianovam": "2c91da453131a39ebcbe18b12d0a841f1ec024b321ccee3c635e0b2abbd9bc3d"
+ },
  "scores": [
   {
    "number": 1,

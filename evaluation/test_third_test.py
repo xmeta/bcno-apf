@@ -12,7 +12,7 @@ except ImportError as error:
     raise unittest.SkipTest("needs torch") from error
 
 import third_test
-from second_test import SYSTEM
+from third_test import SYSTEM
 
 TUNE = [60, 62, 64, 65, 67, 65, 69, 67, 71, 72, 67, 64, 65, 62, 60, 64, 67, 72, 71, 67, 69, 65, 62, 59]
 OTHER = [72, 60, 71, 61, 70, 62, 69, 63, 68, 64, 67, 60, 72, 63, 70, 61, 65, 60, 69, 62, 71, 64, 68, 61]
@@ -69,6 +69,10 @@ class ThirdTest(unittest.TestCase):
 
     def test_corpus_list_is_complete(self):
         corpus = json.loads((Path(__file__).parent/"third_test_corpus.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(corpus["models"]), {
+            "binary", "networks", "networks_record", "recurrent", "window", "rivals", "works",
+            "labels", "pianovam"})
+        self.assertTrue(all(len(v) == 64 for v in corpus["models"].values()))
         rows = corpus["scores"]
         self.assertEqual([r["number"] for r in rows], list(range(1, 219)))
         self.assertEqual(len({r["sha256"] for r in rows}), 218)
@@ -113,7 +117,17 @@ class ThirdTest(unittest.TestCase):
         self.assertAlmostEqual(by["labels"]["systems"][SYSTEM]["agreement"], 162/210)
         self.assertAlmostEqual(by["groups"]["systems"][SYSTEM]["agreement"], .5)
         self.assertEqual(by["groups"]["systems"]["BEM-1"]["groups_ahead"], 1)
-        self.assertFalse(result["ahead_of_all"])
+        self.assertFalse(result["ahead_of_others"])
+
+    def test_our_other_networks_are_not_rivals(self):
+        totals = {1: 100, 2: 100}
+        cell = lambda n: dict(correct={1: n, 2: n}, failed={})
+        table = {SYSTEM: cell(80), "BEM-1": cell(50), third_test.OURS[0]: cell(90)}
+        result = third_test.summarize(table, totals, {1: "a", 2: "b"})
+        self.assertTrue(result["ahead_of_others"])
+        self.assertLess(result["weighting"]["labels"]["systems"][third_test.OURS[0]]["gain"], 0)
+        table["BEM-1"] = cell(80)
+        self.assertFalse(third_test.summarize(table, totals, {1: "a", 2: "b"})["ahead_of_others"])
 
     def test_failed_passages_have_no_correct_label(self):
         def works(notes):

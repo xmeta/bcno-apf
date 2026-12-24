@@ -1,7 +1,6 @@
 # Third test: agreement with printed fingering
 
-Status: the corpus and the scoring rules are fixed. The list of systems is still open: a new
-network may be added before the run. **Nothing has been scored.**
+Status: corpus, scoring rules and systems are fixed. **Nothing has been scored.**
 
 The first two tests ([final_test.md](final_test.md), [second_test.md](second_test.md)) used
 labels made automatically from motion, except for 1,800 labels that had been used before.
@@ -62,17 +61,26 @@ training.
 
 ## Systems
 
-The same as in the second test. The trained files of that test were not available, so the
-learned systems were trained again with the same code and settings, on material that is
+The learned systems of the second test are used again. Its trained files were not available, so they
+were trained again with the same code and settings, on material that is
 all spent: 74 PianoVAM recordings (automatic labels) and all 153 FürElise pieces (labels
 from [for_elise.py](for_elise.py)). The 11 human-labelled PianoVAM recordings are not in
 it. No result was used to choose between versions of a model.
 
-A new network enters only if it was chosen on folds of training recordings, trained on the
-same material, and fixed before the run. If it enters, the rules will say beforehand which
-system is under test. `models` in the corpus list then gets the SHA-256 of every model, the
-binary, the training list, the FürElise labels and the PianoVAM files that training and the
-HMM read; until then the script refuses to score.
+Under test is BEM-1 with **mixed networks**: the mean of a bidirectional LSTM and a graph
+Transformer with convolution that also reads the notes of the other hand. It was chosen on
+folds of the training recordings, split by work, and trained on the same 227 recordings.
+On those folds it had 77.68% against 77.48% for the two recurrent networks.
+
+The others are BEM-1; HMM order 2, same data; Parncutt's rules; ArLSTM and ArGNN, each as
+published and fine-tuned on the same data; and our own two earlier models, the recurrent
+and the window networks, same data.
+
+`models` in the corpus list has the SHA-256 of every model, the binary, the training list,
+the FürElise labels and the PianoVAM files that training and the HMM read. It also has the
+training record of the networks under test, whose digests of all 227 recordings must equal
+those of the recordings loaded here. The script refuses to score with any other file. The
+binary was built with `cargo build --locked --release` from commit `f031c2e`.
 
 The published ArLSTM and ArGNN were trained by their authors partly on scores from the
 site PDMX comes from, so they may have seen some of these scores. This could not be checked,
@@ -93,6 +101,8 @@ and its effect on their agreement is not known. It is a limit of the comparison 
   that is reported, and any further use of these scores needs a new, reviewed protocol.
 - The inputs are checked again after the predictions. If one changed, the scores are invalid.
 
-BEM-1 with the recurrent networks is called ahead of all systems tested only if the lower
-end of every interval is above zero in both weightings. The result is reported whatever it
-is, with the number of candidates left out for each reason.
+BEM-1 with the mixed networks is called ahead of the other methods tested only if the lower
+end of every interval against BEM-1, the HMM, the rules, ArLSTM and ArGNN is above zero in
+both weightings. Its differences from our own two earlier networks are a separate question,
+reported with their intervals: the gain expected from the folds is too small to show on 88
+groups. The result is reported whatever it is, with the number of candidates left out for each reason.

@@ -3,7 +3,7 @@
 The rules are in third_test.md. Two steps, so that the corpus is fixed before scoring:
 
     python evaluation/third_test.py select SCORES PIANOVAM FOR_ELISE works.json scores.json
-    python evaluation/third_test.py score SCORES BINARY recurrent.model window.model rivals.pickle CHIRALITY ARGNN PIANOVAM FOR_ELISE works.json out.json
+    python evaluation/third_test.py score SCORES BINARY works.networks recurrent.model window.model rivals.pickle CHIRALITY ARGNN PIANOVAM FOR_ELISE works.json out.json
 
 SCORES holds NNNN.mxl and index.json. `select` runs no system and prints no fingering. It
 leaves scores out for the reasons in third_test.md; its output is the `scores` part of
@@ -19,12 +19,16 @@ from itertools import groupby
 from pathlib import Path
 
 import retrain_ar
+import training_record
 from external import (COMMITS, bcno, bootstrap, chirality_hmm, chirality_rules, digest,
                       group_onsets, run, valid_finger, verify_clone)
 from final_test import RunLog, source
 from recurrent_model import load as load_training
 from scores import Unreadable, read, unpack
-from second_test import SYSTEM, as_segments, passages, prepare
+from second_test import as_segments, passages, prepare
+
+SYSTEM = "BEM-1 + mixed networks"  # under test
+OURS = ("BEM-1 + recurrent", "BEM-1 + window network, same data")  # compared, not rivals
 
 LABELS = 20  # fewest labels of a score
 SHINGLE = 12  # intervals of the melody compared at a time
@@ -172,8 +176,9 @@ def summarize(table, totals, group):
                                groups_ahead=sum(a > b for a, b in zip(value[SYSTEM], row)))
         result["weighting"][weighting] = dict(
             systems=rows,
-            ahead_of_all=min(r["gain_ci95"][0] for s, r in rows.items() if s != SYSTEM) > 0)
-    result["ahead_of_all"] = all(w["ahead_of_all"] for w in result["weighting"].values())
+            ahead_of_others=min(r["gain_ci95"][0] for s, r in rows.items()
+                                if s != SYSTEM and s not in OURS) > 0)
+    result["ahead_of_others"] = all(w["ahead_of_others"] for w in result["weighting"].values())
     return result
 
 
@@ -185,7 +190,7 @@ def main():
     for name in ("scores", "pianovam", "for_elise", "works", "output"):
         one.add_argument(name, type=Path)
     two = step.add_parser("score")
-    for name in ("scores", "binary", "recurrent", "window", "rivals", "chirality",
+    for name in ("scores", "binary", "networks", "recurrent", "window", "rivals", "chirality",
                  "argnn", "pianovam", "for_elise", "works", "output"):
         two.add_argument(name, type=Path)
     two.add_argument("--rehearse", action="store_true",
@@ -206,8 +211,9 @@ def main():
 
     def measure():
         """Hashes of everything that decides a score, apart from the pinned clones."""
-        files = {k: getattr(args, k) for k in ("binary", "recurrent", "window", "rivals", "works")}
+        files = {k: getattr(args, k) for k in ("binary", "networks", "recurrent", "window", "rivals", "works")}
         files["labels"] = args.for_elise/"labels.json"
+        files["networks_record"] = training_record.file(args.networks)
         result = {k: digest(v) for k, v in files.items()}
         result["pianovam"] = pianovam_digest(
             args.pianovam, json.loads(args.works.read_text(encoding="utf-8")))
@@ -222,14 +228,20 @@ def main():
     works = json.loads(args.works.read_text(encoding="utf-8"))
     data = load_training(args.pianovam, args.for_elise, works)
     recordings = [rows for rows, _ in data.values()]
+    notes = training_record.notes({k: rows for k, (rows, _) in data.items()})
+    for part in training_record.load(args.networks)["parts"]:
+        if part["works_file"] != hashes["works"] or part["notes"] != notes:
+            raise ValueError("the networks under test learned from other recordings")
     clones = {k: getattr(args, k).resolve() for k in ("chirality", "argnn")}
     for name, clone in clones.items():
         verify_clone(name, clone)
     tuned = pickle.loads(args.rivals.read_bytes())  # hash checked above
     segments = [s for rows in recordings for s in as_segments(rows)]
-    binary, recurrent, window = (getattr(args, k).resolve() for k in ("binary", "recurrent", "window"))
+    binary, networks, recurrent, window = (
+        getattr(args, k).resolve() for k in ("binary", "networks", "recurrent", "window"))
     systems = {
-        SYSTEM: bcno(binary, "--history-model", recurrent),
+        SYSTEM: bcno(binary, "--history-model", networks),
+        "BEM-1 + recurrent": bcno(binary, "--history-model", recurrent),
         "BEM-1": bcno(binary),
         "BEM-1 + window network, same data": bcno(binary, "--history-model", window),
         "HMM order 2, same data": chirality_hmm(clones["chirality"], 2, segments),
@@ -264,7 +276,7 @@ def main():
                        external_commits={k: COMMITS[k] for k in clones},
                        totals=totals, table=table, summary=result), f, indent=1)
     for weighting, w in result["weighting"].items():
-        print(weighting, result["labels"], "ahead of all:", w["ahead_of_all"])
+        print(weighting, result["labels"], "ahead of others:", w["ahead_of_others"])
         for name, row in w["systems"].items():
             low, high = row.get("gain_ci95", (0, 0))
             print(f"  {name:40} {row['agreement']:.3f} {row.get('gain', 0):+.3f} "
