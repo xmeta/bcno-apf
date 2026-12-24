@@ -70,6 +70,15 @@ fn parse_with_tempos(
     parse_native(bytes, repair, effective_tempos, false)
 }
 
+// Within a track ticks only advance, and each open queue is appended in
+// that order. If the front began before this tick, it is the oldest eligible
+// strike; otherwise all open strikes began at this tick. Either way the old
+// search selected the front (same-tick strikes are handled as zero-length
+// by the caller). Avoid rescanning a same-tick queue for every note-off.
+fn take_open(open: &mut VecDeque<(i32, u8)>) -> Option<(i32, u8)> {
+    open.pop_front()
+}
+
 fn parse_native(
     bytes: &[u8], repair: bool,
     mut effective_tempos: Option<&mut BTreeMap<i32, u32>>,
@@ -157,20 +166,13 @@ fn parse_native(
                         open.push_back((tick, vel));
                         continue;
                     }
-                    // Pair with the oldest strike that began before this tick;
-                    // a strike at this very tick is a zero-length note.
-                    let Some(i) = open
-                        .iter()
-                        .position(|&(start, _)| start < tick)
-                        .or((!open.is_empty()).then_some(0))
-                    else {
+                    let Some((start, velocity)) = take_open(open) else {
                         if !repair {
                             return Err("unmatched MIDI note-off".into());
                         }
                         repairs.unmatched_note_offs += 1;
                         continue;
                     };
-                    let (start, velocity) = open.remove(i).expect("index in range");
                     if tick <= start {
                         if !repair {
                             return Err("nonpositive MIDI note duration".into());
@@ -662,6 +664,62 @@ fn timeline_integrates_multiple_fractional_tempo_intervals() {
 #[cfg(test)]
 mod repair_tests {
     use super::*;
+
+    #[test]
+    fn fifo_open_queue_matches_old_tick_selection() {
+        // Abstract ordered timestamp/payload queues only; no MIDI material.
+        fn old(open: &mut VecDeque<(i32, u8)>, tick: i32) -> Option<(i32, u8)> {
+            let i = open.iter().position(|&(start, _)| start < tick)
+                .or((!open.is_empty()).then_some(0))?;
+            open.remove(i)
+        }
+        fn check(values: &[(i32, u8)], tick: i32) {
+            let mut a: VecDeque<_> = values.iter().copied().collect();
+            let mut b = a.clone();
+            loop {
+                let x = old(&mut a, tick);
+                let y = take_open(&mut b);
+                assert_eq!(x, y);
+                assert_eq!(a, b);
+                if x.is_none() { break; }
+            }
+        }
+        fn enumerate(buf: &mut Vec<(i32, u8)>, first: i32, count: &mut usize) {
+            for tick in first..=4 {
+                check(buf, tick);
+                *count += 1;
+            }
+            if buf.len() == 6 { return; }
+            for t in first..=4 {
+                buf.push((t, buf.len() as u8));
+                enumerate(buf, t, count);
+                buf.pop();
+            }
+        }
+        let mut count = 0;
+        enumerate(&mut vec![], 0, &mut count);
+        assert_eq!(count, 791);
+
+        // Interleaved push/pop makes the deque wrap and reuse storage; the
+        // timestamp invariant and exact pair identity must still hold.
+        let mut a = VecDeque::with_capacity(5);
+        let mut b = VecDeque::with_capacity(5);
+        for tick in 0..100 {
+            for tag in 0..3 {
+                a.push_back((tick, tag));
+                b.push_back((tick, tag));
+            }
+            for _ in 0..2 {
+                assert_eq!(old(&mut a, tick), take_open(&mut b));
+            }
+            assert_eq!(a, b);
+        }
+        while !a.is_empty() {
+            assert_eq!(old(&mut a, 100), take_open(&mut b));
+        }
+        assert_eq!(take_open(&mut b), None);
+    }
+
 
     fn vlq(mut n: u32) -> Vec<u8> {
         let mut b = vec![(n & 0x7f) as u8];
