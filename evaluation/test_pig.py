@@ -75,5 +75,44 @@ class Metrics(unittest.TestCase):
                 self.assertAlmostEqual(x, y, delta=1e-6)
 
 
+class EqualPenaltyMetrics(unittest.TestCase):
+    def test_equal_penalties_match_product_route(self):
+        from unittest.mock import patch
+        from pig import errors, evaluate_rows
+
+        rng = random.Random(210)
+        choices = ("1", "2_3", "5", "-1", "-4_-3", "-5")
+        def presses(row):
+            return [int(f.split("_")[0]) for f in row]
+
+        for n in range(1, 9):
+            keys = [(str(i), i, i+1, "C4", "0") for i in range(n)]
+            for count in range(1, 7):
+                for _ in range(20):
+                    labels = rng.choices(choices, k=n)
+                    rows = [rng.choices(choices, k=n) for _ in range(count)]
+                    pred, refs = presses(labels), [presses(row) for row in rows]
+                    expected = {name: (n - errors(pred, refs, soft, hard))/n
+                                for name, soft, hard in (("highest", 10000, 10000),
+                                                         ("soft", 0, 0),
+                                                         ("recombination", 1, 10000))}
+                    def only_recombination(p, r, s, h):
+                        self.assertEqual((s, h), (1, 10000))
+                        return errors(p, r, s, h)
+                    with patch("pig.errors", side_effect=only_recombination):
+                        value = evaluate_rows(keys, labels,
+                                              ((i, keys, row) for i, row in enumerate(rows)))
+                    self.assertEqual({k: value[k] for k in expected}, expected)
+                    self.assertEqual(value["general"],
+                                     sum(a == b for row in rows for a, b in zip(labels, row))
+                                     / (n * count))
+
+        # Direct calls with inconsistent label lengths still use the old route.
+        keys = [("0", 0, 1, "C4", "0"), ("1", 1, 2, "C4", "0")]
+        with patch("pig._equal_penalty_errors", side_effect=AssertionError("unexpected fast route")):
+            with self.assertRaises(IndexError):
+                evaluate_rows(keys, ["1", "2"], [(None, keys, ["1"])])
+
+
 if __name__ == "__main__":
     unittest.main()
