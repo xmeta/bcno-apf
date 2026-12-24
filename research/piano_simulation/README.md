@@ -16,7 +16,7 @@ pip install -r requirements.txt
 python -m unittest test_piano_simulation test_keyboard    # about 10 s
 python validate.py                           # about 30 s on 4 cores, writes reference/validation.json
 python make_reference.py                     # writes reference/stroke.json
-python -m unittest test_body test_body_piano  # about 30 s
+python -m unittest test_body test_body_piano  # about 2 min
 python validate_body.py                      # about 10 s, writes reference/body.json
 ```
 
@@ -129,7 +129,7 @@ The unexplained energy halves with the time step, as expected of a first-order m
 
 ## Known problems
 
-- **Weak against measured force.** The largest steady downward force the model can produce in this posture is 1.6, 14.7, 12.2, 3.3 and 11.1 N for thumb to little finger. Pianists reached 64 N (28 to 100) in finger flexion ([Furuya et al. 2015](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4621510/)). The tasks differ, but the thumb and ring finger values look too low. The thumb does not play a note yet.
+- **Weak against measured force.** The largest steady downward force the model can produce in this posture is 1.6, 14.7, 12.2, 3.3 and 11.1 N for thumb to little finger. Pianists reached 64 N (28 to 100) in finger flexion ([Furuya et al. 2015](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4621510/)). The tasks differ, but the thumb and ring finger values look too low. In this single-hand model the thumb does not play a note yet.
 - **Forearm.** Beyond about 1.1 rad of pronation MyoHand's pronator teres turns into a supinator, so we stay at 1.0 rad and lift the upper arm.
 - **The controller is a tool, not a person.** It knows the whole state. It strikes about 30 ms late and 17% slow at a wanted 0.25 m/s, and end joints of idle fingers sag. Repetition at 0.3 s with one finger works; faster playing needs the optimisation in #228.
 - **Unmeasured values.** Of the numbers in `parameters.json`, most are marked `assumed`. Touch weight, let-off and return were not measured on an instrument (#127).
