@@ -173,7 +173,8 @@ def rollout(sim, condition, x, keep=False):
     effort = {} if failed else recorder.effort(begin, end, SCORED)
     found = {"parameters": p, "failed": failed, "task": task, "effort": effort}
     if failed or not effort:
-        found["cost"] = 1e4
+        # Notes struck before a breakdown do not make a plan playable.
+        task["feasible"], found["cost"] = False, 1e4
     else:
         found["cost"] = 100 * task["violation"] + effort[condition.effort] / effort_scale(condition.effort)
     diagnostics = sim.diagnostics() if not failed else {}

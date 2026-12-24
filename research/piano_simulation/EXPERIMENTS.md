@@ -12,7 +12,7 @@ python report.py runs                           # tables below, and repetition.j
 python leap_angles.py runs/leap.jsonl
 ```
 
-Interrupted searches go on where they stopped. Every result carries a hash of the code, the parameters, the package versions and the budget it was made with, and a file with another hash is refused. The stored repetition results carry the hash of the code they were run with, `da33a8ede404` for the named patterns and `3975e3b51f92` for the free choice. Since then `repetition.py` changed in names and comments only, and `study.py` and `choice.py` in names and in how they read and stamp their files. Every seed's best plan is in `reference/`.
+Interrupted searches go on where they stopped. Every result carries a hash of the code, the parameters, the package versions and the budget it was made with, and a file with another hash is refused. The stored repetition results carry the hash of the code they were run with, `da33a8ede404` for the named patterns and `3975e3b51f92` for the free choice. Since then `repetition.py` changed in names and comments, and it no longer accepts a plan whose simulation breaks down after its last note. No stored plan did, and `study.py` and `choice.py` in names and in how they read and stamp their files. Every seed's best plan is in `reference/`.
 
 ## Leaps with and without the trunk
 
@@ -154,10 +154,12 @@ One seed at 0.15 m/s:
 | 300 | 1 | 3 | 168 | 153 | 347 of 463 | 142 of 497 | 464 |
 | 300 | 2 | 4-4-2-4 | 340 | 153 | 0 of 0 | 363 of 960 | 656 |
 
-Activation is per note (s x 1000). "Middle finger alone" is the better of its two searches above. "Playable" plans play at 1 ms, the kept one also at half the step. The last column counts the plans after which the pattern of the best plan no longer changed.
+Activation is per note (s x 1000). "Middle finger alone" is the better of its two searches above. The two are not searched alike: here every finger has its own delay and speed even if it plays alone, and all fingers' numbers share one search, while the named middle finger has neither and a smaller budget. So the columns stand side by side, and their difference is not the effect of free choice. "Playable" plans play at 1 ms, the kept one also at half the step. Only the eight cheapest playable plans of a search are tried at half the step, so "–" does not exclude that a dearer plan passes. The last column counts the plans after which the pattern of the best plan no longer changed.
 
-- **Changing fingers did appear, but not because it is cheap.** Of the 12 searches, 8 kept a playable plan: 5 change fingers and 3 use the middle finger alone. Every plan that changes fingers needs more activation than the middle finger alone, 1.4 to 2.8 times as much.
+- **Changing fingers did appear, but was dear.** Of the 12 searches, 8 kept a playable plan: 5 change fingers and 3 use the middle finger alone. Every plan that changes fingers needs more activation than the middle finger alone, 1.4 to 2.8 times as much.
 - **The start decides much.** Nearly every random start changes fingers, since 252 of 256 patterns do. Four of the 8 searches had settled within 80 plans and only tuned that pattern afterwards. The two cheapest results use the middle finger alone, but most searches hardly tried it. So the pattern a search ends with says more about the search than about the hand.
 - **At 100 ms no search found a playable plan**, although the middle finger alone can play it. There the searches never got near it: at most two of 960 plans used one finger.
+
+**Known fault of the hand.** MyoSim gives most finger segments a moment of inertia of 1e-4 kg m² and every finger joint as much again. A straight index finger then resists turning at the knuckle with 4.1e-4 kg m². The segments of Wu et al. (2008, doi:10.1016/j.jbiomech.2007.09.025) add up to 0.56e-4, about a seventh. This was found after the searches. When some kept plans were replayed with lighter fingers, none played any more. So every result for repeated notes on this page holds for a hand with far too sluggish fingers and may change. New searches are under way.
 
 **Not done yet:** methods without strokes given in advance (one reinforcement learning run of 600,000 steps played one of six notes and was not followed up), other hand sizes, and chords. Whether changing fingers would *emerge* from a method that reliably finds the cheapest movement is still open. Here it appears by chance, does not pay, and at 50 and 75 ms, where people may need it most, the model cannot play at all.

@@ -1,10 +1,13 @@
+import json
 import unittest
+from unittest import mock
 
 import numpy as np
 
 from choice import FINGERS, NAMES, NOTES, Player, read, shortest
 from keys import Event
-from repetition import SCORED, WARMUP, Condition, build, check_by_replay, decode, judge, onset_tolerance, parameters, rollout, sturdy, until_next
+from repetition import SCORED, START, WARMUP, Condition, build, check_by_replay, decode, judge, onset_tolerance, parameters, rollout, sturdy, until_next
+from validate import REFERENCE
 
 
 class RepetitionTest(unittest.TestCase):
@@ -35,6 +38,33 @@ class RepetitionTest(unittest.TestCase):
         self.assertGreater(first["effort"]["positive_work"], 0)
         replay = check_by_replay(condition, x)
         self.assertEqual(replay["same_step"]["missed"], first["task"]["missed"])
+
+    def test_a_breakdown_after_the_last_note_is_not_playable(self):
+        condition = Condition((3,), 0.2, 0.25)
+        plan = next(s["parameters"] for g in json.loads((REFERENCE / "repetition.json").read_text())["grid"]
+                    for s in g["seeds"] if (g["fingers"], g["ioi"], g["speed"]) == ([3], 0.2, 0.25))
+
+        def breaking(sim, after):
+            step = sim.step
+
+            def fragile(excitation):
+                if sim.data.time > after:
+                    raise FloatingPointError
+                return step(excitation)
+
+            sim.step = fragile
+            return sim
+
+        late = START + 5 * condition.ioi + 0.06         # all six notes have sounded
+        for timestep in (0.001, 0.0005):
+            sound = rollout(build(condition, timestep), condition, plan)
+            self.assertTrue(sound["task"]["feasible"])
+            broken = rollout(breaking(build(condition, timestep), late), condition, plan)
+            self.assertTrue(broken["failed"])
+            self.assertEqual(broken["task"]["missed"], 0)
+            self.assertFalse(broken["task"]["feasible"])
+        with mock.patch("repetition.build", lambda c, timestep: breaking(build(c, timestep), late)):
+            self.assertIsNone(sturdy(condition, [{**sound, "x": plan}]))
 
     def test_sturdy_plan_plays_at_both_time_steps(self):
         condition = Condition((3,), 0.3, 0.25)
