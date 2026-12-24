@@ -6,6 +6,7 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest.mock import patch
 
 from predict import score
 
@@ -45,6 +46,32 @@ class HandModelTest(unittest.TestCase):
         found = hand_model.predict([model], rows)
         self.assertGreater((found == [r[3] for r in rows]).mean(), .97)
 
+    def test_padding_reaches_neither_direction(self):
+        torch.manual_seed(0)
+        model = hand_model.HandNetwork(hidden=16).eval()
+        sizes = [3, 9, 1, 6]
+        mask = torch.arange(9)[None] < torch.tensor(sizes)[:, None]
+        x = torch.randn(4, 9, hand_model.INPUTS)
+        alone = [model(x[i:i+1, :n])[0] for i, n in enumerate(sizes)]
+        for fill in (0, 50):
+            padded = torch.where(mask[..., None], x, torch.tensor(float(fill))).requires_grad_()
+            found = model(padded, mask)
+            for i, n in enumerate(sizes):
+                self.assertTrue(torch.allclose(found[i, :n], alone[i], atol=1e-5), (fill, i))
+            found[mask].square().sum().backward()
+            self.assertGreater(padded.grad[mask].abs().max(), 0)
+            self.assertEqual(padded.grad[~mask].abs().max(), 0)
+        # Training gives real lengths: an unlabelled last note is still read.
+        seen, forward = [], hand_model.HandNetwork.forward
+
+        def watch(network, x, mask=None):
+            seen.append(mask.sum(1).tolist())
+            return forward(network, x, mask)
+        rows = [(i*.2, i*.2 + .1, 60, 0, int(i < 30)) for i in range(40)]
+        with patch.object(hand_model.HandNetwork, "forward", watch):
+            hand_model.train([rows], epochs=1)
+        self.assertEqual(sum(sum(v) for v in seen), 40)
+
     @unittest.skipUnless(BIN, "needs BCNO_BIN")
     def test_cli_agrees_with_torch(self):
         for seed in range(3):
@@ -79,6 +106,39 @@ class HandModelTest(unittest.TestCase):
                 again = subprocess.run([BIN, tmp/"out.xml", tmp/"again.xml", "--hand-model",
                                         tmp/"model"], capture_output=True)
                 self.assertNotEqual(again.returncode, 0)
+
+    @unittest.skipUnless(BIN, "needs BCNO_BIN")
+    def test_held_notes_are_relaxed_or_refused(self):
+        # A network that gives every note to the right hand.
+        model = hand_model.HandNetwork(hidden=4)
+        with torch.no_grad():
+            for p in model.parameters():
+                p.zero_()
+            model.outer.bias -= 1
+        struck = [(0, 1, 40, 0, 1), (0, 1, 80, 0, 1)]
+        held = [(0, 1, 40, 0, 1), (.5, 1, 80, 0, 1)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"model"
+            path.write_text(hand_model.dump([model]))
+            options = ["--hand-model", path]
+            # One attack is split between the hands, so nothing is relaxed.
+            for strict in ([], ["--strict"]):
+                found, tally = hand_model.ask(BIN, struck, options + strict)
+                self.assertLess(found[0]*found[1], 0)
+                self.assertEqual(tally, {"passages": 1})
+            # A held note is not looked at: one hand keeps both and must let go early.
+            found, tally = hand_model.ask(BIN, held, options)
+            self.assertTrue((found > 0).all())
+            self.assertEqual(tally, {"passages": 1, "relaxed": 1, "released": 1, "stretched": 0})
+            found, tally = hand_model.ask(BIN, held, [*options, "--strict"])
+            self.assertFalse(found.any())
+            self.assertEqual(tally, {"passages": 1, "failed": 1})
+
+    def test_passages_have_the_times_of_the_midi_file(self):
+        rows = [(1.0004 + i*.1003, 1.0004 + i*.1003, 60, 0, 1) for i in range(hand_model.PASSAGE + 2)]
+        parts = list(hand_model.passages(rows))
+        self.assertEqual([len(p) for p in parts], [hand_model.PASSAGE, 2])
+        self.assertEqual(parts[1], [(0, .001, 60, 0, 1), (.1, .101, 60, 0, 1)])
 
     @unittest.skipUnless(BIN, "needs BCNO_BIN")
     def test_bad_models_and_options_are_refused(self):

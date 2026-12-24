@@ -33,12 +33,13 @@ import numpy as np
 import torch
 from torch import nn
 
-from recurrent_model import BATCH, CHORD, CHUNK, RATE, loss, pianovam_rows, parts
+from recurrent_model import BATCH, CHORD, CHUNK, RATE, loss, pianovam_rows, parts, read_notes
 from window_model import CROSSED, INPUTS, STEPS, encode
 
 FOLDS = 4
 NEAR = 32  # notes: relative positions further apart share a row
 GAPS = (.001, .03, .08, .15, .25, .4, .7, 1.2, 2, 4)  # seconds between attacks
+ACROSS = 20  # inputs that describe the other hand
 WINDOW, MARGIN = 256, 64  # notes read at once when scoring, and context dropped per side
 
 
@@ -142,10 +143,10 @@ class Block(nn.Module):
 
 
 class Encoder(nn.Module):
-    def __init__(self, kind, width, layers, heads=8, drop=.2):
+    def __init__(self, kind, width, layers, inputs=INPUTS, heads=8, drop=.2):
         super().__init__()
         self.kind = kind
-        self.inner = nn.Linear(INPUTS, 96 if kind in ("lstm", "joined") else width)
+        self.inner = nn.Linear(inputs, 96 if kind in ("lstm", "joined") else width)
         self.enter = nn.Dropout(.2)
         self.lstm = nn.LSTM(96, width//2, 2, batch_first=True, bidirectional=True,
                             dropout=.3) if kind in ("lstm", "joined") else None
@@ -159,7 +160,7 @@ class Encoder(nn.Module):
     def forward(self, x, on, off, pitch, mask):
         x = self.enter(torch.relu(self.inner(x)))
         if self.lstm:
-            x = self.lstm(x)[0]
+            x = read_notes(self.lstm, x, mask)
         bias = self.relation(on, off, pitch, mask) if self.relation else None
         for block in self.blocks:
             x = block(x, bias, mask)
@@ -168,9 +169,9 @@ class Encoder(nn.Module):
 
 class Tagger(nn.Module):
     """An encoder under the CRF scores of recurrent_model.Network."""
-    def __init__(self, kind, width, layers):
+    def __init__(self, kind, width, layers, inputs=INPUTS):
         super().__init__()
-        self.encoder = Encoder(kind, width, layers)
+        self.encoder = Encoder(kind, width, layers, inputs)
         self.drop, self.outer = nn.Dropout(.3), nn.Linear(width, 30)
         self.pair = nn.Parameter(torch.zeros(2, STEPS, 4, 25))
         self.near = nn.Parameter(torch.zeros(2, STEPS, 25))
@@ -205,9 +206,41 @@ def marginals(first, pair, triple):
     return torch.cat([both[:1].sum(-1), both.sum(1)])
 
 
-def sequence(notes, y):
+def across(notes, other):
+    """What the other hand does around each note: 5 inputs for each of 4 of its notes.
+
+    These are the two notes last attacked by then and the next two. `other` is in the
+    frame of `notes`, so that a positive interval points to the same side in both hands.
+    """
+    on, _, pitch = (np.array(v) for v in zip(*notes))
+    x = np.zeros((len(on), ACROSS), "f4")
+    if other:
+        there, until, key = (np.array(v) for v in zip(*other))
+        next_ = np.searchsorted(there, on, "right")
+        for i, k in enumerate((-2, -1, 0, 1)):
+            at = next_ + k
+            ok = (at >= 0) & (at < len(there))
+            at = at.clip(0, len(there) - 1)
+            gap = np.abs(there[at] - on)/1e6
+            x[:, 5*i:5*i + 5] = np.stack([v*ok for v in (
+                np.ones(len(on)), (key[at] - pitch).clip(-48, 48)/24, gap < .03,
+                (there[at] <= on) & (until[at] > on), np.log(gap.clip(0, 60) + .03) + 1.5)], 1)
+    return x
+
+
+def both(rows, chord=0):
+    """As recurrent_model.parts, with the notes of the other hand in the same frame."""
+    found = {int(rows[mine[0]][3]): (mine, notes, y) for mine, notes, y in parts(rows, chord)}
+    for side, (mine, notes, y) in found.items():
+        other = found[1 - side][1] if 1 - side in found else []
+        yield mine, notes, y, [(a, b, 124 - p) for a, b, p in other]
+
+
+def sequence(notes, y, other=None):
     x, index = encode(notes)
     on, off, pitch = (np.array(v) for v in zip(*notes))
+    if other is not None:
+        x = np.concatenate([x, across(notes, other)], 1)
     return x, index, y, (on - on[0])/1e6, (off - on[0])/1e6, pitch
 
 
@@ -240,9 +273,11 @@ def train(recordings, options):
     torch.manual_seed(options.seed)
     torch.set_num_threads(1)
     rng, device = random.Random(options.seed), options.device
-    versions = [[sequence(notes, y) for rows in recordings for _, notes, y in parts(rows, chord)
+    versions = [[sequence(notes, y, other if options.across else None)
+                 for rows in recordings for _, notes, y, other in both(rows, chord)
                  if len(y) > 3 and (y >= 0).sum() > 3] for chord in (0, CHORD)]
-    model = Tagger(options.encoder, options.width, options.layers).to(device)
+    model = Tagger(options.encoder, options.width, options.layers,
+                   INPUTS + ACROSS*options.across).to(device)
     plain = [p for n, p in model.named_parameters() if p.ndim < 2 or "relation" in n]
     known = {id(p) for p in plain}
     optimizer = torch.optim.AdamW([
@@ -268,8 +303,9 @@ def train(recordings, options):
 def predict(model, rows, device):
     """Finger probabilities of each row, with played onsets."""
     result = np.full((len(rows), 5), .2, "f4")
-    for mine, notes, y in parts(rows):
-        x, index, _, on, off, pitch = sequence(notes, y)
+    wide = model.encoder.inner.in_features > INPUTS
+    for mine, notes, y, other in both(rows):
+        x, index, _, on, off, pitch = sequence(notes, y, other if wide else None)
         size, kept = len(y), []
         whole = model.encoder.kind == "lstm"
         stride = size if whole else WINDOW - 2*MARGIN
@@ -357,6 +393,7 @@ def main():
     c.add_argument("--encoder", required=True,
                    choices=("lstm", "conv", "attn", "graph", "mixed", "joined"))
     c.add_argument("--name")
+    c.add_argument("--across", action="store_true", help="also read the notes of the other hand")
     c.add_argument("--seed", type=int, default=0)
     c.add_argument("--width", type=int, default=256)
     c.add_argument("--layers", type=int, default=4)

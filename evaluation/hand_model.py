@@ -10,17 +10,20 @@ plays the note. Only notes with a finger label teach or score a hand; others are
 `run` compares on folds; `train` fits every recording marked for training and writes the
 model that `--hand-model` reads (format BEM-1-hands-v1, src/bem/hands.rs).
 
-Folds and works.json are those of encoder_study.py. The baselines are the split at middle C
-and `--auto-hands`. With `--fingers`, both ways also get a network of recurrent_model.py
-trained on the same recordings, and a note counts only if hand and finger are right. The folds choose the model, so the numbers are exploratory. Data and
-results stay outside the repository. Needs numpy and torch.
+Folds and works.json are those of encoder_study.py. Every number of `--hand-model` and
+`--auto-hands` comes from the hands in the CLI's output. The raw network reads the same
+passages at the same millisecond times, so it differs from the CLI only where an attack
+was split again. Each fold also trains a network of recurrent_model.py on the same
+recordings, which gives both ways their fingers. The folds choose the model, so the
+numbers are exploratory. Data and results stay outside the repository. Needs numpy and
+torch.
 """
 import argparse
 import json
 import random
 import subprocess
 import tempfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -30,7 +33,7 @@ from torch import nn
 
 import recurrent_model
 from encoder_study import folds, interval, load
-from recurrent_model import CHORD, text, weights
+from recurrent_model import CHORD, read_notes, text, weights
 from window_model import INPUTS, encode
 
 CHUNK, BATCH, RATE = 128, 32, 3e-3
@@ -46,9 +49,9 @@ class HandNetwork(nn.Module):
         self.outer = nn.Linear(2*hidden, 1)
         self.drops = nn.ModuleList((nn.Dropout(.2), nn.Dropout(.3)))
 
-    def forward(self, x):
-        """Log-odds of the left hand."""
-        x = self.lstm(self.drops[0](torch.relu(self.inner(x))))[0]
+    def forward(self, x, mask=None):
+        """Log-odds of the left hand. The mask marks real notes, labelled or not."""
+        x = read_notes(self.lstm, self.drops[0](torch.relu(self.inner(x))), mask)
         return self.outer(self.drops[1](x))[..., 0]
 
 
@@ -100,11 +103,13 @@ def train(recordings, seed=0, epochs=6):
                 for into, v in zip(full, item):
                     into[j, :len(v)] = v
             x, y, known = map(torch.from_numpy, full)
+            sizes = torch.tensor([len(item[1]) for item in group])
+            mask = torch.arange(CHUNK)[None] < sizes[:, None]
             for part in optimizer.param_groups:
                 part["lr"] = RATE*max(.02, min(1, done/50 + .1)*(1 - done/total))
             done += 1
             value = nn.functional.binary_cross_entropy_with_logits(
-                model(x), y, known, reduction="sum")/known.sum()
+                model(x, mask), y, known, reduction="sum")/known.sum()
             optimizer.zero_grad()
             value.backward()
             nn.utils.clip_grad_norm_(model.parameters(), 5)
@@ -119,6 +124,14 @@ def predict(models, rows):
     result = np.zeros(len(rows), int)
     result[order] = (sum(m(torch.from_numpy(x)[None])[0] for m in models) > 0).numpy()
     return result
+
+
+def passages(rows):
+    """The passages the CLI is given, at the times it reads: whole milliseconds."""
+    for a in range(0, len(rows), PASSAGE):
+        part, first = rows[a:a + PASSAGE], rows[a][0]
+        ticks = [(round((r[0] - first)*1000), round((r[1] - first)*1000)) for r in part]
+        yield [(on/1000, max(off, on + 1)/1000, *r[2:]) for (on, off), r in zip(ticks, part)]
 
 
 def smf(rows):
@@ -145,52 +158,65 @@ def smf(rows):
 def ask(binary, rows, options):
     """Signed fingers from the CLI, negative for the left hand and 0 without an answer.
 
-    Rows must be in order. They are given as MIDI, so the CLI sees no hands.
+    Rows must be in order. They are given as MIDI, so the CLI sees no hands. Also counts
+    passages, those without an answer or with relaxed limits, and the relaxed places.
     """
-    result = np.zeros(len(rows), int)
+    result, tally = [], Counter()
     with tempfile.TemporaryDirectory() as tmp:
-        for a in range(0, len(rows), PASSAGE):
-            part = rows[a:a + PASSAGE]
+        for a, part in enumerate(passages(rows)):
             source, out = Path(tmp)/f"{a}.mid", Path(tmp)/f"{a}.json"
+            tally["passages"] += 1
             source.write_bytes(smf(part))
             subprocess.run([binary, source, out, "--repair-midi", *options], capture_output=True)
-            if out.exists():
-                found = defaultdict(list)
-                for note in json.loads(out.read_text())["notes"]:
-                    sign = -1 if note["hand"] == "left" else 1
-                    found[note["onset_tick"], note["pitch"]].append(sign*note["finger"])
-                for i, row in enumerate(part):
-                    fingers = found.get((round((row[0] - part[0][0])*1000), row[2]))
-                    result[a + i] = fingers.pop() if fingers else 0
-    return result
+            if not out.exists():
+                tally["failed"] += 1
+                result += [0]*len(part)
+                continue
+            answer, found = json.loads(out.read_text()), defaultdict(list)
+            for note in answer["notes"]:
+                sign = -1 if note["hand"] == "left" else 1
+                found[note["onset_tick"], note["pitch"]].append(sign*note["finger"])
+            for row in part:
+                fingers = found.get((round(row[0]*1000), row[2]))
+                result.append(fingers.pop() if fingers else 0)
+            if "relaxation" in answer:
+                tally["relaxed"] += 1
+                for name in ("released", "stretched"):
+                    tally[name] += len(answer["relaxation"][name])
+    return np.array(result), tally
 
 
 def run_fold(task):
     data, held, options = task
     rest = [rows for k, rows in data.items() if k not in held]
     models = [train(rest, seed, options.epochs) for seed in options.seeds]
-    searches = {"beam": SEARCH}
     with tempfile.TemporaryDirectory() as tmp:
-        if options.fingers:
-            hands, fingers = Path(tmp)/"hands", Path(tmp)/"fingers"
-            hands.write_text(dump(models))
-            fingers.write_text(recurrent_model.dump([recurrent_model.train(rest, options.seeds[0])]))
-            searches = {"beam": [*SEARCH, "--history-model", fingers],
-                        "model": ["--hand-model", hands, "--history-model", fingers]}
+        hands, fingers = Path(tmp)/"hands", Path(tmp)/"fingers"
+        hands.write_text(dump(models))
+        fingers.write_text(recurrent_model.dump([recurrent_model.train(rest, options.seeds[0])]))
+        learned = ["--hand-model", hands, "--history-model", fingers]
+        searches = {"beam": [*SEARCH, "--history-model", fingers], "model": learned,
+                    "strict": [*learned, "--strict"]}
         counts = {}
         for key in held:
             rows = sorted(data[key])
             left, finger = (np.array([r[i] for r in rows]) for i in (3, 4))
             known, truth = finger != 0, np.where(left == 1, -finger, finger)
-            network = predict(models, rows) == left
-            right = dict(network=network, middle=np.array([r[2] < 60 for r in rows]) == left,
+            raw = np.concatenate([predict(models, part) for part in passages(rows)])
+            right = dict(raw=raw == left, middle=np.array([r[2] < 60 for r in rows]) == left,
                          labels=np.ones(len(rows), bool))
+            counts[key] = {"notes": len(rows)}
             for name, search in searches.items():
-                found = ask(options.binary, rows, search)
+                found, tally = ask(options.binary, rows, search)
                 right |= {name: found*truth > 0, name + "_answered": found != 0,
                           name + "_finger": found == truth}
-            right["network_answered"] = network & right["beam_answered"]
-            counts[key] = {name: int((v & known).sum()) for name, v in right.items()}
+                counts[key] |= {f"{name}_{k}": tally[k] for k in (
+                    "passages", "failed", "relaxed", "released", "stretched")}
+                if name == "model":
+                    counts[key]["moved"] = int(((found < 0) != raw)[found != 0].sum())
+            right["both"] = right["model"] & right["beam_answered"]
+            right["both_finger"] = right["model_finger"] & right["beam_answered"]
+            counts[key] |= {name: int((v & known).sum()) for name, v in right.items()}
     return counts
 
 
@@ -201,8 +227,6 @@ def main():
     for name in ("pianovam", "labels", "works", "out"):
         p.add_argument(name, type=Path)
     p.add_argument("--binary", help="for run")
-    p.add_argument("--fingers", action="store_true",
-                   help="for run: also train a fingering network per fold and compare the fingers")
     p.add_argument("--seeds", type=int, nargs="+", default=[0, 1])
     p.add_argument("--epochs", type=int, default=6)
     p.add_argument("--jobs", type=int, default=4)
@@ -227,16 +251,23 @@ def main():
             groups[works[key]["work"]].append(key)
         column = {name: {k: v[name] for k, v in counts.items()} for name in next(iter(counts.values()))}
         size = {name: sum(v[k] for g in groups.values() for k in g) for name, v in column.items()}
-        print(f"{title}: {size['labels']} labels, --auto-hands answers {size['beam_answered']}")
-        rows = [("hand, split at middle C", "network", "middle", "labels"),
-                ("hand, --auto-hands", "network", "beam", "labels"),
-                ("hand, --auto-hands where it answers", "network_answered", "beam", "beam_answered")]
-        if options.fingers:
-            rows += [("hand and finger, --auto-hands", "model_finger", "beam_finger", "labels")]
-        for name, best, base, total in rows:
+        print(f"{title}: {size['labels']} labels of {size['notes']} notes; answered: --auto-hands "
+              f"{size['beam_answered']}, --hand-model {size['model_answered']}")
+        print(f"  notes that changed hands after the network: {size['moved']}")
+        for name in ("model", "strict", "beam"):
+            print(f"  {name}: " + ", ".join(f"{size[f'{name}_{k}']} {k}" for k in (
+                "passages", "failed", "relaxed", "released", "stretched")))
+        for name, best, base, total in (
+                ("hand, raw network", "model", "raw", "labels"),
+                ("hand, split at middle C", "model", "middle", "labels"),
+                ("hand, --auto-hands", "model", "beam", "labels"),
+                ("hand, --auto-hands where it answers", "both", "beam", "beam_answered"),
+                ("hand and finger, --auto-hands", "model_finger", "beam_finger", "labels"),
+                ("hand and finger, --auto-hands where it answers", "both_finger", "beam_finger",
+                 "beam_answered")):
             low, high = interval(column[best], column[base], column[total], list(groups.values()),
                                  np.random.default_rng(42))
-            print(f"  {name}: {size[base]/size[total]*100:.2f}%, hand model "
+            print(f"  {name}: {size[base]/size[total]*100:.2f}%, --hand-model "
                   f"{size[best]/size[total]*100:.2f}% ({low:+.2f} to {high:+.2f})")
 
 

@@ -44,25 +44,47 @@ class EncoderStudyTest(unittest.TestCase):
                                                    for i in range(20)], np.ones(20, int))],
                                   random.Random(0), 96, "cpu"))
         x, index, _, on, off, pitch, mask = item
-        def pad(v):
-            return torch.cat([v, torch.zeros(1, 9, *v.shape[2:], dtype=v.dtype)], 1)
+        def pad(v, fill=0):
+            return torch.cat([v, torch.full((1, 9, *v.shape[2:]), fill, dtype=v.dtype)], 1)
         for kind in KINDS:
             torch.manual_seed(1)
             model = study.Tagger(kind, 32, 2).eval()
-            if model.encoder.lstm:  # reads backward from the padding, as in recurrent_model
-                continue
             short = model(x, index, on, off, pitch, mask)[0]
-            long = model(*(pad(v) for v in (x, index, on, off, pitch, mask)))[0][:, :20]
-            self.assertTrue(torch.allclose(short, long, atol=1e-5), kind)
+            for fill in (0, 3):
+                noisy = pad(x, fill).requires_grad_()
+                long = model(noisy, pad(index), pad(on, fill), pad(off, fill), pad(pitch, fill),
+                             pad(mask))[0][:, :20]
+                self.assertTrue(torch.allclose(short, long, atol=1e-5), (kind, fill))
+                long.square().sum().backward()
+                self.assertGreater(noisy.grad[:, :20].abs().max(), 0, kind)
+                self.assertEqual(noisy.grad[:, 20:].abs().max(), 0, kind)
 
     def test_every_encoder_learns_and_predicts(self):
         data = [[(i*.2, i*.2 + .1, 60 + i % 5, 0, i % 5 + 1) for i in range(300)]]
         for kind in KINDS:
             options = types.SimpleNamespace(seed=0, device="cpu", encoder=kind, width=32, layers=2,
-                                            rate=3e-3, epochs=20, chunk=48, warm=5)
+                                            rate=3e-3, epochs=20, chunk=48, warm=5,
+                                            across=False)
             model = study.train(data, options)
             guess = study.predict(model, data[0], "cpu")
             self.assertGreater((guess.argmax(-1) == np.arange(300) % 5).mean(), .9, kind)
+
+    def test_other_hand_is_seen_in_the_frame_of_this_one(self):
+        # The right hand's finger depends only on which key the left hand holds.
+        data, rng = [], random.Random(0)
+        for i in range(400):
+            low = rng.random() < .5
+            data += [(i*.5, i*.5 + .4, 30 + 25*low, 1, 3), (i*.5 + .1, i*.5 + .4, 64, 0, 2 + 2*low)]
+        options = types.SimpleNamespace(seed=0, device="cpu", encoder="conv", width=32, layers=2,
+                                        rate=3e-3, epochs=100, chunk=48, warm=5, across=True)
+        model = study.train([data], options)
+        guess = study.predict(model, data, "cpu").argmax(-1) + 1
+        self.assertGreater(np.mean([g == r[4] for g, r in zip(guess, data)]), .95)
+        # Reflecting the keyboard swaps the hands and keeps what the network sees.
+        mirrored = [(a, b, 124 - p, 1 - h, f) for a, b, p, h, f in data]
+        ways = [{notes[0][2]: study.across(notes, other).tolist()
+                 for _, notes, _, other in study.both(r)} for r in (data, mirrored)]
+        self.assertEqual(*ways)
 
     def test_folds_keep_works_and_players_together(self):
         works = {f"p{i}": dict(work=f"w{i % 6}", player="a", train=True) for i in range(12)}
