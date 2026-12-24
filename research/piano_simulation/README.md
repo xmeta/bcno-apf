@@ -1,0 +1,104 @@
+# Muscle-driven hand on a piano key (research prototype)
+
+For #227. One right hand moved only by muscles strikes one piano key in MuJoCo. It is a separate Python experiment: the Rust program does not use it, and nothing here changes a fingering.
+
+**Not validated against people.** The checks below show that the equations are solved correctly and how much the result depends on uncertain numbers. They do not show that the model moves, tires or loads its joints like a pianist.
+
+## Run
+
+```sh
+python3 -m venv /tmp/piano && . /tmp/piano/bin/activate
+pip install -r requirements.txt
+python -m unittest test_piano_simulation     # about 10 s
+python validate.py                           # about 30 s on 4 cores, writes reference/validation.json
+python make_reference.py                     # writes reference/stroke.json
+```
+
+```python
+from model import PianoHand
+sim = PianoHand(aim=(2,))            # index finger over the key
+sim.reset(seed=0)
+events = sim.step([0.0] * 39)        # 39 muscle excitations in [0, 1], 1 ms
+sim.state(); sim.contacts(); sim.diagnostics(); sim.provenance()
+```
+
+| File | Content |
+| --- | --- |
+| `model.py` | Hand, key, events, work and energy records, snapshot, replay |
+| `parameters.json` | Every number we chose: value, range, unit, source |
+| `control.py` | Reference controller: joint path to muscle excitations |
+| `score.py` | Wanted notes against played notes: missed, extra, errors |
+| `validate.py` | Physical checks, time-step study, sensitivity |
+
+## Which software, and why
+
+Checked on 2026-12-24. All are Apache-2.0. No model file is copied into this repository; `pip` fetches it.
+
+| Project | Revision | Finding | Use |
+| --- | --- | --- | --- |
+| [MuJoCo](https://github.com/google-deepmind/mujoco) | 4.2.0 (head `f282b94`) | Muscles with activation dynamics, force-length-velocity curves and wrapped tendons | Physics engine |
+| [MyoSim](https://github.com/MyoHub/myo_sim) | 0.3.0 (head `47a8413`) | The hand models of MyoSuite as a small package; allows MuJoCo 4 | MyoHand: 23 joints, 39 muscles |
+| [MyoSuite](https://github.com/MyoHub/myosuite) | 3.1.0 (head `16bee1a`) | Needs MuJoCo below 4 and MyoSim 0.2.5, and brings many packages for its own training tasks | Not used directly |
+| [RoboPianist](https://github.com/google-research/robopianist) | 1.0.10 (`0d9736c`) | Robot hands with motors; keys are springs without a hammer or friction | Key values only, for comparison |
+| [OpenSim](https://github.com/opensim-org/opensim-core) | 4.6 (head `7e60ab5`) | Reference tool for muscle models; a second engine without the contact set-up needed here | Not used; no cross-check was run |
+
+Related work: [MUSIC](https://arxiv.org/abs/2604.23886) (2026) plays pieces with a changed MyoHand and reinforcement learning on a GPU. It names fatigue as a limitation, and we found no repeated-note analysis in it.
+
+## Model
+
+`M(q) q'' + bias(q, q') = R(q)^T F_muscle + passive + J(q)^T F_contact`, where the bias holds Coriolis forces and gravity. SI units.
+
+**Hand.** The elbow is fixed in space and the upper arm lifted by 0.45 rad. Forearm rotation, wrist and all fingers move. Muscles follow MuJoCo's Hill-type model with a stiff tendon; their curves, strengths and paths are MyoSim's. We changed three things:
+
+- Joint damping. MyoSim uses 0.05 N m s/rad at every finger joint. Measured values are about 0.003 at the knuckle while tapping, and 0.0008 to 0.0018 relaxed. With 0.05 at the knuckles, the same excitations give a stroke at 0.09 instead of 0.21 m/s.
+- Passive joint stiffness. MyoSim has none. We add measured values for the fingers and the same for the thumb.
+- Neighbouring fingers. A share (0.1, assumed) of the excitation of the long finger muscles also reaches the next finger.
+
+**Key.** A hinge with inertia, balance force, friction and damping. When the key passes 8 mm, the hammer flies off: the key loses the hammer's inertia and that kinetic energy leaves the system. When the key rises above 5 mm, the hammer is picked up again and the key can sound again. The hammer is not a body of its own, so check, repetition lever and string are not simulated. A note's speed is the key's speed at 8 mm.
+
+**Left out.** Contact between fingers, shoulder and elbow movement, finger pulp beyond a soft contact, elastic tendons, the tissue that couples the last two finger joints, pain and fatigue.
+
+## Checks
+
+From `reference/validation.json` (Xeon 2.60 GHz, 4 cores), and repeated in smaller form by the tests.
+
+| Check | Result |
+| --- | --- |
+| Moment arms against the slope of muscle length, 20 random postures | largest gap 2.4e-9 m |
+| Both sides of the equation of motion, with key contact | largest gap 2.7e-6 N m |
+| Muscle force and activation rate against the formulas written out again | equal to 6 decimals |
+| Weight that just sinks / just lets the key rise (set: 50 / 20 g) | 51 / 20 g |
+| Free return from key bed to 5 mm | 50.1 ms, separate integration 50.4 ms |
+| Same with RoboPianist's key values | 31.7 ms, separate integration 32.0 ms |
+| Penetration, joint-limit overshoot in the reference stroke | 0.35 mm, 0.003 rad (tolerances 2 mm, 0.05 rad) |
+| Replay and restore | bit for bit on one machine |
+
+The same excitations at five time steps:
+
+| Time step (ms) | Onset (ms) | Speed (m/s) | Energy not accounted for (mJ) |
+| ---: | ---: | ---: | ---: |
+| 2 | 283.9 | 0.208 | 4.20 |
+| 1 (default) | 283.2 | 0.207 | 1.46 |
+| 0.5 | 283.9 | 0.206 | 0.66 |
+| 0.25 | 284.3 | 0.205 | 0.32 |
+| 0.125 | 284.5 | 0.205 | 0.16 |
+
+The unexplained energy halves with the time step, as expected of a first-order method. At 1 ms it is 0.6% of the positive muscle work. The peak contact force does not settle as well (7 to 11 N), so treat it as rough.
+
+**Sensitivity.** Each parameter was set to the ends of its range, once with the same excitations and once with the controller adapting. Starting from 0.207 m/s, the largest changes with the same excitations come from finger damping (0.09), the shape of the return spring (0.16), key damping (0.17), balance force and friction (0.19) and key mass (0.19 to 0.24). A conclusion about playing technique should hold across these ranges.
+
+## Known problems
+
+- **Weak against measured force.** The largest steady downward force the model can produce in this posture is 1.6, 14.7, 12.2, 3.3 and 11.1 N for thumb to little finger. Pianists reached 64 N (28 to 100) in finger flexion ([Furuya et al. 2015](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4621510/)). The tasks differ, but the thumb and ring finger values look too low. The thumb does not play a note yet.
+- **Forearm.** Beyond about 1.1 rad of pronation MyoHand's pronator teres turns into a supinator, so we stay at 1.0 rad and lift the upper arm.
+- **The controller is a tool, not a person.** It knows the whole state. It strikes about 30 ms late and 17% slow at a wanted 0.25 m/s, and end joints of idle fingers sag. Repetition at 0.3 s with one finger works; faster playing needs the optimisation in #228.
+- **Unmeasured values.** Of the numbers in `parameters.json`, most are marked `assumed`. Touch weight, let-off and return were not measured on an instrument (#127).
+
+## Sources
+
+- Jindrich, Balakrishnan, Dennerlein 2004, [Finger joint impedance during tapping on a computer keyswitch](https://stacks.cdc.gov/view/cdc/214530/cdc_214530_DS1.pdf)
+- Tsakonas et al. 2023, [Parameter estimation of a model describing the human fingers](https://wrap.warwick.ac.uk/182491/)
+- Halaki, O'Dwyer, Cathers 2006, [Joint mechanics at the human wrist](https://core.ac.uk/download/41231875.pdf)
+- Gillespie, [thesis, chapter 3](https://public.websites.umich.edu/~brentg/Publications/Thesis/Chapter3.pdf) (citing Dijksterhuis for the key's mass)
+- Somma, Roudet, Fabre 2024, [Pianist-controlled engaged mass](https://doi.org/10.1051/aacus/2024063)
+- Zatsiorsky, Li, Latash 2000, [Enslaving effects in multi-finger force production](https://pure.psu.edu/en/publications/enslaving-effects-in-multi-finger-force-production/)
