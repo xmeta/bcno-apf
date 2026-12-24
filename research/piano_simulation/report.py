@@ -12,6 +12,7 @@ from validate import REFERENCE
 
 MEASURES = ("activation", "activation_squared", "positive_work", "negative_work", "co_contraction",
             "peak_finger_tension", "peak_mean_activation", "roughness")
+LEAP_START = 79      # as in leap.py
 PARETO = ("activation", "positive_work", "peak_finger_tension")
 # 3CC-r fatigue rates of the hand muscles (1/s), Rakshit et al. 2021, as listed in MyoSim 0.3.0.
 FATIGUE, RECOVERY = 0.01227, 0.00134
@@ -111,15 +112,24 @@ def leaps(results):
     return sorted(rows, key=lambda r: (r["note"], r["seconds"], order[r["way"]], r["seed"]))
 
 
+def clean(row):
+    """Whether the controller, playing the plan, struck the two keys once each and no other. None: not played."""
+    played = row.get("played")
+    if not played:
+        return None
+    return "onsets" in played and [o[0] for o in played["onsets"]] == [LEAP_START, row["note"]]
+
+
 def leap_cell(rows):
-    """Effort per seed; how far the hand gets where the key is out of reach."""
+    """Effort per seed; how far the hand gets where the key is out of reach. *: a wrong key was struck."""
     texts = []
     for r in rows:
         found = r["result"]
         if found["effort"] is None:
             texts.append(f"out of reach ({found['reached']:.0%} of the way)")
         else:
-            texts.append(f"{found['effort']:.2f}" + ("" if found["feasible"] else f" (lacks {found['unmet_Nm']:.1f} N m)"))
+            texts.append(f"{found['effort']:.2f}" + ("" if found["feasible"] else f" (lacks {found['unmet_Nm']:.1f} N m)")
+                         + ("*" if clean(r) is False else ""))
     return " / ".join(dict.fromkeys(texts))
 
 
