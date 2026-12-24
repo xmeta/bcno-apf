@@ -1,5 +1,6 @@
 import unittest
 
+import mujoco
 import numpy as np
 
 from body_piano import BodyPiano, Performer, Place
@@ -51,6 +52,21 @@ class BodyPianoTest(unittest.TestCase):
         self.assertAlmostEqual(x[78] - x[80], piano.keyboard.distance(78, 80))
         self.assertAlmostEqual(piano.key_levers[piano.keys.index(78)], piano.p["key_length"] - 0.05)
 
+    def test_downweight(self):
+        """A weight 1 g below the wanted one leaves a key in place just above the let-off, 1 g more sinks it."""
+        piano = BodyPiano((Place("r", 3, 108), Place("l", 3, 22)))
+        m, d, wanted = piano.model, piano.data, {21: 55.0, 22: 55 - 5 / 87, 107: 50 + 5 / 87, 108: 50.0}
+        for note, grams in wanted.items():
+            i = piano.keys.index(note)
+            dof = piano.key_dofs[i]
+            for more, sinks in ((-1, False), (1, True)):
+                piano.start(m.qpos0, 0)
+                d.qpos[piano.key_qpos[i]] = np.arcsin(0.0079 / piano.key_levers[i])
+                d.qfrc_applied[dof] = (grams + more) * 9.81e-3 * piano.key_levers[i]
+                for _ in range(100):
+                    mujoco.mj_step(m, d)
+                self.assertEqual(piano.key_depth()[i] > 0.0080, sinks, (note, more))
+
     def test_settled_posture_costs_what_it_should(self):
         q, activation = self.ready
         self.assertLess((activation ** 2).sum(), 1.3 * (self.piano.balance(q)["activation"] ** 2).sum())
@@ -73,7 +89,7 @@ class BodyPianoTest(unittest.TestCase):
         for place in (Place("x", 3, 60), Place("r", 1, 60), Place("r", 3, 109)):
             with self.assertRaises(ValueError):
                 BodyPiano((place,))
-        for overrides in ({"key_length": 0.055}, {"key_length": 0.14}):
+        for overrides in ({"key_length": 0.055}, {"key_length": 0.14}, {"key_friction": 0.3}):
             with self.assertRaises(ValueError):
                 BodyPiano(overrides=overrides)
 

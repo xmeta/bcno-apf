@@ -33,7 +33,7 @@ class Model(unittest.TestCase):
             with self.subTest(name):
                 self.assertLessEqual(entry["low"], entry["value"])
                 self.assertLessEqual(entry["value"], entry["high"])
-                self.assertIn(entry["basis"], ("literature", "upstream", "assumed"))
+                self.assertIn(entry["basis"], ("literature", "upstream", "chosen", "assumed"))
                 self.assertTrue(entry["unit"] and entry["source"])
 
     def test_refuses_bad_parameters(self):

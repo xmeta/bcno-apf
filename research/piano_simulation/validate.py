@@ -230,7 +230,9 @@ def main():
         "strongest_press_N": {str(f): strongest_press(sim, f) for f in FINGERS},
     }
     rows = one_stroke_rows()
-    variants = [(name, end, entry[end]) for name, entry in PARAMETERS.items() if name != "comment"
+    # The single hand's key has no note, so the downweights do not reach it.
+    variants = [(name, end, entry[end]) for name, entry in PARAMETERS.items()
+                if name != "comment" and not name.startswith("downweight")
                 for end in ("low", "high")]
     job_posture()     # filled before the workers are forked
     with ProcessPoolExecutor(os.cpu_count()) as pool:
