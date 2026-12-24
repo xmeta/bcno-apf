@@ -86,6 +86,12 @@ fn encode(xml: &str, limit: u64) -> Result<Vec<u8>> {
 pub fn write(path: &str, xml: &str) -> Result<()> {
     write_limited(path, xml, LIMIT)
 }
+
+// New opt-in repair path publishes only after the complete verified output is ready.
+pub(super) fn write_atomic(path: &str, xml: &str) -> Result<()> {
+    let bytes = if is_mxl(path) { encode(xml, LIMIT)? } else { xml.as_bytes().to_vec() };
+    super::write_new_atomic(path, &bytes)
+}
 fn write_limited(path: &str, xml: &str, limit: u64) -> Result<()> {
     let bytes = if is_mxl(path) {
         encode(xml, limit)?
@@ -99,6 +105,28 @@ fn write_limited(path: &str, xml: &str, limit: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn atomic_publication_preserves_existing_output() {
+        let dir = std::env::temp_dir().join(format!(
+            "bcno-mxl-atomic-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .unwrap().as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        for extension in ["mxl", "musicxml"] {
+            let path = dir.join(format!("output.{extension}"));
+            let name = path.to_str().unwrap();
+            // Empty, metadata-only XML; no musical note or sequence.
+            let xml = "<score-partwise/>";
+            write_atomic(name, xml).unwrap();
+            assert_eq!(read(name).unwrap(), xml);
+            let existing = fs::read(&path).unwrap();
+            assert!(write_atomic(name, "<other/>").is_err());
+            assert_eq!(fs::read(&path).unwrap(), existing);
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn output_limit_before_creation() {
         let path = std::env::temp_dir().join(format!(

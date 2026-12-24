@@ -1,8 +1,8 @@
 //! Opt-in bounded strict-first learned-hand repair.
 //!
 //! The caller supplies canonicalizable physical attacks, explicit locks/pins,
-//! and a trusted decoded hand model. Neither score/MIDI parsing nor the default
-//! solving path invokes this module. The transition cap counts only geometry
+//! and a trusted decoded hand model. Only explicitly opted-in score/MIDI solving
+//! invokes this module; the default path does not. The transition cap counts only geometry
 //! and native DP attempts; history/hand inference, validation, allocation,
 //! replay and wall/RSS costs are outside it.
 mod adapter;
@@ -312,8 +312,8 @@ fn solve_inner(
     Ok(Verdict::RepairedOptimal(verified))
 }
 
-/// Explicit opt-in API. The ordinary score and MIDI entry points do not call
-/// it yet. Source ids are returned in their original order; same-pitch
+/// Explicit opt-in API. The default score and MIDI paths do not call
+/// it. Source ids are returned in their original order; same-pitch
 /// simultaneous attacks may coalesce, but different-onset same-pitch overlap
 /// and conflicting pins/locks are refused, never silently repaired.
 /// An independently valid explicit lock cannot be overridden to rescue a
