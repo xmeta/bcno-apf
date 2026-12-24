@@ -195,7 +195,7 @@ def job_posture():
     if not _POSTURE:
         sim = PianoHand(aim=(2,))
         player = Player(sim, [Stroke(2, 0.25, SPEED)])
-        _POSTURE.update(zip(player.names, player.plan(0.0)))
+        _POSTURE.update(zip(player.names, player.plan(0.0)[0]))
     return _POSTURE
 
 

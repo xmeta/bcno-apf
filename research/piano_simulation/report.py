@@ -1,0 +1,154 @@
+"""Summarise the searches of study.py, free.py and leap.py: python report.py RUN_DIR
+
+Writes reference/repetition.json and reference/leap.json (summaries) and prints Markdown tables.
+"""
+import json
+from pathlib import Path
+import sys
+
+import numpy as np
+
+from validate import REFERENCE
+
+MEASURES = ("activation", "activation_squared", "positive_work", "negative_work", "co_contraction",
+            "peak_finger_tension", "peak_mean_activation", "roughness")
+PARETO = ("activation", "positive_work", "peak_finger_tension")
+# 3CC-r fatigue rates of the hand muscles (1/s), Rakshit et al. 2021, as listed in MyoSim 0.3.0.
+FATIGUE, RECOVERY = 0.01227, 0.00134
+
+
+def load(path):
+    path = Path(path)
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+def fatigued_share(activation, seconds=60.0):
+    """Share of a muscle's motor units fatigued after a constant load (3CC-r model).
+
+    While the active units M cover the load, dMf/dt = F M - R Mf. The load stands for
+    the average over a stroke cycle; rest between strokes gets no extra recovery.
+    """
+    fatigued, dt = 0.0, 0.05
+    for _ in range(round(seconds / dt)):
+        active = min(activation, 1 - fatigued)
+        fatigued += dt * (FATIGUE * active - RECOVERY * fatigued)
+    return fatigued
+
+
+def pareto(rows, names):
+    """Rows that no other row beats or equals in every measure while beating one."""
+    values = np.array([[r[n] for n in names] for r in rows])
+    keep = []
+    for i, v in enumerate(values):
+        beaten = ((values <= v).all(1) & (values < v).any(1)).any()
+        if not beaten:
+            keep.append(i)
+    return [rows[i] for i in keep]
+
+
+def summarise(results):
+    """One row per condition: every seed's outcome and the measures of its best sturdy plan.
+
+    Only a plan that also plays with half the time step counts. Without one, the best
+    plan is described and `feasible` is false; `one_step_only` tells whether it played.
+    """
+    groups = {}
+    for r in results:
+        c = r["condition"]
+        groups.setdefault((r["name"], c["ioi"], c["speed"], tuple(c["fingers"])), []).append(r)
+    rows = []
+    for (name, ioi, speed, fingers), runs in sorted(groups.items()):
+        seeds = []
+        for r in sorted(runs, key=lambda r: r["seed"]):
+            plan = r["sturdy"]
+            best, replay = plan["coarse"] if plan else r["best"], r["best"]["replay"]
+            seeds.append({
+                "seed": r["seed"], "rollouts": r["rollouts"], "first_feasible": r["first_feasible"],
+                "feasible_rollouts": r["feasible_rollouts"], "feasible": bool(plan),
+                "one_step_only": r["best"]["task"]["feasible"] and not plan, "rank": plan and plan["rank"],
+                "half_step": {m: plan["fine"]["effort"][m] for m in MEASURES} if plan else None,
+                "best_without_controller": replay.get("same_step", {}).get("feasible", False),
+                "missed": best["task"]["missed"], "violation": best["task"]["violation"],
+                "onset_errors": best["task"]["onset_errors"], "speed_errors": best["task"]["speed_errors"],
+                **{m: best["effort"].get(m) for m in MEASURES}, "busiest_muscle": best["effort"].get("busiest_muscle"),
+                "fatigued_share_60s": fatigued_share(best["effort"].get("peak_mean_activation", 0.0)),
+                "physics": best["physics"], "parameters": best["parameters"]})
+        archive = [a for r in runs for a in r["archive"]]
+        front = pareto(archive, PARETO) if archive else []
+        rows.append({"name": name, "ioi": ioi, "speed": speed, "fingers": list(fingers), "seeds": seeds,
+                     "pareto": [{k: a[k] for k in PARETO} for a in front]})
+    return rows
+
+
+def label(fingers):
+    return "-".join(map(str, fingers))
+
+
+def cell(row, measure="activation", scale=1000):
+    values = [s[measure] * scale for s in row["seeds"] if s["feasible"]]
+    if not values:
+        return "–"
+    count = f" ({len(values)}/{len(row['seeds'])})" if len(values) < len(row["seeds"]) else ""
+    return " / ".join(f"{v:.0f}" for v in values) + count
+
+
+def table(rows, speed, measure="activation", scale=1000):
+    rows = [r for r in rows if r["name"] == "grid" and r["speed"] == speed]
+    patterns = sorted({tuple(r["fingers"]) for r in rows}, key=lambda f: (len(f), f))
+    print("| IOI (ms) | " + " | ".join(label(p) for p in patterns) + " |")
+    print("| ---: |" + " ---: |" * len(patterns))
+    for ioi in sorted({r["ioi"] for r in rows}):
+        cells = {tuple(r["fingers"]): cell(r, measure, scale) for r in rows if r["ioi"] == ioi}
+        print(f"| {ioi * 1000:.0f} | " + " | ".join(cells.get(p, "") for p in patterns) + " |")
+    print()
+
+
+def leaps(results):
+    """Leap searches without their search points, in a fixed order."""
+    keep = ("note", "distance_m", "seconds", "way", "seed", "searched", "x", "result", "played")
+    order = {"clamped": 0, "held": 1, "mobile": 2}
+    rows = [{k: r.get(k) for k in keep} for r in results]
+    return sorted(rows, key=lambda r: (r["note"], r["seconds"], order[r["way"]], r["seed"]))
+
+
+def leap_cell(rows):
+    """Effort per seed; how far the hand gets where the key is out of reach."""
+    texts = []
+    for r in rows:
+        found = r["result"]
+        if found["effort"] is None:
+            texts.append(f"out of reach ({found['reached']:.0%} of the way)")
+        else:
+            texts.append(f"{found['effort']:.2f}" + ("" if found["feasible"] else f" (lacks {found['unmet_Nm']:.1f} N m)"))
+    return " / ".join(dict.fromkeys(texts))
+
+
+def leap_table(rows):
+    print("| To key | Distance (cm) | Time (s) | Clamped | Held | Mobile |")
+    print("| ---: | ---: | ---: | --- | --- | --- |")
+    for note, seconds in dict.fromkeys((r["note"], r["seconds"]) for r in rows):
+        same = [r for r in rows if (r["note"], r["seconds"]) == (note, seconds)]
+        cells = [leap_cell([r for r in same if r["way"] == way]) for way in ("clamped", "held", "mobile")]
+        print(f"| {note} | {abs(same[0]['distance_m']) * 100:.0f} | {seconds} | " + " | ".join(cells) + " |")
+    print()
+
+
+if __name__ == "__main__":
+    folder = Path(sys.argv[1])
+    grid, ablations, free = load(folder / "grid.jsonl"), load(folder / "ablations.jsonl"), load(folder / "free.jsonl")
+    summary = {"grid": summarise(grid), "ablations": summarise(ablations), "free": free}
+    (REFERENCE / "repetition.json").write_text(json.dumps(summary, separators=(",", ":")) + "\n", encoding="utf-8")
+    for speed in sorted({r["speed"] for r in summary["grid"]}):
+        for measure, scale in (("activation", 1000), ("positive_work", 1000), ("peak_finger_tension", 1), ("fatigued_share_60s", 1000)):
+            print(f"speed {speed}, {measure} x{scale}")
+            table(summary["grid"], speed, measure, scale)
+    names = list(dict.fromkeys(r["name"] for r in ablations))
+    for name in names:
+        rows = {label(r["fingers"]): r for r in summary["ablations"] if r["name"] == name}
+        print(name, {k: (cell(r), cell(r, "positive_work"), cell(r, "peak_finger_tension", 1)) for k, r in rows.items()})
+    fragile = [(r["ioi"], r["speed"], label(r["fingers"]), s["seed"]) for r in summary["grid"] for s in r["seeds"] if s["one_step_only"]]
+    print(len(fragile), "searches found only plans that fail with half the time step:", fragile)
+    jumps = leaps(load(folder / "leap.jsonl"))
+    if jumps:
+        (REFERENCE / "leap.json").write_text(json.dumps(jumps, separators=(",", ":")) + "\n", encoding="utf-8")
+        leap_table(jumps)

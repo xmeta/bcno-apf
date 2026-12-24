@@ -1,0 +1,169 @@
+"""Leaps of the right middle finger with a fixed and with a moving trunk (#228).
+
+    python leap.py OUT.jsonl          # all searches; finished ones are skipped
+
+Every plan plays the same two notes. Its effort comes from inverse dynamics along the plan,
+so a plan is judged without a controller; `check` then plays the best one in the simulator.
+
+clamped  trunk, pelvis and legs are held by something outside the body, free of charge
+held     the trunk stays still, but muscles, bench and floor must hold it
+mobile   the lumbar spine bends and turns as the search likes
+"""
+from concurrent.futures import ProcessPoolExecutor, as_completed
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+import cma
+import mujoco
+import numpy as np
+
+from body import SUPPORT, share
+from body_piano import BodyPiano, OutOfReach, Performer, Place
+from control import Stroke, smooth
+
+FIRST, HOLD, UP, SPEED = 0.25, 0.05, 0.08, 0.25     # s, s, s, m/s
+START = 79                                          # first key (G5), 0.2 m to the right of the middle
+LEAPS = (91, 103, 108, 55)                          # one and two octaves up, highest key, two octaves down
+TIMES = (0.6, 0.9)                                  # s between the two onsets
+WAYS = ("clamped", "held", "mobile")
+ARM = ("elbow_flexion", "elv_angle", "shoulder_elv", "shoulder_rot", "pro_sup")
+BUDGET, STEP = 120, 0.01
+UNMET, OVER = 1.0, 0.02                             # tolerances: N m, rad beyond a joint limit
+
+
+class Leap:
+    def __init__(self, note, seconds):
+        self.note, self.seconds = note, seconds
+        self.body = BodyPiano((Place("r", 3, START), Place("r", 3, note)))
+        self.ready = self.body.ready()
+        self.strokes = {i: [Stroke(3, FIRST + i * seconds, SPEED, hold=HOLD, up=UP)] for i in (0, 1)}
+        self.end = FIRST + seconds + HOLD + UP
+        b, m = self.body, self.body.model
+        names = np.array(b.names)
+        self.trunk_rows = np.isin(names, ("root", "flex_extension", "lat_bending", "axial_rotation")) | np.array(
+            [n.startswith(("hip", "knee", "ankle", "subtalar", "mtp")) for n in names])
+        joints = m.dof_jntid[b.free[6:]]
+        self.positions, (self.low, self.high) = m.jnt_qposadr[joints], m.jnt_range[joints].T
+        self.group = None
+
+    def player(self, x, interval):
+        """x: log2 weights of the arm joints, then trunk angles (rad) and their lead (0.1 s)."""
+        times = Performer.timetable(self.end, interval)
+        trunk = None
+        if len(x) > len(ARM):
+            leave, arrive = FIRST + HOLD + UP / 2, FIRST + self.seconds
+            begin = max(0.0, leave - 0.1 * max(0.0, x[-1]))
+            trunk = smooth((times - begin) / (arrive - leave))[:, None] * x[len(ARM):-1]
+        arm = {name: 2.0 ** value for name, value in zip(ARM, x)}
+        return Performer(self.body, self.ready, self.strokes, self.end, interval, trunk=trunk, arm=arm)
+
+    def judge(self, x, clamped=False):
+        """Effort (s: sum of squared activations over time) and what the plan demands."""
+        b, m, d = self.body, self.body.model, self.body.data
+        try:
+            plan = self.player(x, STEP)
+        except OutOfReach as error:
+            return {"effort": None, "feasible": False, "reached": error.share}
+        angles = plan.path[:, self.positions]
+        over = float(np.maximum(self.low - angles, angles - self.high).max())
+        keep = ~self.trunk_rows if clamped else np.ones(len(b.free), bool)
+        activation, unmet, supports, com, start = [], [], [], [], None
+        for i in range(1, len(plan.times) - 1):
+            q = plan.path[i]
+            d.qpos[:], d.qvel[:], d.ctrl[:] = q, b.tangent(q) @ plan.speed[i], 0
+            b.look(q)
+            A, need, weight = plan.equations(d, q, plan.speed[i], plan.acceleration[i], plan.push(i))
+            top = b.bounds(A[:, m.nu:], SUPPORT)
+            if clamped:
+                A = A[:, :m.nu]
+                top = top[:m.nu]
+            x_, start = share((A * weight[:, None])[keep], (need * weight)[keep], 1e-3, start, top)
+            activation.append(x_[:m.nu])
+            unmet.append(float(np.abs((A @ x_ - need)[keep & (np.arange(len(keep)) >= 6)]).max()))
+            com.append(d.subtree_com[0].copy())
+            if not clamped:
+                _, owner = b.support_columns(d, plan.friction)
+                rows, load = b.supports(d), {"seat": 0.0, "foot": 0.0}
+                for (k, ray), f in zip(owner, x_[m.nu:] * SUPPORT):
+                    load[rows[k][0].split(":")[0]] += float(ray[2] * f)
+                supports.append([load["seat"], load["foot"]])
+            if self.group is None:
+                strength = np.abs(A[:, :m.nu])
+                self.group = np.where(strength[self.trunk_rows].max(0) > strength[~self.trunk_rows].max(0),
+                                      "trunk and legs", "arms and hands")
+        a = np.array(activation) ** 2 * STEP
+        return {
+            "effort": float(a.sum()), "unmet_Nm": max(unmet), "unmet_total": float(np.sum(unmet) * STEP), "over_rad": over,
+            "effort_arms": float(a[:, self.group == "arms and hands"].sum()),
+            "effort_trunk": float(a[:, self.group == "trunk and legs"].sum()),
+            "com_travel_m": float(np.linalg.norm(np.ptp(np.array(com), 0))),
+            "seat_N": np.ptp(np.array(supports)[:, 0]).item() if supports else None,
+            "feet_N": np.ptp(np.array(supports)[:, 1]).item() if supports else None,
+            "feasible": max(unmet) <= UNMET and over <= OVER}
+
+    def cost(self, x, clamped):
+        r = self.judge(x, clamped)
+        if r["effort"] is None:
+            return 1e5 * (1 - r["reached"]) + 1e4, r
+        return r["effort"] + 50 * r["unmet_total"] + 1e3 * max(0.0, r["over_rad"] - OVER / 2), r
+
+    def check(self, x):
+        """Play the plan with the feedback controller; return the onsets."""
+        player = self.player(np.asarray(x), 0.002)
+        rows = player.play()
+        return {"onsets": [[self.body.keys[e.key], round(e.time, 4), round(e.velocity, 3)] for e in self.body.events if e.kind == "onset"],
+                "effort": float(rows[:, -1].sum() * 0.002), "unmet_Nm": player.unmet}
+
+
+def search(note, seconds, way, seed, budget=BUDGET):
+    began, leap = time.time(), Leap(note, seconds)
+    size = len(ARM) + (4 if way == "mobile" else 0)
+    scale = np.array([1.0] * len(ARM) + [0.1, 0.1, 0.1, 1.0])[:size]
+    limit = np.array([3.0] * len(ARM) + [0.6, 0.4, 0.6, 3.0])[:size]
+    start = np.zeros(size)
+    if way == "mobile":
+        start[len(ARM) + 1:len(ARM) + 3] = 0.05 * np.sign(note - START)
+    es = cma.CMAEvolutionStrategy(start / scale, 1.0, {
+        "seed": seed + 1, "popsize": 10, "verbose": -9, "bounds": [(-limit / scale).tolist(), (limit / scale).tolist()]})
+    best = (np.inf, None, None)
+    used = 0
+    while used < budget:
+        points = es.ask()
+        costs = []
+        for point in points:
+            value, result = leap.cost(point * scale, way == "clamped")
+            costs.append(value)
+            if value < best[0]:
+                best = (value, (point * scale).tolist(), result)
+        used += len(points)
+        es.tell(points, costs)
+    record = {"note": note, "distance_m": leap.body.keyboard.distance(START, note), "seconds": seconds, "way": way, "seed": seed, "searched": used,
+              "cost": best[0], "x": best[1], "result": best[2]}
+    if way != "clamped" and best[2]["effort"] is not None:
+        try:
+            record["played"] = leap.check(best[1])
+        except (FloatingPointError, ArithmeticError) as error:
+            record["played"] = {"error": str(error)}
+    record["wall_s"] = round(time.time() - began, 1)
+    return record
+
+
+def main(path):
+    path = Path(path)
+    label = lambda r: (r["note"], r["seconds"], r["way"], r["seed"])     # noqa: E731
+    done = {label(json.loads(line)) for line in path.read_text().splitlines()} if path.exists() else set()
+    jobs = [(d, t, w, s) for s in (0, 1) for t in TIMES for d in LEAPS for w in WAYS
+            if (d, t, w, s) not in done]
+    with ProcessPoolExecutor(int(os.environ.get("WORKERS", os.cpu_count()))) as pool, path.open("a") as out:
+        for future in as_completed([pool.submit(search, *job) for job in jobs]):
+            record = future.result()
+            out.write(json.dumps(record) + "\n")
+            out.flush()
+            print(label(record), record["result"], record.get("played"), record["wall_s"], flush=True)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

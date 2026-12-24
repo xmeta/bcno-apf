@@ -12,7 +12,7 @@ ROW_S = 0.002
 if __name__ == "__main__":
     sim = PianoHand(aim=(2,))
     player = Player(sim, [Stroke(2, 0.25, SPEED)], stiffness=5000.0, damping=110.0)
-    posture = {name: round(float(v), 6) for name, v in zip(player.names, player.plan(0.0))}
+    posture = {name: round(float(v), 6) for name, v in zip(player.names, player.plan(0.0)[0])}
     player.play(0.55)
     # Rounding changes the motion slightly, so the stored result is a replay of the rounded rows.
     rows = np.round(player.excitations, 3)
