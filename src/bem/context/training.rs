@@ -10,6 +10,8 @@ pub const DEFAULT_TRAINING_BUDGET: usize = 20_000_000;
 pub const DEFAULT_TRAINING_ITERATIONS: usize = 30;
 const LOCAL_TRANSITION_BUDGET: usize = 1_000_000;
 const PARTITION_STATE_CAP: usize = 10_000;
+// Maximum retained slot and graph vector capacities per training call.
+const CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrainingError {
@@ -225,6 +227,240 @@ struct FailureEvent {
     geometry: usize,
 }
 
+type Value = (f64, [[f64; 9]; 4]);
+
+// Cache only successful, immutable prepared-partition topology. Compact edge
+// conversion is checked: no assumptions about future feature ranges.
+struct Edge {
+    parent: u16,
+    target: u16,
+    phi: [u16; 9],
+}
+struct Layer {
+    c: u8,
+    states: u16,
+    edge_end: u32,
+    attempts: u32,
+}
+#[derive(Default)]
+struct Graph {
+    edges: Vec<Edge>,
+    layers: Vec<Layer>,
+    attempts: usize,
+}
+impl Graph {
+    fn bytes(&self) -> usize {
+        self.edges.capacity() * std::mem::size_of::<Edge>()
+            + self.layers.capacity() * std::mem::size_of::<Layer>()
+    }
+
+    // Preserve the traversal, first-insertion and floating merge order.
+    // Account for rejected trials as well as the stored successful edges.
+    fn replay(&self, weights: [[f64; 9]; 4], budget: &mut Budget) -> Value {
+        let mut layer = vec![(0., [[0.; 9]; 4])];
+        let mut start = 0;
+        for l in &self.layers {
+            let c = usize::from(l.c);
+            let mut next: Vec<Value> = Vec::with_capacity(usize::from(l.states));
+            budget.remaining -= l.attempts as usize;
+            budget.transitions += l.attempts as usize;
+            for e in &self.edges[start..l.edge_end as usize] {
+                let (z, mean) = layer[usize::from(e.parent)];
+                let mut m = mean;
+                for j in 0..9 {
+                    m[c][j] += f64::from(e.phi[j]);
+                }
+                let item = (
+                    z - e.phi
+                        .iter()
+                        .zip(weights[c])
+                        .map(|(&v, w)| f64::from(v) * w)
+                        .sum::<f64>(),
+                    m,
+                );
+                let i = usize::from(e.target);
+                if i == next.len() {
+                    next.push(item);
+                } else {
+                    merge_partition(&mut next[i], item);
+                }
+            }
+            debug_assert_eq!(next.len(), usize::from(l.states));
+            budget.states += next.len();
+            budget.peak_states = budget.peak_states.max(next.len());
+            layer = next;
+            start = l.edge_end as usize;
+        }
+        let mut values = layer.into_iter();
+        let mut result = values.next().expect("cached successful partition");
+        for v in values {
+            merge_partition(&mut result, v);
+        }
+        result
+    }
+}
+
+fn merge_partition(a: &mut Value, b: Value) {
+    let peak = a.0.max(b.0);
+    let x = (a.0 - peak).exp();
+    let y = (b.0 - peak).exp();
+    for c in 0..4 {
+        for j in 0..9 {
+            a.1[c][j] = (x * a.1[c][j] + y * b.1[c][j]) / (x + y);
+        }
+    }
+    a.0 = peak + (x + y).ln();
+}
+
+struct Record {
+    graph: Option<Graph>,
+    limit: usize,
+}
+
+// Geometric growth bounded by the remaining requested capacity and checked
+// against actual retained Vec capacity. Reallocation can temporarily allocate
+// both old and new buffers; allocator overhead, DP workspace and RSS are not
+// included. Drop the whole candidate on allocation/conversion/cap failure.
+fn room<T>(v: &mut Vec<T>, remaining: usize) -> bool {
+    if v.len() < v.capacity() {
+        return true;
+    }
+    let size = std::mem::size_of::<T>();
+    let additional = (remaining / size).min(v.capacity().max(4));
+    additional > 0 && v.try_reserve_exact(additional).is_ok()
+}
+
+impl Record {
+    fn edge(&mut self, parent: usize, target: usize, phi: [i64; 9]) {
+        let Some(g) = self.graph.as_mut() else {
+            return;
+        };
+        let (Ok(parent), Ok(target)) = (u16::try_from(parent), u16::try_from(target)) else {
+            self.graph = None;
+            return;
+        };
+        let mut compact = [0; 9];
+        for (out, v) in compact.iter_mut().zip(phi) {
+            let Ok(v) = u16::try_from(v) else {
+                self.graph = None;
+                return;
+            };
+            *out = v;
+        }
+        let available = self.limit.saturating_sub(g.bytes());
+        if !room(&mut g.edges, available) || g.bytes() > self.limit {
+            self.graph = None;
+            return;
+        }
+        g.edges.push(Edge {
+            parent,
+            target,
+            phi: compact,
+        });
+    }
+
+    fn layer(&mut self, c: usize, states: usize, attempts: usize) {
+        let Some(g) = self.graph.as_mut() else {
+            return;
+        };
+        let (Ok(c), Ok(states), Ok(attempts), Ok(edge_end)) = (
+            u8::try_from(c),
+            u16::try_from(states),
+            u32::try_from(attempts),
+            u32::try_from(g.edges.len()),
+        ) else {
+            self.graph = None;
+            return;
+        };
+        let available = self.limit.saturating_sub(g.bytes());
+        if !room(&mut g.layers, available) || g.bytes() > self.limit {
+            self.graph = None;
+            return;
+        }
+        g.attempts += attempts as usize;
+        g.layers.push(Layer {
+            c,
+            states,
+            edge_end,
+            attempts,
+        });
+    }
+}
+
+enum Slot {
+    New,
+    Disabled,
+    Ready(Graph),
+}
+
+// Only one immutable prepared input is associated with the cache. Ordinals
+// enumerate the same free/reference/hand partitions on every complete
+// objective evaluation. Nothing persists across separate training calls.
+struct Cache<'a> {
+    scores: &'a [PreparedScore],
+    slots: Vec<Slot>,
+    bytes: usize,
+    limit: usize,
+}
+impl<'a> Cache<'a> {
+    fn new(scores: &'a [PreparedScore], limit: usize) -> Option<Self> {
+        let count = scores.iter().try_fold(0usize, |n, s| {
+            n.checked_add(s.references.len().checked_add(1)?.checked_mul(2)?)
+        })?;
+        if count.checked_mul(std::mem::size_of::<Slot>())? > limit {
+            return None;
+        }
+        let mut slots = Vec::new();
+        slots.try_reserve_exact(count).ok()?;
+        let bytes = slots.capacity() * std::mem::size_of::<Slot>();
+        if bytes > limit {
+            return None;
+        }
+        slots.resize_with(count, || Slot::New);
+        Some(Self {
+            scores,
+            slots,
+            bytes,
+            limit,
+        })
+    }
+
+    fn partition(
+        &mut self,
+        slot: usize,
+        notes: &[Note],
+        pins: &[Option<usize>],
+        clock: &Clock,
+        w: [[f64; 9]; 4],
+        budget: &mut Budget,
+    ) -> Result<Value, TrainingError> {
+        match &self.slots[slot] {
+            Slot::Ready(g) if budget.remaining >= g.attempts => {
+                return Ok(g.replay(w, budget));
+            }
+            // A partial evaluation must take the old path to preserve the
+            // failure, transition and state counters at the exact cutoff.
+            Slot::Ready(_) | Slot::Disabled => {
+                return partition_limited_impl(notes, pins, clock, w, budget);
+            }
+            Slot::New => {}
+        }
+        let mut record = Record {
+            graph: Some(Graph::default()),
+            limit: self.limit - self.bytes,
+        };
+        let out = partition_recorded(notes, pins, clock, w, budget, &mut None, Some(&mut record));
+        self.slots[slot] = Slot::Disabled;
+        if out.is_ok() {
+            if let Some(g) = record.graph {
+                self.bytes += g.bytes();
+                self.slots[slot] = Slot::Ready(g);
+            }
+        }
+        out
+    }
+}
+
 fn partition_diagnostic(
     notes: &[Note],
     pins: &[Option<usize>],
@@ -232,6 +468,18 @@ fn partition_diagnostic(
     weights: [[f64; 9]; 4],
     budget: &mut Budget,
     failure: &mut Option<FailureEvent>,
+) -> Result<Value, TrainingError> {
+    partition_recorded(notes, pins, clock, weights, budget, failure, None)
+}
+
+fn partition_recorded(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: [[f64; 9]; 4],
+    budget: &mut Budget,
+    failure: &mut Option<FailureEvent>,
+    mut record: Option<&mut Record>,
 ) -> Result<(f64, [[f64; 9]; 4]), TrainingError> {
     *failure = None;
     if !valid_schedule(notes, pins, clock, MAX_NOTES)
@@ -245,17 +493,6 @@ fn partition_diagnostic(
     let mut local = LOCAL_TRANSITION_BUDGET;
     let mut layer = vec![(State::default(), (0., [[0.; 9]; 4]))];
     let (mut start, mut prev) = (0, 0);
-    fn merge(a: &mut (f64, [[f64; 9]; 4]), b: (f64, [[f64; 9]; 4])) {
-        let peak = a.0.max(b.0);
-        let x = (a.0 - peak).exp();
-        let y = (b.0 - peak).exp();
-        for c in 0..4 {
-            for j in 0..9 {
-                a.1[c][j] = (x * a.1[c][j] + y * b.1[c][j]) / (x + y);
-            }
-        }
-        a.0 = peak + (x + y).ln();
-    }
     while start < notes.len() {
         let on = notes[start].on;
         let end = start + notes[start..].partition_point(|n| n.on == on);
@@ -270,7 +507,8 @@ fn partition_diagnostic(
         let mut next: Vec<(State, (f64, [[f64; 9]; 4]))> = Vec::new();
         let prior_states = layer.len();
         let (mut occupied, mut geometry) = (0, 0);
-        for (old, (z, mean)) in layer {
+        let before = budget.transitions;
+        for (parent, (old, (z, mean))) in layer.into_iter().enumerate() {
             for &fs in &candidates {
                 if budget.remaining == 0 || local == 0 {
                     return Err(TrainingError::TransitionLimit);
@@ -304,10 +542,16 @@ fn partition_diagnostic(
                     );
                     if let Some(&i) = indices.get(&state) {
                         let i: usize = i;
-                        merge(&mut next[i].1, item);
+                        merge_partition(&mut next[i].1, item);
+                        if let Some(r) = record.as_deref_mut() {
+                            r.edge(parent, i, phi);
+                        }
                     } else {
                         if next.len() >= PARTITION_STATE_CAP {
                             return Err(TrainingError::StateLimit);
+                        }
+                        if let Some(r) = record.as_deref_mut() {
+                            r.edge(parent, next.len(), phi);
                         }
                         indices.insert(state, next.len());
                         next.push((state, item));
@@ -329,6 +573,9 @@ fn partition_diagnostic(
             });
             return Err(TrainingError::Infeasible);
         }
+        if let Some(r) = record.as_deref_mut() {
+            r.layer(c, next.len(), budget.transitions - before);
+        }
         layer = next;
         prev = on;
         start = end;
@@ -336,15 +583,24 @@ fn partition_diagnostic(
     let mut values = layer.into_iter().map(|(_, v)| v);
     let mut result = values.next().ok_or(TrainingError::Infeasible)?;
     for v in values {
-        merge(&mut result, v);
+        merge_partition(&mut result, v);
     }
     Ok(result)
 }
 
+#[cfg(test)]
 fn objective(
     scores: &[PreparedScore],
     w: [[f64; 9]; 4],
     budget: &mut Budget,
+) -> Result<Value, TrainingError> {
+    objective_cached(scores, w, budget, None)
+}
+fn objective_cached(
+    scores: &[PreparedScore],
+    w: [[f64; 9]; 4],
+    budget: &mut Budget,
+    mut cache: Option<&mut Cache<'_>>,
 ) -> Result<(f64, [[f64; 9]; 4]), TrainingError> {
     if scores.is_empty()
         || w.iter()
@@ -353,6 +609,21 @@ fn objective(
     {
         return Err(TrainingError::InvalidInput);
     }
+    // Fail closed to the uncached implementation for a different prepared
+    // slice, even if it happens to have the same partition counts.
+    if cache.as_ref().is_some_and(|c| !std::ptr::eq(c.scores, scores)) {
+        cache = None;
+    }
+    let mut slot = 0usize;
+    let mut partition = |notes: &[Note], pins: &[Option<usize>], clock: &Clock, w, budget: &mut Budget| {
+        let index = slot;
+        slot += 1;
+        if let Some(c) = cache.as_deref_mut() {
+            c.partition(index, notes, pins, clock, w, budget)
+        } else {
+            partition_limited_impl(notes, pins, clock, w, budget)
+        }
+    };
     let n = scores.len() as f64;
     let mut loss = 0.;
     let mut grad = [[0.; 9]; 4];
@@ -362,7 +633,7 @@ fn objective(
         for hand in 0..2 {
             let pins = vec![None; score.notes[hand].len()];
             let (z, mean) =
-                partition_limited_impl(&score.notes[hand], &pins, &score.clock, w, budget)?;
+                partition(&score.notes[hand], &pins, &score.clock, w, budget)?;
             free_z += z;
             for c in 0..4 {
                 for j in 0..9 {
@@ -374,7 +645,7 @@ fn objective(
             let mut z = 0.;
             let mut mean = [[0.; 9]; 4];
             for hand in 0..2 {
-                let (hand_z, hand_mean) = partition_limited_impl(
+                let (hand_z, hand_mean) = partition(
                     &score.notes[hand],
                     &score.references[0][hand],
                     &score.clock,
@@ -395,7 +666,7 @@ fn objective(
                 let mut z = 0.;
                 let mut mean = [[0.; 9]; 4];
                 for hand in 0..2 {
-                    let (hand_z, hand_mean) = partition_limited_impl(
+                    let (hand_z, hand_mean) = partition(
                         &score.notes[hand],
                         &reference[hand],
                         &score.clock,
@@ -642,17 +913,26 @@ pub fn train_with_limits(
     transition_budget: usize,
     iteration_limit: usize,
 ) -> Result<TrainingOutcome, TrainingError> {
+    train_with_cache_limit(scores, transition_budget, iteration_limit, CACHE_BYTES)
+}
+fn train_with_cache_limit(
+    scores: &[TrainingScore],
+    transition_budget: usize,
+    iteration_limit: usize,
+    cache_bytes: usize,
+) -> Result<TrainingOutcome, TrainingError> {
     if iteration_limit == 0 {
         return Err(TrainingError::InvalidInput);
     }
     let prepared = prepare_scores(scores)?;
     let data_id = data_id_prepared(&prepared);
+    let mut cache = Cache::new(&prepared, cache_bytes);
     let mut budget = Budget {
         remaining: transition_budget,
         ..Default::default()
     };
     let mut w = [DEFAULT.map(|v| v as f64 / 10.); 4];
-    let mut current = objective(&prepared, w, &mut budget)?;
+    let mut current = objective_cached(&prepared, w, &mut budget, cache.as_mut())?;
     let initial = current.0;
     let mut updates = 0;
     let mut stop = StopReason::IterationLimit;
@@ -663,7 +943,7 @@ pub fn train_with_limits(
             let candidate = std::array::from_fn(|c| {
                 std::array::from_fn(|j| (w[c][j] - step * current.1[c][j]).clamp(0., 10.))
             });
-            let next = match objective(&prepared, candidate, &mut budget) {
+            let next = match objective_cached(&prepared, candidate, &mut budget, cache.as_mut()) {
                 Ok(v) => v,
                 Err(TrainingError::TransitionLimit) => {
                     stop = StopReason::Budget;
@@ -700,7 +980,12 @@ pub fn train_with_limits(
         remaining: DEFAULT_TRAINING_BUDGET,
         ..Default::default()
     };
-    let quantized_objective = objective(&prepared, dequantized, &mut quantized_budget)?.0;
+    let quantized_objective = objective_cached(
+        &prepared,
+        dequantized,
+        &mut quantized_budget,
+        cache.as_mut(),
+    )?.0;
     let resources = |b: Budget| TrainingResources {
         transitions: b.transitions,
         states: b.states,
@@ -1606,5 +1891,214 @@ mod tests {
         assert_eq!(a.resources, b.resources);
         assert_eq!(a.quantized_resources, b.quantized_resources);
         assert_eq!(a.data_id, b.data_id);
+    }
+}
+
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    fn equal_value(a: &Value, b: &Value) -> bool {
+        a.0.to_bits() == b.0.to_bits()
+            && a.1.iter().flatten().zip(b.1.iter().flatten())
+                .all(|(x, y)| x.to_bits() == y.to_bits())
+    }
+
+    fn budget(limit: usize) -> Budget {
+        Budget { remaining: limit, ..Default::default() }
+    }
+
+    fn counts(b: Budget) -> (usize, usize, usize, usize) {
+        (b.remaining, b.transitions, b.states, b.peak_states)
+    }
+
+    fn fixture(n: usize, form: usize, complete: bool) -> TrainingScore {
+        let clock = Clock { divisions: 480, ..Default::default() };
+        // Abstract constraints: isolated, held, or two concurrent intervals.
+        let notes = (0..n).map(|i| {
+            let (on, off, p) = match form {
+                0 => (i * 3, i * 3 + 1, 60 + (i % 5) as i32),
+                1 => (i * 2, i * 2 + 3, 60 + (i % 3) as i32),
+                _ => (i / 2 * 4, i / 2 * 4 + 2, 60 + (i % 2 * 4) as i32),
+            };
+            Note { p, on: on as i32, off: off as i32 }
+        }).collect::<Vec<_>>();
+        let reference = (0..notes.len()).map(|i| {
+            if i == 0 || form == 0 && i % 5 == 0 { Some(0) } else { None }
+        }).collect::<Vec<_>>();
+        let references = if complete {
+            vec![[vec![Some(0); n], vec![]], [vec![Some(4); n], vec![]]]
+        } else {
+            vec![[reference, vec![]]]
+        };
+        TrainingScore { notes: [notes, vec![]], clock, references }
+    }
+
+    fn panel() -> Vec<TrainingScore> {
+        vec![fixture(128, 0, false), fixture(128, 1, false),
+             fixture(128, 2, false), fixture(56, 0, true)]
+    }
+
+    fn retained(c: &Cache<'_>) -> usize {
+        c.slots.capacity() * std::mem::size_of::<Slot>()
+            + c.slots.iter().map(|s| match s {
+                Slot::Ready(g) => g.bytes(),
+                _ => 0,
+            }).sum::<usize>()
+    }
+
+    #[test]
+    fn cache_objective_gradient_and_budget_parity() {
+        let prepared = prepare_scores(&panel()).unwrap();
+        let mut cache = Cache::new(&prepared, CACHE_BYTES).unwrap();
+        let mut initial = budget(2_000_000);
+        objective_cached(&prepared, [[0.; 9]; 4], &mut initial, Some(&mut cache)).unwrap();
+        let need = initial.transitions;
+        assert!(cache.slots.iter().all(|s| matches!(s, Slot::Ready(_))));
+        assert_eq!(retained(&cache), cache.bytes);
+        assert!(cache.bytes <= cache.limit);
+
+        let mut rng = 17u32;
+        let mut rand = |n: u32| {
+            rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+            rng % n
+        };
+        let mut w = [[0.; 9]; 4];
+        for _ in 0..12 {
+            w = std::array::from_fn(|_| std::array::from_fn(|_| rand(101) as f64 / 10.));
+            for cap in [0, 1, 10, 100, 1000, need - 1, need, need + 1, 1_000_000] {
+                let mut a = budget(cap);
+                let mut b = a;
+                let x = objective_cached(&prepared, w, &mut a, None);
+                let y = objective_cached(&prepared, w, &mut b, Some(&mut cache));
+                assert_eq!(x, y);
+                if let (Ok(x), Ok(y)) = (x, y) {
+                    assert!(equal_value(&x, &y));
+                }
+                assert_eq!(counts(a), counts(b));
+            }
+        }
+        let mut had_disabled = false;
+        for cap in [0, 1, 128, 512, 1024, 4096, 65536, CACHE_BYTES] {
+            let mut a = budget(2_000_000);
+            let mut b = a;
+            let mut cache = Cache::new(&prepared, cap);
+            let x = objective_cached(&prepared, w, &mut a, None).unwrap();
+            let y = objective_cached(&prepared, w, &mut b, cache.as_mut()).unwrap();
+            assert!(equal_value(&x, &y));
+            assert_eq!(counts(a), counts(b));
+            if let Some(c) = &cache {
+                assert_eq!(retained(c), c.bytes);
+                assert!(c.bytes <= cap);
+                had_disabled |= c.slots.iter().any(|s| matches!(s, Slot::Disabled));
+            }
+        }
+        assert!(had_disabled);
+    }
+
+    #[test]
+    fn cache_training_full_outcome_parity() {
+        let tiny = [fixture(16, 0, false), fixture(16, 1, false),
+                    fixture(16, 2, false), fixture(12, 0, true)];
+        let check = |a: Result<TrainingOutcome, TrainingError>,
+                     b: Result<TrainingOutcome, TrainingError>| {
+            assert_eq!(a, b);
+            if let (Ok(a), Ok(b)) = (a, b) {
+                assert_eq!([a.initial_objective.to_bits(), a.final_objective.to_bits(),
+                            a.quantized_objective.to_bits(), a.projected_residual.to_bits()],
+                           [b.initial_objective.to_bits(), b.final_objective.to_bits(),
+                            b.quantized_objective.to_bits(), b.projected_residual.to_bits()]);
+            }
+        };
+        for n in [1, 2, 4] {
+            for b in [0, 1, 100, 1000, 10000, 100000, 1000000] {
+                for iterations in [1, 3] {
+                    let old = train_with_cache_limit(&tiny[..n], b, iterations, 0);
+                    for mem in [512, 8192, CACHE_BYTES] {
+                        let new = train_with_cache_limit(&tiny[..n], b, iterations, mem);
+                        check(old.clone(), new);
+                    }
+                }
+            }
+        }
+        let panels = panel();
+        let old = train_with_cache_limit(&panels, 2_000_000, 8, 0);
+        assert!(old.is_ok());
+        check(old, train_with_limits(&panels, 2_000_000, 8));
+    }
+
+    #[test]
+    fn cache_rejects_other_prepared_identity() {
+        let mut a = fixture(16, 0, false);
+        let first = prepare_scores(&[a.clone()]).unwrap();
+        a.notes[0][0].p += 2;
+        a.clock.divisions = 960;
+        a.references[0][0][0] = Some(4);
+        let second = prepare_scores(&[a]).unwrap();
+        let mut cache = Cache::new(&first, CACHE_BYTES).unwrap();
+        let w = [[0.3; 9]; 4];
+        objective_cached(&first, w, &mut budget(1_000_000), Some(&mut cache)).unwrap();
+        let stored = cache.bytes;
+        let mut a = budget(1_000_000);
+        let mut b = a;
+        let old = objective_cached(&second, w, &mut a, None).unwrap();
+        let mismatched = objective_cached(&second, w, &mut b, Some(&mut cache)).unwrap();
+        assert!(equal_value(&old, &mismatched));
+        assert_eq!(counts(a), counts(b));
+        assert_eq!(cache.bytes, stored);
+    }
+
+    #[test]
+    fn cache_discards_partial_graphs_and_failed_partition() {
+        for (parent, phi) in [(usize::MAX, [0; 9]), (0, [-1; 9]),
+                              (0, [i64::from(u16::MAX) + 1; 9])] {
+            let mut r = Record { graph: Some(Graph::default()), limit: CACHE_BYTES };
+            r.edge(parent, 0, phi);
+            assert!(r.graph.is_none());
+        }
+        let mut r = Record { graph: Some(Graph::default()), limit: 1 };
+        r.edge(0, 0, [0; 9]);
+        assert!(r.graph.is_none());
+
+        let score = TrainingScore {
+            notes: [vec![Note { p: 21, on: 0, off: 1 }, Note { p: 108, on: 0, off: 1 }], vec![]],
+            clock: Clock { divisions: 480, ..Default::default() },
+            references: vec![[vec![Some(0), None], vec![]]],
+        };
+        let scores = prepare_scores(&[score]).unwrap();
+        let mut cache = Cache::new(&scores, CACHE_BYTES).unwrap();
+        let w = [[0.; 9]; 4];
+        let mut a = budget(1_000_000);
+        assert_eq!(objective_cached(&scores, w, &mut a, Some(&mut cache)), Err(TrainingError::Infeasible));
+        assert!(matches!(cache.slots[0], Slot::Disabled));
+        assert_eq!(retained(&cache), cache.bytes);
+        let mut a = budget(1);
+        let mut b = a;
+        assert_eq!(objective_cached(&scores, w, &mut a, Some(&mut cache)), Err(TrainingError::TransitionLimit));
+        assert_eq!(objective_cached(&scores, w, &mut b, None), Err(TrainingError::TransitionLimit));
+        assert_eq!(counts(a), counts(b));
+    }
+
+    // Optional measurement only; no timing assertion or new CI runner.
+    // Compare fresh test processes with BCNO_CRF_CACHE_MODE=old or new.
+    #[test]
+    #[ignore = "optional synthetic timing profile"]
+    fn cache_training_profile() {
+        let mode = std::env::var("BCNO_CRF_CACHE_MODE").unwrap_or_else(|_| "new".into());
+        let limit = match mode.as_str() {
+            "old" => 0,
+            "new" => CACHE_BYTES,
+            _ => panic!("expected old or new"),
+        };
+        let panels = panel();
+        let start = std::time::Instant::now();
+        let outcome = train_with_cache_limit(&panels, 2_000_000, 8, limit).unwrap();
+        println!("{mode} duration {:?} outcome {outcome:?}", start.elapsed());
+        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+            for line in status.lines().filter(|x| x.starts_with("VmHWM:")) {
+                println!("{line}");
+            }
+        }
     }
 }
