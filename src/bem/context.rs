@@ -424,10 +424,7 @@ fn contextual_exact_matches_enumeration() {
                 );
                 if weights == [DEFAULT; 4] {
                     let plan = solve(&notes, &pins, &clock, None, weights).unwrap();
-                    assert_eq!(
-                        Some((cost(plan.features, DEFAULT), plan.path)),
-                        best.map(|(c, p)| (c, p))
-                    );
+                    assert_eq!(Some((cost(plan.features, DEFAULT), plan.path)), best);
                 }
             }
         }

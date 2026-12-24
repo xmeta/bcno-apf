@@ -768,13 +768,13 @@ fn check_score_with_budget(score: &TrainingScore, limit: usize) -> Result<(), St
             }
         })
     };
-    for hand in 0..2 {
-        let free = vec![None; score.notes[hand].len()];
+    for (hand, notes) in score.notes.iter().enumerate() {
+        let free = vec![None; notes.len()];
         check(hand, &free, "free")?;
     }
     for (index, reference) in score.references.iter().enumerate() {
-        for hand in 0..2 {
-            check(hand, &reference[hand], &format!("reference {}", index + 1))?;
+        for (hand, pins) in reference.iter().enumerate() {
+            check(hand, pins, &format!("reference {}", index + 1))?;
         }
     }
     Ok(())
