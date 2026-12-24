@@ -8,7 +8,8 @@ plays the note. Only notes with a finger label teach or score a hand; others are
     python evaluation/hand_model.py train PIANOVAM LABELS works.json model.hands
 
 `run` compares on folds; `train` fits every recording marked for training and writes the
-model that `--hand-model` reads (format BEM-1-hands-v1, src/bem/hands.rs).
+model that `--hand-model` reads (format BEM-1-hands-v1, src/bem/hands.rs), with a record of
+its training next to it (training_record.py).
 
 Folds and works.json are those of encoder_study.py. Every number of `--hand-model` and
 `--auto-hands` comes from the hands in the CLI's output. The raw network reads the same
@@ -32,6 +33,7 @@ import torch
 from torch import nn
 
 import recurrent_model
+import training_record
 from encoder_study import folds, interval, load
 from recurrent_model import CHORD, read_notes, text, weights
 from window_model import INPUTS, encode
@@ -236,9 +238,13 @@ def main():
     works = json.loads(options.works.read_text(encoding="utf-8"))
     data = load(options.pianovam, options.labels, works)
     if options.command == "train":
-        with options.out.open("x") as f, ProcessPoolExecutor(options.jobs) as pool:
-            fits = [pool.submit(train, list(data.values()), s, options.epochs) for s in options.seeds]
-            f.write(dump([fit.result() for fit in fits]))
+        def make():
+            with ProcessPoolExecutor(options.jobs) as pool:
+                fits = [pool.submit(train, list(data.values()), s, options.epochs)
+                        for s in options.seeds]
+                return dump([fit.result() for fit in fits]), training_record.about(
+                    data, options.works, works, seeds=options.seeds, epochs=options.epochs)
+        training_record.save(options.out, make)
         return
     counts = {}
     with ProcessPoolExecutor(options.jobs) as pool:

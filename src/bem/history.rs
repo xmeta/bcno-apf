@@ -97,6 +97,7 @@ pub enum Learned {
     History(History),
     Window(super::window::Window),
     Recurrent(super::recurrent::Recurrent),
+    Networks(super::networks::Networks),
 }
 impl Learned {
     pub fn decode(text: &str) -> Option<Self> {
@@ -106,6 +107,7 @@ impl Learned {
             super::recurrent::FORMAT => {
                 super::recurrent::Recurrent::decode(lines).map(Self::Recurrent)
             }
+            super::networks::FORMAT => super::networks::Networks::decode(lines).map(Self::Networks),
             _ => History::decode(text).map(Self::History),
         }
     }
@@ -113,6 +115,7 @@ impl Learned {
     pub(super) fn potentials<'a>(
         &'a self,
         notes: &'a [Note],
+        other: &[Note],
         pins: &[Option<usize>],
         clock: &Clock,
     ) -> Result<Potentials<'a>, String> {
@@ -120,6 +123,7 @@ impl Learned {
             Self::History(h) => Source::Tables(h),
             Self::Window(w) => w.source(notes, clock)?,
             Self::Recurrent(r) => r.source(notes, pins, clock)?,
+            Self::Networks(n) => n.source(notes, other, pins, clock)?,
         };
         Ok(Potentials { notes, source })
     }
@@ -353,7 +357,16 @@ mod tests {
                 .collect();
             notes.sort_by_key(|n| (n.on, n.p));
             let solve = |pins: &[Option<usize>]| {
-                solve_history(&notes, pins, &clock, None, DEFAULT, false, Some(&model)).ok()
+                solve_history(
+                    &notes,
+                    pins,
+                    &clock,
+                    None,
+                    DEFAULT,
+                    false,
+                    Some((&model, &[])),
+                )
+                .ok()
             };
             // Pinning every finger scores that single path.
             let best = (0..625usize)
@@ -383,8 +396,15 @@ mod tests {
             // A beam wide enough to keep every state forces the general search.
             let solve = |width| {
                 let clock = Clock::default();
-                let found =
-                    solve_history(&notes, &pins, &clock, width, DEFAULT, false, Some(&model));
+                let found = solve_history(
+                    &notes,
+                    &pins,
+                    &clock,
+                    width,
+                    DEFAULT,
+                    false,
+                    Some((&model, &[])),
+                );
                 found.map(|p| (p.total_cost, p.path)).unwrap()
             };
             assert_eq!(solve(None), solve(Some(1 << 20)), "case {case}");

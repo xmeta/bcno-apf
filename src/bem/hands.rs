@@ -69,7 +69,7 @@ impl Hands {
         let x: Vec<_> = (0..notes.len()).map(|t| inputs(notes, &ms, t)).collect();
         let mut odds = vec![[0f32; 1]; notes.len()];
         for member in &self.members {
-            member.score(&x, self.sizes.hidden, &mut odds)?;
+            member.score(x.as_flattened(), &self.sizes, &mut odds)?;
         }
         let odds: Vec<f64> = odds.iter().map(|o| f64::from(o[0])).collect();
         let mut left: Vec<bool> = odds.iter().map(|&o| o > 0.).collect();

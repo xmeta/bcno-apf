@@ -20,5 +20,5 @@ jobs:
           python-version: "3.13"
       - run: pip install numpy==2.5.5 torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
       - run: cargo build --locked --release
-      - run: BCNO_BIN="$PWD/../target/release/bcno-apf" python -B -m unittest -v test_window test_recurrent test_encoder_study test_hand_model test_elise_labels test_elise_compare test_for_elise test_third_test
+      - run: BCNO_BIN="$PWD/../target/release/bcno-apf" python -B -m unittest -v test_window test_recurrent test_encoder_study test_hand_model test_sky_piano test_training_record test_elise_labels test_elise_compare test_for_elise test_third_test
         working-directory: evaluation

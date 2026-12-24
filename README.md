@@ -26,7 +26,7 @@ cargo run --release -- examples/scale.musicxml scale-fingered.musicxml
 | 両手の同時割り当て（`--auto-hands`） | MusicXML、MXL、MIDI | JSON、MusicXML、MXL（MIDI入力はJSONのみ） | 音ごとに両手から選ぶ（`--two-parts` 可） | `--left`、`--split-midi`、`--classic`、`--strict`、`--relaxation-report`、`--context-model`、`--repair-staff-overlaps` | 実験的 |
 
 - MIDI入力（実験的）は BEM-1 と固定手BEM-2 に対応します。BEM-1では `--left`、`--split-midi N`、`--hand-model FILE`、`--auto-hands`、BEM-2では `--left` または `--split-midi N` が必要です。出力は `.json` だけです。
-- `--history-model` に渡せるのは、`train-history` で学習した指の移り方の統計、`evaluation/window_model.py` で学習した前後4音のネット、`evaluation/recurrent_model.py` で学習した曲全体の再帰型ネットです。
+- `--history-model` に渡せるのは、`train-history` で学習した指の移り方の統計、`evaluation/window_model.py` で学習した前後4音のネット、`evaluation/recurrent_model.py` で学習した曲全体の再帰型ネット、`evaluation/encoder_study.py` で学習した2種類のネットの平均です。
 - `--allow-reattack`、`--cross-weight`、`--adaptive-beam` は `--auto-hands` が必要です。`--adaptive-beam` と `--beam` は併用できません。
 - 譜表の重なりの修復（`--repair-staff-overlaps`）は譜表による割り当てでだけ使えます。`--left`、`--split-midi`、`--two-parts`、`--auto-hands`、`--classic`、MIDI入力とは併用できません。
 - MusicXML の出力は、出力ファイル名が `.mxl` で終わると圧縮MXL、それ以外では非圧縮で書き出します。MusicXML/MXL入力での `--auto-hands` は `.json` ならJSON、`.musicxml`・`.xml`・`.mxl` なら楽譜を書き出します。既存ファイルは上書きしません。
@@ -40,6 +40,7 @@ cargo run --release -- examples/scale.musicxml scale-fingered.musicxml
 | `train-context` | 指番号付きの MusicXML、MXL | BEM-2 のモデル | 譜表のみ | `--context-model`（実験的） |
 | `train-history` | 指番号付きの MusicXML、MXL | 指の移り方の統計 | 譜表のみ | `--history-model`（実験的） |
 | `evaluation/window_model.py`、`evaluation/recurrent_model.py` | 評価用データ（Python、numpy と torch が必要） | ニューラルネット | — | `--history-model`（実験的） |
+| `evaluation/encoder_study.py` | 同上 | 2種類のニューラルネットの平均 | — | `--history-model`（実験的） |
 | `evaluation/hand_model.py` | 同上 | 左右の手を選ぶニューラルネット | — | `--hand-model`（実験的） |
 
 ### 補助
@@ -130,7 +131,7 @@ bcno-apf input.mxl output.mxl --hand-model model.hands
 - 曲全体の音を読む双方向LSTMが、音ごとに左手で弾く確率を求めます。決めた手で、通常の固定手と同じように左右別に運指を解きます。`--strict`、`--relaxation-report`、`--history-model` も同じように使えます。
 - 同時に打つ音が片手に6鍵以上、または15半音を超えて集まった場合は、確率の損失が最も小さい分け方に直します。両手でも弾けない和音はそのまま残します。直すのは同時の打鍵だけで、保持音との組み合わせは見ません。両手の衝突も検査しません。
 - MusicXMLでは譜表を使わずに手を決めます。譜表と声部は変えず、指番号と一緒に独自の other-technical マーカー（`bcno-apf:hand=left/right`）を書きます。このマーカーが既にある楽譜は拒否します。
-- モデルはリポジトリに含めていません。`evaluation/hand_model.py` で学習します。比較の結果は [evaluation/hands.md](evaluation/hands.md) にあります。
+- モデルはリポジトリに含めていません。`evaluation/hand_model.py` で学習します。比較の結果は [evaluation/hands.md](evaluation/hands.md)、別のデータ6曲での採点は [evaluation/sky_piano.md](evaluation/sky_piano.md) にあります。
 
 ### 両手の同時割り当て（実験的）
 
@@ -265,6 +266,13 @@ cargo run --release -- train-context model.bem2 piece1.musicxml --next piece2.mu
 
     python evaluation/recurrent_model.py PIANOVAM FOR_ELISE works.json model.recurrent
     bcno-apf input.musicxml output.musicxml --history-model model.recurrent
+
+再帰型ネットと、Transformerに畳み込みを加えたネットを平均すると、交差検証での一致率がさらに少し上がります。後者は反対の手の音も見ます。差は小さく、本体の出力で77.5%から77.7%です（95%区間 +0.1〜+0.3ポイント）。1,000音の処理には約0.44秒かかり、再帰型ネットだけの約1.8倍です。
+
+    python evaluation/encoder_study.py fit PIANOVAM LABELS works.json lstm.network --encoder lstm
+    python evaluation/encoder_study.py fit PIANOVAM LABELS works.json mixed.network --encoder mixed --across --width 128 --epochs 10 --rate 1e-3 --warm 200
+    python evaluation/encoder_study.py join model.networks lstm.network mixed.network
+    bcno-apf input.musicxml output.musicxml --history-model model.networks
 
 第2回最終テストの一致率は次のとおりです（演奏どおりの打鍵時刻）。採点前に規則を固定し、1回だけ採点しましたが、入力の期待値ハッシュと対象の完全な一覧を事前に固定していなかったため、確証的な検定ではなく事後の記述的な結果として扱います。
 

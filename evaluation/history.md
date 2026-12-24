@@ -262,7 +262,9 @@ is in [second_test.md](second_test.md).
 
 Does a Transformer do better than the LSTM? [encoder_study.py](encoder_study.py) swaps
 only the encoder and keeps the inputs, CRF, loss and data. Networks alone, without BEM-1,
-seed 0, on four folds of 221 recordings that share no work and no FürElise pianist:
+seed 0, on four folds of 221 recordings that share no work and no FürElise pianist.
+**This is a historical comparison, not verified:** only the LSTM was run again with a record of
+its notes, labels and folds. The Transformers of this table were run before such records existed.
 
 | Encoder | Parameters | PianoVAM, 317,063 labels | FürElise, 266,807 labels | Lead over the LSTM, all labels |
 |---|---:|---:|---:|---:|
@@ -277,6 +279,53 @@ alone, although they trained for 10 epochs against 6. Averaging two networks hel
 whether it helps more than two LSTMs is not settled by this table. Settings of the
 Transformers were set once, not searched. The folds and recordings differ from the table
 above, so compare only within this one.
+
+### Two kinds of network in the CLI
+
+    python evaluation/encoder_study.py run PIANOVAM LABELS works.json OUT --encoder lstm --name lstm-0
+    python evaluation/encoder_study.py run PIANOVAM LABELS works.json OUT --encoder mixed --across --width 128 --epochs 10 --rate 1e-3 --warm 200 --name mixacross-0
+    python evaluation/encoder_study.py cli PIANOVAM LABELS works.json OUT BINARY lstm-0 lstm-0+lstm-1 lstm-0+mixacross-0
+
+The format `BEM-1-networks-v1` ([networks.rs](../src/bem/networks.rs)) holds LSTMs and
+graph Transformers with convolution, and averages their finger probabilities. With
+`--across` a network also reads the two notes the other hand struck last and the next two.
+On the same folds, networks alone, all 583,870 labels:
+
+| Networks | Agreement | Lead over the LSTM |
+|---|---:|---:|
+| LSTM | 76.2% | |
+| Graph Transformer with convolution and the other hand | 76.6% | -0.1 to +0.7 |
+| two LSTMs | 76.5% | +0.2 to +0.4 |
+| LSTM and that Transformer, the chosen pair | 77.3% | +0.8 to +1.3 |
+
+Each run of this table recorded its notes, labels, works and folds, and `report` refuses runs
+that differ in any of them. The LSTM of seed 0 and the Transformer were trained a second
+time for that record; both gave the networks or probabilities of the first run bit for bit.
+
+Two other pairs were compared in runs without such a record, so their figures are historical and not
+verified: the LSTM with the Transformer that does not read the other hand (77.0%), and
+both networks with the other hand (77.3%).
+
+BEM-1's own terms already make up for part of the pair's lead. Fingers
+of the CLI with the hands given, in passages of about 300 notes:
+
+| Networks in the CLI | PianoVAM | FürElise | All | Lead over two LSTMs, all |
+|---|---:|---:|---:|---:|
+| one LSTM | 74.8% | 80.3% | 77.3% | |
+| two LSTMs, as `recurrent_model.py` trains | 74.9% | 80.5% | 77.5% | |
+| LSTM and Transformer, the chosen pair | **75.2%** | **80.6%** | **77.7%** | +0.1 to +0.3 |
+
+So the pair is ahead by 0.2 points of the model used so far, not by one. On FürElise alone
+the interval (-0.1 to +0.3) includes zero. No passage failed. 1,000 notes take 0.44 s of
+CPU with the pair, 0.25 s with two LSTMs and 0.01 s without a network.
+
+Before a hand is computed, the multiply-adds of all networks of the file are added up and checked
+against one limit, and so is the memory of the largest network with the mean. The pair
+takes up to about 75,000 notes per hand.
+
+The CLI table uses the networks of the recorded runs.
+
+The pair was then scored on six pieces of another data set: [sky_piano.md](sky_piano.md).
 
 ## Agreement of automatic with human labels
 
