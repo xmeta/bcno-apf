@@ -1,0 +1,19 @@
+name: Hand muscles
+on:
+  pull_request:
+    paths: ["research/hand_muscles/**", ".github/workflows/hand-muscles.yml"]
+permissions:
+  contents: read
+jobs:
+  cycles:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: research/hand_muscles
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - run: python -B -m unittest -v test_hand_muscles
