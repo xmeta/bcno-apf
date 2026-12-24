@@ -51,7 +51,7 @@ pub struct Window {
     triple: Vec<i16>,
 }
 
-const SHAPES: [(usize, usize); 3] = [(INPUTS, WIDE), (WIDE, NARROW), (NARROW, OUTPUTS)];
+pub(super) const SHAPES: [(usize, usize); 3] = [(INPUTS, WIDE), (WIDE, NARROW), (NARROW, OUTPUTS)];
 pub(super) const PAIR: usize = 2 * STEPS * 4 * 25;
 pub(super) const TRIPLE: usize = STEPS * 125;
 

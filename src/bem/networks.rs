@@ -21,6 +21,7 @@ use std::sync::Mutex;
 
 pub(super) const FORMAT: &str = "BEM-1-networks-v1";
 const MAX_NETWORKS: usize = 8;
+const MAX_LAYERS: usize = 16;
 /// Inputs for each note of the other hand that is described, and how many are:
 /// the last two attacked by the time of a note, and the next two.
 const BESIDE: usize = 5;
@@ -315,7 +316,7 @@ impl Mixed {
         inputs: usize,
     ) -> Option<Self> {
         let valid = (1..=512).contains(&width)
-            && (1..=16).contains(&layers)
+            && (1..=MAX_LAYERS).contains(&layers)
             && (1..=16).contains(&heads)
             && width % heads == 0;
         if !valid {
@@ -521,6 +522,9 @@ impl Network {
             ("mixed", &[_, layers, _]) => (10, layers, 22),
             _ => return None,
         };
+        if layers > MAX_LAYERS {
+            return None;
+        }
         // The two tables of the chain.
         layers.checked_mul(each)?.checked_add(around + 2)
     }
@@ -929,10 +933,14 @@ mod tests {
         let first = [FORMAT.to_string(), "2".into()];
         let text = [first.to_vec(), lines("lstm"), lines("mixed")]
             .concat()
-            .join("\n");
+            .join("\n")
+            // Some negative zeros, which a comparison takes for zeros.
+            .replace(" 0.1", " -0.0000000");
         let packed = pack_model(&text).unwrap();
         let model = Learned::decode(text.as_bytes()).unwrap();
-        assert_eq!(Learned::decode(&packed), Some(model));
+        let unpacked = Learned::decode(&packed).unwrap();
+        // The text of a number tells all its bits, also the sign of zero.
+        assert_eq!(format!("{unpacked:?}"), format!("{model:?}"));
         assert!(packed.len() < text.len());
         // Damage, numbers that are no model, and a file that is packed already.
         assert_eq!(Learned::decode(&packed[..packed.len() - 1]), None);

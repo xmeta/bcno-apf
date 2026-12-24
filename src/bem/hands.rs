@@ -4,7 +4,7 @@
 //! onset, then pitch order and give the log-odds that the left hand plays each.
 //! Attacks that one hand could not strike are then split again, at the least
 //! loss of log-odds. The fingers are solved afterwards, hand by hand.
-use super::packed::lines;
+use super::packed::Lines;
 use super::recurrent::{check, threads, Member, Sizes};
 use super::window::{inputs, times};
 use super::Clock;
@@ -95,7 +95,7 @@ impl Hands {
     /// The format name, the numbers of networks, hidden units and layers, then
     /// the weights of each network.
     pub fn decode(file: &[u8]) -> Option<Self> {
-        let mut lines = lines(file)?.into_iter();
+        let mut lines = Lines::new(file)?;
         if lines.next()?.text()? != FORMAT {
             return None;
         }

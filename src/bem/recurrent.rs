@@ -252,7 +252,7 @@ pub(super) fn row<'a>(lines: &mut impl Iterator<Item = Line<'a>>, len: usize) ->
     let values = lines.next()?.numbers(len)?;
     // The bound keeps every sum in the network finite.
     let bounded = values.iter().all(|v| v.abs() <= 1000.);
-    (values.len() == len && bounded).then_some(values)
+    bounded.then_some(values)
 }
 
 impl Sizes {

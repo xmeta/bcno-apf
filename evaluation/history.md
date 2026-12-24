@@ -481,12 +481,16 @@ the model from text; see below. The default is unchanged.
 
 `bcno-apf pack-model` writes a text model with networks in binary form
 ([packed.rs](../src/bem/packed.rs)), with the same numbers to the bit; it reads the result
-back and compares the networks before it writes. The chosen pair shrinks from 14.8 to 5.7 MB.
+back and compares every bit of the numbers before it writes. The chosen pair shrinks from 14.8 to 5.7 MB.
 Wall time of the whole program on the machine above, median of 25 alternating runs:
 
 | Input | 1 CPU, text | 1 CPU, packed | 4 CPUs, text | 4 CPUs, packed |
 |---|---:|---:|---:|---:|
-| 8 notes: mostly reading the model | 29 ms | 9 ms | 20 ms | 7 ms |
-| `line(1000)` | 104 ms | 86 ms | 59 ms | 44 ms |
+| 8 notes: mostly reading the model | 26 ms | 7 ms | 22 ms | 7 ms |
+| `line(1000)` | 113 ms | 90 ms | 56 ms | 40 ms |
 
 The output files of the 281 scores above are byte-identical with the packed model too.
+
+Lines of either form are read one at a time, and a line with the wrong count of numbers is
+refused before they are stored. So a damaged file takes little memory beyond its own bytes: 128
+MiB of line breaks, the largest file accepted, peak at 131 MiB.

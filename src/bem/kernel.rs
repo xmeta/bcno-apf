@@ -600,9 +600,9 @@ pub(super) fn recur(
     )
 }
 
-/// The numbers of a line, separated by single spaces.
-pub(super) fn numbers(line: &str, expected: usize) -> Option<Vec<f32>> {
-    let mut values = Vec::with_capacity(expected.min(line.len() / 2 + 1));
+/// The numbers of a line, separated by single spaces. None beyond `most` of them.
+pub(super) fn numbers(line: &str, most: usize) -> Option<Vec<f32>> {
+    let mut values = Vec::with_capacity(most.min(line.len() / 2 + 1));
     let bytes = line.as_bytes();
     let mut start = 0;
     while start <= bytes.len() {
@@ -614,6 +614,9 @@ pub(super) fn numbers(line: &str, expected: usize) -> Option<Vec<f32>> {
                 (end, line.get(start..end)?.parse().ok()?)
             }
         };
+        if values.len() == most {
+            return None;
+        }
         values.push(value);
         start = end + 1;
     }
