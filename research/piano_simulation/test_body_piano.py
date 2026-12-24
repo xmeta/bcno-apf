@@ -25,7 +25,8 @@ class BodyPianoTest(unittest.TestCase):
         for event, wanted in zip(onsets, (0.2, 0.35)):
             self.assertAlmostEqual(event.time, wanted, delta=0.012)
             self.assertAlmostEqual(event.velocity, 0.25, delta=0.05)
-        self.assertLess(player.unmet, 10.0)
+        # The most is missing for a few ms when a finger that pressed on the key bed starts to lift.
+        self.assertLess(player.unmet, 13.0)
         load = piano.loads()
         self.assertAlmostEqual((load["seat"] + load["foot"])[2], piano.mass * 9.81, delta=40)
         # The same excitations from the same start give the same motion.
@@ -80,13 +81,43 @@ class BodyPianoTest(unittest.TestCase):
         self.assertEqual([piano.keys[e.key] for e in onsets], [79, 82])
         self.assertAlmostEqual(onsets[1].time, 0.75, delta=0.02)
 
+    def play(self, places, strokes, seconds, late=0.025):
+        """Play and compare the notes with the plan: all of them, no other, each at most `late` off."""
+        piano = BodyPiano(tuple(Place(*p) for p in places))
+        strokes = {i: [Stroke(3, t, 0.25, hold=0.02, up=0.08) for t in times] for i, times in strokes.items()}
+        Performer(piano, piano.ready(), strokes, seconds).play()
+        onsets = [(piano.keys[e.key], e.time) for e in piano.events if e.kind == "onset"]
+        wanted = [(places[i][2], s.onset) for i, group in strokes.items() for s in group]
+        self.assertEqual(len(onsets), len(wanted), onsets)
+        for (note, time), (goal, when) in zip(sorted(onsets), sorted(wanted)):
+            self.assertEqual(note, goal, onsets)
+            self.assertAlmostEqual(time, when, delta=late)
+
+    def test_triads_with_both_hands(self):
+        """C major, thumbs included: C5 E5 G5 in the right hand, then C3 E3 G3 in the left."""
+        places = (("r", 1, 72), ("r", 3, 76), ("r", 5, 79), ("l", 5, 48), ("l", 3, 52), ("l", 1, 55))
+        self.play(places, {i: [0.2 if i < 3 else 0.3] for i in range(6)}, 0.42)
+
+    def test_trill(self):
+        """Fingers 2 and 4 in turn, 165 ms apart."""
+        self.play((("r", 2, 76), ("r", 4, 79)), {0: [0.2, 0.53], 1: [0.365]}, 0.65)
+
+    def test_white_and_black_together(self):
+        self.play((("r", 2, 75), ("r", 4, 79)), {0: [0.2], 1: [0.2]}, 0.32)
+
+    def test_fingers_stay_within_their_ranges(self):
+        piano = BodyPiano((Place("r", 2, 75), Place("r", 4, 79)))
+        q, _ = piano.ready()
+        joint = piano.model.joint("mcp2_abduction_r")
+        self.assertLessEqual(abs(q[joint.qposadr[0]]), joint.range[1] + 0.03)
+
     def test_every_finger_has_a_tip(self):
         for side in "rl":
             tips = [self.piano.tip_of(side, finger) for finger in (1, 2, 3, 4, 5)]
             self.assertEqual(len({tuple(t) for t in tips}), 5)
 
     def test_bad_input(self):
-        for place in (Place("x", 3, 60), Place("r", 1, 60), Place("r", 3, 109)):
+        for place in (Place("x", 3, 60), Place("r", 6, 60), Place("r", 3, 109)):
             with self.assertRaises(ValueError):
                 BodyPiano((place,))
         for overrides in ({"key_length": 0.055}, {"key_length": 0.14}, {"key_friction": 0.3}):

@@ -187,18 +187,29 @@ Performer(piano, piano.ready(), {0: [Stroke(3, 0.3, 0.25)], 1: [Stroke(3, 0.5, 0
 [(piano.keys[e.key], e.kind, e.time, e.velocity) for e in piano.events]
 ```
 
-Middle finger, wanted speed 0.25 m/s, keys held 0.08 s and released in 0.08 s:
+Wanted speed 0.25 m/s; "2" to "5" are fingers, "1" the thumb. No wrong key sounds in any of these:
 
-| Task | Wanted onsets (s) | Played (s) | Speed (m/s) | Wrong keys |
-| --- | --- | --- | --- | --- |
-| Right G5, then left D3 | 0.300, 0.500 | 0.307, 0.507 | 0.27, 0.27 | none |
-| G5, then G6 with the same finger | 0.250, 1.050 | 0.257, 1.056 | 0.27, 0.27 | none |
-| G5, then B flat 5 (black) with the same finger | 0.250, 0.850 | 0.257, 0.856 | 0.27, 0.27 | none |
-| G5, then G6 in 0.5 s instead of 0.8 s | 0.250, 0.750 | 0.257, 0.783 | 0.27, 0.15 | A6 sounds first |
+| Task | Wanted onsets (s) | Played (s) | Speed (m/s) |
+| --- | --- | --- | --- |
+| Right G5, then left D3 (3, 3) | 0.300, 0.500 | 0.305, 0.505 | 0.23, 0.23 |
+| G5, then G6 with the same finger (3) | 0.250, 1.050 | 0.255, 1.054 | 0.22, 0.22 |
+| The same leap in 0.5 s | 0.250, 0.750 | 0.255, 0.757 | 0.22, 0.22 |
+| G5, then B flat 5 (black) with the same finger (3) | 0.250, 0.850 | 0.255, 0.852 | 0.22, 0.23 |
+| Third E flat 5 and G5 (2 on black, 4 on white) | 0.300 | 0.307, 0.294 | 0.21, 0.25 |
+| Trill E5, G5, E5 (2, 4, 2) | 0.300, 0.465, 0.630 | 0.308, 0.474, 0.623 | 0.19, 0.19, 0.18 |
+| C5 alone (thumb) | 0.300 | 0.315 | 0.18 |
+| C5 E5 G5 (1, 3, 5) in the right hand | 0.300 | 0.318, 0.298, 0.303 | 0.14, 0.27, 0.25 |
+| then C3 E3 G3 (5, 3, 1) in the left | 0.400 | 0.404, 0.398, 0.415 | 0.24, 0.27, 0.16 |
 
-The first version had a key under each playing finger and no others. With real neighbours it turned out to press up to two wrong keys with every note. Two changes cured that: idle fingers and the thumb are held 25 mm higher, and the controller now plans only with activations that a muscle can reach within the next interval. Before, it counted on muscles to relax at once, and the hand drifted several mm sideways.
+The thumb is the weak spot: 15 to 18 ms late and too slow. What made several fingers of one hand work:
 
-This shows that the model can play while it balances. It says nothing yet about good technique: which joints move is our choice (`FROM_THE_FINGER`, `FROM_THE_ARM`), the trunk only holds still, and holding idle fingers up costs effort that a pianist may not spend. Thumbs do not play yet.
+- Idle fingers and thumbs are held 25 mm higher, and the controller plans only with activations that a muscle can reach within the next interval.
+- The arm hardly follows a stroke. When it did, the other fingers had to move against it, their knuckles bent back and their middle joints curled up.
+- What the muscles cannot supply is shared out so that the accelerations stay as right as possible, those of the fingertips above all (`Holder.excitation`).
+- The finger comes down on the key before it takes it along, and the plan includes the force to accelerate the key. With its hammer a key is heavier than a finger, and one that is hit in flight stops the finger. This also cured the wrong key in the fast leap.
+- Joint ranges hold while the hand is spread over its keys. In a hand whose thumb plays, the longer fingers reach further into the keys (`INTO_WITH_THUMB`, assumed).
+
+This shows that the model can play while it balances. It says nothing yet about good technique: which joints move is our choice (`FROM_THE_FINGER`, `FROM_THE_ARM`), the trunk only holds still, and holding idle fingers up costs effort that a pianist may not spend. Passing the thumb under has not been tried, and there are no pedals yet.
 
 Settling matters. Pulled back for ever to a computed posture that the bench does not quite allow, the model kept its hip flexors at 0.85 and spent almost three times the effort of sitting (5.0 instead of 1.8).
 
