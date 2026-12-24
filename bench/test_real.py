@@ -125,8 +125,7 @@ class InputSnapshotTests(unittest.TestCase):
                     return 1, 1
 
                 with patch.object(real, "PIECES", [("toy", "toy.mxl", "staff")]), \
-                     patch.object(real, "environment", return_value={}), \
-                     patch.object(real, "build", return_value=(Path("mock"), "revision")), \
+                     patch.object(real, "build", return_value=(Path("mock"), "revision", {"rustc": "copied-rustc", "cargo": "copied-cargo"})), \
                      patch.object(real, "prepare", side_effect=prepare), \
                      patch.object(real, "sample", return_value=error_result()), \
                      patch.object(real, "summarize"), \
@@ -142,6 +141,8 @@ class InputSnapshotTests(unittest.TestCase):
                             rows = list(csv.DictReader(stream))
                         self.assertEqual(len(rows), 2)
                         for row in rows:
+                            self.assertEqual(row["rustc"], "copied-rustc")
+                            self.assertEqual(row["cargo"], "copied-cargo")
                             self.assertEqual(row["input_file"], "toy.mxl")
                             self.assertEqual(row["input_bytes"], "8")
                             self.assertEqual(row["input_sha256"],
@@ -149,6 +150,58 @@ class InputSnapshotTests(unittest.TestCase):
                 self.assertEqual(len(prepared), 1)
                 self.assertFalse(prepared[0].exists())
                 self.assertEqual(source.read_bytes(), b"modified")
+
+
+
+class BuildProvenanceTests(unittest.TestCase):
+    def test_version_probes_use_copied_build_context(self):
+        for revision in ("HEAD", "WORKTREE"):
+            for missing in (False, True):
+                with self.subTest(revision=revision, missing=missing), \
+                     tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    label = "fixed-revision"
+                    calls = []
+
+                    def copy(build_root, *args):
+                        (build_root / "src").mkdir()
+                        (build_root / "bench").mkdir()
+                        (build_root / "src/main.rs").write_text("fn main() {}")
+                        (build_root / "bench/real_driver.rs").write_text("fn main() {}")
+                        (build_root / "rust-toolchain.toml").write_text("abstract-toolchain")
+
+                    def run(args, **kwargs):
+                        calls.append(("build", args, kwargs))
+                        self.assertTrue((kwargs["cwd"] / "rust-toolchain.toml").is_file())
+
+                    def probe(args, **kwargs):
+                        calls.append(("probe", args, kwargs))
+                        self.assertEqual(kwargs["cwd"], root / "build")
+                        if missing and args[0] == "rustc":
+                            raise OSError("unavailable probe")
+                        return f"copied-{args[0]}\n"
+
+                    with patch.object(real, "resolve_revision", return_value=label), \
+                         patch.object(real, "copy_revision", side_effect=copy) as committed, \
+                         patch.object(real, "copy_worktree", side_effect=copy) as worktree, \
+                         patch.object(real.platform, "platform", return_value="mock-os"), \
+                         patch.object(real.platform, "processor", return_value="mock-cpu"), \
+                         patch.object(real.sp, "run", side_effect=run), \
+                         patch.object(real.sp, "check_output", side_effect=probe):
+                        exe, built, metadata = real.build(root, revision)
+                    self.assertEqual(exe, root / "build/target/release/bcno-apf.exe")
+                    self.assertEqual(built, label)
+                    self.assertEqual(committed.call_count, int(revision != "WORKTREE"))
+                    self.assertEqual(worktree.call_count, int(revision == "WORKTREE"))
+                    self.assertEqual([kind for kind, _, _ in calls],
+                                     ["build", "probe", "probe"])
+                    build_env = calls[0][2]["env"]
+                    self.assertEqual(build_env["BCNO_GIT_COMMIT"], label)
+                    for _, _, kwargs in calls[1:]:
+                        self.assertIs(kwargs["env"], build_env)
+                        self.assertEqual(kwargs["cwd"], calls[0][2]["cwd"])
+                    self.assertEqual(metadata["rustc"], "unknown" if missing else "copied-rustc")
+                    self.assertEqual(metadata["cargo"], "copied-cargo")
 
 
 class SampleDependencyTests(unittest.TestCase):

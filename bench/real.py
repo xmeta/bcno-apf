@@ -143,7 +143,7 @@ def build(root, rev):
         env=env,
         check=True,
     )
-    return build_root / "target/release/bcno-apf.exe", label
+    return build_root / "target/release/bcno-apf.exe", label, environment(build_root, env)
 
 
 def prepare(exe, input_path, data_path, mode, timeout):
@@ -296,10 +296,11 @@ def check_preflight(piece, preflight):
     return "ok"
 
 
-def environment():
+def environment(build_root, env):
+    """Record version command probes in the same cwd and env as the build."""
     def command(args):
         try:
-            return sp.check_output(args, text=True).strip()
+            return sp.check_output(args, cwd=build_root, env=env, text=True).strip()
         except Exception:
             return "unknown"
 
@@ -427,10 +428,9 @@ def main():
         if not (args.examples / name).is_file():
             parser.error(f"missing example piece: {args.examples / name}")
 
-    metadata = environment()
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        exe, label = build(tmp, args.revision)
+        exe, label, metadata = build(tmp, args.revision)
         print(f"binary_commit={label}", file=sys.stderr)
         rows = []
         snapshots = tmp / "inputs"
