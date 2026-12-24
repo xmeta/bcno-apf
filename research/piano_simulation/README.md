@@ -4,7 +4,7 @@ For #227. One right hand moved only by muscles strikes one piano key in MuJoCo. 
 
 **Not validated against people.** The checks below show that the equations are solved correctly and how much the result depends on uncertain numbers. They do not show that the model moves, tires or loads its joints like a pianist.
 
-This is the diagnostic pilot of #227: one hand on a fixed elbow. The final model of the issue also needs both arms, shoulders, trunk, pelvis, seat, feet and pedals, so conclusions about effort stop at the elbow here.
+There are two models. The hand on a fixed elbow (`model.py`) is the diagnostic pilot of #227, so conclusions about effort stop at the elbow there. The seated whole body (`body.py`) has both arms, trunk, pelvis, legs, bench and floor, but no keys or pedals yet; see [Whole body](#whole-body).
 
 ## Run
 
@@ -16,6 +16,8 @@ pip install -r requirements.txt
 python -m unittest test_piano_simulation     # about 10 s
 python validate.py                           # about 30 s on 4 cores, writes reference/validation.json
 python make_reference.py                     # writes reference/stroke.json
+python -m unittest test_body                 # about 5 s
+python validate_body.py                      # about 10 s, writes reference/body.json
 ```
 
 ```python
@@ -33,6 +35,8 @@ sim.state(); sim.contacts(); sim.diagnostics(); sim.provenance()
 | `control.py` | Reference controller: joint path to muscle excitations |
 | `score.py` | Wanted notes against played notes: missed, extra, errors |
 | `validate.py` | Physical checks, time-step study, sensitivity |
+| `body.py` | Seated whole body: posture, supports, static balance, holding still |
+| `validate_body.py` | Balance, segment masses and holding still in numbers |
 
 ## Which software, and why
 
@@ -99,6 +103,47 @@ The unexplained energy halves with the time step, as expected of a first-order m
 - **Forearm.** Beyond about 1.1 rad of pronation MyoHand's pronator teres turns into a supinator, so we stay at 1.0 rad and lift the upper arm.
 - **The controller is a tool, not a person.** It knows the whole state. It strikes about 30 ms late and 17% slow at a wanted 0.25 m/s, and end joints of idle fingers sag. Repetition at 0.3 s with one finger works; faster playing needs the optimisation in #228.
 - **Unmeasured values.** Of the numbers in `parameters.json`, most are marked `assumed`. Touch weight, let-off and return were not measured on an instrument (#127).
+
+## Whole body
+
+`SeatedBody` loads MyoSim's `myofullbody` (Apache-2.0, 416 muscles) and adds a bench. It has 77 free coordinates; 51 more joints follow them by fixed polynomials. Bench and floor push only through contact with friction, and nothing else holds the body up.
+
+```python
+from body import Holder, SeatedBody
+body = SeatedBody(bench=0.46)
+q, miss = body.sit(key=0.73, lean=0.0)     # posture with the fingertips at key height
+result = body.balance(q)                   # least-effort activations and support forces
+rows = Holder(body, q).hold(2.0)           # simulate; muscles alone keep the posture
+```
+
+**What moves.** Lumbar spine, shoulders, elbows, forearms, wrists, fingers, hips, knees and feet. The five lumbar joints share the bending in fixed proportions. Collarbone and shoulder blade follow the upper arm, so a free shrug is impossible. Chest, neck and head are one rigid piece.
+
+**What we changed**, both undone by `as_shipped=True`:
+
+- *Segment masses.* MyoSim's head and neck are 2.8% of the body and the trunk 56%. We scale each segment to the measured shares for men, for example 6.9% and 43.5% ([de Leva 1996](https://ebm.ufabc.edu.br/wp-content/uploads/2013/12/Leva-1996.pdf), table 4). The total stays 84.3 kg. Centres of mass within segments stay as they are.
+- *Overstretched abdominal muscles.* In plain standing, rectus abdominis and one external oblique bundle pull passively with 104% and 226% of their strength. The back muscles must fight this all the time. We remove the passive force of these four muscles.
+
+The upper thigh's contact shape is also 1.5 cm slimmer, because it hung below the pelvis shape and tipped the body off the bench.
+
+| Sitting still, hands at key height | Our settings | As shipped |
+| --- | ---: | ---: |
+| Sum of squared activations | 1.06 | 19.75 |
+| Mean / largest back muscle activation | 0.06 / 0.21 | 0.30 / 1.00 |
+| Weight carried by the feet | 24% | 21% |
+
+As shipped, sitting needs the back at full strength, which cannot be right, so any effort result for the trunk would have been about this flaw. A textbook page gives about 25% of the weight on the feet for relaxed upright sitting ([Cornell notes](https://ergo.human.cornell.edu/DEA3250Flipbook/DEA3250notes/sitting.html)). Our 24% agrees, but the split is chosen by least effort and depends on the posture. Treat it as plausible, not as validation.
+
+| Check | Result |
+| --- | --- |
+| Support forces against body weight | 826.64 N both |
+| Offset between the point of support and the centre of mass | below 0.001 mm |
+| Largest unbalanced joint torque | 0.003 N m |
+| 5 N upward on each middle finger | bench and floor carry 10 N less |
+| Holding still for 2 s by muscles only | seat 682 N + feet 144 N; centre of mass within 1 cm |
+
+**Limits.** No comparison with people has been made. Seat and thigh are stiff simple shapes, not soft tissue. Ankles, toes and thumbs drift slowly while holding still (0.12 rad after 2 s). Leaning the lumbar spine 0.2 rad forward raises the effort from 1.1 to 8.5; how much of that is real is unknown, because ligaments and the disc's own stiffness are missing. The controller knows the full state.
+
+With other jobs on the machine, set `OMP_NUM_THREADS=1`; the matrices are small and competing threads make it many times slower.
 
 ## Sources
 
