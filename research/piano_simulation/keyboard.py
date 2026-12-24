@@ -5,6 +5,7 @@ keys towards the fallboard, z upwards from the white key tops at rest.
 """
 from dataclasses import dataclass, replace
 import json
+import math
 from pathlib import Path
 
 STANDARD = {name: entry["value"] for name, entry in json.loads(
@@ -22,6 +23,10 @@ class Box:
     back: float
     front_height: float
     back_height: float
+
+    def overlaps(self, other, touch=1e-9):
+        return (min(self.right, other.right) - max(self.left, other.left) > touch
+                and min(self.back, other.back) - max(self.front, other.front) > touch)
 
 
 @dataclass(frozen=True)
@@ -42,15 +47,23 @@ class KeyboardGeometry:
     def __post_init__(self):
         sizes = (self.pitch, self.white_width, self.white_length, self.head_length, self.black_width,
                  self.black_length, self.black_front_height, self.black_back_height)
+        if not all(math.isfinite(v) for v in (*sizes, self.gap, *self.black_offsets)):
+            raise ValueError("key sizes must be finite")
         if min(sizes) <= 0 or self.gap < 0 or self.white_width > self.pitch or self.head_length >= self.white_length:
             raise ValueError("impossible key sizes")
+        if self.head_length + self.black_length > self.white_length:
+            raise ValueError("black keys must not reach behind the white ones")
         if len(self.black_offsets) != 5 or not 0 <= self.lowest <= self.highest <= 127:
             raise ValueError("expected five black key offsets and a range of MIDI notes")
         if self.is_black(self.lowest) or self.is_black(self.highest):
             raise ValueError("a keyboard starts and ends with a white key")
-        for note in range(self.lowest, self.highest + 1):
-            if any(part.left >= part.right for part in self.parts(note)):
-                raise ValueError("no room between the black keys")
+        parts = {note: self.parts(note) for note in range(self.lowest, self.highest + 1)}
+        if any(part.left >= part.right for boxes in parts.values() for part in boxes):
+            raise ValueError("no room between the black keys")
+        for note, boxes in parts.items():
+            for other in range(note + 1, min(note + 4, self.highest) + 1):
+                if any(a.overlaps(b) for a in boxes for b in parts[other]):
+                    raise ValueError(f"keys {note} and {other} overlap")
 
     def scaled(self, factor):
         """The same keyboard with narrower or wider keys, such as 0.94 for a 6.1 inch octave."""

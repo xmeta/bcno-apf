@@ -5,7 +5,7 @@ import re
 import mujoco
 import numpy as np
 
-from body import Holder, SeatedBody
+from body import Holder, SeatedBody, whole
 from control import Stroke, smooth
 from keyboard import KeyboardGeometry
 from keys import KeyMechanics, resolve
@@ -209,6 +209,8 @@ class Performer(Holder):
         self.stroke, self.travel = (np.array([self._give(n, movers, self.fingers) for n in body.names])
                                     for movers in (FROM_THE_FINGER, {**FROM_THE_ARM, **(arm or {})}))
         self.times = self.timetable(seconds, interval)
+        if set(strokes) - set(range(len(body.places))):
+            raise ValueError("strokes for a place that does not exist")
         plans = [self.plan({i: strokes.get(i, []) for i in group}, self.times) for group in self.fingers.values()]
         self.shift, self.above, self.height = (np.stack(part, 1) for part in zip(*plans))
         self.path = self._path()
@@ -225,7 +227,7 @@ class Performer(Holder):
 
     @staticmethod
     def timetable(seconds, interval=0.002):
-        return np.arange(round(seconds / interval) + 2) * interval
+        return np.arange(whole(seconds, interval, "seconds") + 2) * interval
 
     @staticmethod
     def _give(joint, movers, fingers):
@@ -251,14 +253,16 @@ class Performer(Holder):
         shift, above = np.zeros((len(times), 3)), np.full(len(times), self.LIFT)
         dip = np.zeros(len(times))
         bed = p["key_travel"] + 0.0005
-        here, left = np.zeros(3), 0.0                # where the tip is and since when it is up
+        here, left, rested = np.zeros(3), 0.0, 0.0   # where the tip is, since when it may leave, when it is up
         for s, place in sorted(((s, i) for i, group in strokes.items() for s in group), key=lambda r: r[0].onset):
+            if not (np.isfinite([s.onset, s.speed, s.hold, s.up]).all() and s.speed > 0 and s.up > 0 and s.hold >= 0):
+                raise ValueError("a stroke needs a positive speed and up, and a hold of at least 0")
             way = self.LIFT + p["letoff_depth"]
             half = 1.875 * way / s.speed             # let-off is passed at the peak speed
             begin, there = s.onset - half, self.body.spot(place) - home
+            if begin < rested - 1e-9:
+                raise ValueError(f"the stroke at {s.onset} s would begin before the finger is up again")
             if (there != here).any():
-                if begin <= left:
-                    raise ValueError("no time to reach the next key")
                 share = (times - left) / (begin - left)
                 shift = np.where((times > left)[:, None], here + (there - here) * smooth(share)[:, None], shift)
                 rise = min(self.ARCH, self.ARCH * abs(there[0] - here[0]) / 0.3)
@@ -266,7 +270,7 @@ class Performer(Holder):
             down = np.maximum(-bed - self.LIFT, -2 * way * smooth((times - begin) / (2 * half)))
             up = -(bed + self.LIFT) * (1 - smooth((times - s.onset - s.hold) / s.up))
             dip = np.where(times > s.onset + s.hold, up, np.where(times > begin, down, dip))
-            here, left = there, s.onset + s.hold + s.up / 2
+            here, left, rested = there, s.onset + s.hold + s.up / 2, s.onset + s.hold + s.up
         return shift, above, above + dip
 
     def _path(self):

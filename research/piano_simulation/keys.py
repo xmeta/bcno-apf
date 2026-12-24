@@ -66,6 +66,10 @@ class KeyMechanics:
         """
         p, shape = self.p, self.keyboard
         length = p["key_length"] - (0 if note is None else shape.front(note))
+        if note is not None and p["key_length"] < shape.white_length:
+            raise ValueError("the pivot must lie behind the visible part of the keys")
+        if length <= p["key_travel"]:
+            raise ValueError(f"key {note}: the lever must be longer than the key travel")
         limit = math.asin(p["key_travel"] / length)
         torque = p["balance_force"] * length
         stiffness = p["balance_rise"] * length / limit

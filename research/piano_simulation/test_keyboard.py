@@ -26,9 +26,7 @@ class KeyboardTest(unittest.TestCase):
         for k in (self.keyboard, self.keyboard.scaled(0.9)):
             boxes = [part for n in range(k.lowest, k.highest + 1) for part in k.parts(n)]
             for i, a in enumerate(boxes):
-                for b in boxes[i + 1:]:
-                    self.assertFalse(min(a.right, b.right) > max(a.left, b.left) + 1e-9
-                                     and min(a.back, b.back) > max(a.front, b.front) + 1e-9)
+                self.assertFalse(any(a.overlaps(b) for b in boxes[i + 1:]))
 
     def test_tails_are_equal_within_each_group(self):
         tail = {n: self.keyboard.parts(n)[1] for n in (60, 62, 64, 65, 67, 69, 71)}
@@ -44,7 +42,11 @@ class KeyboardTest(unittest.TestCase):
         self.assertEqual(k.height(60, 0.1), 0)
 
     def test_bad_input(self):
-        for change in ({"lowest": 22}, {"pitch": 0.02}, {"black_width": 0.03}, {"black_offsets": (0, 0)}):
+        for change in ({"lowest": 22}, {"pitch": 0.02}, {"black_width": 0.03}, {"black_offsets": (0, 0)},
+                       {"pitch": float("nan")}, {"gap": float("inf")}, {"black_length": float("inf")},
+                       {"black_offsets": (0, 0, float("nan"), 0, 0)}, {"black_length": 1.0},
+                       # Black keys pushed into each other.
+                       {"black_offsets": (0.007, -0.007, 0, 0, 0)}):
             with self.assertRaises(ValueError):
                 KeyboardGeometry(**change)
         with self.assertRaises(ValueError):

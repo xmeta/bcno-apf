@@ -73,6 +73,26 @@ class BodyPianoTest(unittest.TestCase):
         for place in (Place("x", 3, 60), Place("r", 1, 60), Place("r", 3, 109)):
             with self.assertRaises(ValueError):
                 BodyPiano((place,))
+        for overrides in ({"key_length": 0.055}, {"key_length": 0.14}):
+            with self.assertRaises(ValueError):
+                BodyPiano(overrides=overrides)
+
+    def test_strokes_that_cannot_be_planned(self):
+        """At 0.25 m/s a stroke begins 0.12 s before its onset; the finger must be up by then."""
+        def plan(*strokes, seconds=1.0, place=0):
+            return Performer(self.piano, self.ready, {place: list(strokes)}, seconds, interval=0.01)
+        first = Stroke(3, 0.2, 0.25, hold=0.05, up=0.08)
+        close, enough = (Stroke(3, t, 0.25, hold=0.05, up=0.08) for t in (0.44, 0.46))
+        plan(first, enough)
+        with self.assertRaisesRegex(ValueError, "before the finger is up"):
+            plan(first, close)
+        for bad in (Stroke(3, 0.05, 0.25), Stroke(3, 0.3, 0.0), Stroke(3, 0.3, -1.0), Stroke(3, 0.3, 0.25, up=0.0),
+                    Stroke(3, 0.3, 0.25, hold=-0.1), Stroke(3, 0.3, float("nan"))):
+            with self.assertRaises(ValueError):
+                plan(bad)
+        for more in ({"seconds": 0.505}, {"seconds": 0.0}, {"seconds": -1.0}, {"place": 2}):
+            with self.assertRaises(ValueError):
+                plan(first, **more)
 
 
 if __name__ == "__main__":
