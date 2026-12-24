@@ -1261,9 +1261,10 @@ fn reassign_with_repair(
 }
 
 // Collapse only simultaneous attacks on the same key within one assigned hand.
-fn normalize_attacks(
-    events: &[Event<'_, '_>],
-) -> Result<(Vec<Note>, Vec<Option<usize>>, Vec<usize>)> {
+/// Collapsed notes, their finger pins, and each source note's index into them.
+type Normalized = (Vec<Note>, Vec<Option<usize>>, Vec<usize>);
+
+fn normalize_attacks(events: &[Event<'_, '_>]) -> Result<Normalized> {
     let mut notes: Vec<Note> = Vec::new();
     let mut pins: Vec<Option<usize>> = Vec::new();
     let mut mapping = Vec::new();
@@ -1918,6 +1919,33 @@ fn joint_located(hands: &[Vec<Event<'_, '_>>], detail: String) -> String {
     format!("両手: {place} で止まりました。{hint}詳細: {detail}")
 }
 
+/// Each attack's onset and measure, sorted by onset, so that many lookups
+/// (one per relaxed note) stay `O(log n)` each.
+struct MeasureIndex<'a, 'b> {
+    onsets: Vec<(i32, Node<'a, 'b>)>,
+}
+
+impl<'a, 'b> MeasureIndex<'a, 'b> {
+    fn new(events: &[Event<'a, 'b>]) -> Self {
+        let mut onsets: Vec<(i32, Node<'a, 'b>)> = events
+            .iter()
+            .filter_map(|e| {
+                let measure = e.xml.ancestors().find(|n| n.has_tag_name("measure"))?;
+                Some((e.note.on, measure))
+            })
+            .collect();
+        // Stable: among equal onsets the last event wins, as in `measure_at`.
+        onsets.sort_by_key(|(on, _)| *on);
+        Self { onsets }
+    }
+
+    /// Same answer as `measure_at` on the indexed events.
+    fn at(&self, tick: i32) -> Option<Node<'a, 'b>> {
+        let end = self.onsets.partition_point(|(on, _)| *on <= tick);
+        end.checked_sub(1).map(|i| self.onsets[i].1)
+    }
+}
+
 /// Distinct measures (by XML node, in score order) of the given tick ranges,
 /// each shown as `A` or `A→B` when a range crosses measures. At most `limit`.
 fn measures(
@@ -1925,23 +1953,30 @@ fn measures(
     ranges: impl IntoIterator<Item = (i32, i32)>,
     limit: usize,
 ) -> String {
+    let index = MeasureIndex::new(events);
+    let mut seen = std::collections::HashSet::new();
     let mut found = Vec::new();
     for (from, to) in ranges {
-        if let (Some((a, _)), Some((b, _))) = (measure_at(events, from), measure_at(events, to)) {
+        if let (Some(a), Some(b)) = (index.at(from), index.at(to)) {
             let key = (a.range().start, b.range().start);
-            if !found.iter().any(|(k, _)| *k == key) {
-                let label = if a == b {
-                    measure_label(a)
-                } else {
-                    format!("{}→{}", measure_label(a), measure_label(b))
-                };
-                found.push((key, label));
+            if seen.insert(key) {
+                found.push((key, a, b));
             }
         }
     }
-    found.sort_by_key(|(key, _)| *key);
+    found.sort_by_key(|(key, _, _)| *key);
     let rest = found.len().saturating_sub(limit);
-    let labels: Vec<String> = found.into_iter().take(limit).map(|(_, l)| l).collect();
+    let labels: Vec<String> = found
+        .into_iter()
+        .take(limit)
+        .map(|(_, a, b)| {
+            if a == b {
+                measure_label(a)
+            } else {
+                format!("{}→{}", measure_label(a), measure_label(b))
+            }
+        })
+        .collect();
     match rest {
         _ if labels.is_empty() => String::new(),
         0 => format!("：小節 {}", labels.join(", ")),
@@ -3002,11 +3037,7 @@ mod tests {
 
 // Physical attacks for opt-in joint hand assignment. Mapping follows input order.
 // Reattack shortening is explicit; original notation is never edited here.
-fn normalize_joint(
-    notes: &[Note],
-    pins: &[Option<usize>],
-    reattack: bool,
-) -> Result<(Vec<Note>, Vec<Option<usize>>, Vec<usize>)> {
+fn normalize_joint(notes: &[Note], pins: &[Option<usize>], reattack: bool) -> Result<Normalized> {
     if notes.len() != pins.len()
         || notes
             .iter()
@@ -3933,5 +3964,84 @@ fn joint_failure_names_measure_and_both_hands_notes() {
     assert!(
         error.starts_with("両手: 小節 9 の C2, F2, C3, E4, G4, C5, E6, C7, E7, G7, C8 で止まりました。左右どちらにどう分けても、この打鍵は手の制約を満たせません。詳細: joint preflight: IntrinsicAttack"),
         "{error}"
+    );
+}
+
+#[test]
+fn measure_index_matches_linear_lookup() {
+    // Two voices per measure via backup, a chord, and a measure without a number.
+    let xml = r#"<score-partwise><part id="P"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note><backup><duration>4</duration></backup><note><pitch><step>E</step><octave>4</octave></pitch><duration>2</duration></note><note><pitch><step>G</step><octave>4</octave></pitch><duration>2</duration></note><note><chord/><pitch><step>B</step><octave>4</octave></pitch><duration>2</duration></note></measure><measure><note><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration></note></measure></part></score-partwise>"#;
+    let doc = parse_xml(xml).unwrap();
+    let mut clock = bem::Clock::default();
+    let hands = extract(&doc, false, &mut clock, None).unwrap();
+    let index = MeasureIndex::new(&hands[0]);
+    for tick in -1..10 {
+        assert_eq!(
+            index.at(tick),
+            measure_at(&hands[0], tick).map(|m| m.0),
+            "{tick}"
+        );
+    }
+}
+
+#[test]
+fn split_and_two_part_failures_name_the_measure() {
+    // --split-midi 60 gives D5 and C8 to the right hand: wider than one hand.
+    let xml = r#"<score-partwise><part id="P"><measure number="4"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration></note><note><chord/><pitch><step>D</step><octave>5</octave></pitch><duration>4</duration></note><note><chord/><pitch><step>C</step><octave>8</octave></pitch><duration>4</duration></note></measure></part></score-partwise>"#;
+    let model = Model {
+        split: Some(60),
+        ..Model::default()
+    };
+    let error = generate_quiet(xml, false, None, model).unwrap_err();
+    assert!(
+        error.starts_with("右手: 小節 4 の D5, C8 で止まりました。"),
+        "{error}"
+    );
+    // --two-parts: the failing chord is in the left-hand part's measure 2.
+    let part = |id: &str, second: &str| {
+        format!(
+            r#"<part id="{id}"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration></note></measure><measure number="2">{second}</measure></part>"#
+        )
+    };
+    let wide = "<note><pitch><step>C</step><octave>1</octave></pitch><duration>4</duration></note><note><chord/><pitch><step>D</step><octave>3</octave></pitch><duration>4</duration></note>";
+    let plain =
+        "<note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration></note>";
+    let xml = format!(
+        "<score-partwise>{}{}</score-partwise>",
+        part("R", plain),
+        part("L", wide)
+    );
+    let model = Model {
+        two_parts: true,
+        ..Model::default()
+    };
+    let error = generate_quiet(&xml, false, None, model).unwrap_err();
+    assert!(
+        error.starts_with("左手: 小節 2 の C1, D3 で止まりました。"),
+        "{error}"
+    );
+}
+
+#[test]
+fn joint_beam_and_resource_failures_name_the_measure() {
+    let xml = wide_chord_score(r#"number="6""#);
+    let doc = parse_xml(&xml).unwrap();
+    let mut clock = bem::Clock::default();
+    let hands = extract(&doc, false, &mut clock, None).unwrap();
+    // The joint search's debug form for a beam and a resource stop.
+    for detail in [
+        "joint search: BeamExhausted { tick: 4, pitches: [25, 75] }; attempted beams [16, 32]",
+        "joint search: TransitionLimit { tick: 4 }; attempted beams [16]",
+    ] {
+        let message = joint_located(&hands, detail.to_string());
+        assert_eq!(
+            message,
+            format!("両手: 小節 6 の C#1, Eb5 で止まりました。詳細: {detail}")
+        );
+    }
+    // No tick: the detail is kept as it is.
+    assert_eq!(
+        joint_located(&hands, "joint search: Budget".into()),
+        "joint search: Budget"
     );
 }
