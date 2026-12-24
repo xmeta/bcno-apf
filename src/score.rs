@@ -1518,14 +1518,21 @@ impl RelaxationReport {
                 }
             }
         }
-        let ticks = relaxed.iter().map(|item| match *item {
-            bem::Relaxed::Released { note, .. } => notes[note].on,
-            bem::Relaxed::Stretched { low, .. } => notes[low].on,
+        // A forced release runs from the held note's onset to the attack that
+        // needs its finger; show both measures when they differ.
+        let releases = relaxed.iter().filter_map(|item| match *item {
+            bem::Relaxed::Released { note, tick } => Some((notes[note].on, tick)),
+            bem::Relaxed::Stretched { .. } => None,
+        });
+        let stretches = relaxed.iter().filter_map(|item| match *item {
+            bem::Relaxed::Stretched { low, .. } => Some((notes[low].on, notes[low].on)),
+            bem::Relaxed::Released { .. } => None,
         });
         eprintln!(
-            "注意: {}は手の制約を満たす運指がないため、制約を緩めました（早めに離す音 {early}、開きの超過 {excess_total}半音{}）",
+            "注意: {}は手の制約を満たす運指がないため、制約を緩めました（早めに離す音 {early}{}、開きの超過 {excess_total}半音{}）",
             ["右手", "左手"][hand],
-            measures(events, ticks, 10)
+            measures(events, releases, 10),
+            measures(events, stretches, 10)
         );
     }
 
@@ -1676,10 +1683,7 @@ fn generate(
         }
         .ok_or_else(|| {
             // Only the classic search reports failure without a position.
-            let at = classic_failure_tick(notes, fixed, width)
-                .and_then(|tick| place(events, tick))
-                .map(|place| format!("（{place} で解けなくなります）"))
-                .unwrap_or_default();
+            let at = classic_failure_place(events, notes, fixed, width);
             format!(
                 "{}の運指が見つかりません{at}。音の重なり、指番号、探索幅を確認してください",
                 ["右手", "左手"][hand]
@@ -1770,35 +1774,49 @@ fn spelled(note: Node) -> Option<String> {
     ))
 }
 
-/// Measure number of the attack at `tick` (the measure's `number` attribute as
-/// printed, else its position in the part) and that attack's onset.
-fn measure_at(events: &[Event<'_, '_>], tick: i32) -> Option<(String, i32)> {
+/// The measure holding the latest attack at or before `tick`, and that
+/// attack's onset. Failures and forced releases happen at attacks.
+fn measure_at<'a, 'b>(events: &[Event<'a, 'b>], tick: i32) -> Option<(Node<'a, 'b>, i32)> {
     let first = events
         .iter()
         .filter(|e| e.note.on <= tick)
         .max_by_key(|e| e.note.on)?;
     let measure = first.xml.ancestors().find(|n| n.has_tag_name("measure"))?;
-    let number = measure
-        .attribute("number")
-        .map(str::trim)
-        .filter(|n| !n.is_empty());
-    let number = number.map_or_else(
-        // prev_siblings starts with the measure itself.
-        || {
-            measure
-                .prev_siblings()
-                .filter(|n| n.has_tag_name("measure"))
-                .count()
-                .to_string()
-        },
-        str::to_string,
-    );
-    Some((number, first.note.on))
+    Some((measure, first.note.on))
+}
+
+/// How a measure is shown: its `number` attribute as printed, else its
+/// position in the part. A number printed on several measures of the part
+/// (repeats, restarts) also gets the position, so distinct measures differ.
+fn measure_label(measure: Node) -> String {
+    fn printed<'a>(m: Node<'a, '_>) -> Option<&'a str> {
+        m.attribute("number")
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+    }
+    let position = measure
+        .prev_siblings() // starts with the measure itself
+        .filter(|n| n.has_tag_name("measure"))
+        .count();
+    let Some(number) = printed(measure) else {
+        return position.to_string();
+    };
+    let repeated = measure.parent().is_some_and(|part| {
+        part.children()
+            .filter(|m| m.has_tag_name("measure") && printed(*m) == Some(number))
+            .nth(1)
+            .is_some()
+    });
+    if repeated {
+        format!("{number}（{position}番目の小節）")
+    } else {
+        number.to_string()
+    }
 }
 
 /// Measure and notes (low to high) of the attack at `tick`, for error messages.
 fn place(events: &[Event<'_, '_>], tick: i32) -> Option<String> {
-    let (number, on) = measure_at(events, tick)?;
+    let (measure, on) = measure_at(events, tick)?;
     let mut names: Vec<(i32, String)> = events
         .iter()
         .filter(|e| e.note.on == on)
@@ -1807,6 +1825,7 @@ fn place(events: &[Event<'_, '_>], tick: i32) -> Option<String> {
     names.sort();
     names.dedup();
     let names: Vec<String> = names.into_iter().map(|(_, name)| name).collect();
+    let number = measure_label(measure);
     Some(if names.is_empty() {
         format!("小節 {number}")
     } else {
@@ -1814,29 +1833,34 @@ fn place(events: &[Event<'_, '_>], tick: i32) -> Option<String> {
     })
 }
 
-/// Distinct measures of the given ticks in score order, at most `limit` listed.
+/// Distinct measures (by XML node, in score order) of the given tick ranges,
+/// each shown as `A` or `A→B` when a range crosses measures. At most `limit`.
 fn measures(
     events: &[Event<'_, '_>],
-    ticks: impl IntoIterator<Item = i32>,
+    ranges: impl IntoIterator<Item = (i32, i32)>,
     limit: usize,
 ) -> String {
-    let mut found: Vec<(i32, String)> = ticks
-        .into_iter()
-        .filter_map(|t| measure_at(events, t).map(|(number, on)| (on, number)))
-        .collect();
-    found.sort();
-    let mut numbers: Vec<String> = Vec::new();
-    for (_, number) in found {
-        if !numbers.contains(&number) {
-            numbers.push(number);
+    let mut found = Vec::new();
+    for (from, to) in ranges {
+        if let (Some((a, _)), Some((b, _))) = (measure_at(events, from), measure_at(events, to)) {
+            let key = (a.range().start, b.range().start);
+            if !found.iter().any(|(k, _)| *k == key) {
+                let label = if a == b {
+                    measure_label(a)
+                } else {
+                    format!("{}→{}", measure_label(a), measure_label(b))
+                };
+                found.push((key, label));
+            }
         }
     }
-    let rest = numbers.len().saturating_sub(limit);
-    numbers.truncate(limit);
+    found.sort_by_key(|(key, _)| *key);
+    let rest = found.len().saturating_sub(limit);
+    let labels: Vec<String> = found.into_iter().take(limit).map(|(_, l)| l).collect();
     match rest {
-        _ if numbers.is_empty() => String::new(),
-        0 => format!("、小節 {}", numbers.join(", ")),
-        _ => format!("、小節 {} ほか {rest} 小節", numbers.join(", ")),
+        _ if labels.is_empty() => String::new(),
+        0 => format!("：小節 {}", labels.join(", ")),
+        _ => format!("：小節 {} ほか {rest} 箇所", labels.join(", ")),
     }
 }
 
@@ -1851,32 +1875,87 @@ fn located(hand: usize, events: &[Event<'_, '_>], detail: String) -> String {
     }
 }
 
-/// Onset of the attack where the classic search first fails, found by
-/// bisecting prefixes. Exact search makes failure monotone in the prefix;
-/// with a beam this is the first failing prefix found, not a proof.
-fn classic_failure_tick(
+/// Prefix notes the classic diagnostic may search in total, as a multiple
+/// of the score length: at most about this many extra full searches.
+const CLASSIC_DIAGNOSTIC_BUDGET: usize = 4;
+
+/// Onsets between which the classic search first fails, found by bisecting
+/// prefixes after the full search failed. Equal onsets pin the attack; a
+/// wider range means the diagnostic budget ran out first. Exact search makes
+/// failure monotone in the prefix; with a beam it is the first failing
+/// prefix found, not a proof that the score is unplayable.
+fn classic_failure_range(
     notes: &[Note],
     fixed: &[Option<usize>],
     width: Option<usize>,
-) -> Option<i32> {
+) -> Option<(i32, i32)> {
+    let budget = CLASSIC_DIAGNOSTIC_BUDGET.saturating_mul(notes.len());
+    classic_failure_range_within(notes, fixed, width, budget)
+}
+
+fn classic_failure_range_within(
+    notes: &[Note],
+    fixed: &[Option<usize>],
+    width: Option<usize>,
+    mut budget: usize,
+) -> Option<(i32, i32)> {
     let solves = |k: usize| {
         super::search(&notes[..k], width, Some(&fixed[..k]))
             .is_some_and(|s| super::check(&notes[..k], &s.path, true) == Some(s.cost))
     };
-    if notes.is_empty() || solves(notes.len()) {
-        return None;
-    }
     // Invariant: prefix `low` solves (the empty prefix trivially), `high` fails.
     let (mut low, mut high) = (0, notes.len());
     while high - low > 1 {
         let mid = low + (high - low) / 2;
+        let Some(left) = budget.checked_sub(mid) else {
+            break;
+        };
+        budget = left;
         if solves(mid) {
             low = mid
         } else {
             high = mid
         }
     }
-    Some(notes[high - 1].on)
+    (high > 0).then(|| (notes[low.min(high - 1)].on, notes[high - 1].on))
+}
+
+/// The classic failure's position for the error message, with the beam
+/// caveat when a beam was used.
+fn classic_failure_place(
+    events: &[Event<'_, '_>],
+    notes: &[Note],
+    fixed: &[Option<usize>],
+    width: Option<usize>,
+) -> String {
+    let Some((from, to)) = classic_failure_range(notes, fixed, width) else {
+        return String::new();
+    };
+    let at = if from == to {
+        place(events, to)
+    } else {
+        // The budget ran out first: give the measures that bound the attack.
+        match (measure_at(events, from), measure_at(events, to)) {
+            (Some((a, _)), Some((b, _))) if a == b => {
+                Some(format!("小節 {} のどこか", measure_label(a)))
+            }
+            (Some((a, _)), Some((b, _))) => Some(format!(
+                "小節 {}〜{} のどこか",
+                measure_label(a),
+                measure_label(b)
+            )),
+            _ => None,
+        }
+    };
+    let Some(at) = at else {
+        return String::new();
+    };
+    match width {
+        None => format!("（{at} で解けなくなります）"),
+        Some(w) => format!(
+            "（探索幅 {w} では {at} で解けなくなります。幅を広げるか外すと解ける場合があります）"
+        ),
+    }
 }
 
 fn parse_xml(text: &str) -> Result<Document<'_>> {
@@ -3530,24 +3609,105 @@ fn measure_without_number_uses_its_position() {
 }
 
 #[test]
-fn classic_failure_tick_bisects_prefixes() {
+fn classic_failure_range_bisects_prefixes_within_budget() {
     let n = |p, on| Note { p, on, off: on + 1 };
-    // Two playable notes, then a chord wider than any hand.
-    let notes = [n(60, 0), n(62, 1), n(24, 2), n(74, 2)];
-    let pins = [None; 4];
-    assert_eq!(classic_failure_tick(&notes, &pins, None), Some(2));
-    assert_eq!(classic_failure_tick(&notes[..2], &pins[..2], None), None);
-    assert_eq!(classic_failure_tick(&[], &[], None), None);
+    // Playable notes, then a chord wider than any hand.
+    let mut notes: Vec<Note> = (0..30).map(|i| n(60 + i % 5, i)).collect();
+    notes.extend([n(24, 30), n(74, 30)]);
+    let pins = vec![None; notes.len()];
+    assert_eq!(classic_failure_range(&notes, &pins, None), Some((30, 30)));
+    // No budget: only the whole score is known to fail.
+    assert_eq!(
+        classic_failure_range_within(&notes, &pins, None, 0),
+        Some((0, 30))
+    );
+    // A small budget narrows the range without passing the failing attack.
+    let (from, to) = classic_failure_range_within(&notes, &pins, None, 40).unwrap();
+    assert!(0 < from && from <= 30 && to == 30, "{from} {to}");
+    assert_eq!(classic_failure_range(&[], &[], None), None);
+}
+
+#[test]
+fn classic_beam_failure_is_not_definitive() {
+    let model = Model {
+        classic: true,
+        ..Model::default()
+    };
+    let error =
+        generate_quiet(&wide_chord_score(r#"number="3""#), false, Some(2), model).unwrap_err();
+    assert!(
+        error.contains("（探索幅 2 では 小節 3 の C#1, Eb5 で解けなくなります。幅を広げるか外すと解ける場合があります）"),
+        "{error}"
+    );
 }
 
 #[test]
 fn relaxation_notice_lists_measures() {
     let events: Vec<Event> = Vec::new();
-    assert_eq!(measures(&events, [0, 4], 10), "");
+    assert_eq!(measures(&events, [(0, 4)], 10), "");
     let xml = wide_chord_score(r#"number="5""#);
     let doc = parse_xml(&xml).unwrap();
     let mut clock = bem::Clock::default();
     let hands = extract(&doc, false, &mut clock, None).unwrap();
-    assert_eq!(measures(&hands[0], [4, 0, 4], 10), "、小節 1, 5");
-    assert_eq!(measures(&hands[0], [4, 0], 1), "、小節 1 ほか 1 小節");
+    assert_eq!(
+        measures(&hands[0], [(4, 4), (0, 0), (4, 4)], 10),
+        "：小節 1, 5"
+    );
+    assert_eq!(
+        measures(&hands[0], [(4, 4), (0, 0)], 1),
+        "：小節 1 ほか 1 箇所"
+    );
+}
+
+#[test]
+fn forced_release_names_both_measures() {
+    // C4 is tied into measure 2, where a five-note chord needs every finger.
+    let chord: String = ["D", "E", "F", "G", "A"]
+        .iter()
+        .enumerate()
+        .map(|(i, step)| {
+            let chord = if i == 0 { "" } else { "<chord/>" };
+            format!("<note>{chord}<pitch><step>{step}</step><octave>4</octave></pitch><duration>4</duration></note>")
+        })
+        .collect();
+    let xml = format!(
+        r#"<score-partwise><part id="P"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><tie type="start"/></note></measure><measure number="2"><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><tie type="stop"/></note><backup><duration>4</duration></backup>{chord}</measure></part></score-partwise>"#
+    );
+    let doc = parse_xml(&xml).unwrap();
+    let mut clock = bem::Clock::default();
+    let hands = extract(&doc, false, &mut clock, None).unwrap();
+    let (notes, fixed, _) = normalize_attacks(&hands[0]).unwrap();
+    clock.divisions = clock.divisions.max(1);
+    let plan = bem::solve_history(&notes, &fixed, &clock, None, bem::DEFAULT, true, None).unwrap();
+    let releases: Vec<(i32, i32)> = plan
+        .relaxed
+        .iter()
+        .filter_map(|item| match *item {
+            bem::Relaxed::Released { note, tick } => Some((notes[note].on, tick)),
+            bem::Relaxed::Stretched { .. } => None,
+        })
+        .collect();
+    assert_eq!(releases, [(0, 4)]);
+    assert_eq!(measures(&hands[0], releases, 10), "：小節 1→2");
+}
+
+#[test]
+fn repeated_measure_numbers_stay_distinct() {
+    let m = |n: &str| {
+        format!(
+            r#"<measure number="{n}"><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure>"#
+        )
+    };
+    let xml = format!(
+        r#"<score-partwise><part id="P"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure>{}{}</part></score-partwise>"#,
+        m("2"),
+        m("1")
+    );
+    let doc = parse_xml(&xml).unwrap();
+    let mut clock = bem::Clock::default();
+    let hands = extract(&doc, false, &mut clock, None).unwrap();
+    assert_eq!(
+        measures(&hands[0], [(8, 8), (0, 0), (4, 4)], 10),
+        "：小節 1（1番目の小節）, 2, 1（3番目の小節）"
+    );
 }
