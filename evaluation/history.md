@@ -262,7 +262,9 @@ is in [second_test.md](second_test.md).
 
 Does a Transformer do better than the LSTM? [encoder_study.py](encoder_study.py) swaps
 only the encoder and keeps the inputs, CRF, loss and data. Networks alone, without BEM-1,
-seed 0, on four folds of 221 recordings that share no work and no FürElise pianist:
+seed 0, on four folds of 221 recordings that share no work and no FürElise pianist.
+**This is a historical comparison, not verified:** only the LSTM was run again with a record of
+its notes, labels and folds. The Transformers of this table were run before such records existed.
 
 | Encoder | Parameters | PianoVAM, 317,063 labels | FürElise, 266,807 labels | Lead over the LSTM, all labels |
 |---|---:|---:|---:|---:|
@@ -294,11 +296,17 @@ On the same folds, networks alone, all 583,870 labels:
 | LSTM | 76.2% | |
 | Graph Transformer with convolution and the other hand | 76.6% | -0.1 to +0.7 |
 | two LSTMs | 76.5% | +0.2 to +0.4 |
-| LSTM and Graph Transformer with convolution | 77.0% | +0.6 to +0.9 |
-| the same, the Transformer with the other hand | 77.3% | +0.8 to +1.3 |
-| the same, both with the other hand | 77.3% | +0.6 to +1.4 |
+| LSTM and that Transformer, the chosen pair | 77.3% | +0.8 to +1.3 |
 
-The fifth row was chosen. BEM-1's own terms already make up for part of its lead. Fingers
+Each run of this table recorded its notes, labels, works and folds, and `report` refuses runs
+that differ in any of them. The LSTM of seed 0 and the Transformer were trained a second
+time for that record; both gave the networks or probabilities of the first run bit for bit.
+
+Two other pairs were compared in runs without such a record, so their figures are historical and not
+verified: the LSTM with the Transformer that does not read the other hand (77.0%), and
+both networks with the other hand (77.3%).
+
+BEM-1's own terms already make up for part of the pair's lead. Fingers
 of the CLI with the hands given, in passages of about 300 notes:
 
 | Networks in the CLI | PianoVAM | FürElise | All | Lead over two LSTMs, all |
@@ -311,10 +319,7 @@ So the pair is ahead by 0.2 points of the model used so far, not by one. On Für
 the interval (-0.1 to +0.3) includes zero. No passage failed. 1,000 notes take 0.44 s of
 CPU with the pair, 0.25 s with two LSTMs and 0.01 s without a network.
 
-The runs behind this were made before runs recorded their input, except both LSTMs of the
-CLI table. For the Transformer of the pair, notes and labels were checked against the
-record of the LSTM afterwards; the folds were not recorded at the time. An LSTM trained
-again gave the same probabilities bit for bit.
+The CLI table uses the networks of the recorded runs.
 
 The pair was then scored on six pieces of another data set: [sky_piano.md](sky_piano.md).
 
