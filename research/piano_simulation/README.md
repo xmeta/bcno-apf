@@ -221,7 +221,9 @@ Performer(piano, piano.ready(), chord, 1.3, pedal=[Press(0.42, 0.95, move=0.12)]
 piano.pedal.events
 ```
 
-The triad sounds twice, and the pedal joins the two: the dampers leave the strings at 0.438 s (wanted 0.420), after the first chord, and come back at 0.951 s (wanted 0.950), with the second one. No wrong key sounds.
+The triad is struck twice. The pedal passes the depth at which the dampers count as lifted at 0.435 s (wanted 0.420), after the first chord, and passes it again on its way up at 0.954 s (wanted 0.950), with the second one. No wrong key is struck. These are times of events, not sound: there are no strings, no dampers and no ringing in the model, so it cannot show whether the chords are heard as joined.
+
+Depths and forces hold at the load point, `load_inset` behind the front end. The foot rests on the end itself, which moves further with less force; the plan converts both. A press must end within the simulated time, and a pedal that the foot cannot reach, or would only meet beside its end, is refused.
 
 | Pedal value | Used | Range | Basis |
 | --- | --- | --- | --- |

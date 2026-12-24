@@ -3,7 +3,7 @@ import unittest
 import mujoco
 import numpy as np
 
-from body_piano import RIGHT_LEG, BodyPiano, Performer, Place
+from body_piano import RIGHT_LEG, BodyPiano, FootOffPedal, Performer, Place
 from control import Stroke
 from pedal import DEFAULTS, ENTRIES, NOSE, DamperPedal, Press
 
@@ -104,8 +104,50 @@ class PedalWithBodyTest(unittest.TestCase):
             wanted = (np.array(gaps[0]) - gaps[1]) / (2 * step)
             np.testing.assert_allclose([s[joint.dofadr[0]] for s in slopes], wanted, atol=1e-5, err_msg=name)
 
+    def test_depths_and_forces_hold_at_the_load_point(self):
+        """The foot moves the end of the lever, further than the load point and with less force."""
+        for change in ({}, {"load_inset": 0.04, "lever": 0.18}, {"load_inset": 0.0}):
+            with self.subTest(change):
+                piano = BodyPiano((Place("r", 3, 79),), pedal=DamperPedal(**change))
+                pedal, d, dof = piano.pedal, piano.scratch, piano.pedal.dof
+                q, levels = self.ready[0], {}
+                for height in (0.001, 0.0, -0.001, -0.015):
+                    down = piano.tread(q, height)
+                    piano.look(down)
+                    levels[height] = piano.ball(d, "foot_col1_r")[2]
+                    if height <= 0:
+                        self.assertAlmostEqual(np.mean([gap for gap, _, _ in piano.sole(d)]), 0, 5)
+                    end = d.geom(DamperPedal.NAME).xpos[2]
+                    wanted = max(-height, 0)
+                    self.assertAlmostEqual(pedal.depth(d), wanted, 9)
+                    self.assertAlmostEqual(pedal.p["height"] - NOSE - end, wanted * pedal.nose_arm / pedal.arm, delta=1e-4)
+                # The foot does not change its speed where it meets the pedal.
+                above, below = levels[0.001] - levels[0.0], levels[0.0] - levels[-0.001]
+                self.assertAlmostEqual(above / below, 1, delta=0.01)
+                # The planned push of the sole carries the spring at 15 mm.
+                mujoco.mj_forward(piano.model, d)
+                force = pedal.force(0.015, 0.0, 0.0)
+                hinge = d.body(DamperPedal.NAME).xpos
+                for push, point, up in piano.sole_forces(d, force):
+                    turn = np.cross(point - hinge, -push * up) @ [-1, 0, 0]
+                    self.assertAlmostEqual(turn / -d.qfrc_passive[dof], 1, delta=0.005)
+
+    def test_foot_beside_the_pedal(self):
+        piano, (q, _) = self.piano, self.ready
+        d, nose = piano.scratch, piano.model.geom(DamperPedal.NAME).id
+        piano.look(piano.tread(q, 0.0))
+        self.assertTrue(piano.on_pedal(d))
+        d.geom_xpos[nose, 0] += 0.1
+        self.assertFalse(piano.on_pedal(d))
+        d.geom_xmat[nose] = d.geom("foot_col1_r").xmat
+        with self.assertRaises(FootOffPedal):
+            piano.sole(d)
+        for place in ({"setback": 0.6}, {"aside": 0.7}):
+            far = BodyPiano((Place("r", 3, 79),), pedal=DamperPedal(**place))
+            self.assertIsNone(far.tread(q, 0.0))
+
     def test_presses_that_cannot_be_planned(self):
-        for presses in ([Press(0.05, 0.5)], [Press(0.3, 0.35)], [Press(0.3, 0.6), Press(0.62, 0.9)],
+        for presses in ([Press(2.0, 3.0)], [Press(0.3, 1.01)], [Press(0.05, 0.5)], [Press(0.3, 0.35)], [Press(0.3, 0.6), Press(0.62, 0.9)],
                         [Press(0.3, 0.6, move=0.0)], [Press(float("nan"), 0.6)]):
             with self.assertRaises(ValueError):
                 Performer(self.piano, self.ready, {}, 1.0, pedal=presses)

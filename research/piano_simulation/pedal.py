@@ -80,8 +80,10 @@ class DamperPedal:
     def depth(self, data):
         return self.arm * math.sin(data.qpos[self.at])
 
-    def set_depth(self, q, depth):
-        q[self.at] = math.asin(min(max(depth, 0.0), self.p["travel"]) / self.arm)
+    def set_depth(self, q, depth, beyond_rest=False):
+        """Turn the lever within its stops; `beyond_rest` ignores the upper one, for planning only."""
+        lowest = -self.p["travel"] if beyond_rest else 0.0
+        q[self.at] = math.asin(min(max(depth, lowest), self.p["travel"]) / self.arm)
 
     def note(self, before, data, timestep):
         """Record an event if the dampers left or met the strings in the step from depth `before`."""
