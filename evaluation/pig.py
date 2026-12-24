@@ -62,6 +62,30 @@ def errors(pred, refs, soft, hard):
     return total
 
 
+def _equal_penalty_errors(pred, refs, penalty):
+    """Exact score for complete integer press rows and equal nonnegative penalties.
+
+    With zero penalty each note may independently choose any reference. For
+    an equal positive penalty, changing reference has one constant cost
+    regardless of the preceding label, so its grouping is unnecessary.
+    Predicted-hand partitioning is retained in the latter case.
+    """
+    if penalty == 0:
+        return sum(all(ref[i] != finger for ref in refs)
+                   for i, finger in enumerate(pred))
+    total = 0
+    for left in (False, True):
+        costs = [0] * len(refs)
+        for i, finger in enumerate(pred):
+            if (finger < 0) != left:
+                continue
+            switch = min(costs) + penalty
+            costs = [min(value, switch) + (ref[i] != finger)
+                     for ref, value in zip(refs, costs)]
+        total += min(costs)
+    return total
+
+
 def evaluate(estimate, references, *, predict_hands=False):
     keys, labels = read(estimate)
     if not references:
@@ -92,9 +116,12 @@ def evaluate_rows(keys, labels, references, *, predict_hands=False):
     pred = presses(labels)
     actual = [presses(r) for r in refs]
     result = {"general": general}
+    complete = all(len(row) == n for row in actual)
     for name, soft, hard in [("highest", 10000, 10000), ("soft", 0, 0),
                               ("recombination", 1, 10000)]:
-        result[name] = (n - errors(pred, actual, soft, hard)) / n
+        count = (_equal_penalty_errors(pred, actual, soft)
+                 if complete and soft == hard else errors(pred, actual, soft, hard))
+        result[name] = (n - count) / n
     return result
 
 
