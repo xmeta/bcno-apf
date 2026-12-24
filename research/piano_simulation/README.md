@@ -4,7 +4,7 @@ For #227. One right hand moved only by muscles strikes one piano key in MuJoCo. 
 
 **Not validated against people.** The checks below show that the equations are solved correctly and how much the result depends on uncertain numbers. They do not show that the model moves, tires or loads its joints like a pianist.
 
-There are two models. The hand on a fixed elbow (`model.py`) is the diagnostic pilot of #227, so conclusions about effort stop at the elbow there. The seated whole body (`body.py`) has both arms, trunk, pelvis, legs, bench and floor, but no keys or pedals yet; see [Whole body](#whole-body).
+There are two models. The hand on a fixed elbow (`model.py`) is the diagnostic pilot of #227, so conclusions about effort stop at the elbow there. The seated whole body (`body.py`) has both arms, trunk, pelvis, legs, bench and floor. `body_piano.py` puts keys in front of it. Pedals are missing. See [Whole body](#whole-body).
 
 ## Run
 
@@ -13,10 +13,10 @@ Tested with Python 3.13 on Linux only. The peak memory in the report is left emp
 ```sh
 python3 -m venv /tmp/piano && . /tmp/piano/bin/activate
 pip install -r requirements.txt
-python -m unittest test_piano_simulation     # about 10 s
+python -m unittest test_piano_simulation test_keyboard    # about 10 s
 python validate.py                           # about 30 s on 4 cores, writes reference/validation.json
 python make_reference.py                     # writes reference/stroke.json
-python -m unittest test_body                 # about 5 s
+python -m unittest test_body test_body_piano  # about 30 s
 python validate_body.py                      # about 10 s, writes reference/body.json
 ```
 
@@ -30,12 +30,15 @@ sim.state(); sim.contacts(); sim.diagnostics(); sim.provenance()
 
 | File | Content |
 | --- | --- |
-| `model.py` | Hand, key, events, work and energy records, snapshot, replay |
+| `model.py` | Hand, work and energy records, snapshot, replay |
+| `keyboard.py`, `keyboard.json` | Shape of a keyboard: where each key is, how wide, long and high. No physics in it |
+| `keys.py` | Key mechanics and note events, shared by the hand and the whole body |
 | `parameters.json` | Every number we chose: value, range, unit, source |
 | `control.py` | Reference controller: joint path to muscle excitations |
 | `score.py` | Wanted notes against played notes: missed, extra, errors |
 | `validate.py` | Physical checks, time-step study, sensitivity |
 | `body.py` | Seated whole body: posture, supports, static balance, holding still |
+| `body_piano.py` | The whole body plays keys with both hands |
 | `validate_body.py` | Balance, segment masses and holding still in numbers |
 
 ## Which software, and why
@@ -67,6 +70,29 @@ Related work: [MUSIC](https://arxiv.org/abs/2604.23886) (2026) plays pieces with
 The two hammer events are a first-order approximation. Their time and speed are interpolated to the crossing, but the inertia changes at the end of that step, so up to 1 ms late; in the reference stroke the speed differs from the interpolated one by about 0.001 m/s. Letting go keeps the key's speed; picking up keeps its angular momentum and loses energy.
 
 **Left out.** Contact between fingers, shoulder and elbow movement, finger pulp beyond a soft contact, elastic tendons, the tissue that couples the last two finger joints, pain and fatigue.
+
+## Keyboard shape
+
+`KeyboardGeometry` describes 88 keys and depends on nothing else here, so a fingering program or a 3-D view can use it too; `keyboard.json` holds the numbers with their sources. Give other values for other instruments, or `scaled(0.94)` for narrow keys.
+
+```python
+from keyboard import KeyboardGeometry
+piano = KeyboardGeometry()
+piano.distance(60, 64), piano.distance(64, 65)   # 0.0472 and 0.0236 m: not proportional to semitones
+piano.parts(61)                                  # boxes of C sharp: left, right, front, back, heights
+```
+
+| Size | Value | Basis |
+| --- | ---: | --- |
+| Octave, white key pitch | 165.2, 23.6 mm | DIN 8996 (1985). Its 23.6 mm includes machining allowance |
+| White key length, wide front part | 150, 50 mm | DIN 8996 |
+| Black key length, width | 95, 11.5 mm | DIN 8996 |
+| Black key height, front and back | 13, 11 mm | DIN 8996 |
+| Gap between white keys | 0.6 mm | assumed; makes white surfaces 23.0 mm wide |
+| Black keys off the line between white keys | 2.0 mm in the group of two, 3.0 and 0 mm in the group of three | assumed, not in DIN; gives equally wide white tails within each group |
+| Key dip | 10 mm, white and black | assumed, not in DIN; in `parameters.json` with the other mechanics |
+
+White and black keys turn about the same line, so a black key's lever is 50 mm shorter. Weight, inertia, damping and dip apply at the front edge of either kind; real black keys are weighted separately, which we did not look up. Until this version our keys were 22.5 mm wide at a pitch of 23.5 mm.
 
 ## Checks
 
@@ -143,9 +169,34 @@ As shipped, sitting needs the back at full strength, which cannot be right, so a
 | Weight of the balance term changed 10 times up and down, price of support 4 times | feet 24 to 25%, sum of squares 1.02 to 1.17, back mean 0.058 |
 | Acceleration of the tied joints, including the part from their curvature | equals finite differences |
 | 5 N upward on each middle finger | bench and floor carry 10 N less |
-| Holding still for 2 s by muscles only | seat 682 N + feet 144 N; centre of mass within 1 cm |
+| Holding still for 2 s by muscles only | seat 666 N + feet 161 N; centre of mass within 0.4 cm. In the first second the feet carry only 40 N and the effort is 4.9 instead of 1.1 |
 
-**Limits.** No comparison with people has been made. Seat and thigh are stiff simple shapes, not soft tissue. Ankles, toes and thumbs drift slowly while holding still (0.12 rad after 2 s). Leaning the lumbar spine 0.2 rad forward raises the effort from 1.1 to 8.5; how much of that is real is unknown, because ligaments and the disc's own stiffness are missing. The controller knows the full state.
+**Limits.** No comparison with people has been made. Seat and thigh are stiff simple shapes, not soft tissue. Some joints drift slowly while holding still (up to 0.10 rad after 2 s). Leaning the lumbar spine 0.2 rad forward raises the effort from 1.1 to 8.5; how much of that is real is unknown, because ligaments and the disc's own stiffness are missing. The controller knows the full state.
+
+**Playing.** `BodyPiano` puts part of the keyboard in front of the body, which sits at its middle. Every key within four semitones of the hand's notes is there, black ones included, so wrong keys can sound. The player settles on the bench, then follows planned fingertip paths with 416 excitations.
+
+```python
+from body_piano import BodyPiano, Performer, Place
+from control import Stroke
+piano = BodyPiano((Place("r", 3, 79), Place("l", 3, 50)))     # middle fingers on G5 and D3
+Performer(piano, piano.ready(), {0: [Stroke(3, 0.3, 0.25)], 1: [Stroke(3, 0.5, 0.25)]}, 0.8).play()
+[(piano.keys[e.key], e.kind, e.time, e.velocity) for e in piano.events]
+```
+
+Middle finger, wanted speed 0.25 m/s, keys held 0.08 s and released in 0.08 s:
+
+| Task | Wanted onsets (s) | Played (s) | Speed (m/s) | Wrong keys |
+| --- | --- | --- | --- | --- |
+| Right G5, then left D3 | 0.300, 0.500 | 0.307, 0.507 | 0.27, 0.27 | none |
+| G5, then G6 with the same finger | 0.250, 1.050 | 0.256, 1.056 | 0.27, 0.27 | none |
+| G5, then B flat 5 (black) with the same finger | 0.250, 0.850 | 0.256, 0.856 | 0.27, 0.27 | none |
+| G5, then G6 in 0.5 s instead of 0.8 s | 0.250, 0.750 | 0.256, 0.784 | 0.27, 0.14 | A6 sounds first |
+
+The first version had a key under each playing finger and no others. With real neighbours it turned out to press up to two wrong keys with every note. Two changes cured that: idle fingers and the thumb are held 25 mm higher, and the controller now plans only with activations that a muscle can reach within the next interval. Before, it counted on muscles to relax at once, and the hand drifted several mm sideways.
+
+This shows that the model can play while it balances. It says nothing yet about good technique: which joints move is our choice (`FROM_THE_FINGER`, `FROM_THE_ARM`), the trunk only holds still, and holding idle fingers up costs effort that a pianist may not spend. Thumbs do not play yet.
+
+Settling matters. Pulled back for ever to a computed posture that the bench does not quite allow, the model kept its hip flexors at 0.85 and spent almost three times the effort of sitting (5.0 instead of 1.8).
 
 With other jobs on the machine, set `OMP_NUM_THREADS=1`; the matrices are small and competing threads make it many times slower.
 
@@ -156,4 +207,5 @@ With other jobs on the machine, set `OMP_NUM_THREADS=1`; the matrices are small 
 - Halaki, O'Dwyer, Cathers 2006, [Joint mechanics at the human wrist](https://core.ac.uk/download/41231875.pdf)
 - Gillespie, [thesis, chapter 3](https://public.websites.umich.edu/~brentg/Publications/Thesis/Chapter3.pdf) (citing Dijksterhuis for the key's mass)
 - Somma, Roudet, Fabre 2024, [Pianist-controlled engaged mass](https://doi.org/10.1051/aacus/2024063)
+- DIN 8996, January 1985, Klaviatur für Pianos und Flügel, sections 1 to 3, read from a scan
 - Zatsiorsky, Li, Latash 2000, [Enslaving effects in multi-finger force production](https://pure.psu.edu/en/publications/enslaving-effects-in-multi-finger-force-production/)

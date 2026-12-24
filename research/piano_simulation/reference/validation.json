@@ -2,7 +2,7 @@
  "provenance": {
   "mujoco": "4.2.0",
   "myo_sim_arm_xml_sha256": "c07f8a160429ad13a8ee70ecbf37f37884132478c05cbe56baf5b796f308014d",
-  "compiled_model_sha256": "351be83546740487e1d4e6fca3dd4d87c2e76cff2f2d7a195a500779d7bd43dd",
+  "compiled_model_sha256": "af6a10c15d2bea18567cea10762863bbc55c51c1f8a0b0f05f6e82fd6357df0e",
   "parameters": {
    "key_length": 0.22,
    "key_travel": 0.01,
@@ -45,8 +45,8 @@
   "of": 17940
  },
  "equation_of_motion": {
-  "largest_error_Nm": 2.7403596146195405e-06,
-  "contacts_seen": 424
+  "largest_error_Nm": 5.500397519778676e-06,
+  "contacts_seen": 439
  },
  "key_touch_weight": {
   "down_g": 51.0,
@@ -69,109 +69,109 @@
  },
  "time_step": [
   {
-   "work_muscle_positive_J": 0.24289570642881503,
-   "work_muscle_negative_J": -0.19660649632965388,
-   "work_damping_J": -0.0209900449411233,
-   "work_constraint_J": -0.01797906278621688,
-   "work_hammer_J": -0.004003788596701904,
-   "energy_change_J": 0.00347361624540099,
-   "energy_residual_J": 0.00015730247028192604,
-   "activation_integral_s": 1.3497916857426786,
-   "peak_tip_force_N": 8.727686370717034,
-   "peak_penetration_m": 0.00022096846845916075,
-   "peak_limit_overshoot": 0.009700582853123512,
+   "work_muscle_positive_J": 0.2453184360496244,
+   "work_muscle_negative_J": -0.19760708245403114,
+   "work_damping_J": -0.021192372365209683,
+   "work_constraint_J": -0.01836209658677756,
+   "work_hammer_J": -0.004003727252499362,
+   "energy_change_J": 0.004309677046762772,
+   "energy_residual_J": 0.0001565196556561222,
+   "activation_integral_s": 1.3473498195581726,
+   "peak_tip_force_N": 8.855321729416808,
+   "peak_penetration_m": 0.00024418014272286747,
+   "peak_limit_overshoot": 0.009794409878385332,
    "timestep_s": 0.000125,
    "onsets": [
     [
-     0.2844781773645732,
-     0.20503096574780466
+     0.28447831367790266,
+     0.20502919555562607
     ]
    ],
-   "steps_per_s": 7389.417869603973
+   "steps_per_s": 2919.3664052105023
   },
   {
-   "work_muscle_positive_J": 0.2410614263447576,
-   "work_muscle_negative_J": -0.19699344719015888,
-   "work_damping_J": -0.020070373946063067,
-   "work_constraint_J": -0.017124086333489996,
-   "work_hammer_J": -0.0040180586740212335,
-   "energy_change_J": 0.0031784636619249795,
-   "energy_residual_J": 0.00032300346090054655,
-   "activation_integral_s": 1.3511920457023474,
-   "peak_tip_force_N": 8.987955286762205,
-   "peak_penetration_m": 0.0002343081612208851,
-   "peak_limit_overshoot": 0.007561826934068757,
+   "work_muscle_positive_J": 0.24346404578139294,
+   "work_muscle_negative_J": -0.19795122559888467,
+   "work_damping_J": -0.02029303051056463,
+   "work_constraint_J": -0.017507613444675437,
+   "work_hammer_J": -0.004018019353234201,
+   "energy_change_J": 0.004018299289100469,
+   "energy_residual_J": 0.00032414241506646766,
+   "activation_integral_s": 1.348754755425834,
+   "peak_tip_force_N": 8.987917657609124,
+   "peak_penetration_m": 0.00026314572950335204,
+   "peak_limit_overshoot": 0.0076659726872152795,
    "timestep_s": 0.00025,
    "onsets": [
     [
-     0.28429887645074553,
-     0.20536861563105685
+     0.28429901452905576,
+     0.2053676110865556
     ]
    ],
-   "steps_per_s": 7280.377806601812
+   "steps_per_s": 2363.628879333255
   },
   {
-   "work_muscle_positive_J": 0.23926429242582203,
-   "work_muscle_negative_J": -0.19760886887364632,
-   "work_damping_J": -0.018098158421344296,
-   "work_constraint_J": -0.017075710530240245,
-   "work_hammer_J": -0.0040462962428453484,
-   "energy_change_J": 0.0030962333045181367,
-   "energy_residual_J": 0.0006609749467723072,
-   "activation_integral_s": 1.354141750832222,
-   "peak_tip_force_N": 8.979067337487287,
-   "peak_penetration_m": 0.00023619422466644152,
-   "peak_limit_overshoot": 0.005821552611128163,
+   "work_muscle_positive_J": 0.24141051094948116,
+   "work_muscle_negative_J": -0.19905986365683634,
+   "work_damping_J": -0.01831500317463335,
+   "work_constraint_J": -0.017231717330313485,
+   "work_hammer_J": -0.004046305589626581,
+   "energy_change_J": 0.0034231828716428936,
+   "energy_residual_J": 0.0006655616735714931,
+   "activation_integral_s": 1.3517139365512827,
+   "peak_tip_force_N": 8.97927301774033,
+   "peak_penetration_m": 0.00027975822688079254,
+   "peak_limit_overshoot": 0.006653631669891563,
    "timestep_s": 0.0005,
    "onsets": [
     [
-     0.28390926649173287,
-     0.20639422835790988
+     0.28390926485978746,
+     0.20639443146386172
     ]
    ],
-   "steps_per_s": 7219.683814205714
+   "steps_per_s": 2051.4406615977323
   },
   {
-   "work_muscle_positive_J": 0.23825664104164898,
-   "work_muscle_negative_J": -0.20190097142073085,
-   "work_damping_J": -0.015404949087641588,
-   "work_constraint_J": -0.01682166090315595,
-   "work_hammer_J": -0.00400518893040669,
-   "energy_change_J": 0.0015849836838697229,
-   "energy_residual_J": 0.0014611129841558242,
-   "activation_integral_s": 1.3607171568486804,
-   "peak_tip_force_N": 10.884946200179993,
-   "peak_penetration_m": 0.00028940271223193485,
+   "work_muscle_positive_J": 0.2405383174701321,
+   "work_muscle_negative_J": -0.20419812704600343,
+   "work_damping_J": -0.015464650697819273,
+   "work_constraint_J": -0.016922490795124707,
+   "work_hammer_J": -0.004005164164522186,
+   "energy_change_J": 0.0014172472125437707,
+   "energy_residual_J": 0.0014693624458812643,
+   "activation_integral_s": 1.3583213584650724,
+   "peak_tip_force_N": 10.884768809988762,
+   "peak_penetration_m": 0.00028940587113857877,
    "peak_limit_overshoot": 0.003227995752376922,
    "timestep_s": 0.001,
    "onsets": [
     [
-     0.28320600256199996,
-     0.2074721390777045
+     0.2832061013772631,
+     0.20747104418064427
     ]
    ],
-   "steps_per_s": 5852.816250138183
+   "steps_per_s": 1843.1012909665687
   },
   {
-   "work_muscle_positive_J": 0.3126824765492051,
-   "work_muscle_negative_J": -0.23853984123012914,
-   "work_damping_J": -0.03084501766452766,
-   "work_constraint_J": -0.031949296629685466,
-   "work_hammer_J": -0.004107396340184273,
-   "energy_change_J": 0.011438024485642018,
-   "energy_residual_J": 0.0041970998009634415,
-   "activation_integral_s": 1.3781572242816647,
-   "peak_tip_force_N": 7.219151767925116,
-   "peak_penetration_m": 0.00046687485771018997,
-   "peak_limit_overshoot": 0.008816120857907617,
+   "work_muscle_positive_J": 0.3123933605635461,
+   "work_muscle_negative_J": -0.239608312000836,
+   "work_damping_J": -0.030066071326294,
+   "work_constraint_J": -0.03175028274124596,
+   "work_hammer_J": -0.004107384374885339,
+   "energy_change_J": 0.01089133338166448,
+   "energy_residual_J": 0.004030023261379657,
+   "activation_integral_s": 1.375823509099344,
+   "peak_tip_force_N": 7.219255539025432,
+   "peak_penetration_m": 0.00046687640278625364,
+   "peak_limit_overshoot": 0.009274491788485224,
    "timestep_s": 0.002,
    "onsets": [
     [
-     0.2838637296046797,
-     0.2080706795864804
+     0.283863775365646,
+     0.20807033950345333
     ]
    ],
-   "steps_per_s": 6594.275588492538
+   "steps_per_s": 2683.115720618215
   }
  ],
  "sensitivity": [
@@ -180,43 +180,43 @@
    "end": "low",
    "value": 0.2,
    "same_excitations": {
-    "work_muscle_positive_J": 0.2374420844340608,
-    "work_muscle_negative_J": -0.20205344875231437,
-    "work_damping_J": -0.015474123426165604,
-    "work_constraint_J": -0.01617144944239929,
-    "work_hammer_J": -0.0039788000563612,
-    "energy_change_J": 0.00123609484944609,
-    "energy_residual_J": 0.0014718320926257415,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 11.277450098423731,
-    "peak_penetration_m": 0.0002902201315730961,
+    "work_muscle_positive_J": 0.23945799547480043,
+    "work_muscle_negative_J": -0.20423261251745836,
+    "work_damping_J": -0.015454214297111663,
+    "work_constraint_J": -0.016299843149326403,
+    "work_hammer_J": -0.003978746280420558,
+    "energy_change_J": 0.0009709708410809981,
+    "energy_residual_J": 0.001478391610597556,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 11.277238450074336,
+    "peak_penetration_m": 0.00029022328834281814,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28431954992552,
-      0.2040913088067436
+      0.2843197457736742,
+      0.20408977605222858
      ]
     ],
-    "steps_per_s": 7274.713016872618
+    "steps_per_s": 2043.0247491069688
    },
    "same_plan": {
     "onsets": [
      [
-      0.28332195677450556,
-      0.21237004196354553
+      0.28332202280012864,
+      0.21236938020908763
      ]
     ],
-    "work_muscle_positive_J": 0.22526539365363524,
-    "work_muscle_negative_J": -0.1859222687461375,
-    "work_damping_J": -0.016873582293000802,
-    "work_constraint_J": -0.016525323000418594,
-    "work_hammer_J": -0.004277263728023219,
-    "energy_change_J": 0.003120255492490287,
-    "energy_residual_J": 0.0014532996064351511,
-    "activation_integral_s": 1.3667020312062605,
-    "peak_tip_force_N": 11.268232104799154,
-    "peak_penetration_m": 0.00029975191282171753,
+    "work_muscle_positive_J": 0.22642732677902927,
+    "work_muscle_negative_J": -0.1870881697640891,
+    "work_damping_J": -0.017461687443745,
+    "work_constraint_J": -0.01645553110155578,
+    "work_hammer_J": -0.004277233996013074,
+    "energy_change_J": 0.0025748765635853488,
+    "energy_residual_J": 0.0014301720899590285,
+    "activation_integral_s": 1.3667637494234695,
+    "peak_tip_force_N": 11.267444172881214,
+    "peak_penetration_m": 0.0003447633004319923,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -225,43 +225,43 @@
    "end": "high",
    "value": 0.25,
    "same_excitations": {
-    "work_muscle_positive_J": 0.23931744782740805,
-    "work_muscle_negative_J": -0.2018767942316357,
-    "work_damping_J": -0.015486497760130575,
-    "work_constraint_J": -0.016862630004251693,
-    "work_hammer_J": -0.004284166326775185,
-    "energy_change_J": 0.0022802225950044885,
-    "energy_residual_J": 0.0014728630903896025,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 11.454730595105444,
-    "peak_penetration_m": 0.0002883923541942676,
+    "work_muscle_positive_J": 0.24146823355146793,
+    "work_muscle_negative_J": -0.20396860235873773,
+    "work_damping_J": -0.01567552930586589,
+    "work_constraint_J": -0.01690076867579277,
+    "work_hammer_J": -0.004284062562499715,
+    "energy_change_J": 0.002122730128121475,
+    "energy_residual_J": 0.0014834594795496495,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 11.45331410946376,
+    "peak_penetration_m": 0.00035099167443462375,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28200062993635794,
-      0.21228200823228674
+      0.2820009373517288,
+      0.21227928811901672
      ]
     ],
-    "steps_per_s": 7346.329774325261
+    "steps_per_s": 1858.591015259572
    },
    "same_plan": {
     "onsets": [
      [
-      0.281907190812804,
-      0.20916930770456083
+      0.28190706554894435,
+      0.2091715172228256
      ]
     ],
-    "work_muscle_positive_J": 0.25369774814094437,
-    "work_muscle_negative_J": -0.2100626003063172,
-    "work_damping_J": -0.019362864036990692,
-    "work_constraint_J": -0.01684783166823467,
-    "work_hammer_J": -0.0041314050203255575,
-    "energy_change_J": 0.004939969643601216,
-    "energy_residual_J": 0.0016469225345249775,
-    "activation_integral_s": 1.3884374173027996,
-    "peak_tip_force_N": 11.873906244996146,
-    "peak_penetration_m": 0.00039249154099265087,
+    "work_muscle_positive_J": 0.24350861403231377,
+    "work_muscle_negative_J": -0.20186181895315986,
+    "work_damping_J": -0.0185346967829657,
+    "work_constraint_J": -0.016738246158111314,
+    "work_hammer_J": -0.004131463444240795,
+    "energy_change_J": 0.003928853816546507,
+    "energy_residual_J": 0.0016864651227103955,
+    "activation_integral_s": 1.3694283746306046,
+    "peak_tip_force_N": 11.874250030238242,
+    "peak_penetration_m": 0.0003939470385146372,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -270,43 +270,43 @@
    "end": "low",
    "value": 0.009,
    "same_excitations": {
-    "work_muscle_positive_J": 0.2720365701992091,
-    "work_muscle_negative_J": -0.21234486362604438,
-    "work_damping_J": -0.024554939998095295,
-    "work_constraint_J": -0.024774394401786116,
-    "work_hammer_J": -0.0038981719061608596,
-    "energy_change_J": 0.008267768508289919,
-    "energy_residual_J": 0.0018035682411674447,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 9.962717386751901,
-    "peak_penetration_m": 0.0002894027194149812,
-    "peak_limit_overshoot": 0.010360465650211616,
+    "work_muscle_positive_J": 0.27442205921643553,
+    "work_muscle_negative_J": -0.2138619087560274,
+    "work_damping_J": -0.024847437043095857,
+    "work_constraint_J": -0.02559788384676057,
+    "work_hammer_J": -0.0038981461627702997,
+    "energy_change_J": 0.008030998379581433,
+    "energy_residual_J": 0.0018143149718000276,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 9.962514532050362,
+    "peak_penetration_m": 0.00028940587832192594,
+    "peak_limit_overshoot": 0.013678105904403997,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28321719533097084,
-      0.20731501680413977
+      0.283217294256584,
+      0.20731392048681807
      ]
     ],
-    "steps_per_s": 7474.875380910559
+    "steps_per_s": 2775.6152510760503
    },
    "same_plan": {
     "onsets": [
      [
-      0.2846558787475023,
-      0.16821478114480864
+      0.2846589829659825,
+      0.16814994508664013
      ]
     ],
-    "work_muscle_positive_J": 0.17674622043150803,
-    "work_muscle_negative_J": -0.14927389580398323,
-    "work_damping_J": -0.012355055538980935,
-    "work_constraint_J": -0.013302967853584412,
-    "work_hammer_J": -0.002785123944844272,
-    "energy_change_J": 0.00035083737498098344,
-    "energy_residual_J": 0.0013216600848657998,
-    "activation_integral_s": 1.2697179844262378,
-    "peak_tip_force_N": 6.177596708611067,
-    "peak_penetration_m": 0.00034805130407078926,
+    "work_muscle_positive_J": 0.17569836885116327,
+    "work_muscle_negative_J": -0.14875062995162222,
+    "work_damping_J": -0.012262034142567471,
+    "work_constraint_J": -0.013355754645045898,
+    "work_hammer_J": -0.0027835464639128964,
+    "energy_change_J": -0.00014068400821543037,
+    "energy_residual_J": 0.0013129123437697838,
+    "activation_integral_s": 1.265910870029693,
+    "peak_tip_force_N": 6.17635461725205,
+    "peak_penetration_m": 0.00034802525771545213,
     "peak_limit_overshoot": 0.0033368173582408347
    }
   },
@@ -315,44 +315,44 @@
    "end": "high",
    "value": 0.0115,
    "same_excitations": {
-    "work_muscle_positive_J": 0.23931062311600315,
-    "work_muscle_negative_J": -0.1989143675926398,
-    "work_damping_J": -0.01604555934752904,
-    "work_constraint_J": -0.01696235453491495,
-    "work_hammer_J": -0.004134464655819134,
-    "energy_change_J": 0.004706421524133475,
-    "energy_residual_J": 0.0014525445390332573,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 7.809719999146388,
-    "peak_penetration_m": 0.000414061381741551,
+    "work_muscle_positive_J": 0.24120174816219903,
+    "work_muscle_negative_J": -0.20117410825525395,
+    "work_damping_J": -0.016090820669871657,
+    "work_constraint_J": -0.01719837271031941,
+    "work_hammer_J": -0.004134438305561413,
+    "energy_change_J": 0.004058936931755852,
+    "energy_residual_J": 0.0014549287105632544,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 7.8101464011415525,
+    "peak_penetration_m": 0.00041549757447374974,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28319287658086034,
-      0.2076564235816016
+      0.2831929752668466,
+      0.2076553303501373
      ]
     ],
-    "steps_per_s": 6172.477055006156
+    "steps_per_s": 2055.9586258238237
    },
    "same_plan": {
     "onsets": [
      [
-      0.2825584274479222,
-      0.21692319559451265
+      0.2825585380765287,
+      0.2169193231763694
      ]
     ],
-    "work_muscle_positive_J": 0.2212521586821243,
-    "work_muscle_negative_J": -0.17585594906218072,
-    "work_damping_J": -0.02033774407692844,
-    "work_constraint_J": -0.017412434295623624,
-    "work_hammer_J": -0.0045712682494933685,
-    "energy_change_J": 0.004548079683559081,
-    "energy_residual_J": 0.0014733166856609244,
-    "activation_integral_s": 1.355165783788908,
-    "peak_tip_force_N": 9.739882185593586,
-    "peak_penetration_m": 0.00023574514615280884,
-    "peak_limit_overshoot": 0.004409544821441124
+    "work_muscle_positive_J": 0.2228929264091459,
+    "work_muscle_negative_J": -0.1767184308471442,
+    "work_damping_J": -0.02051293036701568,
+    "work_constraint_J": -0.017415531734805104,
+    "work_hammer_J": -0.004571115856024329,
+    "energy_change_J": 0.005118293216241909,
+    "energy_residual_J": 0.0014433756120853175,
+    "activation_integral_s": 1.3323342021913425,
+    "peak_tip_force_N": 9.737554557734713,
+    "peak_penetration_m": 0.00023573365512968237,
+    "peak_limit_overshoot": 0.004321062708141787
    }
   },
   {
@@ -360,43 +360,43 @@
    "end": "low",
    "value": 0.007,
    "same_excitations": {
-    "work_muscle_positive_J": 0.2680237845143206,
-    "work_muscle_negative_J": -0.2133866612176406,
-    "work_damping_J": -0.021486065434228815,
-    "work_constraint_J": -0.022304235613241713,
-    "work_hammer_J": -0.003935543887517635,
-    "energy_change_J": 0.008638660957899447,
-    "energy_residual_J": 0.0017273825962076444,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 8.841213795239641,
-    "peak_penetration_m": 0.000378569525381482,
-    "peak_limit_overshoot": 0.008141635313598091,
+    "work_muscle_positive_J": 0.26531360103429147,
+    "work_muscle_negative_J": -0.21397653861510693,
+    "work_damping_J": -0.019979088271915024,
+    "work_constraint_J": -0.016953048829720666,
+    "work_hammer_J": -0.003935515136867725,
+    "energy_change_J": 0.012157809559425914,
+    "energy_residual_J": 0.0016883993787447926,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 8.841429354225973,
+    "peak_penetration_m": 0.00037858709083855207,
+    "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2783499129198837,
-      0.20186940517538285
+      0.2783499924729622,
+      0.20186868836082938
      ]
     ],
-    "steps_per_s": 6758.742697892914
+    "steps_per_s": 1713.4438819495697
    },
    "same_plan": {
     "onsets": [
      [
-      0.27880176325873185,
-      0.1784581610487513
+      0.27880190016220574,
+      0.17845703294510956
      ]
     ],
-    "work_muscle_positive_J": 0.21674288919275608,
-    "work_muscle_negative_J": -0.18272585725840448,
-    "work_damping_J": -0.014451323437166756,
-    "work_constraint_J": -0.016706818983096727,
-    "work_hammer_J": -0.003150847259058555,
-    "energy_change_J": 0.0012308536465752695,
-    "energy_residual_J": 0.0015228113915457088,
-    "activation_integral_s": 1.3337992136067927,
-    "peak_tip_force_N": 9.699952247695958,
-    "peak_penetration_m": 0.0005254559210222765,
+    "work_muscle_positive_J": 0.21743555421206853,
+    "work_muscle_negative_J": -0.18335838680852515,
+    "work_damping_J": -0.014482397709133437,
+    "work_constraint_J": -0.016717266613595908,
+    "work_hammer_J": -0.0031508227580113214,
+    "energy_change_J": 0.0012516652903968861,
+    "energy_residual_J": 0.001524984967594168,
+    "activation_integral_s": 1.336820140278541,
+    "peak_tip_force_N": 9.698408147239554,
+    "peak_penetration_m": 0.0005254605630341384,
     "peak_limit_overshoot": 0.003146965928543118
    }
   },
@@ -405,43 +405,43 @@
    "end": "high",
    "value": 0.009,
    "same_excitations": {
-    "work_muscle_positive_J": 0.2382585616152556,
-    "work_muscle_negative_J": -0.20185389583229008,
-    "work_damping_J": -0.015390558063202895,
-    "work_constraint_J": -0.016685766089455174,
-    "work_hammer_J": -0.0041899052791310384,
-    "energy_change_J": 0.0015971734648019265,
-    "energy_residual_J": 0.001458737113625503,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 9.287799160390025,
-    "peak_penetration_m": 0.00028940271223193485,
+    "work_muscle_positive_J": 0.24052913728314565,
+    "work_muscle_negative_J": -0.20418673101282506,
+    "work_damping_J": -0.01544379494802606,
+    "work_constraint_J": -0.016784059236575152,
+    "work_hammer_J": -0.004189884500052431,
+    "energy_change_J": 0.0013923505854336327,
+    "energy_residual_J": 0.001467682999766684,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 9.287751664308537,
+    "peak_penetration_m": 0.00028940587113857877,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2880128362891488,
-      0.21003473026265426
+      0.2880129496704605,
+      0.21003409708408727
      ]
     ],
-    "steps_per_s": 6682.053776124702
+    "steps_per_s": 2991.326556191648
    },
    "same_plan": {
     "onsets": [
      [
-      0.2797977281533466,
-      0.21736437380829393
+      0.27979771675396076,
+      0.2173645362256427
      ]
     ],
-    "work_muscle_positive_J": 0.23079118796168266,
-    "work_muscle_negative_J": -0.19367880776317148,
-    "work_damping_J": -0.01734192625116004,
-    "work_constraint_J": -0.01616629177958058,
-    "work_hammer_J": -0.004433301467702741,
-    "energy_change_J": 0.000905365366861588,
-    "energy_residual_J": 0.00173450466679377,
-    "activation_integral_s": 1.3851042293423594,
-    "peak_tip_force_N": 9.566887799320961,
-    "peak_penetration_m": 0.00019139248129537159,
+    "work_muscle_positive_J": 0.23115555021588546,
+    "work_muscle_negative_J": -0.1940332748588477,
+    "work_damping_J": -0.017335696676488994,
+    "work_constraint_J": -0.01615374814528089,
+    "work_hammer_J": -0.004433276843895467,
+    "energy_change_J": 0.0009340400737301024,
+    "energy_residual_J": 0.001734486382357684,
+    "activation_integral_s": 1.3846473861060777,
+    "peak_tip_force_N": 9.566822900651168,
+    "peak_penetration_m": 0.00019131774679825056,
     "peak_limit_overshoot": 0.002704875567375341
    }
   },
@@ -450,43 +450,43 @@
    "end": "low",
    "value": 0.002,
    "same_excitations": {
-    "work_muscle_positive_J": 0.23832065500667166,
-    "work_muscle_negative_J": -0.2019128551571882,
-    "work_damping_J": -0.015574811299997405,
-    "work_constraint_J": -0.01638840782546216,
-    "work_hammer_J": -0.004242938818420834,
-    "energy_change_J": 0.0016546315788446009,
-    "energy_residual_J": 0.001452989673241552,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 10.884946200179993,
-    "peak_penetration_m": 0.00028940271223193485,
+    "work_muscle_positive_J": 0.24039669535329514,
+    "work_muscle_negative_J": -0.20412386487829526,
+    "work_damping_J": -0.015616046160842141,
+    "work_constraint_J": -0.016524210403050056,
+    "work_hammer_J": -0.004242913964507933,
+    "energy_change_J": 0.0013505176182206924,
+    "energy_residual_J": 0.0014608576716209423,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 10.884768809988762,
+    "peak_penetration_m": 0.00028940587113857877,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28320600256199996,
-      0.2074721390777045
+      0.2832061013772631,
+      0.20747104418064427
      ]
     ],
-    "steps_per_s": 7437.0787976708325
+    "steps_per_s": 1692.4607376263823
    },
    "same_plan": {
     "onsets": [
      [
-      0.28320600256199996,
-      0.2074721390777045
+      0.2832061013772631,
+      0.20747104418064427
      ]
     ],
-    "work_muscle_positive_J": 0.2380755162060272,
-    "work_muscle_negative_J": -0.20176564122560303,
-    "work_damping_J": -0.015567925498652496,
-    "work_constraint_J": -0.01638481747788175,
-    "work_hammer_J": -0.004242938818420834,
-    "energy_change_J": 0.0015686937463215145,
-    "energy_residual_J": 0.0014545005608524184,
-    "activation_integral_s": 1.3606357642649778,
-    "peak_tip_force_N": 10.884946200179993,
-    "peak_penetration_m": 0.00028940271223193485,
+    "work_muscle_positive_J": 0.24032160688866813,
+    "work_muscle_negative_J": -0.20417601486970186,
+    "work_damping_J": -0.015669973192065107,
+    "work_constraint_J": -0.01651628207593868,
+    "work_hammer_J": -0.004242913964507933,
+    "energy_change_J": 0.0011838862135391537,
+    "energy_residual_J": 0.0014674634270845956,
+    "activation_integral_s": 1.360785709843604,
+    "peak_tip_force_N": 10.884768809988762,
+    "peak_penetration_m": 0.00028940587113857877,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -495,43 +495,43 @@
    "end": "high",
    "value": 0.007,
    "same_excitations": {
-    "work_muscle_positive_J": 0.23854376668072658,
-    "work_muscle_negative_J": -0.20153324066057302,
-    "work_damping_J": -0.015528007183727476,
-    "work_constraint_J": -0.01692074765397362,
-    "work_hammer_J": -0.0038152655145319236,
-    "energy_change_J": 0.002214829084664416,
-    "energy_residual_J": 0.001468323416743874,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 10.884946200179993,
-    "peak_penetration_m": 0.00028940271223193485,
+    "work_muscle_positive_J": 0.2409866783603404,
+    "work_muscle_negative_J": -0.20384743842878356,
+    "work_damping_J": -0.015719570702062938,
+    "work_constraint_J": -0.016791255432525635,
+    "work_hammer_J": -0.003815240656205858,
+    "energy_change_J": 0.0022879026231521493,
+    "energy_residual_J": 0.0014747294823897299,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 10.884768809988762,
+    "peak_penetration_m": 0.0003287642807155008,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28320600256199996,
-      0.2074721390777045
+      0.2832061013772631,
+      0.20747104418064427
      ]
     ],
-    "steps_per_s": 6371.729650388463
+    "steps_per_s": 1607.9315345092966
    },
    "same_plan": {
     "onsets": [
      [
-      0.28320600256199996,
-      0.2074721390777045
+      0.2832061013772631,
+      0.20747104418064427
      ]
     ],
-    "work_muscle_positive_J": 0.23600504699322739,
-    "work_muscle_negative_J": -0.1998116523598404,
-    "work_damping_J": -0.015400840634536325,
-    "work_constraint_J": -0.016920206940073238,
-    "work_hammer_J": -0.0038152655145319236,
-    "energy_change_J": 0.0015240309868431723,
-    "energy_residual_J": 0.0014669494425976876,
-    "activation_integral_s": 1.3609855685188799,
-    "peak_tip_force_N": 10.884946200179993,
-    "peak_penetration_m": 0.00028940271223193485,
+    "work_muscle_positive_J": 0.24044907495515444,
+    "work_muscle_negative_J": -0.20385885398680167,
+    "work_damping_J": -0.015608841919188645,
+    "work_constraint_J": -0.016785419649705702,
+    "work_hammer_J": -0.003815240656205858,
+    "energy_change_J": 0.0018882356579297266,
+    "energy_residual_J": 0.0015075169146771678,
+    "activation_integral_s": 1.364187788164539,
+    "peak_tip_force_N": 10.884768809988762,
+    "peak_penetration_m": 0.0003120677802912709,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -540,43 +540,43 @@
    "end": "low",
    "value": 0.15,
    "same_excitations": {
-    "work_muscle_positive_J": 0.2775507075240804,
-    "work_muscle_negative_J": -0.21532820927551738,
-    "work_damping_J": -0.02514000669367791,
-    "work_constraint_J": -0.025541688747997917,
-    "work_hammer_J": -0.0035051175758651957,
-    "energy_change_J": 0.00982203201806442,
-    "energy_residual_J": 0.0017863467870424272,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 9.476308194110702,
-    "peak_penetration_m": 0.0003701517865262499,
-    "peak_limit_overshoot": 0.010834492226263833,
+    "work_muscle_positive_J": 0.2754709826920149,
+    "work_muscle_negative_J": -0.2148065408151245,
+    "work_damping_J": -0.02354629008113106,
+    "work_constraint_J": -0.02562691706894952,
+    "work_hammer_J": -0.003505105986733507,
+    "energy_change_J": 0.009716754264786687,
+    "energy_residual_J": 0.0017306255247103632,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 9.476197946536265,
+    "peak_penetration_m": 0.00037017291085701773,
+    "peak_limit_overshoot": 0.011301475457184997,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2755921361200157,
-      0.2378458070280679
+      0.27559219693905873,
+      0.2378455297138219
      ]
     ],
-    "steps_per_s": 7027.004830666314
+    "steps_per_s": 2349.4923227661247
    },
    "same_plan": {
     "onsets": [
      [
-      0.2778997516124315,
-      0.23192131880381314
+      0.27789984574377913,
+      0.2319204511989398
      ]
     ],
-    "work_muscle_positive_J": 0.23019780918148208,
-    "work_muscle_negative_J": -0.19395653460861725,
-    "work_damping_J": -0.01604374102949677,
-    "work_constraint_J": -0.01740462162158133,
-    "work_hammer_J": -0.0033439833014028445,
-    "energy_change_J": 0.000898736674457723,
-    "energy_residual_J": 0.0014498080540738386,
-    "activation_integral_s": 1.3296755742749424,
-    "peak_tip_force_N": 11.394569110573602,
-    "peak_penetration_m": 0.00028218606552450783,
+    "work_muscle_positive_J": 0.2306315033134686,
+    "work_muscle_negative_J": -0.1944336522459946,
+    "work_damping_J": -0.01603944787635205,
+    "work_constraint_J": -0.01733499080052352,
+    "work_hammer_J": -0.003343955000936214,
+    "energy_change_J": 0.0009353946365990851,
+    "energy_residual_J": 0.001455937246936866,
+    "activation_integral_s": 1.330763536465419,
+    "peak_tip_force_N": 11.395621408751776,
+    "peak_penetration_m": 0.00037528212106013414,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -585,43 +585,43 @@
    "end": "high",
    "value": 0.25,
    "same_excitations": {
-    "work_muscle_positive_J": 0.23695722869267474,
-    "work_muscle_negative_J": -0.20072409827742635,
-    "work_damping_J": -0.015550958511670212,
-    "work_constraint_J": -0.015485013849305358,
-    "work_hammer_J": -0.004333949911784244,
-    "energy_change_J": 0.0023571914193780685,
-    "energy_residual_J": 0.0014939832768894861,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 6.918161681553313,
-    "peak_penetration_m": 0.0002911758754384921,
+    "work_muscle_positive_J": 0.23931165934550455,
+    "work_muscle_negative_J": -0.2032019739557705,
+    "work_damping_J": -0.01564581713732932,
+    "work_constraint_J": -0.015528818795187157,
+    "work_hammer_J": -0.004333965370539717,
+    "energy_change_J": 0.0021038013121597032,
+    "energy_residual_J": 0.0015027172254818456,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 6.9187180688357355,
+    "peak_penetration_m": 0.0002911790283267643,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2882554016985714,
-      0.19032194447733
+      0.2882553882983239,
+      0.19032222321083694
      ]
     ],
-    "steps_per_s": 7327.592213681989
+    "steps_per_s": 2858.1234830136314
    },
    "same_plan": {
     "onsets": [
      [
-      0.28522126990354896,
-      0.20348908384712316
+      0.2852214521632816,
+      0.2034883301280303
      ]
     ],
-    "work_muscle_positive_J": 0.2359135293247951,
-    "work_muscle_negative_J": -0.1933026835191194,
-    "work_damping_J": -0.017912401816262694,
-    "work_constraint_J": -0.01739660644744001,
-    "work_hammer_J": -0.004879218021898007,
-    "energy_change_J": 0.004008526937923307,
-    "energy_residual_J": 0.0015859074178483177,
-    "activation_integral_s": 1.3757513487076207,
-    "peak_tip_force_N": 9.729139768236795,
-    "peak_penetration_m": 0.00029789885306306507,
+    "work_muscle_positive_J": 0.2359311060009292,
+    "work_muscle_negative_J": -0.19347013751407127,
+    "work_damping_J": -0.01791418123533649,
+    "work_constraint_J": -0.01739347898772697,
+    "work_hammer_J": -0.004879186786416261,
+    "energy_change_J": 0.003853920521692089,
+    "energy_residual_J": 0.0015797990443138805,
+    "activation_integral_s": 1.3758430008696247,
+    "peak_tip_force_N": 9.729198440553445,
+    "peak_penetration_m": 0.0002999957531837098,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -630,43 +630,43 @@
    "end": "low",
    "value": 0.03,
    "same_excitations": {
-    "work_muscle_positive_J": 0.23841695980318084,
-    "work_muscle_negative_J": -0.20202706361154985,
-    "work_damping_J": -0.015480175144462354,
-    "work_constraint_J": -0.016412793044048923,
-    "work_hammer_J": -0.004325490793832595,
-    "energy_change_J": 0.0016223608508880716,
-    "energy_residual_J": 0.0014509236416009492,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 10.897869237139513,
-    "peak_penetration_m": 0.00028940271223193485,
+    "work_muscle_positive_J": 0.24051209312721034,
+    "work_muscle_negative_J": -0.20426888519928973,
+    "work_damping_J": -0.015506589552793227,
+    "work_constraint_J": -0.016541865599871735,
+    "work_hammer_J": -0.004325463268252481,
+    "energy_change_J": 0.0013275262774641305,
+    "energy_residual_J": 0.0014582367704609744,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 10.897734580406606,
+    "peak_penetration_m": 0.00028940587113857877,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28320600256199996,
-      0.2074721390777045
+      0.2832061013772631,
+      0.20747104418064427
      ]
     ],
-    "steps_per_s": 6338.581678960136
+    "steps_per_s": 3149.564960327623
    },
    "same_plan": {
     "onsets": [
      [
-      0.28316256497081177,
-      0.20846111740506557
+      0.28316265806165747,
+      0.20846053585958008
      ]
     ],
-    "work_muscle_positive_J": 0.23758812815729421,
-    "work_muscle_negative_J": -0.2015617037225258,
-    "work_damping_J": -0.015430826903874945,
-    "work_constraint_J": -0.016464502480278892,
-    "work_hammer_J": -0.00447402701204391,
-    "energy_change_J": 0.0011039692420808933,
-    "energy_residual_J": 0.0014469012035102239,
-    "activation_integral_s": 1.3623692183610796,
-    "peak_tip_force_N": 7.900393425902548,
-    "peak_penetration_m": 0.0003163440382482516,
+    "work_muscle_positive_J": 0.23781558404950676,
+    "work_muscle_negative_J": -0.20126390523918541,
+    "work_damping_J": -0.015393983886264525,
+    "work_constraint_J": -0.01646898087701737,
+    "work_hammer_J": -0.004474001705755133,
+    "energy_change_J": 0.0016719454447411408,
+    "energy_residual_J": 0.0014572331034568287,
+    "activation_integral_s": 1.3627675340485448,
+    "peak_tip_force_N": 7.900545727719388,
+    "peak_penetration_m": 0.0003163603061566279,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -675,43 +675,43 @@
    "end": "high",
    "value": 0.208,
    "same_excitations": {
-    "work_muscle_positive_J": 0.2551543234178851,
-    "work_muscle_negative_J": -0.20861757683491802,
-    "work_damping_J": -0.017690744466424862,
-    "work_constraint_J": -0.020806377073083544,
-    "work_hammer_J": 0.0,
-    "energy_change_J": 0.00969220663841952,
-    "energy_residual_J": 0.0016525815949608724,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 8.453788601048986,
-    "peak_penetration_m": 0.00035148691212042224,
+    "work_muscle_positive_J": 0.2433074059910126,
+    "work_muscle_negative_J": -0.20571857127338913,
+    "work_damping_J": -0.0158809877768884,
+    "work_constraint_J": -0.020619397354428658,
+    "work_hammer_J": 3.2526065174565133e-19,
+    "energy_change_J": 0.0025685253904157435,
+    "energy_residual_J": 0.0014800758041093247,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 8.453892058877466,
+    "peak_penetration_m": 0.0003515042738274699,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28320600256199996,
-      0.2074721390777045
+      0.2832061013772631,
+      0.20747104418064427
      ]
     ],
-    "steps_per_s": 7341.729825016783
+    "steps_per_s": 2159.4956530081654
    },
    "same_plan": {
     "onsets": [
      [
-      0.2837323813770837,
-      0.20268824742867755
+      0.28373239015238655,
+      0.20268837590019698
      ]
     ],
-    "work_muscle_positive_J": 0.22113004584064067,
-    "work_muscle_negative_J": -0.18672895585934152,
-    "work_damping_J": -0.014445450357146327,
-    "work_constraint_J": -0.020498009039391897,
+    "work_muscle_positive_J": 0.22102745566656576,
+    "work_muscle_negative_J": -0.1866465822515029,
+    "work_damping_J": -0.01444346526968002,
+    "work_constraint_J": -0.02049841081854251,
     "work_hammer_J": 0.0,
-    "energy_change_J": 0.0009463468874173486,
-    "energy_residual_J": 0.0014887163026564218,
-    "activation_integral_s": 1.3461315135644738,
-    "peak_tip_force_N": 11.082898538957826,
-    "peak_penetration_m": 0.00028940271223193485,
+    "energy_change_J": 0.00092783124671314,
+    "energy_residual_J": 0.0014888339198728187,
+    "activation_integral_s": 1.346056611289417,
+    "peak_tip_force_N": 11.083163738171145,
+    "peak_penetration_m": 0.00028940587113857877,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -720,43 +720,43 @@
    "end": "low",
    "value": 0.25,
    "same_excitations": {
-    "work_muscle_positive_J": 0.2731488342296684,
-    "work_muscle_negative_J": -0.2143481450565039,
-    "work_damping_J": -0.023025815947118895,
-    "work_constraint_J": -0.02395870608310173,
-    "work_hammer_J": -0.004238152494452358,
-    "energy_change_J": 0.009383471941532662,
-    "energy_residual_J": 0.001805457293041145,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 10.901523607272356,
-    "peak_penetration_m": 0.00028845402287041693,
-    "peak_limit_overshoot": 0.009206204131057865,
+    "work_muscle_positive_J": 0.27161907132940555,
+    "work_muscle_negative_J": -0.21654666337890974,
+    "work_damping_J": -0.02148184680831352,
+    "work_constraint_J": -0.021662634232010626,
+    "work_hammer_J": -0.004238085301941937,
+    "energy_change_J": 0.009467484980518748,
+    "energy_residual_J": 0.0017776433722890188,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 10.900759931258014,
+    "peak_penetration_m": 0.0002884571818265226,
+    "peak_limit_overshoot": 0.010654561634359822,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2802536577997615,
-      0.21822209684711785
+      0.2802538598512416,
+      0.21822075718478998
      ]
     ],
-    "steps_per_s": 7278.025675409592
+    "steps_per_s": 1948.369849778971
    },
    "same_plan": {
     "onsets": [
      [
-      0.28155358212575926,
-      0.21787529899979913
+      0.2815536404244654,
+      0.21787554578376722
      ]
     ],
-    "work_muscle_positive_J": 0.2614071470032483,
-    "work_muscle_negative_J": -0.2239983219332245,
-    "work_damping_J": -0.0164233856339873,
-    "work_constraint_J": -0.01661026412565337,
-    "work_hammer_J": -0.00417325253156759,
-    "energy_change_J": 0.0018764169562928146,
-    "energy_residual_J": 0.0016744941774772737,
-    "activation_integral_s": 1.4023099960947123,
-    "peak_tip_force_N": 10.706625915113928,
-    "peak_penetration_m": 0.00021886665114967833,
+    "work_muscle_positive_J": 0.2610944599085825,
+    "work_muscle_negative_J": -0.22377301585924186,
+    "work_damping_J": -0.016426303584844485,
+    "work_constraint_J": -0.01660325120641969,
+    "work_hammer_J": -0.00417325966524021,
+    "energy_change_J": 0.0017979487367938418,
+    "energy_residual_J": 0.0016793191439576022,
+    "activation_integral_s": 1.4026861483733286,
+    "peak_tip_force_N": 10.706253164110228,
+    "peak_penetration_m": 0.00021885236595164104,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -765,43 +765,43 @@
    "end": "high",
    "value": 0.47,
    "same_excitations": {
-    "work_muscle_positive_J": 0.23616308479514903,
-    "work_muscle_negative_J": -0.2005921495077008,
-    "work_damping_J": -0.015452662869850605,
-    "work_constraint_J": -0.016104464016182193,
-    "work_hammer_J": -0.0038239990344914976,
-    "energy_change_J": 0.0016549696422316629,
-    "energy_residual_J": 0.0014651602753077311,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 8.851176098028255,
-    "peak_penetration_m": 0.00029069953369327306,
+    "work_muscle_positive_J": 0.23821426068410695,
+    "work_muscle_negative_J": -0.2025598810417126,
+    "work_damping_J": -0.015548432332292635,
+    "work_constraint_J": -0.01625942556159831,
+    "work_hammer_J": -0.003824021345055779,
+    "energy_change_J": 0.0014927790668934904,
+    "energy_residual_J": 0.0014702786634458692,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 8.851838018820036,
+    "peak_penetration_m": 0.0002907026932234292,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28801078276243564,
-      0.1861550359658406
+      0.28801078195283136,
+      0.18615530512786232
      ]
     ],
-    "steps_per_s": 6223.992340718338
+    "steps_per_s": 2219.904346097201
    },
    "same_plan": {
     "onsets": [
      [
-      0.28388393186352656,
-      0.2039926817610499
+      0.28388382835428483,
+      0.20399337770522163
      ]
     ],
-    "work_muscle_positive_J": 0.23849740889836882,
-    "work_muscle_negative_J": -0.19672585095097114,
-    "work_damping_J": -0.019395042952547986,
-    "work_constraint_J": -0.018249612093646856,
-    "work_hammer_J": -0.0044003655191933635,
-    "energy_change_J": 0.0012840007512977536,
-    "energy_residual_J": 0.0015574633692882842,
-    "activation_integral_s": 1.3711360622901032,
-    "peak_tip_force_N": 9.469552632515684,
-    "peak_penetration_m": 0.00036809756987624034,
+    "work_muscle_positive_J": 0.237967867159466,
+    "work_muscle_negative_J": -0.19598660760006203,
+    "work_damping_J": -0.019236416565567294,
+    "work_constraint_J": -0.018248226193514468,
+    "work_hammer_J": -0.004400385532217291,
+    "energy_change_J": 0.0016694649228838898,
+    "energy_residual_J": 0.0015732336547789813,
+    "activation_integral_s": 1.3701819573246072,
+    "peak_tip_force_N": 9.469109097278201,
+    "peak_penetration_m": 0.00036686629891042374,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -810,43 +810,43 @@
    "end": "low",
    "value": 0.001,
    "same_excitations": {
-    "work_muscle_positive_J": 0.2384454032333646,
-    "work_muscle_negative_J": -0.20200419689155918,
-    "work_damping_J": -0.015400884854056876,
-    "work_constraint_J": -0.016787427988797756,
-    "work_hammer_J": -0.004035781252011292,
-    "energy_change_J": 0.0016792826045275433,
-    "energy_residual_J": 0.0014621703575880473,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 11.299635550693454,
-    "peak_penetration_m": 0.00028940265142802374,
+    "work_muscle_positive_J": 0.24071314167866012,
+    "work_muscle_negative_J": -0.20413645944637912,
+    "work_damping_J": -0.015571605274226154,
+    "work_constraint_J": -0.016828148688238447,
+    "work_hammer_J": -0.004035756482793118,
+    "energy_change_J": 0.001615992750885198,
+    "energy_residual_J": 0.0014748209638619173,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 11.299499865476065,
+    "peak_penetration_m": 0.0003088121846549349,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28312996732719536,
-      0.20548322601754873
+      0.28313006495156035,
+      0.20548259494276896
      ]
     ],
-    "steps_per_s": 7340.885636476216
+    "steps_per_s": 2463.399427160994
    },
    "same_plan": {
     "onsets": [
      [
-      0.2831297246616788,
-      0.20548412651787865
+      0.2831298223109747,
+      0.20548349482317863
      ]
     ],
-    "work_muscle_positive_J": 0.24045287549268293,
-    "work_muscle_negative_J": -0.20385569309315604,
-    "work_damping_J": -0.015446440590232225,
-    "work_constraint_J": -0.016830883586980205,
-    "work_hammer_J": -0.004035830327793977,
-    "energy_change_J": 0.0017529640360862686,
-    "energy_residual_J": 0.001468936141565784,
-    "activation_integral_s": 1.3610107459348875,
-    "peak_tip_force_N": 11.310436928530622,
-    "peak_penetration_m": 0.00028940265142802374,
+    "work_muscle_positive_J": 0.2405322590739395,
+    "work_muscle_negative_J": -0.20403019545180665,
+    "work_damping_J": -0.015481084711175921,
+    "work_constraint_J": -0.01683144341123056,
+    "work_hammer_J": -0.004035805543237446,
+    "energy_change_J": 0.0016305812935115682,
+    "energy_residual_J": 0.0014768513370226524,
+    "activation_integral_s": 1.3610269253390435,
+    "peak_tip_force_N": 11.310301144750003,
+    "peak_penetration_m": 0.0002894058103353524,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -855,43 +855,43 @@
    "end": "high",
    "value": 0.888,
    "same_excitations": {
-    "work_muscle_positive_J": 0.2810533342844764,
-    "work_muscle_negative_J": -0.21778024922394443,
-    "work_damping_J": -0.02727073952261408,
-    "work_constraint_J": -0.026332990083568923,
-    "work_hammer_J": -0.0034863078283435636,
-    "energy_change_J": 0.00793657655322022,
-    "energy_residual_J": 0.0017535289272148386,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 3.8800334035039463,
-    "peak_penetration_m": 0.0002894060228048809,
-    "peak_limit_overshoot": 0.017334844494164774,
+    "work_muscle_positive_J": 0.28221270130731163,
+    "work_muscle_negative_J": -0.21891299957670635,
+    "work_damping_J": -0.027034064203394242,
+    "work_constraint_J": -0.027039067452255244,
+    "work_hammer_J": -0.0034863075096892224,
+    "energy_change_J": 0.007512901990480714,
+    "energy_residual_J": 0.0017726394252141377,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 3.880359722245492,
+    "peak_penetration_m": 0.0002894091816940692,
+    "peak_limit_overshoot": 0.011367154998305968,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28891346076353297,
-      0.15559559936771766
+      0.2889139418259256,
+      0.15559308866255628
      ]
     ],
-    "steps_per_s": 6025.401449219177
+    "steps_per_s": 2203.0472108384697
    },
    "same_plan": {
     "onsets": [
      [
-      0.2887465270169867,
-      0.15679659834573567
+      0.28874632455547883,
+      0.15679770201012086
      ]
     ],
-    "work_muscle_positive_J": 0.21380613718375435,
-    "work_muscle_negative_J": -0.1792178053376112,
-    "work_damping_J": -0.01439878131891654,
-    "work_constraint_J": -0.01661731441172182,
-    "work_hammer_J": -0.003211118165549075,
-    "energy_change_J": 0.001660340564285434,
-    "energy_residual_J": 0.001299222614329713,
-    "activation_integral_s": 1.3481095243047023,
-    "peak_tip_force_N": 3.8779507688601202,
-    "peak_penetration_m": 0.0002894060228048809,
+    "work_muscle_positive_J": 0.21352312850695443,
+    "work_muscle_negative_J": -0.17893151252283274,
+    "work_damping_J": -0.014399479161372962,
+    "work_constraint_J": -0.016625853245028778,
+    "work_hammer_J": -0.003211093847924341,
+    "energy_change_J": 0.0016523610809144884,
+    "energy_residual_J": 0.0012971713511188776,
+    "activation_integral_s": 1.3477033159565948,
+    "peak_tip_force_N": 3.8782766830910567,
+    "peak_penetration_m": 0.0002894091816940692,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -900,43 +900,43 @@
    "end": "low",
    "value": 0.08,
    "same_excitations": {
-    "work_muscle_positive_J": 0.259692329588676,
-    "work_muscle_negative_J": -0.21030301208069957,
-    "work_damping_J": -0.018885615758172093,
-    "work_constraint_J": -0.016208908242730847,
-    "work_hammer_J": -0.0047140412608936985,
-    "energy_change_J": 0.011220428304113739,
-    "energy_residual_J": 0.001639676057933949,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 9.966759466046916,
-    "peak_penetration_m": 0.0002889395185256353,
+    "work_muscle_positive_J": 0.2568198195281794,
+    "work_muscle_negative_J": -0.21055748901614296,
+    "work_damping_J": -0.01773858654946886,
+    "work_constraint_J": -0.016283982371780092,
+    "work_hammer_J": -0.004713933374094719,
+    "energy_change_J": 0.009185334400171996,
+    "energy_residual_J": 0.001659506183479235,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 9.966137924098067,
+    "peak_penetration_m": 0.0002889426774574082,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2810630690893491,
-      0.2181123303113495
+      0.2810633528987674,
+      0.21810964734261654
      ]
     ],
-    "steps_per_s": 5052.782932288412
+    "steps_per_s": 2002.9572243159055
    },
    "same_plan": {
     "onsets": [
      [
-      0.28160832702152694,
-      0.21807476372043863
+      0.2816082481423728,
+      0.21807604319848517
      ]
     ],
-    "work_muscle_positive_J": 0.23773887526886456,
-    "work_muscle_negative_J": -0.19682759275009962,
-    "work_damping_J": -0.019229998043680956,
-    "work_constraint_J": -0.015717665981079335,
-    "work_hammer_J": -0.004690197153840224,
-    "energy_change_J": 0.002834807100953185,
-    "energy_residual_J": 0.0015613857607887586,
-    "activation_integral_s": 1.3486018823689678,
-    "peak_tip_force_N": 7.9962258862283635,
-    "peak_penetration_m": 0.000317604924785021,
+    "work_muscle_positive_J": 0.2381027952265828,
+    "work_muscle_negative_J": -0.1962354518006271,
+    "work_damping_J": -0.019228389658436516,
+    "work_constraint_J": -0.015666889881284618,
+    "work_hammer_J": -0.004690253454173481,
+    "energy_change_J": 0.0038700188414395598,
+    "energy_residual_J": 0.0015882084093784858,
+    "activation_integral_s": 1.363830866493974,
+    "peak_tip_force_N": 7.996471934221533,
+    "peak_penetration_m": 0.00031762514256712324,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -945,43 +945,43 @@
    "end": "high",
    "value": 0.26,
    "same_excitations": {
-    "work_muscle_positive_J": 0.23829427349955734,
-    "work_muscle_negative_J": -0.20359603213220248,
-    "work_damping_J": -0.015132094814895553,
-    "work_constraint_J": -0.017073909098590835,
-    "work_hammer_J": -0.0031119520328994864,
-    "energy_change_J": 0.0008838685714636085,
-    "energy_residual_J": 0.001503583150494623,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 8.555988735542618,
-    "peak_penetration_m": 0.00029018388647181887,
+    "work_muscle_positive_J": 0.2408957636286296,
+    "work_muscle_negative_J": -0.2060777163608306,
+    "work_damping_J": -0.01520255013593623,
+    "work_constraint_J": -0.017050528186146507,
+    "work_hammer_J": -0.0031119367668651014,
+    "energy_change_J": 0.0009530849102930006,
+    "energy_residual_J": 0.0015000527314418424,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 8.555798366399998,
+    "peak_penetration_m": 0.0002901870453331335,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28743770283506803,
-      0.18829673323254362
+      0.2874379305140517,
+      0.1882962436273087
      ]
     ],
-    "steps_per_s": 6906.712082189667
+    "steps_per_s": 3127.2444908954835
    },
    "same_plan": {
     "onsets": [
      [
-      0.2832713925380789,
-      0.20998475201539968
+      0.283271306949034,
+      0.20998620166345122
      ]
     ],
-    "work_muscle_positive_J": 0.2307171596441806,
-    "work_muscle_negative_J": -0.1889333337244697,
-    "work_damping_J": -0.016647119621063654,
-    "work_constraint_J": -0.018812487799631607,
-    "work_hammer_J": -0.003834320545520127,
-    "energy_change_J": 0.003948599763475613,
-    "energy_residual_J": 0.0014587018099800854,
-    "activation_integral_s": 1.3554210747426982,
-    "peak_tip_force_N": 10.050781524634528,
-    "peak_penetration_m": 0.00028009019192030537,
+    "work_muscle_positive_J": 0.23071726703258758,
+    "work_muscle_negative_J": -0.188936773447461,
+    "work_damping_J": -0.016648810029539378,
+    "work_constraint_J": -0.018811682402431338,
+    "work_hammer_J": -0.003834371938544894,
+    "energy_change_J": 0.003943829568015644,
+    "energy_residual_J": 0.0014582003534046664,
+    "activation_integral_s": 1.3553852366183439,
+    "peak_tip_force_N": 10.050917527066051,
+    "peak_penetration_m": 0.0002810526246727228,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -990,43 +990,43 @@
    "end": "low",
    "value": 0.0,
    "same_excitations": {
-    "work_muscle_positive_J": 0.23933909821090288,
-    "work_muscle_negative_J": -0.20242989499243746,
-    "work_damping_J": -0.014200572169605713,
-    "work_constraint_J": -0.017573418091682263,
-    "work_hammer_J": -0.004790621094516886,
-    "energy_change_J": 0.0018122026210676268,
-    "energy_residual_J": 0.0014676107584070744,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 11.830411829618109,
-    "peak_penetration_m": 0.0002893085754915156,
+    "work_muscle_positive_J": 0.24142093460696007,
+    "work_muscle_negative_J": -0.20491901001821738,
+    "work_damping_J": -0.01416488362521531,
+    "work_constraint_J": -0.01768906562369,
+    "work_hammer_J": -0.004790593236031015,
+    "energy_change_J": 0.0013319113041916353,
+    "energy_residual_J": 0.0014745292003852748,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 11.830104888049679,
+    "peak_penetration_m": 0.0002893117346497071,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.281692386202851,
-      0.21974332699227225
+      0.2816924839546932,
+      0.2197425939336247
      ]
     ],
-    "steps_per_s": 7217.91142304806
+    "steps_per_s": 3111.9531012679154
    },
    "same_plan": {
     "onsets": [
      [
-      0.28244737026088473,
-      0.22186099582251048
+      0.2824468566051466,
+      0.2218747283316202
      ]
     ],
-    "work_muscle_positive_J": 0.23114776020359099,
-    "work_muscle_negative_J": -0.18988772036789378,
-    "work_damping_J": -0.01729281520464168,
-    "work_constraint_J": -0.017325917140053024,
-    "work_hammer_J": -0.004799055344582345,
-    "energy_change_J": 0.0034262354562315522,
-    "energy_residual_J": 0.0015839833098113994,
-    "activation_integral_s": 1.3585924862159986,
-    "peak_tip_force_N": 10.126074379724791,
-    "peak_penetration_m": 0.0003297924276023925,
+    "work_muscle_positive_J": 0.2402909281426335,
+    "work_muscle_negative_J": -0.19767138976303872,
+    "work_damping_J": -0.01792606935977543,
+    "work_constraint_J": -0.017509552612472175,
+    "work_hammer_J": -0.00479948063452988,
+    "energy_change_J": 0.003952111080366194,
+    "energy_residual_J": 0.0015676753075488953,
+    "activation_integral_s": 1.3606406843883636,
+    "peak_tip_force_N": 10.12906902609577,
+    "peak_penetration_m": 0.00030953009555935006,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -1035,43 +1035,43 @@
    "end": "high",
    "value": 2.2,
    "same_excitations": {
-    "work_muscle_positive_J": 0.2377281332556085,
-    "work_muscle_negative_J": -0.20228382752302143,
-    "work_damping_J": -0.01852798606634097,
-    "work_constraint_J": -0.014085951280546433,
-    "work_hammer_J": -0.0025416149363111985,
-    "energy_change_J": 0.001796285093178085,
-    "energy_residual_J": 0.0015075316437896309,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 7.636432014124825,
-    "peak_penetration_m": 0.00028971728370482064,
+    "work_muscle_positive_J": 0.240543036630173,
+    "work_muscle_negative_J": -0.20521686890188737,
+    "work_damping_J": -0.018602460165315787,
+    "work_constraint_J": -0.014054813415497261,
+    "work_hammer_J": -0.002541589865219609,
+    "energy_change_J": 0.0016396240081348878,
+    "energy_residual_J": 0.0015123197258818987,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 7.636400182398403,
+    "peak_penetration_m": 0.0002897204417728676,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28883085740412995,
-      0.1713842112121652
+      0.2888311588304896,
+      0.1713831309324792
      ]
     ],
-    "steps_per_s": 6862.765833143606
+    "steps_per_s": 1853.8655368288137
    },
    "same_plan": {
     "onsets": [
      [
-      0.28038341721907806,
-      0.19627932819264649
+      0.2803833219412706,
+      0.19628042689505099
      ]
     ],
-    "work_muscle_positive_J": 0.21045820508439989,
-    "work_muscle_negative_J": -0.167269966575885,
-    "work_damping_J": -0.019778360610613874,
-    "work_constraint_J": -0.017880983175852853,
-    "work_hammer_J": -0.003314905348816553,
-    "energy_change_J": 0.0035147701636333295,
-    "energy_residual_J": 0.001300780790401722,
-    "activation_integral_s": 1.3208036799846952,
-    "peak_tip_force_N": 10.07419916710688,
-    "peak_penetration_m": 0.00034801211726063943,
+    "work_muscle_positive_J": 0.2110881635290839,
+    "work_muscle_negative_J": -0.16764616933246299,
+    "work_damping_J": -0.020052810503208035,
+    "work_constraint_J": -0.01796049708293425,
+    "work_hammer_J": -0.0033149448353951548,
+    "energy_change_J": 0.0034344963728472067,
+    "energy_residual_J": 0.0013207545977637195,
+    "activation_integral_s": 1.3195874444998565,
+    "peak_tip_force_N": 10.074650993440788,
+    "peak_penetration_m": 0.0003480147094881565,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -1080,43 +1080,43 @@
    "end": "low",
    "value": 0.001,
    "same_excitations": {
-    "work_muscle_positive_J": 0.29856066313090596,
-    "work_muscle_negative_J": -0.20660463442432808,
-    "work_damping_J": -0.02407486337028209,
-    "work_constraint_J": -0.03368725304231279,
-    "work_hammer_J": -0.004274026685138989,
-    "energy_change_J": 0.031171344428912562,
-    "energy_residual_J": 0.0012514588200685517,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 11.528550792310321,
-    "peak_penetration_m": 0.00024692534664508335,
-    "peak_limit_overshoot": 0.013520304114604318,
+    "work_muscle_positive_J": 0.29991103199537755,
+    "work_muscle_negative_J": -0.20911518513438515,
+    "work_damping_J": -0.024051597986850907,
+    "work_constraint_J": -0.03381485451118014,
+    "work_hammer_J": -0.004273976850760238,
+    "energy_change_J": 0.02991305433749858,
+    "energy_residual_J": 0.0012576368252974687,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 11.529384572317673,
+    "peak_penetration_m": 0.0002469291260398151,
+    "peak_limit_overshoot": 0.013549071514364483,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28239822644616086,
-      0.21250988301370466
+      0.2823984221554886,
+      0.2125085602566267
      ]
     ],
-    "steps_per_s": 7106.5458315951755
+    "steps_per_s": 2332.3651953946874
    },
    "same_plan": {
     "onsets": [
      [
-      0.28237591261036116,
-      0.1992669196093218
+      0.28237600155934856,
+      0.19926678434128695
      ]
     ],
-    "work_muscle_positive_J": 0.24772954885513135,
-    "work_muscle_negative_J": -0.21563195745721533,
-    "work_damping_J": -0.012224372948903762,
-    "work_constraint_J": -0.016955294889491986,
-    "work_hammer_J": -0.0038686478638899407,
-    "energy_change_J": 0.0007576548127872229,
-    "energy_residual_J": 0.0017083791171568974,
-    "activation_integral_s": 1.4107282573545876,
-    "peak_tip_force_N": 8.235104871665639,
-    "peak_penetration_m": 0.000326329672606406,
+    "work_muscle_positive_J": 0.24392238486478526,
+    "work_muscle_negative_J": -0.21240576618782672,
+    "work_damping_J": -0.011799775853659223,
+    "work_constraint_J": -0.016919931537345424,
+    "work_hammer_J": -0.003868638991014214,
+    "energy_change_J": 0.0005557441650125838,
+    "energy_residual_J": 0.0016274718700729062,
+    "activation_integral_s": 1.3879061750277695,
+    "peak_tip_force_N": 8.234900530197994,
+    "peak_penetration_m": 0.00032631535317311465,
     "peak_limit_overshoot": 0.003470838626167279
    }
   },
@@ -1125,44 +1125,44 @@
    "end": "high",
    "value": 0.05,
    "same_excitations": {
-    "work_muscle_positive_J": 0.32001274859453327,
-    "work_muscle_negative_J": -0.2403400902365965,
-    "work_damping_J": -0.05066911112867748,
-    "work_constraint_J": -0.019228260302647873,
-    "work_hammer_J": -0.0010846800103800221,
-    "energy_change_J": 0.009876239846107637,
-    "energy_residual_J": 0.0011856329298762427,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 6.599231294915205,
-    "peak_penetration_m": 0.0003813041864534428,
-    "peak_limit_overshoot": 0.009187161498179996,
+    "work_muscle_positive_J": 0.3194986282968061,
+    "work_muscle_negative_J": -0.2402440466619254,
+    "work_damping_J": -0.050558345727402226,
+    "work_constraint_J": -0.01945500416794768,
+    "work_hammer_J": -0.0010846930941532207,
+    "energy_change_J": 0.009346424807063158,
+    "energy_residual_J": 0.001189886161685593,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 6.599148150097781,
+    "peak_penetration_m": 0.0003812892372806161,
+    "peak_limit_overshoot": 0.009653555887401133,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.3248513955817218,
-      0.08977636103034571
+      0.3248514721780259,
+      0.08977716909669069
      ]
     ],
-    "steps_per_s": 6604.986817887019
+    "steps_per_s": 1724.861729519812
    },
    "same_plan": {
     "onsets": [
      [
-      0.26606726519947443,
-      0.2592081248083514
+      0.26606674484297477,
+      0.2592462915158257
      ]
     ],
-    "work_muscle_positive_J": 0.2680963493717507,
-    "work_muscle_negative_J": -0.19088524664478845,
-    "work_damping_J": -0.04391367616154262,
-    "work_constraint_J": -0.025626215802126658,
-    "work_hammer_J": -0.005927773979956308,
-    "energy_change_J": 0.003396393525235908,
-    "energy_residual_J": 0.0016529567418992475,
-    "activation_integral_s": 1.6103947992661953,
-    "peak_tip_force_N": 10.680415815099613,
-    "peak_penetration_m": 0.0005425773557669672,
-    "peak_limit_overshoot": 0.008776901028606838
+    "work_muscle_positive_J": 0.26166178658859246,
+    "work_muscle_negative_J": -0.18432017910013287,
+    "work_damping_J": -0.04262068445470078,
+    "work_constraint_J": -0.026228338542318177,
+    "work_hammer_J": -0.005929832394059917,
+    "energy_change_J": 0.004086467819661266,
+    "energy_residual_J": 0.0015237157222805576,
+    "activation_integral_s": 1.601195551767454,
+    "peak_tip_force_N": 12.666271736564234,
+    "peak_penetration_m": 0.00018011069777486768,
+    "peak_limit_overshoot": 0.007368950645331399
    }
   },
   {
@@ -1170,43 +1170,43 @@
    "end": "low",
    "value": 0.0005,
    "same_excitations": {
-    "work_muscle_positive_J": 0.2818478517490684,
-    "work_muscle_negative_J": -0.2172281037581016,
-    "work_damping_J": -0.023713333291996395,
-    "work_constraint_J": -0.023943574850798094,
-    "work_hammer_J": -0.00407539956336615,
-    "energy_change_J": 0.014673661273377547,
-    "energy_residual_J": 0.0017862209885713722,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 8.390993423722483,
-    "peak_penetration_m": 0.00037544494947824836,
-    "peak_limit_overshoot": 0.010708062994470354,
+    "work_muscle_positive_J": 0.2804623231911168,
+    "work_muscle_negative_J": -0.21699627236032418,
+    "work_damping_J": -0.02262453121592384,
+    "work_constraint_J": -0.02435479457631929,
+    "work_hammer_J": -0.0040753049598407035,
+    "energy_change_J": 0.014179771591216195,
+    "energy_residual_J": 0.0017683515125074007,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 8.390929994841965,
+    "peak_penetration_m": 0.00037544318471944036,
+    "peak_limit_overshoot": 0.01035070498848009,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2836875535854881,
-      0.20687264926490925
+      0.2836878462742597,
+      0.20686999270349038
      ]
     ],
-    "steps_per_s": 6462.073199456056
+    "steps_per_s": 1650.5377022678779
    },
    "same_plan": {
     "onsets": [
      [
-      0.2870256248233665,
-      0.15540792479878657
+      0.287025717198496,
+      0.1554078595162958
      ]
     ],
-    "work_muscle_positive_J": 0.25168044041090154,
-    "work_muscle_negative_J": -0.2171255347689073,
-    "work_damping_J": -0.017725716113228443,
-    "work_constraint_J": -0.01378957395321849,
-    "work_hammer_J": -0.0024751341749531157,
-    "energy_change_J": 0.0028296822033553326,
-    "energy_residual_J": 0.0022652008027611486,
-    "activation_integral_s": 1.4276319501597148,
-    "peak_tip_force_N": 7.174851795095024,
-    "peak_penetration_m": 0.00024385098109061792,
+    "work_muscle_positive_J": 0.24984996095012704,
+    "work_muscle_negative_J": -0.21524504468468433,
+    "work_damping_J": -0.017710318971249143,
+    "work_constraint_J": -0.013781241994282318,
+    "work_hammer_J": -0.0024751653833754595,
+    "energy_change_J": 0.0028961889622678427,
+    "energy_residual_J": 0.0022579990457320537,
+    "activation_integral_s": 1.4249905839868708,
+    "peak_tip_force_N": 7.174713126459472,
+    "peak_penetration_m": 0.0002734267767386866,
     "peak_limit_overshoot": 0.00399014385439418
    }
   },
@@ -1215,44 +1215,44 @@
    "end": "high",
    "value": 0.05,
    "same_excitations": {
-    "work_muscle_positive_J": 0.2744034570138672,
-    "work_muscle_negative_J": -0.2156473400753703,
-    "work_damping_J": -0.02920123013595507,
-    "work_constraint_J": -0.02478157881768699,
-    "work_hammer_J": -0.003987852226343835,
-    "energy_change_J": 0.0024097133909890545,
-    "energy_residual_J": 0.0016242576324780314,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 10.270117695185284,
-    "peak_penetration_m": 0.0002585751609853949,
-    "peak_limit_overshoot": 0.014883294695458241,
+    "work_muscle_positive_J": 0.2754822295350233,
+    "work_muscle_negative_J": -0.21770592383302784,
+    "work_damping_J": -0.02881774011661256,
+    "work_constraint_J": -0.024867011166600075,
+    "work_hammer_J": -0.003987783671373959,
+    "energy_change_J": 0.001710270177682105,
+    "energy_residual_J": 0.001606499430273211,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 10.268875189807309,
+    "peak_penetration_m": 0.00025857984291232196,
+    "peak_limit_overshoot": 0.01020386951223465,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2830444153579498,
-      0.20741449428039296
+      0.2830447234850599,
+      0.2074114792916334
      ]
     ],
-    "steps_per_s": 6948.134939296229
+    "steps_per_s": 2163.6557502081473
    },
    "same_plan": {
     "onsets": [
      [
-      0.2697804980591571,
-      0.2394311443937463
+      0.2697805470345287,
+      0.23942980808781467
      ]
     ],
-    "work_muscle_positive_J": 0.26837433627742074,
-    "work_muscle_negative_J": -0.20555786140172316,
-    "work_damping_J": -0.032221986968994275,
-    "work_constraint_J": -0.023749607943072328,
-    "work_hammer_J": -0.005216221586450898,
-    "energy_change_J": 0.0026615578959763297,
-    "energy_residual_J": 0.0010328995187962493,
-    "activation_integral_s": 1.4405290942664628,
-    "peak_tip_force_N": 11.243018948636848,
-    "peak_penetration_m": 0.0005219996594886164,
-    "peak_limit_overshoot": 0.00934943284212479
+    "work_muscle_positive_J": 0.27212377393323095,
+    "work_muscle_negative_J": -0.20888923191260042,
+    "work_damping_J": -0.03235274215419733,
+    "work_constraint_J": -0.023911630612552113,
+    "work_hammer_J": -0.0052161762753160645,
+    "energy_change_J": 0.0028194284860774133,
+    "energy_residual_J": 0.0010654355075123932,
+    "activation_integral_s": 1.4400803617012126,
+    "peak_tip_force_N": 11.243385960892876,
+    "peak_penetration_m": 0.0005220222587354324,
+    "peak_limit_overshoot": 0.009245299495536135
    }
   },
   {
@@ -1260,43 +1260,43 @@
    "end": "low",
    "value": 0.0003,
    "same_excitations": {
-    "work_muscle_positive_J": 0.23760222429870353,
-    "work_muscle_negative_J": -0.19873981273569002,
-    "work_damping_J": -0.014846083161095697,
-    "work_constraint_J": -0.017100809926518863,
-    "work_hammer_J": -0.004089478639754449,
-    "energy_change_J": 0.0042659968310090335,
-    "energy_residual_J": 0.0014399569953645304,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 9.1053378823331,
-    "peak_penetration_m": 0.00035232629323099073,
+    "work_muscle_positive_J": 0.2392128401436032,
+    "work_muscle_negative_J": -0.20065938197455183,
+    "work_damping_J": -0.01487313003144073,
+    "work_constraint_J": -0.01725036145939535,
+    "work_hammer_J": -0.004089413747242661,
+    "energy_change_J": 0.0037808758370374562,
+    "energy_residual_J": 0.001440322906064829,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 9.10524378970704,
+    "peak_penetration_m": 0.0003878445789699354,
     "peak_limit_overshoot": 0.004016736668111782,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2835081106123919,
-      0.20726073677355386
+      0.2835083067642015,
+      0.20725900839874636
      ]
     ],
-    "steps_per_s": 6215.338540162629
+    "steps_per_s": 6238.239430058223
    },
    "same_plan": {
     "onsets": [
      [
-      0.28665702894853795,
-      0.1674527565019991
+      0.2866570721762197,
+      0.16745337186686865
      ]
     ],
-    "work_muscle_positive_J": 0.19997995346856043,
-    "work_muscle_negative_J": -0.16885797080702492,
-    "work_damping_J": -0.01396428892214523,
-    "work_constraint_J": -0.01341113969515131,
-    "work_hammer_J": -0.002852015096663902,
-    "energy_change_J": 0.0021895588181450876,
-    "energy_residual_J": 0.0012950198705700168,
-    "activation_integral_s": 1.2856219781055052,
-    "peak_tip_force_N": 8.247450564440735,
-    "peak_penetration_m": 0.0002214160373470258,
+    "work_muscle_positive_J": 0.1983070979085311,
+    "work_muscle_negative_J": -0.16766817402244968,
+    "work_damping_J": -0.013841622669135164,
+    "work_constraint_J": -0.013317988634717406,
+    "work_hammer_J": -0.0028520483571306144,
+    "energy_change_J": 0.0018936869374783782,
+    "energy_residual_J": 0.0012664227123801459,
+    "activation_integral_s": 1.2849015679186675,
+    "peak_tip_force_N": 8.248116442261193,
+    "peak_penetration_m": 0.0002214172868525526,
     "peak_limit_overshoot": 0.00461816328445418
    }
   },
@@ -1305,44 +1305,44 @@
    "end": "high",
    "value": 0.05,
    "same_excitations": {
-    "work_muscle_positive_J": 0.24371568041878006,
-    "work_muscle_negative_J": -0.20138089555215144,
-    "work_damping_J": -0.01751197236573191,
-    "work_constraint_J": -0.01655471553789507,
-    "work_hammer_J": -0.004236276187861151,
-    "energy_change_J": 0.005325723437294982,
-    "energy_residual_J": 0.0012939026621544975,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 9.553225038724426,
-    "peak_penetration_m": 0.00026243148357473476,
-    "peak_limit_overshoot": 0.0008109346478949384,
+    "work_muscle_positive_J": 0.2458102819528228,
+    "work_muscle_negative_J": -0.2031294580390148,
+    "work_damping_J": -0.017474639155065707,
+    "work_constraint_J": -0.016775793037780776,
+    "work_hammer_J": -0.004236253529504061,
+    "energy_change_J": 0.005498223244444489,
+    "energy_residual_J": 0.0013040850529870245,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 9.553044441474775,
+    "peak_penetration_m": 0.00032795539587604765,
+    "peak_limit_overshoot": 0.0008108737467403329,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2820553098605377,
-      0.21090792254713564
+      0.28205540166464166,
+      0.21090725912510747
      ]
     ],
-    "steps_per_s": 6808.511733990879
+    "steps_per_s": 3070.871115798029
    },
    "same_plan": {
     "onsets": [
      [
-      0.27840840992570803,
-      0.1870929270564953
+      0.2784089004399516,
+      0.18708149774833166
      ]
     ],
-    "work_muscle_positive_J": 0.259368851592239,
-    "work_muscle_negative_J": -0.22907281937528953,
-    "work_damping_J": -0.013687969126576336,
-    "work_constraint_J": -0.014688879453385753,
-    "work_hammer_J": -0.0034466134507891693,
-    "energy_change_J": 0.00014115681278781267,
-    "energy_residual_J": 0.0016685866265896097,
-    "activation_integral_s": 1.476403086164391,
-    "peak_tip_force_N": 7.5763115870364155,
-    "peak_penetration_m": 0.0003203238584600168,
-    "peak_limit_overshoot": 0.0008317720409943205
+    "work_muscle_positive_J": 0.24961853440987122,
+    "work_muscle_negative_J": -0.21926947378487127,
+    "work_damping_J": -0.01353259416564361,
+    "work_constraint_J": -0.014668297469958347,
+    "work_hammer_J": -0.0034370787915850238,
+    "energy_change_J": 0.00037278352056091535,
+    "energy_residual_J": 0.001661693322747946,
+    "activation_integral_s": 1.4522438816235523,
+    "peak_tip_force_N": 7.571077604138847,
+    "peak_penetration_m": 0.0003204237350207733,
+    "peak_limit_overshoot": 0.0008317676129846602
    }
   },
   {
@@ -1350,43 +1350,43 @@
    "end": "low",
    "value": 0.001,
    "same_excitations": {
-    "work_muscle_positive_J": 0.23859737922889127,
-    "work_muscle_negative_J": -0.20182122704656927,
-    "work_damping_J": -0.015441115645580055,
-    "work_constraint_J": -0.016879497920876448,
-    "work_hammer_J": -0.004003002038243648,
-    "energy_change_J": 0.0019187386623116254,
-    "energy_residual_J": 0.0014662020846897775,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 10.250320269444071,
-    "peak_penetration_m": 0.00023260797050423163,
+    "work_muscle_positive_J": 0.24080703237487264,
+    "work_muscle_negative_J": -0.20420529756462896,
+    "work_damping_J": -0.015470066493270044,
+    "work_constraint_J": -0.01697258418184288,
+    "work_hammer_J": -0.004003021117604705,
+    "energy_change_J": 0.0016271845648816452,
+    "energy_residual_J": 0.0014711215473555998,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 10.25073198068771,
+    "peak_penetration_m": 0.0003080415214250431,
     "peak_limit_overshoot": 0.0031508646829369025,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2833635657746819,
-      0.20696401226021865
+      0.2833635471631517,
+      0.2069645543183411
      ]
     ],
-    "steps_per_s": 6894.168719054197
+    "steps_per_s": 1760.2860788768783
    },
    "same_plan": {
     "onsets": [
      [
-      0.2867602736658879,
-      0.1697155042186739
+      0.2867599501745978,
+      0.16972276775846573
      ]
     ],
-    "work_muscle_positive_J": 0.2465219899521822,
-    "work_muscle_negative_J": -0.21241944291854506,
-    "work_damping_J": -0.017267224771517698,
-    "work_constraint_J": -0.013351189593007535,
-    "work_hammer_J": -0.002919871972753188,
-    "energy_change_J": 0.002268627806188306,
-    "energy_residual_J": 0.001704367109829595,
-    "activation_integral_s": 1.3616087677544275,
-    "peak_tip_force_N": 5.6790862687309165,
-    "peak_penetration_m": 0.00023497057772700188,
+    "work_muscle_positive_J": 0.23393141666588424,
+    "work_muscle_negative_J": -0.19921591429822785,
+    "work_damping_J": -0.0169334465426205,
+    "work_constraint_J": -0.013164499102910149,
+    "work_hammer_J": -0.0029202519870039387,
+    "energy_change_J": 0.0032812498227485776,
+    "energy_residual_J": 0.0015839450876267767,
+    "activation_integral_s": 1.3566634102308546,
+    "peak_tip_force_N": 5.694393145887367,
+    "peak_penetration_m": 0.00023492355148657838,
     "peak_limit_overshoot": 0.0029785826302318272
    }
   },
@@ -1395,43 +1395,43 @@
    "end": "high",
    "value": 0.05,
    "same_excitations": {
-    "work_muscle_positive_J": 0.23839039685395885,
-    "work_muscle_negative_J": -0.20276014993991237,
-    "work_damping_J": -0.014689950301248388,
-    "work_constraint_J": -0.016433069850115948,
-    "work_hammer_J": -0.004111094713167621,
-    "energy_change_J": 0.001902780619616351,
-    "energy_residual_J": 0.0015066485701018262,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 10.441336117388339,
-    "peak_penetration_m": 0.0003339197844913398,
+    "work_muscle_positive_J": 0.24014047288355744,
+    "work_muscle_negative_J": -0.20449825780964503,
+    "work_damping_J": -0.01474255979758922,
+    "work_constraint_J": -0.016537147007838995,
+    "work_hammer_J": -0.004111056429626717,
+    "energy_change_J": 0.0017619320308313036,
+    "energy_residual_J": 0.0015104801919738264,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 10.440745203031547,
+    "peak_penetration_m": 0.0003339224518844647,
     "peak_limit_overshoot": 0.0033237190465044875,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2830875909359043,
-      0.20729758997681366
+      0.2830877261728332,
+      0.20729662145368571
      ]
     ],
-    "steps_per_s": 7086.082438072846
+    "steps_per_s": 4929.161540731282
    },
    "same_plan": {
     "onsets": [
      [
-      0.2828247564383097,
-      0.1751222224030994
+      0.2828248165947017,
+      0.17512243097507116
      ]
     ],
-    "work_muscle_positive_J": 0.20108613005020606,
-    "work_muscle_negative_J": -0.1704792496294537,
-    "work_damping_J": -0.014929741812480813,
-    "work_constraint_J": -0.013518076934884892,
-    "work_hammer_J": -0.0030707818073099843,
-    "energy_change_J": 0.0004507774477815474,
-    "energy_residual_J": 0.0013624975817048864,
-    "activation_integral_s": 1.2496773682143096,
-    "peak_tip_force_N": 6.396168476374888,
-    "peak_penetration_m": 0.00033228903312508274,
+    "work_muscle_positive_J": 0.20109525918619095,
+    "work_muscle_negative_J": -0.17041016706289436,
+    "work_damping_J": -0.014959539951972,
+    "work_constraint_J": -0.01351264730149911,
+    "work_hammer_J": -0.0030709684561314177,
+    "energy_change_J": 0.0005101131461060504,
+    "energy_residual_J": 0.0013681767324119874,
+    "activation_integral_s": 1.2524079099864087,
+    "peak_tip_force_N": 6.395627104217634,
+    "peak_penetration_m": 0.00033229357027508974,
     "peak_limit_overshoot": 0.0026259024301356596
    }
   },
@@ -1440,43 +1440,43 @@
    "end": "low",
    "value": 0.03,
    "same_excitations": {
-    "work_muscle_positive_J": 0.25134354980388657,
-    "work_muscle_negative_J": -0.2069694408499365,
-    "work_damping_J": -0.015348803203860372,
-    "work_constraint_J": -0.017591435343463833,
-    "work_hammer_J": -0.004145848560793922,
-    "energy_change_J": 0.008795375363888525,
-    "energy_residual_J": 0.0015073535180565728,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 10.519491041237044,
-    "peak_penetration_m": 0.00026796498917057345,
+    "work_muscle_positive_J": 0.25233855476770095,
+    "work_muscle_negative_J": -0.20881000205306058,
+    "work_damping_J": -0.01527133968271099,
+    "work_constraint_J": -0.01760236970726063,
+    "work_hammer_J": -0.004145809121052508,
+    "energy_change_J": 0.008016970147764368,
+    "energy_residual_J": 0.0015079359441481253,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 10.51907095499362,
+    "peak_penetration_m": 0.00033737547331151845,
     "peak_limit_overshoot": 0.002634613590512239,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28343320720576803,
-      0.20836699939061037
+      0.28343328386755806,
+      0.20836609834487563
      ]
     ],
-    "steps_per_s": 7021.644051826652
+    "steps_per_s": 6270.578685352317
    },
    "same_plan": {
     "onsets": [
      [
-      0.2828374816688594,
-      0.19789566528652883
+      0.2828377273332596,
+      0.1978940069532964
      ]
     ],
-    "work_muscle_positive_J": 0.21112498744798464,
-    "work_muscle_negative_J": -0.18007104388922307,
-    "work_damping_J": -0.012142605470059166,
-    "work_constraint_J": -0.015648015933614354,
-    "work_hammer_J": -0.003769217852287169,
-    "energy_change_J": 0.000823248032020274,
-    "energy_residual_J": 0.0013291437292193972,
-    "activation_integral_s": 1.3226583955390063,
-    "peak_tip_force_N": 9.218614006718616,
-    "peak_penetration_m": 0.0002090867216607796,
+    "work_muscle_positive_J": 0.21118638891130947,
+    "work_muscle_negative_J": -0.18012883480243289,
+    "work_damping_J": -0.01214668903102352,
+    "work_constraint_J": -0.01564661177931651,
+    "work_hammer_J": -0.003769159289945488,
+    "energy_change_J": 0.0008235547503545604,
+    "energy_residual_J": 0.0013284607417634866,
+    "activation_integral_s": 1.3228519017294271,
+    "peak_tip_force_N": 9.217890177542396,
+    "peak_penetration_m": 0.0002090105166073331,
     "peak_limit_overshoot": 0.0036706608744610696
    }
   },
@@ -1485,43 +1485,43 @@
    "end": "high",
    "value": 0.25,
    "same_excitations": {
-    "work_muscle_positive_J": 0.2329261328535274,
-    "work_muscle_negative_J": -0.1728293088150964,
-    "work_damping_J": -0.030694967198923652,
-    "work_constraint_J": -0.019111968276315738,
-    "work_hammer_J": -0.0033596777230068733,
-    "energy_change_J": 0.008185232708115109,
-    "energy_residual_J": 0.0012550218679303702,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 6.22408769579724,
-    "peak_penetration_m": 0.00032513827288151056,
-    "peak_limit_overshoot": 0.012433401541188483,
+    "work_muscle_positive_J": 0.23384921250143587,
+    "work_muscle_negative_J": -0.17419908876000256,
+    "work_damping_J": -0.030694072923002476,
+    "work_constraint_J": -0.019173271868562124,
+    "work_hammer_J": -0.0033596726392505776,
+    "energy_change_J": 0.007678446242266546,
+    "energy_residual_J": 0.0012553399316484193,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 6.224001959948817,
+    "peak_penetration_m": 0.00032514290989331813,
+    "peak_limit_overshoot": 0.012622056367213448,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28314470222589755,
-      0.18734869178748967
+      0.28314490932753045,
+      0.1873478968299768
      ]
     ],
-    "steps_per_s": 6446.307573186914
+    "steps_per_s": 2512.4614433084503
    },
    "same_plan": {
     "onsets": [
      [
-      0.2783434830271486,
-      0.189687737721948
+      0.27834374207003426,
+      0.18968383818464526
      ]
     ],
-    "work_muscle_positive_J": 0.22967883530399275,
-    "work_muscle_negative_J": -0.17881884567465242,
-    "work_damping_J": -0.028917633759278562,
-    "work_constraint_J": -0.018710468917995382,
-    "work_hammer_J": -0.003445045208225428,
-    "energy_change_J": 0.0014326001663675925,
-    "energy_residual_J": 0.0016457584225266402,
-    "activation_integral_s": 1.3062507086775557,
-    "peak_tip_force_N": 8.973425785619538,
-    "peak_penetration_m": 0.00036193451614533877,
+    "work_muscle_positive_J": 0.23198669769352853,
+    "work_muscle_negative_J": -0.1817436242121196,
+    "work_damping_J": -0.028386718618944155,
+    "work_constraint_J": -0.018516580026583105,
+    "work_hammer_J": -0.0034449477344142944,
+    "energy_change_J": 0.0015490500938994956,
+    "energy_residual_J": 0.00165422299243211,
+    "activation_integral_s": 1.3157614690726702,
+    "peak_tip_force_N": 8.97179403917131,
+    "peak_penetration_m": 0.0003619390341991028,
     "peak_limit_overshoot": 0.003717408711115922
    }
   },
@@ -1530,43 +1530,43 @@
    "end": "low",
    "value": 0.03,
    "same_excitations": {
-    "work_muscle_positive_J": 0.2382475311169615,
-    "work_muscle_negative_J": -0.20171391961153157,
-    "work_damping_J": -0.0153358539067396,
-    "work_constraint_J": -0.016919901392187922,
-    "work_hammer_J": -0.004001502540371097,
-    "energy_change_J": 0.0017389915556123015,
-    "energy_residual_J": 0.0014626378894809795,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 10.256819359340478,
-    "peak_penetration_m": 0.00024847977443504356,
+    "work_muscle_positive_J": 0.24043970924190688,
+    "work_muscle_negative_J": -0.20387024653280325,
+    "work_damping_J": -0.015454751446757467,
+    "work_constraint_J": -0.01703110773022599,
+    "work_hammer_J": -0.00400141034301124,
+    "energy_change_J": 0.0015538843600779728,
+    "energy_residual_J": 0.0014716911709690365,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 10.255748625504141,
+    "peak_penetration_m": 0.0002949190085901358,
     "peak_limit_overshoot": 0.0031936957647451104,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2833584991727993,
-      0.2069352033275527
+      0.2833587700252917,
+      0.20693161451922135
      ]
     ],
-    "steps_per_s": 6669.132628984727
+    "steps_per_s": 3099.675021066368
    },
    "same_plan": {
     "onsets": [
      [
-      0.2838117432001368,
-      0.20416715383870876
+      0.28381177900829513,
+      0.20416732005332322
      ]
     ],
-    "work_muscle_positive_J": 0.2429545106732739,
-    "work_muscle_negative_J": -0.2031038537630754,
-    "work_damping_J": -0.017124322286663853,
-    "work_constraint_J": -0.016753454782340388,
-    "work_hammer_J": -0.003984409833473323,
-    "energy_change_J": 0.003475793728739518,
-    "energy_residual_J": 0.0014873237210185977,
-    "activation_integral_s": 1.3881533375106814,
-    "peak_tip_force_N": 10.698087002255878,
-    "peak_penetration_m": 0.0003886993345290036,
+    "work_muscle_positive_J": 0.24493262220129722,
+    "work_muscle_negative_J": -0.20452793909445519,
+    "work_damping_J": -0.017461386121961436,
+    "work_constraint_J": -0.016710847349887006,
+    "work_hammer_J": -0.003984414030425746,
+    "energy_change_J": 0.0037676419138961137,
+    "energy_residual_J": 0.0015196063093282693,
+    "activation_integral_s": 1.3879417041210302,
+    "peak_tip_force_N": 10.698122340539319,
+    "peak_penetration_m": 0.00046529185582113494,
     "peak_limit_overshoot": 0.003015188374680535
    }
   },
@@ -1575,43 +1575,43 @@
    "end": "high",
    "value": 0.5,
    "same_excitations": {
-    "work_muscle_positive_J": 0.23821515021893508,
-    "work_muscle_negative_J": -0.20215215949134244,
-    "work_damping_J": -0.015496955389096739,
-    "work_constraint_J": -0.016676205809982927,
-    "work_hammer_J": -0.004021736898944485,
-    "energy_change_J": 0.0013287567285260593,
-    "energy_residual_J": 0.0014606640989575708,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 9.864416695899918,
-    "peak_penetration_m": 0.00021321781136801797,
+    "work_muscle_positive_J": 0.2403865838188681,
+    "work_muscle_negative_J": -0.20426998622185358,
+    "work_damping_J": -0.015592144482081608,
+    "work_constraint_J": -0.01677252096173132,
+    "work_hammer_J": -0.004021709904905022,
+    "energy_change_J": 0.0012009458465627176,
+    "energy_residual_J": 0.0014707235982661425,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 9.86431038089508,
+    "peak_penetration_m": 0.00025290921494076826,
     "peak_limit_overshoot": 0.0032977998269083505,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2832850967956896,
-      0.20440653381282842
+      0.2832852162697948,
+      0.20440586218021503
      ]
     ],
-    "steps_per_s": 6291.654758280752
+    "steps_per_s": 5881.917427657148
    },
    "same_plan": {
     "onsets": [
      [
-      0.281135853760382,
-      0.20775739308709626
+      0.2811360194659405,
+      0.20775731860861793
      ]
     ],
-    "work_muscle_positive_J": 0.1884675033521244,
-    "work_muscle_negative_J": -0.15529373821141856,
-    "work_damping_J": -0.013040733847667832,
-    "work_constraint_J": -0.0162526368099739,
-    "work_hammer_J": -0.004121061975129422,
-    "energy_change_J": 0.0009987100410171479,
-    "energy_residual_J": 0.001239377533082472,
-    "activation_integral_s": 1.2860513033839358,
-    "peak_tip_force_N": 9.064319467120802,
-    "peak_penetration_m": 0.0003472987636966118,
+    "work_muscle_positive_J": 0.18992873755821021,
+    "work_muscle_negative_J": -0.1567407659254113,
+    "work_damping_J": -0.01300812477713889,
+    "work_constraint_J": -0.016167834572453608,
+    "work_hammer_J": -0.004121054205819268,
+    "energy_change_J": 0.0011504131372248594,
+    "energy_residual_J": 0.0012594550598377186,
+    "activation_integral_s": 1.2900405226978695,
+    "peak_tip_force_N": 9.06417681784029,
+    "peak_penetration_m": 0.0003472932464695559,
     "peak_limit_overshoot": 0.002971392483445515
    }
   },
@@ -1620,43 +1620,43 @@
    "end": "low",
    "value": 0.0,
    "same_excitations": {
-    "work_muscle_positive_J": 0.34268327140175847,
-    "work_muscle_negative_J": -0.20529969148097568,
-    "work_damping_J": -0.05507881124944636,
-    "work_constraint_J": -0.04493555401371168,
-    "work_hammer_J": -0.0038845997740105083,
-    "energy_change_J": 0.03450688267446367,
-    "energy_residual_J": 0.001022267790849428,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 8.214347135127992,
-    "peak_penetration_m": 0.0005126520229987787,
-    "peak_limit_overshoot": 0.017520322726582525,
+    "work_muscle_positive_J": 0.34112066756698184,
+    "work_muscle_negative_J": -0.20446127016824475,
+    "work_damping_J": -0.054568124263764076,
+    "work_constraint_J": -0.045373056239991216,
+    "work_hammer_J": -0.003872630718020965,
+    "energy_change_J": 0.033873089691155656,
+    "energy_residual_J": 0.0010275035141948247,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 11.689923769441776,
+    "peak_penetration_m": 0.0004936479283715138,
+    "peak_limit_overshoot": 0.020885266783588933,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2839712332358102,
-      0.20799168733652748
+      0.28422640187864,
+      0.21018272796489268
      ]
     ],
-    "steps_per_s": 6796.813283203802
+    "steps_per_s": 2745.3522696111263
    },
    "same_plan": {
     "onsets": [
      [
-      0.29719087401777816,
-      0.16664333040557308
+      0.2971924687176614,
+      0.16662505478309128
      ]
     ],
-    "work_muscle_positive_J": 0.1955225322480388,
-    "work_muscle_negative_J": -0.16664374597249895,
-    "work_damping_J": -0.01684041521821937,
-    "work_constraint_J": -0.009722185960535269,
-    "work_hammer_J": -0.0026058546644412307,
-    "energy_change_J": 0.0010932784416581853,
-    "energy_residual_J": 0.0013829480093141971,
-    "activation_integral_s": 0.9716808218598751,
-    "peak_tip_force_N": 3.4659781639023093,
-    "peak_penetration_m": 0.0002519814292780697,
+    "work_muscle_positive_J": 0.19559794295801325,
+    "work_muscle_negative_J": -0.16683657789988118,
+    "work_damping_J": -0.0167810776413565,
+    "work_constraint_J": -0.009685770257397896,
+    "work_hammer_J": -0.0025532757057529264,
+    "energy_change_J": 0.0011107784046089364,
+    "energy_residual_J": 0.0013695369509841944,
+    "activation_integral_s": 0.9868921138295266,
+    "peak_tip_force_N": 3.4659141495336185,
+    "peak_penetration_m": 0.0002552323886011844,
     "peak_limit_overshoot": 0.005846094191638594
    }
   },
@@ -1665,43 +1665,43 @@
    "end": "high",
    "value": 0.07,
    "same_excitations": {
-    "work_muscle_positive_J": 0.2996195518566979,
-    "work_muscle_negative_J": -0.24129436542456636,
-    "work_damping_J": -0.028980628830541564,
-    "work_constraint_J": -0.025396070810930777,
-    "work_hammer_J": -0.0037389599873056713,
-    "energy_change_J": 0.0018420930732645502,
-    "energy_residual_J": 0.0016325662699110087,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 10.440014178460407,
-    "peak_penetration_m": 0.00020380108369220853,
-    "peak_limit_overshoot": 0.011471643610865584,
+    "work_muscle_positive_J": 0.3020184002770335,
+    "work_muscle_negative_J": -0.24313201868259884,
+    "work_damping_J": -0.029189806230821427,
+    "work_constraint_J": -0.02414058255167267,
+    "work_hammer_J": -0.0037390675124744114,
+    "energy_change_J": 0.0034574897075572153,
+    "energy_residual_J": 0.0016405644080910399,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 10.440885902056063,
+    "peak_penetration_m": 0.0002950671467357715,
+    "peak_limit_overshoot": 0.01527560961798571,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28530089603440584,
-      0.1991743529748797
+      0.28530085642220493,
+      0.19917749396027468
      ]
     ],
-    "steps_per_s": 6885.192494711566
+    "steps_per_s": 5375.907286992086
    },
    "same_plan": {
     "onsets": [
      [
-      0.2819221259282719,
-      0.20338511217584268
+      0.281922563758005,
+      0.20338264564777797
      ]
     ],
-    "work_muscle_positive_J": 0.2202822577784961,
-    "work_muscle_negative_J": -0.18391560399066714,
-    "work_damping_J": -0.018201889637292145,
-    "work_constraint_J": -0.013279224738194777,
-    "work_hammer_J": -0.003946940038203741,
-    "energy_change_J": 0.0023519622405956397,
-    "energy_residual_J": 0.0014133628664573352,
-    "activation_integral_s": 1.509492190060876,
-    "peak_tip_force_N": 13.143811893938278,
-    "peak_penetration_m": 0.00023163730413002523,
+    "work_muscle_positive_J": 0.2174129565706775,
+    "work_muscle_negative_J": -0.18141739520879122,
+    "work_damping_J": -0.01818322549329562,
+    "work_constraint_J": -0.013277722363706031,
+    "work_hammer_J": -0.003946830522334513,
+    "energy_change_J": 0.0019088004565901429,
+    "energy_residual_J": 0.0013210174740400267,
+    "activation_integral_s": 1.5054538247073084,
+    "peak_tip_force_N": 13.146703486780092,
+    "peak_penetration_m": 0.00023164376374785938,
     "peak_limit_overshoot": 0.0034322583772322924
    }
   },
@@ -1710,43 +1710,43 @@
    "end": "low",
    "value": 0.0,
    "same_excitations": {
-    "work_muscle_positive_J": 0.28276028924327645,
-    "work_muscle_negative_J": -0.21374023470599698,
-    "work_damping_J": -0.032336786035044696,
-    "work_constraint_J": -0.03198322490728711,
-    "work_hammer_J": -0.004070218764259496,
-    "energy_change_J": 0.0019847258928393785,
-    "energy_residual_J": 0.0013549010621512134,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 9.37630395236146,
-    "peak_penetration_m": 0.00022224429843024248,
-    "peak_limit_overshoot": 0.015664061500101578,
+    "work_muscle_positive_J": 0.284455851732283,
+    "work_muscle_negative_J": -0.21666329164172848,
+    "work_damping_J": -0.032222145133319856,
+    "work_constraint_J": -0.031893572240470146,
+    "work_hammer_J": -0.004070038354327335,
+    "energy_change_J": 0.0009576822714052469,
+    "energy_residual_J": 0.001350877908968073,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 9.375679941002696,
+    "peak_penetration_m": 0.000222245313316965,
+    "peak_limit_overshoot": 0.015193825759272528,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28350100091684555,
-      0.20658183038386838
+      0.2835017423008897,
+      0.20657742079207353
      ]
     ],
-    "steps_per_s": 6504.986912200134
+    "steps_per_s": 2040.8872767096514
    },
    "same_plan": {
     "onsets": [
      [
-      0.2876427325154564,
-      0.18408128890647207
+      0.2876426534075131,
+      0.1840827846878107
      ]
     ],
-    "work_muscle_positive_J": 0.18503136335623868,
-    "work_muscle_negative_J": -0.15012245961584308,
-    "work_damping_J": -0.015821690107599182,
-    "work_constraint_J": -0.013521844745914686,
-    "work_hammer_J": -0.0033073740823868795,
-    "energy_change_J": 0.003431613717111759,
-    "energy_residual_J": 0.0011736189126169095,
-    "activation_integral_s": 1.2975336407473825,
-    "peak_tip_force_N": 9.142670540326394,
-    "peak_penetration_m": 0.00035916884924540635,
+    "work_muscle_positive_J": 0.18510835988111077,
+    "work_muscle_negative_J": -0.149770120608965,
+    "work_damping_J": -0.015933783403748205,
+    "work_constraint_J": -0.01351002532935337,
+    "work_hammer_J": -0.0033074073935606737,
+    "energy_change_J": 0.003746962795730724,
+    "energy_residual_J": 0.0011599396502472003,
+    "activation_integral_s": 1.3017893354847911,
+    "peak_tip_force_N": 9.1426152597798,
+    "peak_penetration_m": 0.00035917154727602526,
     "peak_limit_overshoot": 0.0050211009467311316
    }
   },
@@ -1755,43 +1755,43 @@
    "end": "high",
    "value": 0.02,
    "same_excitations": {
-    "work_muscle_positive_J": 0.2785850379583866,
-    "work_muscle_negative_J": -0.214085487872883,
-    "work_damping_J": -0.024416864157093987,
-    "work_constraint_J": -0.02258703257750407,
-    "work_hammer_J": -0.0037765236231194045,
-    "energy_change_J": 0.015417395169947667,
-    "energy_residual_J": 0.0016982654421615062,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 9.39446945325339,
-    "peak_penetration_m": 0.0003047526717185306,
-    "peak_limit_overshoot": 0.011349317499436887,
+    "work_muscle_positive_J": 0.2772714273571066,
+    "work_muscle_negative_J": -0.21585754390473783,
+    "work_damping_J": -0.023092597245176608,
+    "work_constraint_J": -0.020982369351795826,
+    "work_hammer_J": -0.003781391604857877,
+    "energy_change_J": 0.015278821319498093,
+    "energy_residual_J": 0.0017212960689596477,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 9.394371215988993,
+    "peak_penetration_m": 0.0003047550719727257,
+    "peak_limit_overshoot": 0.005034634037128506,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2832255888022512,
-      0.20802398098040642
+      0.2832256711356029,
+      0.20802302342467688
      ]
     ],
-    "steps_per_s": 6478.656067596443
+    "steps_per_s": 3399.16922572647
    },
    "same_plan": {
     "onsets": [
      [
-      0.2841221237016497,
-      0.2125565997087427
+      0.28412206699302056,
+      0.2125572739419401
      ]
     ],
-    "work_muscle_positive_J": 0.21302958213338336,
-    "work_muscle_negative_J": -0.17879639370939945,
-    "work_damping_J": -0.015302746876657697,
-    "work_constraint_J": -0.015015660632513575,
-    "work_hammer_J": -0.004312910508111131,
-    "energy_change_J": 0.0010553845187359912,
-    "energy_residual_J": 0.0014535141120344923,
-    "activation_integral_s": 1.4117716961598419,
-    "peak_tip_force_N": 12.069205704214601,
-    "peak_penetration_m": 0.0002709455457475391,
+    "work_muscle_positive_J": 0.21295746189533232,
+    "work_muscle_negative_J": -0.17872406205595007,
+    "work_damping_J": -0.015302790725119088,
+    "work_constraint_J": -0.015015274538324913,
+    "work_hammer_J": -0.0043129363963684934,
+    "energy_change_J": 0.0010588125946924265,
+    "energy_residual_J": 0.0014564144151226633,
+    "activation_integral_s": 1.4114629671169543,
+    "peak_tip_force_N": 12.069104749972885,
+    "peak_penetration_m": 0.0002709388413698527,
     "peak_limit_overshoot": 0.0029572357654412723
    }
   },
@@ -1800,43 +1800,43 @@
    "end": "low",
    "value": 0.0,
    "same_excitations": {
-    "work_muscle_positive_J": 0.24902746524808322,
-    "work_muscle_negative_J": -0.19717270584307225,
-    "work_damping_J": -0.02069865178536054,
-    "work_constraint_J": -0.017175072114058585,
-    "work_hammer_J": -0.004093697484729859,
-    "energy_change_J": 0.011389767490300073,
-    "energy_residual_J": 0.001502429469438087,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 10.7791765416147,
-    "peak_penetration_m": 0.0003314769238511794,
+    "work_muscle_positive_J": 0.2503187543540378,
+    "work_muscle_negative_J": -0.1991638588753709,
+    "work_damping_J": -0.020707671492310783,
+    "work_constraint_J": -0.01729581651381633,
+    "work_hammer_J": -0.004093702436973647,
+    "energy_change_J": 0.010553450412317034,
+    "energy_residual_J": 0.0014957453767509288,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 10.780926205016716,
+    "peak_penetration_m": 0.0003478558857050373,
     "peak_limit_overshoot": 0.0035419235571458874,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28370399131288826,
-      0.2074982669417763
+      0.28370408436311395,
+      0.20749813004148954
      ]
     ],
-    "steps_per_s": 5737.262601595786
+    "steps_per_s": 2292.6473465650997
    },
    "same_plan": {
     "onsets": [
      [
-      0.28463794207059645,
-      0.20514574800394256
+      0.2846378726621651,
+      0.20514704379070445
      ]
     ],
-    "work_muscle_positive_J": 0.228660751681564,
-    "work_muscle_negative_J": -0.19299775994672658,
-    "work_damping_J": -0.016532936832391196,
-    "work_constraint_J": -0.015288250340160252,
-    "work_hammer_J": -0.003998662481662969,
-    "energy_change_J": 0.0014058732891726322,
-    "energy_residual_J": 0.001562731208549631,
-    "activation_integral_s": 1.3378743954922852,
-    "peak_tip_force_N": 10.47066037300803,
-    "peak_penetration_m": 0.00018434849746888543,
+    "work_muscle_positive_J": 0.22869928851195542,
+    "work_muscle_negative_J": -0.19300941474939445,
+    "work_damping_J": -0.016533624785642385,
+    "work_constraint_J": -0.015301178407425118,
+    "work_hammer_J": -0.003998631667899281,
+    "energy_change_J": 0.0014211347645414207,
+    "energy_residual_J": 0.001564695862947235,
+    "activation_integral_s": 1.3374128779954542,
+    "peak_tip_force_N": 10.474186888011996,
+    "peak_penetration_m": 0.00018433385542362184,
     "peak_limit_overshoot": 0.0033069401294977575
    }
   },
@@ -1845,43 +1845,43 @@
    "end": "high",
    "value": 0.07,
    "same_excitations": {
-    "work_muscle_positive_J": 0.27808915360124226,
-    "work_muscle_negative_J": -0.2210002832060217,
-    "work_damping_J": -0.028861288857310135,
-    "work_constraint_J": -0.02567635302351224,
-    "work_hammer_J": -0.004143221329063569,
-    "energy_change_J": 0.00019743444579489733,
-    "energy_residual_J": 0.0017894272604602763,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 8.132270069654325,
-    "peak_penetration_m": 0.0003222372320832478,
-    "peak_limit_overshoot": 0.013744299631034414,
+    "work_muscle_positive_J": 0.2737421550631427,
+    "work_muscle_negative_J": -0.2185961173127858,
+    "work_damping_J": -0.02739193789059561,
+    "work_constraint_J": -0.02553839868920222,
+    "work_hammer_J": -0.0041431539247603595,
+    "energy_change_J": -0.000161406334655112,
+    "energy_residual_J": 0.0017660464195461802,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 8.132106316752566,
+    "peak_penetration_m": 0.0003222368398421641,
+    "peak_limit_overshoot": 0.01297632441404217,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2830695625635151,
-      0.20839530005605525
+      0.28306983728074664,
+      0.2083935295963392
      ]
     ],
-    "steps_per_s": 7029.541392064564
+    "steps_per_s": 4555.049135291857
    },
    "same_plan": {
     "onsets": [
      [
-      0.2804771038952903,
-      0.22016894653302968
+      0.28047803296199003,
+      0.22015959153546003
      ]
     ],
-    "work_muscle_positive_J": 0.20858830690241476,
-    "work_muscle_negative_J": -0.16717038745973867,
-    "work_damping_J": -0.0189838923832363,
-    "work_constraint_J": -0.01684252598583819,
-    "work_hammer_J": -0.0045421595090864835,
-    "energy_change_J": 0.0024376137573653978,
-    "energy_residual_J": 0.001388272192850282,
-    "activation_integral_s": 1.3429553715170233,
-    "peak_tip_force_N": 10.84402267564558,
-    "peak_penetration_m": 0.0002931419716270483,
+    "work_muscle_positive_J": 0.20528819689752895,
+    "work_muscle_negative_J": -0.16440113422143277,
+    "work_damping_J": -0.01907241698883684,
+    "work_constraint_J": -0.016827787840811504,
+    "work_hammer_J": -0.00454179418141608,
+    "energy_change_J": 0.0017136215948312383,
+    "energy_residual_J": 0.0012685579297994822,
+    "activation_integral_s": 1.3205588043104,
+    "peak_tip_force_N": 10.841596187407385,
+    "peak_penetration_m": 0.0002931452216281403,
     "peak_limit_overshoot": 0.0025530488812652197
    }
   },
@@ -1890,43 +1890,43 @@
    "end": "low",
    "value": 0.4,
    "same_excitations": {
-    "work_muscle_positive_J": 0.26027318692675844,
-    "work_muscle_negative_J": -0.2170463513049096,
-    "work_damping_J": -0.017523013610094243,
-    "work_constraint_J": -0.01537727508554346,
-    "work_hammer_J": -0.004703347608881809,
-    "energy_change_J": 0.007200172095167545,
-    "energy_residual_J": 0.001576972777838216,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 9.805967354896957,
-    "peak_penetration_m": 0.00031690988854187033,
+    "work_muscle_positive_J": 0.26203803367247963,
+    "work_muscle_negative_J": -0.22007080211298025,
+    "work_damping_J": -0.01744040319739408,
+    "work_constraint_J": -0.015377252295463337,
+    "work_hammer_J": -0.004703232755751456,
+    "energy_change_J": 0.006022129843358925,
+    "energy_residual_J": 0.001575786532468414,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 9.805194846428806,
+    "peak_penetration_m": 0.00031691325968201834,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2785964196897687,
-      0.22346382462338882
+      0.27859662633389776,
+      0.22346133950772204
      ]
     ],
-    "steps_per_s": 6167.2475223327865
+    "steps_per_s": 3654.854736564241
    },
    "same_plan": {
     "onsets": [
      [
-      0.2772821347481997,
-      0.24451924380127651
+      0.2772820060288208,
+      0.2445218543844793
      ]
     ],
-    "work_muscle_positive_J": 0.24494301011585756,
-    "work_muscle_negative_J": -0.20718789506132498,
-    "work_damping_J": -0.016610371073788568,
-    "work_constraint_J": -0.015034329389682898,
-    "work_hammer_J": -0.005531268948734609,
-    "energy_change_J": 0.002166272118415691,
-    "energy_residual_J": 0.0015871264760891866,
-    "activation_integral_s": 1.3923927038086958,
-    "peak_tip_force_N": 10.869975678666279,
-    "peak_penetration_m": 0.0003728760305594025,
+    "work_muscle_positive_J": 0.24241703130834263,
+    "work_muscle_negative_J": -0.20447626498092733,
+    "work_damping_J": -0.016864732663514244,
+    "work_constraint_J": -0.014880768904534302,
+    "work_hammer_J": -0.00553207137902825,
+    "energy_change_J": 0.0022592596894810413,
+    "energy_residual_J": 0.0015960663091425338,
+    "activation_integral_s": 1.385012915062966,
+    "peak_tip_force_N": 10.870433460456391,
+    "peak_penetration_m": 0.00031691325968201834,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -1935,43 +1935,43 @@
    "end": "high",
    "value": 1.2,
    "same_excitations": {
-    "work_muscle_positive_J": 0.23004995837656061,
-    "work_muscle_negative_J": -0.19251152182979384,
-    "work_damping_J": -0.015896294527675492,
-    "work_constraint_J": -0.015545360326619937,
-    "work_hammer_J": -0.003962136284823561,
-    "energy_change_J": 0.0035118526394626315,
-    "energy_residual_J": 0.0013772072318148426,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 10.874333929310625,
-    "peak_penetration_m": 0.00031504947121289203,
+    "work_muscle_positive_J": 0.23199833392819075,
+    "work_muscle_negative_J": -0.19436877248427006,
+    "work_damping_J": -0.016004190335883062,
+    "work_constraint_J": -0.015716802326295323,
+    "work_hammer_J": -0.003962126162798799,
+    "energy_change_J": 0.0033256793579994337,
+    "energy_residual_J": 0.0013792367390559335,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 10.874385970927746,
+    "peak_penetration_m": 0.00044350943421207333,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28712218303107906,
-      0.20362604905005982
+      0.2871222950564281,
+      0.20362561806290702
      ]
     ],
-    "steps_per_s": 6600.004382398587
+    "steps_per_s": 2897.437299415368
    },
    "same_plan": {
     "onsets": [
      [
-      0.29450225731610047,
-      0.15598166614254894
+      0.2945028314490028,
+      0.15597587014571143
      ]
     ],
-    "work_muscle_positive_J": 0.20103864104970504,
-    "work_muscle_negative_J": -0.16975712012103616,
-    "work_damping_J": -0.013414616631148834,
-    "work_constraint_J": -0.015404256368063045,
-    "work_hammer_J": -0.0025484117329533816,
-    "energy_change_J": 0.0012644318438788105,
-    "energy_residual_J": 0.001350195647375198,
-    "activation_integral_s": 1.305246249196088,
-    "peak_tip_force_N": 4.775046317431583,
-    "peak_penetration_m": 0.00027685874590175,
+    "work_muscle_positive_J": 0.20408085637061316,
+    "work_muscle_negative_J": -0.17207824724147075,
+    "work_damping_J": -0.014000269302843654,
+    "work_constraint_J": -0.015404522829575721,
+    "work_hammer_J": -0.0025482514379283503,
+    "energy_change_J": 0.0014480984023066412,
+    "energy_residual_J": 0.0013985328435119617,
+    "activation_integral_s": 1.3110372812739703,
+    "peak_tip_force_N": 4.7741676906059425,
+    "peak_penetration_m": 0.00027686173402492503,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -1980,43 +1980,43 @@
    "end": "low",
    "value": 0.004,
    "same_excitations": {
-    "work_muscle_positive_J": 0.23879856357406098,
-    "work_muscle_negative_J": -0.20242879605453815,
-    "work_damping_J": -0.015424993874683908,
-    "work_constraint_J": -0.01677314268711959,
-    "work_hammer_J": -0.004111547990898152,
-    "energy_change_J": 0.0015794939120041818,
-    "energy_residual_J": 0.0015194109451829932,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 10.00506586722397,
-    "peak_penetration_m": 0.00024279865688497427,
+    "work_muscle_positive_J": 0.2408907865215216,
+    "work_muscle_negative_J": -0.2045911975155202,
+    "work_damping_J": -0.015479871557403236,
+    "work_constraint_J": -0.016897299988167327,
+    "work_hammer_J": -0.004111448543583929,
+    "energy_change_J": 0.0013391447744197649,
+    "energy_residual_J": 0.0015281758575728674,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 10.004470875124415,
+    "peak_penetration_m": 0.00024279819026800344,
     "peak_limit_overshoot": 0.003227995752376922,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28325668271898896,
-      0.20722596936180576
+      0.2832569651594197,
+      0.2072235021956414
      ]
     ],
-    "steps_per_s": 6539.868758165315
+    "steps_per_s": 2858.6805748351467
    },
    "same_plan": {
     "onsets": [
      [
-      0.281769544769797,
-      0.21029214015340256
+      0.2817692624849032,
+      0.21029533823164762
      ]
     ],
-    "work_muscle_positive_J": 0.22451665030403656,
-    "work_muscle_negative_J": -0.18668869014788242,
-    "work_damping_J": -0.01664177176776771,
-    "work_constraint_J": -0.016956705063187562,
-    "work_hammer_J": -0.004183038320529797,
-    "energy_change_J": 0.0015317455400918334,
-    "energy_residual_J": 0.0014853005354227636,
-    "activation_integral_s": 1.3929004714269042,
-    "peak_tip_force_N": 11.5235317107103,
-    "peak_penetration_m": 0.00024140746896815762,
+    "work_muscle_positive_J": 0.22462281434809578,
+    "work_muscle_negative_J": -0.18656862292368928,
+    "work_damping_J": -0.016639672803548347,
+    "work_constraint_J": -0.016949096695184754,
+    "work_hammer_J": -0.004183218533820811,
+    "energy_change_J": 0.0017638685413885469,
+    "energy_residual_J": 0.0014816651495359618,
+    "activation_integral_s": 1.3921134743207368,
+    "peak_tip_force_N": 11.524620530905684,
+    "peak_penetration_m": 0.0002535790592175539,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -2025,43 +2025,43 @@
    "end": "high",
    "value": 0.02,
    "same_excitations": {
-    "work_muscle_positive_J": 0.29918769055760575,
-    "work_muscle_negative_J": -0.2287299548551483,
-    "work_damping_J": -0.03168067817671323,
-    "work_constraint_J": -0.029506910676430412,
-    "work_hammer_J": -0.004161785567502888,
-    "energy_change_J": 0.00702331523484645,
-    "energy_residual_J": 0.0019149539530355347,
-    "activation_integral_s": 1.3607171568486804,
-    "peak_tip_force_N": 12.796672007099684,
-    "peak_penetration_m": 0.0009386748017678881,
-    "peak_limit_overshoot": 0.015312344032873414,
+    "work_muscle_positive_J": 0.3008001526628216,
+    "work_muscle_negative_J": -0.23187171112569913,
+    "work_damping_J": -0.031470914901075925,
+    "work_constraint_J": -0.028880667650514422,
+    "work_hammer_J": -0.0041617588004641565,
+    "energy_change_J": 0.0063247146723597325,
+    "energy_residual_J": 0.0019096144872917439,
+    "activation_integral_s": 1.3583213584650724,
+    "peak_tip_force_N": 12.79633719744305,
+    "peak_penetration_m": 0.0009386769211144207,
+    "peak_limit_overshoot": 0.012530950069315537,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2829833786146973,
-      0.21001040442919558
+      0.2829835097298411,
+      0.210009589002894
      ]
     ],
-    "steps_per_s": 6640.869023641798
+    "steps_per_s": 3146.6468204427188
    },
    "same_plan": {
     "onsets": [
      [
-      0.29249909920418343,
-      0.17847073959202456
+      0.2924988803240969,
+      0.17847601919985287
      ]
     ],
-    "work_muscle_positive_J": 0.18468461769597067,
-    "work_muscle_negative_J": -0.1565650251155642,
-    "work_damping_J": -0.013966517153199423,
-    "work_constraint_J": -0.01093088607780184,
-    "work_hammer_J": -0.003170540219454639,
-    "energy_change_J": 0.0011462137699709274,
-    "energy_residual_J": 0.001094564640020358,
-    "activation_integral_s": 1.3098611785990235,
-    "peak_tip_force_N": 7.5251437915626225,
-    "peak_penetration_m": 0.000938392835015343,
+    "work_muscle_positive_J": 0.1851165280221831,
+    "work_muscle_negative_J": -0.15697064178402906,
+    "work_damping_J": -0.014017107386337206,
+    "work_constraint_J": -0.010928047576634028,
+    "work_hammer_J": -0.003170720181141252,
+    "energy_change_J": 0.001122534731507585,
+    "energy_residual_J": 0.0010925236374660385,
+    "activation_integral_s": 1.3099068000316738,
+    "peak_tip_force_N": 7.525530005347698,
+    "peak_penetration_m": 0.0009383949821442314,
     "peak_limit_overshoot": 0.003227995752376922
    }
   },
@@ -2070,44 +2070,44 @@
    "end": "low",
    "value": 0.0,
    "same_excitations": {
-    "work_muscle_positive_J": 0.25420942237761485,
-    "work_muscle_negative_J": -0.19587574152384762,
-    "work_damping_J": -0.017181589203861536,
-    "work_constraint_J": -0.029265589686201857,
-    "work_hammer_J": -0.0035002923131005293,
-    "energy_change_J": 0.009669340432992612,
-    "energy_residual_J": 0.0012831307823893134,
-    "activation_integral_s": 1.34844450250975,
-    "peak_tip_force_N": 9.403630814473399,
-    "peak_penetration_m": 0.00032356447094463673,
-    "peak_limit_overshoot": 0.015096422548095009,
+    "work_muscle_positive_J": 0.25487565924768363,
+    "work_muscle_negative_J": -0.19761722610595245,
+    "work_damping_J": -0.017178561796442345,
+    "work_constraint_J": -0.029293720689222754,
+    "work_hammer_J": -0.003499892389910492,
+    "energy_change_J": 0.008571149782710563,
+    "energy_residual_J": 0.001284891516554974,
+    "activation_integral_s": 1.3456643452039736,
+    "peak_tip_force_N": 9.402580694769899,
+    "peak_penetration_m": 0.0003237063167285852,
+    "peak_limit_overshoot": 0.015096504459602337,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.28374984758492705,
-      0.19881954850977873
+      0.2837501934657667,
+      0.19881802078382935
      ]
     ],
-    "steps_per_s": 6999.75639575196
+    "steps_per_s": 3575.2147470543086
    },
    "same_plan": {
     "onsets": [
      [
-      0.26801411729250774,
-      0.23216218554063625
+      0.26801399072138987,
+      0.2321648397941879
      ]
     ],
-    "work_muscle_positive_J": 0.2553940481402927,
-    "work_muscle_negative_J": -0.22548294943413025,
-    "work_damping_J": -0.010354633180227866,
-    "work_constraint_J": -0.015728981445843743,
-    "work_hammer_J": -0.005105393090634747,
-    "energy_change_J": 0.0003431958583632877,
-    "energy_residual_J": 0.0016211048689071849,
-    "activation_integral_s": 1.0457593975631818,
-    "peak_tip_force_N": 12.748992158083889,
-    "peak_penetration_m": 0.00022562368028419214,
-    "peak_limit_overshoot": 0.0012589490837721198
+    "work_muscle_positive_J": 0.2553411966138168,
+    "work_muscle_negative_J": -0.22543432257133592,
+    "work_damping_J": -0.010354159722648866,
+    "work_constraint_J": -0.015728555683696226,
+    "work_hammer_J": -0.005105521457155126,
+    "energy_change_J": 0.00033970058439081185,
+    "energy_residual_J": 0.0016210634054101229,
+    "activation_integral_s": 1.046276600369718,
+    "peak_tip_force_N": 12.74921097269874,
+    "peak_penetration_m": 0.000225226672835355,
+    "peak_limit_overshoot": 0.0012593531926359668
    }
   },
   {
@@ -2115,86 +2115,86 @@
    "end": "high",
    "value": 0.3,
    "same_excitations": {
-    "work_muscle_positive_J": 0.42989838445006673,
-    "work_muscle_negative_J": -0.25878481040924767,
-    "work_damping_J": -0.059424201273375145,
-    "work_constraint_J": -0.037264659085632874,
-    "work_hammer_J": -0.0034426656412829626,
-    "energy_change_J": 0.07230540421699061,
-    "energy_residual_J": 0.001323356176462523,
-    "activation_integral_s": 1.3916577477394512,
-    "peak_tip_force_N": 7.389126863100902,
-    "peak_penetration_m": 0.0005944901666157571,
-    "peak_limit_overshoot": 0.016483982349624116,
+    "work_muscle_positive_J": 0.42926580011353815,
+    "work_muscle_negative_J": -0.26003327915538715,
+    "work_damping_J": -0.059038040853527096,
+    "work_constraint_J": -0.03734863540788795,
+    "work_hammer_J": -0.003442646558903093,
+    "energy_change_J": 0.07073350642883725,
+    "energy_residual_J": 0.0013303082910043895,
+    "activation_integral_s": 1.389502384190296,
+    "peak_tip_force_N": 7.389111205579881,
+    "peak_penetration_m": 0.0005944924158311898,
+    "peak_limit_overshoot": 0.016483974333863616,
     "timestep_s": 0.001,
     "onsets": [
      [
-      0.2911082217499626,
-      0.18993237038093522
+      0.2911083175283804,
+      0.18993139471771073
      ]
     ],
-    "steps_per_s": 6077.144868056932
+    "steps_per_s": 3079.216511824395
    },
    "same_plan": {
     "onsets": [
      [
-      0.26437553554196014,
-      0.22709431719054038
+      0.26437580598962057,
+      0.2270917566701704
      ]
     ],
-    "work_muscle_positive_J": 0.28966111559026186,
-    "work_muscle_negative_J": -0.23355887433254158,
-    "work_damping_J": -0.02796038264143313,
-    "work_constraint_J": -0.019617059787524618,
-    "work_hammer_J": -0.00490772495278308,
-    "energy_change_J": 0.005169267636233599,
-    "energy_residual_J": 0.0015521937602541412,
-    "activation_integral_s": 1.4452201597481171,
-    "peak_tip_force_N": 13.803615049585044,
-    "peak_penetration_m": 0.00028875570784178944,
+    "work_muscle_positive_J": 0.2809684092579571,
+    "work_muscle_negative_J": -0.2269497411449382,
+    "work_damping_J": -0.027044947892999497,
+    "work_constraint_J": -0.01936578486357174,
+    "work_hammer_J": -0.004904708528954206,
+    "energy_change_J": 0.004233006067693168,
+    "energy_residual_J": 0.0015297792401997457,
+    "activation_integral_s": 1.440648741845175,
+    "peak_tip_force_N": 13.799979680493356,
+    "peak_penetration_m": 0.000325013196216333,
     "peak_limit_overshoot": 0.007679627949605463
    }
   }
  ],
  "default": {
   "same_excitations": {
-   "work_muscle_positive_J": 0.23825664104164898,
-   "work_muscle_negative_J": -0.20190097142073085,
-   "work_damping_J": -0.015404949087641588,
-   "work_constraint_J": -0.01682166090315595,
-   "work_hammer_J": -0.00400518893040669,
-   "energy_change_J": 0.0015849836838697229,
-   "energy_residual_J": 0.0014611129841558242,
-   "activation_integral_s": 1.3607171568486804,
-   "peak_tip_force_N": 10.884946200179993,
-   "peak_penetration_m": 0.00028940271223193485,
+   "work_muscle_positive_J": 0.2405383174701321,
+   "work_muscle_negative_J": -0.20419812704600343,
+   "work_damping_J": -0.015464650697819273,
+   "work_constraint_J": -0.016922490795124707,
+   "work_hammer_J": -0.004005164164522186,
+   "energy_change_J": 0.0014172472125437707,
+   "energy_residual_J": 0.0014693624458812643,
+   "activation_integral_s": 1.3583213584650724,
+   "peak_tip_force_N": 10.884768809988762,
+   "peak_penetration_m": 0.00028940587113857877,
    "peak_limit_overshoot": 0.003227995752376922,
    "timestep_s": 0.001,
    "onsets": [
     [
-     0.28320600256199996,
-     0.2074721390777045
+     0.2832061013772631,
+     0.20747104418064427
     ]
    ],
-   "steps_per_s": 7677.999445039445
+   "steps_per_s": 5915.328716126676
   },
   "same_plan": {
    "onsets": [
     [
-     0.28320600256199996,
-     0.2074721390777045
+     0.2832061013772631,
+     0.20747104418064427
     ]
    ],
-   "work_muscle_positive_J": 0.23825664104164898,
-   "work_muscle_negative_J": -0.20190097142073085,
-   "work_damping_J": -0.015404949087641588,
-   "work_constraint_J": -0.01682166090315595,
-   "work_hammer_J": -0.00400518893040669,
-   "energy_change_J": 0.0015849836838697229,
-   "energy_residual_J": 0.0014611129841558242,
-   "activation_integral_s": 1.3607171568486804,
-   "peak_tip_force_N": 10.884946200179993,
-   "peak_penetration_m": 0.00028940271223193485,
+   "work_muscle_positive_J": 0.2405383174701321,
+   "work_muscle_negative_J": -0.20419812704600343,
+   "work_damping_J": -0.015464650697819273,
+   "work_constraint_J": -0.016922490795124707,
+   "work_hammer_J": -0.004005164164522186,
+   "energy_change_J": 0.0014172472125437707,
+   "energy_residual_J": 0.0014693624458812643,
+   "activation_integral_s": 1.3583213584650724,
+   "peak_tip_force_N": 10.884768809988762,
+   "peak_penetration_m": 0.00028940587113857877,
    "peak_limit_overshoot": 0.003227995752376922
   }
  },
@@ -2203,7 +2203,7 @@
   "processor_count": 4,
   "python": "3.13.18",
   "cpu": "Intel(R) Xeon(R) Processor @ 2.60GHz",
-  "wall_s": 28.061635545000172,
-  "peak_memory_MB": 546.25390625
+  "wall_s": 52.65571289899981,
+  "peak_memory_MB": 579.91796875
  }
 }

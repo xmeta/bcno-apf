@@ -3,10 +3,8 @@
 The hand is MyoSim's MyoHand (23 joints, 39 muscles, elbow fixed in space).
 Only muscle excitations move it: no joint has a motor. SI units throughout.
 """
-from dataclasses import asdict, dataclass
 from functools import lru_cache
 import hashlib
-import json
 import math
 from pathlib import Path
 import warnings
@@ -15,9 +13,8 @@ import mujoco
 import myo_sim
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-PARAMETERS = json.loads((HERE / "parameters.json").read_text(encoding="utf-8"))
-DEFAULTS = {name: entry["value"] for name, entry in PARAMETERS.items() if name != "comment"}
+from keys import (DEFAULTS, PARAMETERS, ROBOPIANIST_KEY, Event, KeyMechanics,  # noqa: F401
+                  events_as_dicts, resolve)
 
 FINGERS = (1, 2, 3, 4, 5)
 TIP_SITES = {1: "THtip_r", 2: "IFtip_r", 3: "MFtip_r", 4: "RFtip_r", 5: "LFtip_r"}
@@ -42,50 +39,12 @@ POSTURE = {
     **{f"pm{f}_flexion_r": 0.5 for f in (2, 3, 4, 5)},
     **{f"md{f}_flexion_r": 0.3 for f in (2, 3, 4, 5)},
 }
-WHITE_KEY_WIDTH = 0.0225
-WHITE_KEY_PITCH = 0.0235
-VISIBLE_KEY_LENGTH = 0.15
 # Distance from the key front to the finger tips in the start posture.
 STRIKE_FROM_FRONT = 0.05
 KEY_CLEARANCE = 0.004
 # Fields of the compiled model that a running simulation changes.
 CHANGING_FIELDS = ("dof_armature", "dof_M0", "dof_invweight0", "body_invweight0")
 STRENGTH_GROUPS = ("FDS", "FDP", "EDC")
-
-
-@dataclass(frozen=True)
-class Event:
-    kind: str       # "onset" (let-off passed downwards), "rearm" or "release"
-    time: float     # s, interpolated inside the step
-    key: int
-    velocity: float  # m/s at the key front, positive downwards
-
-
-def resolve(overrides=None):
-    """Return all parameters, refusing unknown names and impossible values."""
-    values = dict(DEFAULTS)
-    for name, value in (overrides or {}).items():
-        if name not in values:
-            raise ValueError(f"unknown parameter: {name}")
-        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
-            raise ValueError(f"expected a finite nonnegative number for {name}")
-        values[name] = float(value)
-    if not 0 < values["rearm_depth"] < values["letoff_depth"] < values["key_travel"]:
-        raise ValueError("expected 0 < rearm_depth < letoff_depth < key_travel")
-    if not 0 < values["key_mass_after_letoff"] <= values["key_mass"]:
-        raise ValueError("expected 0 < key_mass_after_letoff <= key_mass")
-    if values["balance_rise"] <= 0 or values["key_length"] <= values["key_travel"]:
-        raise ValueError("expected balance_rise > 0 and key_length > key_travel")
-    return values
-
-
-ROBOPIANIST_KEY = {
-    # RoboPianist's white key at commit 0d9736c, expressed at the key front:
-    # inertia (0.04 * 0.15**2 / 3 + 0.001) / 0.15**2, spring 2 N m/rad at a
-    # 1 degree offset minus gravity, no hammer, no Coulomb friction.
-    "key_length": 0.15, "key_mass": 0.0578, "key_mass_after_letoff": 0.0578,
-    "balance_force": 0.036, "balance_rise": 0.888, "key_friction": 0.0, "key_damping": 2.22,
-}
 
 
 def _joint_settings(name, p):
@@ -160,7 +119,7 @@ def lowest_tip(model, data, finger):
     return best
 
 
-class PianoHand:
+class PianoHand(KeyMechanics):
     """Deterministic simulator. One call of step() advances one time step."""
 
     def __init__(self, overrides=None, *, timestep=0.001, keys=(0,), aim=(2, 3)):
@@ -181,7 +140,10 @@ class PianoHand:
         tips = np.array([lowest_tip(probe, data, f) for f in self.aim])
 
         spec = _hand_spec(p)
-        self._add_keys(spec, tips[:, 0].mean(), tips[:, 1].mean(), tips[:, 2].min())
+        x, front = tips[:, 0].mean(), tips[:, 1].mean() + STRIKE_FROM_FRONT
+        for i, offset in enumerate(self.keys):
+            # Right hand seen from the player (looking along -y): higher keys at -x.
+            self._add_key(spec, f"key{i}", x - offset * self.keyboard.pitch, front, tips[:, 2].min() - KEY_CLEARANCE)
         spec.option.timestep = timestep
         spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
         spec.option.enableflags |= mujoco.mjtEnableBit.mjENBL_ENERGY
@@ -193,47 +155,13 @@ class PianoHand:
         self.muscles = [m.actuator(i).name for i in range(m.nu)]
         if any(m.actuator_dyntype[i] != mujoco.mjtDyn.mjDYN_MUSCLE for i in range(m.nu)):
             raise RuntimeError("a hand actuator is not a muscle")
-        self.key_dofs = np.array([m.joint(f"key{i}").dofadr[0] for i in range(len(self.keys))])
+        self._bind_keys()
         self.hand_dofs = np.setdiff1d(np.arange(m.nv), self.key_dofs)
-        self.key_geoms = [m.geom(f"key{i}").id for i in range(len(self.keys))]
         self.finger_of_geom = {
             g: finger for finger, bodies in FINGER_BODIES.items() for b in bodies
             for g in range(m.ngeom) if m.geom_bodyid[g] == m.body(b).id}
         self.coupling = self._coupling()
-        self._armature = p["key_length"] ** 2 * np.array([p["key_mass_after_letoff"], p["key_mass"]])
-        self._key_body_inertia = m.dof_M0[self.key_dofs] - m.dof_armature[self.key_dofs]
-        self._invweight = (m.dof_invweight0[self.key_dofs].copy(),
-                           m.body_invweight0[m.dof_bodyid[self.key_dofs]].copy())
         self.reset()
-
-    def _add_keys(self, spec, x, y, z):
-        p = self.p
-        top, front = z - KEY_CLEARANCE, y + STRIKE_FROM_FRONT
-        limit = math.asin(p["key_travel"] / p["key_length"])
-        torque = p["balance_force"] * p["key_length"]
-        stiffness = p["balance_rise"] * p["key_length"] / limit
-        for i, offset in enumerate(self.keys):
-            # Right hand seen from the player (looking along -y): higher keys at -x.
-            body = spec.worldbody.add_body(
-                name=f"key{i}", pos=[x - offset * WHITE_KEY_PITCH, front - p["key_length"], top])
-            joint = body.add_joint(name=f"key{i}", type=mujoco.mjtJoint.mjJNT_HINGE, axis=[-1, 0, 0])
-            joint.range = [0, math.degrees(limit)] if spec.compiler.degree else [0, limit]
-            joint.limited = True
-            joint.solref_limit = [0.003, 1.0]
-            joint.damping = [p["key_damping"] * p["key_length"] ** 2, 0, 0]
-            joint.frictionloss = p["key_friction"] * p["key_length"]
-            joint.stiffness = [stiffness, 0, 0]
-            joint.springref = -torque / stiffness
-            joint.armature = p["key_mass"] * p["key_length"] ** 2
-            # All key inertia is in the armature; the body itself is almost massless
-            # and balanced on the pivot, so gravity acts through balance_force only.
-            body.explicitinertial = True
-            body.mass, body.ipos, body.inertia = 1e-6, [0, 0, 0], [1e-9] * 3
-            half = min(VISIBLE_KEY_LENGTH, p["key_length"]) / 2
-            body.add_geom(
-                name=f"key{i}", type=mujoco.mjtGeom.mjGEOM_BOX, size=[WHITE_KEY_WIDTH / 2, half, 0.01],
-                pos=[0, p["key_length"] - half, -0.01], contype=0, conaffinity=1, mass=0,
-                friction=[p["tip_friction"], 0.005, 0.0001], solref=[p["tip_contact_time"], 1.0])
 
     def _coupling(self):
         """Excitation reaching each muscle from each command (rows: muscles)."""
@@ -256,29 +184,14 @@ class PianoHand:
             low, high = m.joint(name).range
             d.joint(name).qpos[0] = np.clip(value + noise * rng.standard_normal(), low, high)
         d.act[:] = activation
-        self.coupled = np.ones(len(self.keys), bool)   # hammer still moves with the key
-        self.down = np.zeros(len(self.keys), bool)     # sounding: let-off passed, not yet back up
-        self._set_key_inertia()
+        self._reset_keys()
         mujoco.mj_forward(m, d)
-        self.events = []
         self.work = dict.fromkeys(
             ("muscle_positive", "muscle_negative", "damping", "constraint", "hammer"), 0.0)
         self.activation_integral = 0.0
         self.peaks = dict.fromkeys(("tip_force", "penetration", "limit_overshoot"), 0.0)
         self._energy0 = d.energy.sum()
         return self.state()
-
-    def _set_key_inertia(self):
-        m, dofs = self.model, self.key_dofs
-        inertia = self._armature[self.coupled.astype(int)]
-        m.dof_armature[dofs] = inertia
-        # A lone hinge is a "simple" joint: MuJoCo then reads its inertia from
-        # dof_M0 and ignores later changes of dof_armature.
-        m.dof_M0[dofs] = inertia + self._key_body_inertia
-        # Inverse inertias that scale the softness of the key's constraints.
-        ratio = self._armature[1] / inertia
-        m.dof_invweight0[dofs] = self._invweight[0] * ratio
-        m.body_invweight0[m.dof_bodyid[dofs]] = self._invweight[1] * ratio[:, None]
 
     def state(self):
         d = self.data
@@ -287,12 +200,6 @@ class PianoHand:
             "act": d.act.copy(), "key_depth": self.key_depth(), "key_velocity": self.key_velocity(),
             "key_ready": self.coupled.copy(),
         }
-
-    def key_depth(self):
-        return self.p["key_length"] * np.sin(self.data.qpos[self.key_dofs])
-
-    def key_velocity(self):
-        return self.p["key_length"] * np.cos(self.data.qpos[self.key_dofs]) * self.data.qvel[self.key_dofs]
 
     def snapshot(self):
         kind = mujoco.mjtState.mjSTATE_INTEGRATION
@@ -341,47 +248,6 @@ class PianoHand:
     def refresh(self):
         """Bring tip positions, contacts, forces and energies up to the present time."""
         mujoco.mj_forward(self.model, self.data)
-
-    def _key_events(self, depth, velocity):
-        p, d, new = self.p, self.data, []
-        depth_after, velocity_after = self.key_depth(), self.key_velocity()
-        start = d.time - self.timestep
-        for i in range(len(self.keys)):
-            def crossing(level):
-                share = (level - depth[i]) / (depth_after[i] - depth[i])
-                return float(start + share * self.timestep), float(velocity[i] + share * (velocity_after[i] - velocity[i]))
-            if self.coupled[i] and depth[i] < p["letoff_depth"] <= depth_after[i]:
-                time, speed = crossing(p["letoff_depth"])
-                new.append(Event("onset", time, i, speed))
-                # The hammer flies on with its share of the kinetic energy.
-                self._change_inertia(i, False)
-                self.down[i] = True
-            elif not self.coupled[i] and depth[i] > p["rearm_depth"] >= depth_after[i]:
-                time, speed = crossing(p["rearm_depth"])
-                new.append(Event("rearm", time, i, speed))
-                new.append(Event("release", time, i, speed))
-                self._change_inertia(i, True)
-                self.down[i] = False
-        self.events += new
-        return new
-
-    def _change_inertia(self, i, coupled):
-        """Let go of the hammer or pick it up, at the end of the step of the crossing.
-
-        First-order approximation: the event's time and speed are interpolated to
-        the crossing, but inertia and speed change only here, up to one time step
-        later and with the speed of the end of the step. Only the key's own speed
-        jumps; a finger on the key feels it through the contact of the next step.
-        """
-        dof, d = self.key_dofs[i], self.data
-        old, new = self._armature[int(self.coupled[i])], self._armature[int(coupled)]
-        speed = d.qvel[dof]
-        # Let-off: same speed. Re-arming: the key picks up a hammer at rest.
-        speed_after = speed * old / new if coupled else speed
-        self.work["hammer"] += (new * speed_after ** 2 - old * speed ** 2) / 2
-        d.qvel[dof] = speed_after
-        self.coupled[i] = coupled
-        self._set_key_inertia()
 
     def _record_contacts(self):
         m, d, force = self.model, self.data, np.zeros(6)
@@ -448,7 +314,3 @@ class PianoHand:
             "integrator": mujoco.mjtIntegrator(o.integrator).name, "solver": mujoco.mjtSolver(o.solver).name,
             "iterations": int(o.iterations), "tolerance": float(o.tolerance),
         }
-
-
-def events_as_dicts(events):
-    return [asdict(event) for event in events]
