@@ -17,11 +17,13 @@ difference comes from the encoder and its training length:
 
 works.json is a private map from recording to {"work", "player", "train"}. Folds share no
 work, and no FurElise player. `run` writes each held-out note's finger probabilities, and
-`report` scores them; a+b averages the probabilities of two runs. The folds choose the
+`report` scores them; a+b averages the probabilities of two runs. It refuses runs that were
+not made on the same notes, labels and folds, in the same order. The folds choose the
 model, so their numbers are exploratory. Data and results stay outside the repository.
 Needs numpy and torch.
 """
 import argparse
+import hashlib
 import json
 import random
 import time
@@ -336,6 +338,17 @@ def run_fold(task):
     return out, sum(p.numel() for p in model.parameters()), middle - began, time.time() - middle
 
 
+def digest(value):
+    return hashlib.sha256(json.dumps(value).encode()).hexdigest()
+
+
+def identity(data, works):
+    """What two runs must share: every note and label in order, the works and the folds."""
+    return dict(notes={k: digest([[float(r[0]), float(r[1]), *map(int, r[2:])] for r in rows])
+                       for k, rows in data.items()},
+                works={k: works[k]["work"] for k in data}, folds=folds(works))
+
+
 def run(options):
     works = json.loads(options.works.read_text(encoding="utf-8"))
     name = options.name or f"{options.encoder}-{options.seed}"
@@ -347,7 +360,7 @@ def run(options):
             print(f"{name} fold {i}: {size} parameters, {fit:.0f} s training, {score:.0f} s scoring",
                   flush=True)
     options.out.mkdir(exist_ok=True)
-    np.savez(options.out/f"{name}.npz", **found,
+    np.savez(options.out/f"{name}.npz", **found, identity=json.dumps(identity(data, works)),
              **{f"{k}/finger": np.array([abs(r[4]) - 1 for r in rows]) for k, rows in data.items()})
 
 
@@ -358,16 +371,39 @@ def interval(right, base, total, groups, rng):
     return np.quantile((a - b)[draws].sum(1)/n[draws].sum(1)*100, (.025, .975))
 
 
+def read_runs(out, names, works):
+    """Probabilities and labels of each run. Fails unless all runs saw the same input."""
+    runs, first = {}, None
+    for name in names:
+        with np.load(out/f"{name}.npz") as saved:
+            if "identity" not in saved.files:
+                raise ValueError(f"{name}: no record of its notes and folds; run it again")
+            found = json.loads(str(saved["identity"]))
+            keys = sorted(found["notes"])
+            expected = {"identity", *keys, *(f"{k}/finger" for k in keys)}
+            if set(saved.files) != expected or sorted(sum(found["folds"], [])) != keys:
+                raise ValueError(f"{name}: recordings do not match its own record")
+            runs[name] = {k: (saved[k], saved[k + "/finger"]) for k in keys}
+        first = first or (name, found)
+        for part in ("notes", "works", "folds"):
+            if found[part] != first[1][part]:
+                raise ValueError(f"{name} and {first[0]} were made with different {part}")
+        if found["works"] != {k: works[k]["work"] for k in keys} or found["folds"] != folds(works):
+            raise ValueError(f"{name}: the works file is not the one of the run")
+        for k, (p, y) in runs[name].items():
+            if (y.ndim != 1 or p.shape != (len(y), 5) or not np.isfinite(p).all()
+                    or not np.array_equal(y, runs[first[0]][k][1])):
+                raise ValueError(f"{name}: scores or labels of {k} do not fit")
+    return runs
+
+
 def report(options):
     works = json.loads(options.works.read_text(encoding="utf-8"))
-    right, total = {}, {}
-    for name in options.names:
-        runs = [np.load(options.out/f"{part}.npz") for part in name.split("+")]
-        right[name] = {}
-        for key in (k for k in runs[0].files if not k.endswith("/finger")):
-            y = runs[0][key + "/finger"]
-            guess = sum(r[key] for r in runs).argmax(-1)
-            right[name][key], total[key] = int((guess == y)[y >= 0].sum()), int((y >= 0).sum())
+    runs = read_runs(options.out, sorted({p for n in options.names for p in n.split("+")}), works)
+    labels = {k: y for k, (_, y) in next(iter(runs.values())).items()}
+    total = {k: int((y >= 0).sum()) for k, y in labels.items()}
+    right = {name: {k: int((sum(runs[part][k][0] for part in name.split("+")).argmax(-1) == y)
+                           [y >= 0].sum()) for k, y in labels.items()} for name in options.names}
     for title, keep in (("PianoVAM", lambda k: not k.startswith("fe")),
                         ("FurElise", lambda k: k.startswith("fe")), ("all", lambda k: True)):
         groups = defaultdict(list)

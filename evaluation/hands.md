@@ -55,9 +55,12 @@ beams or `--adaptive-beam` were not tried and may answer more.
 ## Repairs and relaxed limits
 
 The network's own choice, on the same passages and times, has the same accuracy as the
-CLI: splitting impossible attacks again changed 2 of 397,859 notes in PianoVAM and 14 of
-326,601 in FürElise. In these performances the split is a safeguard, not a source of
-accuracy. Exact chords of a score may need it more often.
+CLI. The CLI gave 2 of 397,859 notes in PianoVAM and 14 of 326,601 in FürElise to the
+other hand than the network in Python did. The causes were not told apart: splitting
+impossible attacks again, MIDI repair, joining copies of a key, and the six digits that a
+model file keeps of each weight can all change a hand. So all of these together, the split
+included, hardly mattered in these performances. Exact chords of a score may be split
+more often.
 
 The hand choice does not look at held notes, and a hand often cannot hold every note for
 as long as it sounds. The CLI then relaxes a limit, or fails with `--strict`:

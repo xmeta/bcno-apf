@@ -1,8 +1,11 @@
 import importlib.util
 import itertools
+import json
 import random
+import tempfile
 import types
 import unittest
+from pathlib import Path
 
 HAS_TORCH = importlib.util.find_spec("torch") is not None
 if HAS_TORCH:
@@ -100,6 +103,46 @@ class EncoderStudyTest(unittest.TestCase):
                     if k.startswith(keep):
                         homes.setdefault(works[k][kind], set()).add(i)
             self.assertTrue(all(len(v) == 1 for v in homes.values()), kind)
+
+    def test_report_refuses_runs_on_other_input(self):
+        works = {f"p{i}": dict(work=f"w{i}", player="a", train=True) for i in range(6)}
+        data = {k: [(*r[:4], r[4]) for r in rows(20 + i, i)] for i, k in enumerate(works)}
+        rng = np.random.default_rng(0)
+
+        def save(out, name, data=data, works=works, change=None):
+            arrays = {k: rng.random((len(v), 5)) for k, v in data.items()}
+            arrays |= {k + "/finger": np.array([r[4] - 1 for r in v]) for k, v in data.items()}
+            arrays["identity"] = json.dumps(study.identity(data, works))
+            if change:
+                change(arrays)
+            np.savez(out/f"{name}.npz", **arrays)
+        # Same shapes throughout: only the content or the order differs.
+        swapped = {**data, "p0": [data["p0"][1], data["p0"][0], *data["p0"][2:]]}
+        moved = {**works, "p5": {**works["p5"], "work": "w4"}}
+        fewer = {k: v for k, v in data.items() if k != "p3"}
+        relabelled = {**data, "p1": [(*r[:4], r[4] % 5 + 1) for r in data["p1"]]}
+
+        def label(arrays):
+            arrays["p2/finger"] = np.roll(arrays["p2/finger"], 1)
+
+        def shape(arrays):
+            arrays["p2"] = arrays["p2"][:-1]
+        cases = [dict(data=swapped), dict(data=relabelled), dict(works=moved),
+                 dict(data=fewer, works={k: works[k] for k in fewer}), dict(change=label),
+                 dict(change=shape), dict(change=lambda a: a.pop("p4")),
+                 dict(change=lambda a: a.pop("identity"))]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            save(out, "a")
+            save(out, "b")
+            self.assertEqual(list(study.read_runs(out, ["a", "b"], works)), ["a", "b"])
+            for i, case in enumerate(cases):
+                save(out, "c", **case)
+                for names in (["a", "c"], ["c", "a"]):
+                    with self.assertRaises(ValueError, msg=(i, names)):
+                        study.read_runs(out, names, works)
+            with self.assertRaises(ValueError):
+                study.read_runs(out, ["a"], moved)
 
 
 if __name__ == "__main__":

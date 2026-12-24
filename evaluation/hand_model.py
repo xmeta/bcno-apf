@@ -12,8 +12,8 @@ model that `--hand-model` reads (format BEM-1-hands-v1, src/bem/hands.rs).
 
 Folds and works.json are those of encoder_study.py. Every number of `--hand-model` and
 `--auto-hands` comes from the hands in the CLI's output. The raw network reads the same
-passages at the same millisecond times, so it differs from the CLI only where an attack
-was split again. Each fold also trains a network of recurrent_model.py on the same
+passages at the same millisecond times. The CLI can still differ: it splits impossible
+attacks again, repairs MIDI, joins copies of a key, and reads rounded weights. Each fold also trains a network of recurrent_model.py on the same
 recordings, which gives both ways their fingers. The folds choose the model, so the
 numbers are exploratory. Data and results stay outside the repository. Needs numpy and
 torch.
@@ -253,7 +253,7 @@ def main():
         size = {name: sum(v[k] for g in groups.values() for k in g) for name, v in column.items()}
         print(f"{title}: {size['labels']} labels of {size['notes']} notes; answered: --auto-hands "
               f"{size['beam_answered']}, --hand-model {size['model_answered']}")
-        print(f"  notes that changed hands after the network: {size['moved']}")
+        print(f"  notes with another hand in the CLI than in the network: {size['moved']}")
         for name in ("model", "strict", "beam"):
             print(f"  {name}: " + ", ".join(f"{size[f'{name}_{k}']} {k}" for k in (
                 "passages", "failed", "relaxed", "released", "stretched")))
