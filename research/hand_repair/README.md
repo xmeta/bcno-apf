@@ -34,6 +34,22 @@ Eight tests exercise exact f32 arithmetic, one-hand held/interval boundaries, fu
 
 On this panel: 73 initial vectors preserved, 125 geometry-only repairs proved optimal, and 2 geometry-only infeasible. Independently enumerate all hand vectors and possible fingers for each of these 200 cases. The result cannot be interpreted as a real-piece repair rate or a learned model quality gain. No performance claim is made from this panel. The geometry-only proof can avoid much of the objective-aware finger search, so its transition counts are not a native solver time comparison.
 
+## Actual native replay regression
+
+A separate opt-in command compiles the **current checkout's unmodified BEM core** in a temporary directory, preserving its source module tree; no Cargo dependencies or production installation are needed.
+
+```sh
+python3 -B research/hand_repair/run_native_replay.py
+```
+
+The runner copies the repository's regular Rust source files from `src/bem.rs` and `src/bem/`, plus the research sources. Only the exact `Note` type and `x` coordinate function definitions are extracted from `src/main.rs` to complete the standalone crate; if those definitions are missing, ambiguous, or changed, the harness fails closed instead of approximating a newer API. The temporary files and executable are removed automatically. The usual application does not use this runner or the research code.
+
+On the fixed seed panel, compare 2,292 artificial one-hand constraints (pins, reflected coordinates, holds, touching endpoints, and pair spans) between the current native `bem::solve_detailed` strict search with no beam, default weights and constant clock, the geometry proof, and full finger assignment enumeration. At main 71331d9b1fe15e520517bd86384f91002ac36b9b all agree: 779 feasible and 1,513 infeasible, no unknown results. Only an untruncated typed `NoFeasibleState` is accepted as an infeasibility proof; other errors fail the regression. Every successful native path is checked for exact length, pins, practical overlapping-pair constraints and no relaxations.
+
+For the same 200 fixed stress cases, the 198 preserved or repaired hand vectors are converted to normalized one-hand slices (including reflected left pitch and stable sorting), replayed through the actual strict solver, and checked with synthetic source IDs. All 396 slices are strictly feasible without relaxations; 1,198 artificial IDs are restored without omissions, duplicates, or wrong-hand associations. The two geometry-infeasible cases do not attempt replay. This checks the **test adapter's** binding, not the production MusicXML/MIDI parser, merged/tied attacks, or native ID scattering.
+
+The replay uses default BEM weights, no learned history, and unbounded native strict search separate from the research controller's bounded geometry search. It does not establish an end-to-end resource budget, a production hand-assignment API, physical playability, or real-piece accuracy/speed/RSS. These remain adoption gates below.
+
 ## Production adoption gates (not implemented)
 
 1. Baseline: never run repair to replace a valid native strict result. A native relaxed result, budget exhaustion, or verification error is not a proof of infeasibility.

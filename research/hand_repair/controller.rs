@@ -1,6 +1,14 @@
 //! Private geometry-only joint hand repair research. Not native strict replay.
 mod hand_loss;
 mod geometry;
+mod fixtures;
+#[cfg(not(test))]
+#[allow(dead_code)]
+mod bem;
+#[cfg(not(test))]
+mod native_replay;
+#[cfg(not(test))]
+include!("source_shim.rs");
 use hand_loss::Loss;
 use geometry::{geometry, Decision, ProofNote, TransitionBudget};
 use std::{cmp::Reverse, collections::BinaryHeap};
@@ -139,3 +147,6 @@ fn repair(rows:&[Row],lim:Limits)->Report {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(not(test))]
+fn main(){native_replay::run();}
