@@ -4,7 +4,7 @@
 //! onset, then pitch order and give the log-odds that the left hand plays each.
 //! Attacks that one hand could not strike are then split again, at the least
 //! loss of log-odds. The fingers are solved afterwards, hand by hand.
-use super::recurrent::{check, Member, Sizes};
+use super::recurrent::{check, threads, Member, Sizes};
 use super::window::{inputs, times};
 use super::Clock;
 use crate::Note;
@@ -77,7 +77,7 @@ impl Hands {
         let x: Vec<_> = (0..notes.len()).map(|t| inputs(notes, &ms, t)).collect();
         let mut odds = vec![[0f32; 1]; notes.len()];
         for member in &self.members {
-            member.score(x.as_flattened(), &self.sizes, &mut odds)?;
+            member.score(x.as_flattened(), &self.sizes, &mut odds, threads(notes.len()) > 1)?;
         }
         let raw = odds;
         let odds: Vec<f64> = raw.iter().map(|o| f64::from(o[0])).collect();
@@ -167,7 +167,7 @@ mod raw_logits_panel {
             let ms=times(&notes,&clock).unwrap();
             let x= (0..notes.len()).map(|t|inputs(&notes,&ms,t)).collect::<Vec<_>>();
             let mut odds=vec![[0f32;1]; notes.len()];
-            for member in &model.members {member.score(x.as_flattened(),&model.sizes,&mut odds).unwrap();}
+            for member in &model.members {member.score(x.as_flattened(),&model.sizes,&mut odds,false).unwrap();}
             let f64odds=odds.iter().map(|o|f64::from(o[0])).collect::<Vec<_>>();
             let mut old=f64odds.iter().map(|&o|o>0.).collect::<Vec<_>>();
             split(&notes,&f64odds,&mut old);

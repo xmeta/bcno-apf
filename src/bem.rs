@@ -9,6 +9,7 @@ pub mod history;
 pub(crate) mod joint;
 #[cfg(test)]
 mod motion_research;
+mod kernel;
 mod networks;
 mod recurrent;
 mod window;

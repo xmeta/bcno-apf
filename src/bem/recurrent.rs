@@ -6,6 +6,7 @@
 //! each finger on each note, summed over all paths, so that minimizing the cost
 //! maximizes the expected number of agreeing notes.
 use super::history::{colours, step, Source, MAX_COST, STEPS};
+use super::kernel::{multiply, numbers, recur, rows, Blocks, Rows, LANES, LONG};
 use super::window::{inputs, times, INPUTS, OUTPUTS, PAIR, TRIPLE};
 use super::Clock;
 use crate::Note;
@@ -22,7 +23,7 @@ const MAX_LAYERS: usize = 4;
 /// Largest memory one hand may take, in bytes, counted before anything is
 /// computed. The usual model (two networks, 128 hidden units, two layers)
 /// needs about 3 kB per note, so `MAX_NOTES` notes fit.
-const MAX_MEMORY: usize = 1 << 29;
+pub(super) const MAX_MEMORY: usize = 1 << 29;
 /// Largest number of multiply-adds for one hand. The usual model needs about
 /// 1.3 million per note, so `MAX_NOTES` notes fit, in about a minute.
 const MAX_WORK: u64 = 2 * 10u64.pow(11);
@@ -37,7 +38,7 @@ static NO_TRIPLE: [i16; TRIPLE] = [0; TRIPLE];
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Dense {
     // Row per input.
-    weights: Vec<f32>,
+    weights: Blocks<LANES>,
     bias: Vec<f32>,
 }
 
@@ -45,9 +46,8 @@ pub(super) struct Dense {
 /// cell, output, as in PyTorch.
 #[derive(Clone, Debug, PartialEq)]
 struct Lstm {
-    from_input: Vec<f32>,
-    from_state: Vec<f32>,
-    bias: Vec<f32>,
+    from_input: Dense,
+    from_state: Blocks<LONG>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,42 +78,30 @@ pub struct Recurrent {
     triple: Vec<f32>,
 }
 
-/// Outputs that [`accumulate`] sums together while it reads every input.
-const LANES: usize = 32;
+/// Networks run on several threads only from this many notes on.
+const WORTH_THREADS: usize = 64;
 
-/// `out += rows' * input`, with one row of `rows` per input.
-///
-/// Each output adds the inputs in their order and skips the inputs that are
-/// zero, so the sums equal those of one input at a time. Only the loops are
-/// swapped: a block of outputs is held in a local array, which the compiler can
-/// keep in registers, instead of being loaded and stored again for every input.
-fn accumulate(rows: &[f32], input: &[f32], out: &mut [f32]) {
-    let width = out.len();
-    let mut blocks = out.chunks_exact_mut(LANES);
-    for (b, block) in (&mut blocks).enumerate() {
-        let mut sums = [0.; LANES];
-        sums.copy_from_slice(block);
-        for (&x, row) in input.iter().zip(rows.chunks_exact(width)) {
-            if x != 0. {
-                for (s, w) in sums.iter_mut().zip(&row[b * LANES..][..LANES]) {
-                    *s += x * w;
-                }
-            }
-        }
-        block.copy_from_slice(&sums);
+/// Most windows of a network that are computed at the same time.
+pub(super) const MAX_THREADS: usize = 8;
+
+/// Processors that may work on `notes` notes at the same time.
+pub(super) fn threads(notes: usize) -> usize {
+    if notes < WORTH_THREADS {
+        return 1;
     }
-    let rest = blocks.into_remainder();
-    if rest.is_empty() {
-        return;
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS))
+}
+
+/// Do two things, at the same time if `parallel`.
+pub(super) fn both(parallel: bool, one: impl FnOnce() + Send, other: impl FnOnce()) {
+    if !parallel {
+        one();
+        return other();
     }
-    let start = width - rest.len();
-    for (&x, row) in input.iter().zip(rows.chunks_exact(width)) {
-        if x != 0. {
-            for (o, w) in rest.iter_mut().zip(&row[start..]) {
-                *o += x * w;
-            }
-        }
-    }
+    std::thread::scope(|s| {
+        s.spawn(one);
+        other();
+    });
 }
 
 /// `len` copies of `value`, or an error if the memory cannot be had.
@@ -125,92 +113,108 @@ pub(super) fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>, String> {
     Ok(v)
 }
 
-pub(super) fn sigmoid(x: f32) -> f32 {
-    1. / (1. + (-x).exp())
-}
-
 impl Dense {
     pub(super) fn decode<'a>(
         lines: &mut impl Iterator<Item = &'a str>,
         inputs: usize,
         outputs: usize,
     ) -> Option<Self> {
+        let weights = row(lines, inputs * outputs)?;
         Some(Self {
-            weights: row(lines, inputs * outputs)?,
+            weights: Blocks::new(&weights, outputs),
             bias: row(lines, outputs)?,
         })
     }
 
-    pub(super) fn apply(&self, input: &[f32], out: &mut [f32]) {
-        out.copy_from_slice(&self.bias);
-        accumulate(&self.weights, input, out);
+    /// Outputs for some rows of inputs, one after another in `out`.
+    pub(super) fn apply(&self, input: Rows, out: &mut [f32]) {
+        let width = self.bias.len();
+        for row in out.chunks_exact_mut(width) {
+            row.copy_from_slice(&self.bias);
+        }
+        let count = out.len() / width;
+        multiply(&self.weights, input, out, width, count);
     }
 }
 
+/// Notes whose inputs an LSTM multiplies at once.
+const TOGETHER: usize = 32;
+
 impl Lstm {
-    /// Run over the rows of `input` in the given order, writing the state after
-    /// each row at `offset` of the same row of `out`.
-    fn run(
-        &self,
-        input: &[f32],
-        width: usize,
-        out: &mut [f32],
-        offset: usize,
-        order: impl Iterator<Item = usize>,
-    ) {
-        let hidden = self.bias.len() / 4;
+    /// The state after each row of `input`, from the first row to the last or
+    /// `backward`.
+    fn run(&self, input: Rows, out: &mut [f32], backward: bool) {
+        let hidden = self.from_input.bias.len() / 4;
         let (mut state, mut cell) = (vec![0.; hidden], vec![0.; hidden]);
-        let mut gates = vec![0.; 4 * hidden];
-        for t in order {
-            gates.copy_from_slice(&self.bias);
-            accumulate(&self.from_input, &input[t * width..][..width], &mut gates);
-            accumulate(&self.from_state, &state, &mut gates);
-            for h in 0..hidden {
-                let [i, f, g, o] = [0, 1, 2, 3].map(|k| gates[k * hidden + h]);
-                cell[h] = sigmoid(f) * cell[h] + sigmoid(i) * g.tanh();
-                state[h] = sigmoid(o) * cell[h].tanh();
-            }
-            out[t * 2 * hidden + offset..][..hidden].copy_from_slice(&state);
+        let mut gates = vec![0.; TOGETHER * 4 * hidden];
+        let mut run = |(i, out): (usize, &mut [f32])| {
+            let x = rows(&input.all[i * TOGETHER * input.stride..], input.stride);
+            let gates = &mut gates[..4 * out.len()];
+            self.from_input.apply(x, gates);
+            recur(
+                &self.from_state,
+                gates,
+                &mut state,
+                &mut cell,
+                out,
+                backward,
+            );
+        };
+        let parts = out.chunks_mut(TOGETHER * hidden).enumerate();
+        if backward {
+            parts.rev().for_each(&mut run);
+        } else {
+            parts.for_each(&mut run);
         }
     }
 }
 
 impl Member {
     /// Add this network's scores for each note to `scores`. `x` holds the inputs
-    /// of one note after another.
+    /// of one note after another. The two directions run at the same time if
+    /// `parallel`.
     pub(super) fn score<const N: usize>(
         &self,
         x: &[f32],
         sizes: &Sizes,
         scores: &mut [[f32; N]],
+        parallel: bool,
     ) -> Result<(), String> {
         let (notes, hidden) = (scores.len(), sizes.hidden);
         let mut width = INNER;
-        let mut rows = filled(notes * INNER, 0.)?;
-        for (row, x) in rows
-            .chunks_exact_mut(INNER)
-            .zip(x.chunks_exact(sizes.inputs))
-        {
-            self.inner.apply(x, row);
-            row.iter_mut().for_each(|v| *v = v.max(0.));
-        }
+        let mut input = filled(notes * INNER, 0.)?;
+        self.inner.apply(rows(x, sizes.inputs), &mut input);
+        input.iter_mut().for_each(|v| *v = v.max(0.));
         for [forward, backward] in &self.layers {
-            let mut next = filled(notes * 2 * hidden, 0.)?;
-            forward.run(&rows, width, &mut next, 0, 0..notes);
-            backward.run(&rows, width, &mut next, hidden, (0..notes).rev());
-            (rows, width) = (next, 2 * hidden);
-        }
-        let mut out = [0.; N];
-        for (total, row) in scores.iter_mut().zip(rows.chunks_exact(width)) {
-            self.output.apply(row, &mut out);
-            for (t, o) in total.iter_mut().zip(out) {
-                *t += o;
+            let mut ahead = filled(notes * hidden, 0.)?;
+            let mut behind = filled(notes * hidden, 0.)?;
+            let x = rows(&input, width);
+            both(
+                parallel,
+                || forward.run(x, &mut ahead, false),
+                || backward.run(x, &mut behind, true),
+            );
+            width = 2 * hidden;
+            // Freed first, so that no more is held than `needs` counts.
+            drop(std::mem::take(&mut input));
+            input = filled(notes * width, 0.)?;
+            for ((row, a), b) in input
+                .chunks_exact_mut(width)
+                .zip(ahead.chunks_exact(hidden))
+                .zip(behind.chunks_exact(hidden))
+            {
+                row[..hidden].copy_from_slice(a);
+                row[hidden..].copy_from_slice(b);
             }
+        }
+        let mut out = filled(notes * N, 0.)?;
+        self.output.apply(rows(&input, width), &mut out);
+        for (total, out) in scores.as_flattened_mut().iter_mut().zip(&out) {
+            *total += out;
         }
         Ok(())
     }
 
-    /// The weights of one network, from the lines that hold them.
     pub(super) fn decode<'a>(
         lines: &mut impl Iterator<Item = &'a str>,
         sizes: &Sizes,
@@ -221,10 +225,14 @@ impl Member {
         for layer in 0..sizes.layers {
             let width = if layer == 0 { INNER } else { 2 * hidden };
             let mut lstm = || {
+                let from_input = row(lines, width * 4 * hidden)?;
+                let from_state = row(lines, hidden * 4 * hidden)?;
                 Some(Lstm {
-                    from_input: row(lines, width * 4 * hidden)?,
-                    from_state: row(lines, hidden * 4 * hidden)?,
-                    bias: row(lines, 4 * hidden)?,
+                    from_input: Dense {
+                        weights: Blocks::new(&from_input, 4 * hidden),
+                        bias: row(lines, 4 * hidden)?,
+                    },
+                    from_state: Blocks::new(&from_state, 4 * hidden),
                 })
             };
             layers.push([lstm()?, lstm()?]);
@@ -240,11 +248,7 @@ impl Member {
 
 /// The next line, as `len` numbers.
 pub(super) fn row<'a>(lines: &mut impl Iterator<Item = &'a str>, len: usize) -> Option<Vec<f32>> {
-    let values: Vec<f32> = lines
-        .next()?
-        .split(' ')
-        .map(|v| v.parse().ok())
-        .collect::<Option<_>>()?;
+    let values = numbers(lines.next()?, len)?;
     // The bound keeps every sum in the network finite.
     let bounded = values.iter().all(|v| v.abs() <= 1000.);
     (values.len() == len && bounded).then_some(values)
@@ -401,6 +405,99 @@ impl<'a> Chain<'a> {
 
     /// Probability of each finger on each note.
     pub(super) fn marginals(&self) -> Result<Vec<[f64; 5]>, String> {
+        match self.scaled_marginals()? {
+            Some(result) => Ok(result),
+            None => self.log_marginals(),
+        }
+    }
+
+    /// Whether a fixed finger closes finger `f` of note `t`.
+    fn closed(&self, t: usize, f: usize) -> bool {
+        self.pair[t][f] == f64::NEG_INFINITY
+    }
+
+    /// `marginals`, from products of numbers that are scaled at every note
+    /// instead of sums of logarithms. None if a path that is open becomes too
+    /// unlikely for `f64`.
+    fn scaled_marginals(&self) -> Result<Option<Vec<[f64; 5]>>, String> {
+        /// Divide by the largest number. False if one of an open path is lost.
+        fn scale(row: &mut [f64; 25], open: impl Fn(usize) -> bool) -> bool {
+            let top = row.iter().copied().fold(0., f64::max);
+            row.iter_mut().for_each(|v| *v /= top);
+            top.is_normal() && (0..25).all(|k| row[k].is_normal() || !open(k))
+        }
+        let n = self.pair.len();
+        let triple: Vec<f64> = self.triple.iter().map(|&v| f64::from(v).exp()).collect();
+        // The numbers of note t: [finger before last][last finger][finger].
+        let triple = |t: usize| {
+            let step = step(self.notes[t - 2].p, self.notes[t].p);
+            triple[step * 125..][..125].chunks_exact(25)
+        };
+        // As in `log_marginals`, and the pairs of each note.
+        let mut before = filled(n, [0.; 25])?;
+        let mut pair = filled(n, [0.; 25])?;
+        for t in 0..n {
+            let scores = &self.pair[t];
+            let top = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            pair[t] = scores.map(|v| (v - top).exp());
+            let mut row: [f64; 25] = match t {
+                0 => std::array::from_fn(|k| f64::from(u8::from(k < 5))),
+                1 => std::array::from_fn(|k| before[0][k / 5]),
+                _ => [0.; 25],
+            };
+            if t > 1 {
+                for (past, triple) in before[t - 1].chunks_exact(5).zip(triple(t)) {
+                    for k in 0..25 {
+                        row[k] += past[k / 5] * triple[k];
+                    }
+                }
+            }
+            row.iter_mut().zip(&pair[t]).for_each(|(v, p)| *v *= p);
+            let open = |k: usize| {
+                let from = match t {
+                    0 => k < 5,
+                    _ => !self.closed(t - 1, k / 5),
+                };
+                from && !self.closed(t, k % 5)
+            };
+            if !scale(&mut row, open) {
+                return Ok(None);
+            }
+            before[t] = row;
+        }
+        let mut after = [1.; 25];
+        let mut result = filled(n, [0.; 5])?;
+        for t in (0..n).rev() {
+            let total: [f64; 25] = std::array::from_fn(|k| before[t][k] * after[k]);
+            let all: f64 = total.iter().sum();
+            if !all.is_normal() {
+                return Ok(None);
+            }
+            for (k, v) in total.iter().enumerate() {
+                result[t][k % 5] += v / all;
+            }
+            let ahead: [f64; 25] = std::array::from_fn(|k| after[k] * pair[t][k]);
+            after = [0.; 25];
+            match t {
+                0 => break,
+                1 => (0..25).for_each(|k| after[k / 5] += ahead[k]),
+                _ => {
+                    for (after, triple) in after.chunks_exact_mut(5).zip(triple(t)) {
+                        for k in 0..25 {
+                            after[k / 5] += ahead[k] * triple[k];
+                        }
+                    }
+                }
+            }
+            if !scale(&mut after, |k| t > 1 || k < 5) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(result))
+    }
+
+    /// `marginals` from sums of logarithms, for scores of any size.
+    fn log_marginals(&self) -> Result<Vec<[f64; 5]>, String> {
         let n = self.pair.len();
         // before[t][5 g + f]: all paths up to note t that end in g, f.
         // The first note has no previous finger, so only g = 0 is open there.
@@ -480,7 +577,12 @@ impl Recurrent {
         x.extend((0..notes.len()).map(|t| inputs(notes, &ms, t)));
         let mut scores = filled(notes.len(), [0.; OUTPUTS])?;
         for member in &self.members {
-            member.score(x.as_flattened(), &self.sizes, &mut scores)?;
+            member.score(
+                x.as_flattened(),
+                &self.sizes,
+                &mut scores,
+                threads(notes.len()) > 1,
+            )?;
         }
         let tables = [&self.pair[..], &self.triple[..]];
         Chain::new(&scores, self.members.len(), tables, notes, pins)
@@ -527,61 +629,53 @@ mod tests {
         }
     }
 
-    /// The loops of `accumulate` before they were swapped.
-    fn accumulate_by_input(rows: &[f32], input: &[f32], out: &mut [f32]) {
-        for (&x, row) in input.iter().zip(rows.chunks_exact(out.len())) {
-            if x != 0. {
-                for (o, w) in out.iter_mut().zip(row) {
-                    *o += x * w;
+    #[test]
+    fn scaled_marginals_equal_those_of_logarithms() {
+        let mut seed = 9u32;
+        let mut draw = |n: u32| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) % n
+        };
+        let mut far = 0;
+        for case in 0..200 {
+            // Scores up to 6, or so large that products leave the range.
+            let size = if case % 4 == 3 { 900. } else { 6. };
+            let mut table = |len: usize| -> Vec<f32> {
+                (0..len)
+                    .map(|_| (draw(2001) as f32 / 1000. - 1.) * size)
+                    .collect()
+            };
+            let (pairs, triple) = (table(PAIR), table(TRIPLE));
+            let scores = table(9 * OUTPUTS);
+            let notes: Vec<Note> = (0..case % 10)
+                .map(|t| Note {
+                    p: 50 + draw(20) as i32,
+                    on: t / 2,
+                    off: t / 2 + 1,
+                })
+                .collect();
+            let pins: Vec<_> = notes
+                .iter()
+                .map(|_| (draw(4) == 0).then(|| draw(5) as usize))
+                .collect();
+            let (scores, _) = scores.as_chunks();
+            let tables = [&pairs[..], &triple[..]];
+            let chain = Chain::new(&scores[..notes.len()], 1, tables, &notes, &pins).unwrap();
+            let exact = chain.log_marginals().unwrap();
+            match chain.scaled_marginals().unwrap() {
+                Some(scaled) => {
+                    for (a, b) in scaled.iter().flatten().zip(exact.iter().flatten()) {
+                        assert!((a - b).abs() < 1e-9, "case {case}: {a} {b}");
+                    }
+                }
+                None => {
+                    assert_eq!(size, 900., "case {case}");
+                    far += 1;
                 }
             }
+            assert_eq!(chain.marginals().unwrap().len(), notes.len());
         }
-    }
-
-    #[test]
-    fn accumulate_keeps_every_bit() {
-        // A small generator, so that the test needs no crate.
-        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
-        let mut draw = move || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            match seed % 16 {
-                0 => 0.,
-                1 => -0.,
-                // Weights may be as large as the model format allows.
-                2 => 1000.,
-                3 => -1000.,
-                4 => f32::MIN_POSITIVE / 3.,
-                5 => -f32::MIN_POSITIVE,
-                _ => ((seed >> 11) as f32 / (1u64 << 53) as f32 - 0.5) * 7.,
-            }
-        };
-        // 4 * MAX_HIDDEN is the widest product a model may need.
-        for width in [
-            1,
-            5,
-            OUTPUTS,
-            LANES - 1,
-            LANES,
-            LANES + 3,
-            INNER,
-            120,
-            512,
-            4 * MAX_HIDDEN,
-        ] {
-            for inputs in [0, 1, 7, INPUTS, 256] {
-                // One row more than there are inputs: both versions ignore it.
-                let rows: Vec<f32> = (0..(inputs + 1) * width).map(|_| draw()).collect();
-                let input: Vec<f32> = (0..inputs).map(|_| draw()).collect();
-                let start: Vec<f32> = (0..width).map(|_| draw()).collect();
-                let (mut fast, mut slow) = (start.clone(), start);
-                accumulate(&rows, &input, &mut fast);
-                accumulate_by_input(&rows, &input, &mut slow);
-                let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-                assert_eq!(bits(&fast), bits(&slow), "{width} outputs, {inputs} inputs");
-            }
-        }
+        assert!(far > 0);
     }
 
     #[test]

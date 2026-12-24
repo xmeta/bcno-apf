@@ -4,10 +4,18 @@
 //! The costs come from the mean over the networks of the probability of each
 //! finger on each note.
 use super::history::{Source, STEPS};
-use super::recurrent::{allow, costs, filled, row, sigmoid, Chain, Dense, Member, Sizes};
+use super::kernel::{
+    add_relations, add_weighted, gated, gelu_all, multiply, normalize, rows, swish_all, weigh,
+    Blocks, LANES,
+};
+use super::recurrent::{
+    allow, costs, filled, row, threads, Chain, Dense, Member, Sizes, MAX_MEMORY, MAX_THREADS,
+};
 use super::window::{inputs, times, INPUTS, OUTPUTS, PAIR, TRIPLE};
 use super::Clock;
 use crate::Note;
+use std::ops::Range;
+use std::sync::Mutex;
 
 pub(super) const FORMAT: &str = "BEM-1-networks-v1";
 const MAX_NETWORKS: usize = 8;
@@ -18,13 +26,21 @@ const OTHERS: usize = 4 * BESIDE;
 /// Notes a mixed network reads at once, and the context dropped on either side.
 const WINDOW: usize = 256;
 const MARGIN: usize = 64;
+/// Notes that each window scores.
+const STRIDE: usize = WINDOW - 2 * MARGIN;
 /// Notes that a convolution reaches to either side.
 const REACH: usize = 4;
 const KERNEL: usize = 2 * REACH + 1;
 /// Relative positions, intervals and time gaps further apart share a row.
-const NEAR: i64 = 32;
+const NEAR: usize = 32;
 const WIDEST: i32 = 24;
 const GAPS_MS: [i64; 10] = [1, 30, 80, 150, 250, 400, 700, 1200, 2000, 4000];
+const PLACES: usize = 2 * NEAR + 1;
+const INTERVALS: usize = 2 * WIDEST as usize + 1;
+const GAPS: usize = 2 * GAPS_MS.len() + 1;
+const HELD: usize = 4;
+/// Numbers of one head that attention sums together.
+const PART: usize = 16;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Networks(Vec<Network>);
@@ -52,7 +68,8 @@ struct Mixed {
     width: usize,
     heads: usize,
     inner: Dense,
-    // A row of one number per head for each position, interval, gap and overlap.
+    /// For each head, a number for each position; so for intervals, gaps and
+    /// overlaps.
     place: Vec<f32>,
     interval: Vec<f32>,
     gap: Vec<f32>,
@@ -93,25 +110,10 @@ impl Norm {
         })
     }
 
+    /// Every row of `x`, in `out`.
     fn apply(&self, x: &[f32], out: &mut [f32]) {
-        let size = x.len() as f32;
-        let mean = x.iter().sum::<f32>() / size;
-        let spread = x.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() / size;
-        let factor = 1. / (spread + 1e-5).sqrt();
-        for (i, o) in out.iter_mut().enumerate() {
-            *o = (x[i] - mean) * factor * self.scale[i] + self.shift[i];
-        }
+        normalize(x, out, &self.scale, &self.shift);
     }
-}
-
-/// Exact GELU. The error function is Abramowitz and Stegun 7.1.26, within 2e-7.
-fn gelu(x: f32) -> f32 {
-    let z = x.abs() * std::f32::consts::FRAC_1_SQRT_2;
-    let t = 1. / (1. + 0.327_591_1 * z);
-    let sum =
-        0.254_829_6 + t * (-0.284_496_74 + t * (1.421_413_7 + t * (-1.453_152 + t * 1.061_405_4)));
-    let erf = 1. - t * sum * (-z * z).exp();
-    0.5 * x * (1. + erf.copysign(x))
 }
 
 /// What the other hand does around each note. `other` is in its own reflected
@@ -163,92 +165,141 @@ impl Block {
         })
     }
 
-    /// Add attention over all notes of the window. `bias` holds, for each head
-    /// and asking note, one number per note.
-    fn attend(&self, x: &mut [f32], bias: &[f32], width: usize, heads: usize) {
-        let (size, part) = (x.len() / width, width / heads);
-        let mut plain = vec![0.; width];
-        let mut asked = vec![0.; 3 * width];
-        let mut queries = vec![0.; size * width];
-        // Column per note, so that one query meets all keys at once.
-        let mut keys = vec![0.; width * size];
-        let mut values = vec![0.; size * width];
-        for (t, row) in x.chunks_exact(width).enumerate() {
-            self.attend_norm.apply(row, &mut plain);
-            self.ask.apply(&plain, &mut asked);
-            queries[t * width..][..width].copy_from_slice(&asked[..width]);
-            values[t * width..][..width].copy_from_slice(&asked[2 * width..]);
-            for d in 0..width {
-                keys[d * size + t] = asked[width + d];
-            }
-        }
-        let scale = 1. / (part as f32).sqrt();
-        let mut weight = vec![0.; size];
-        for (t, row) in x.chunks_exact_mut(width).enumerate() {
-            plain.fill(0.);
-            for h in 0..heads {
-                weight.copy_from_slice(&bias[(h * size + t) * size..][..size]);
-                for d in h * part..(h + 1) * part {
-                    let q = queries[t * width + d] * scale;
-                    for (w, k) in weight.iter_mut().zip(&keys[d * size..][..size]) {
-                        *w += q * k;
-                    }
-                }
-                let top = weight.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-                weight.iter_mut().for_each(|w| *w = (*w - top).exp());
-                let total: f32 = weight.iter().sum();
-                let out = &mut plain[h * part..][..part];
-                for (w, value) in weight.iter().zip(values.chunks_exact(width)) {
-                    for (o, v) in out.iter_mut().zip(&value[h * part..][..part]) {
-                        *o += w / total * v;
-                    }
-                }
-            }
-            self.answer.apply(&plain, &mut asked[..width]);
-            row.iter_mut().zip(&asked).for_each(|(r, a)| *r += a);
-        }
+    /// Change the notes in `keep`; the others are only read, and hold no
+    /// meaning afterwards.
+    fn run(&self, x: &mut [f32], bias: &[f32], size: Shape, keep: Range<usize>, room: &mut Room) {
+        let reach = keep.start.saturating_sub(REACH)..(keep.end + REACH).min(size.notes);
+        self.attend(x, bias, size, reach.clone(), room);
+        self.convolve(x, size.width, reach, keep.clone(), room);
+        self.mix(&mut x[keep.start * size.width..keep.end * size.width], room);
     }
 
-    /// Add a gated convolution along the notes.
-    fn convolve(&self, x: &mut [f32], width: usize) {
-        let size = x.len() / width;
-        let (mut plain, mut both) = (vec![0.; width], vec![0.; 2 * width]);
-        let mut open = vec![0.; x.len()];
-        for (row, out) in x.chunks_exact(width).zip(open.chunks_exact_mut(width)) {
-            self.along_norm.apply(row, &mut plain);
-            self.gate.apply(&plain, &mut both);
-            for (i, o) in out.iter_mut().enumerate() {
-                *o = both[i] * sigmoid(both[width + i]);
+    /// Add attention over all notes of the window to the notes in `asking`.
+    /// `bias` holds, for each head and asking note, one number per note.
+    fn attend(
+        &self,
+        x: &mut [f32],
+        bias: &[f32],
+        size: Shape,
+        asking: Range<usize>,
+        room: &mut Room,
+    ) {
+        let Shape {
+            notes,
+            width,
+            heads,
+        } = size;
+        let part = width / heads;
+        let plain = take(&mut room.plain, notes * width);
+        self.attend_norm.apply(x, plain);
+        let asked = take(&mut room.wide, 3 * notes * width);
+        self.ask.apply(rows(plain, width), asked);
+        let scale = 1. / (part as f32).sqrt();
+        for row in asked.chunks_exact_mut(3 * width) {
+            row[..width].iter_mut().for_each(|q| *q *= scale);
+        }
+        let count = asking.len();
+        let found = take(&mut room.plain, count * width);
+        found.fill(0.);
+        let totals = take(&mut room.totals, count);
+        // Column per note, so that one query meets several keys at once.
+        let mut keys = Blocks::<LANES>::zero(part, notes);
+        let mut values = Blocks::<PART>::zero(notes, part);
+        for h in 0..heads {
+            for (t, row) in asked.chunks_exact(3 * width).enumerate() {
+                keys.set_column(t, &row[width + h * part..][..part]);
+                values.set(t, &row[2 * width + h * part..][..part]);
+            }
+            let weight = take(&mut room.weight, count * notes);
+            weight.copy_from_slice(&bias[(h * notes + asking.start) * notes..][..count * notes]);
+            let queries = rows(&asked[asking.start * 3 * width + h * part..], 3 * width);
+            multiply(&keys, queries, weight, notes, count);
+            weigh(weight, totals);
+            let found = &mut found[h * part..];
+            multiply(&values, rows(weight, notes), found, width, count);
+            for (row, total) in found.chunks_mut(width).zip(&*totals) {
+                row[..part].iter_mut().for_each(|v| *v /= total);
             }
         }
-        let mut sum = vec![0.; width];
-        for (t, row) in x.chunks_exact_mut(width).enumerate() {
+        let answer = take(&mut room.wide, count * width);
+        self.answer.apply(rows(found, width), answer);
+        add(&mut x[asking.start * width..], answer);
+    }
+
+    /// Add a gated convolution along the notes to those in `keep`, from those in
+    /// `reach`.
+    fn convolve(
+        &self,
+        x: &mut [f32],
+        width: usize,
+        reach: Range<usize>,
+        keep: Range<usize>,
+        room: &mut Room,
+    ) {
+        let plain = take(&mut room.plain, reach.len() * width);
+        self.along_norm
+            .apply(&x[reach.start * width..reach.end * width], plain);
+        let wide = take(&mut room.wide, 2 * plain.len());
+        self.gate.apply(rows(plain, width), wide);
+        let open = plain;
+        gated(wide, open, width);
+        let (sums, rest) = wide.split_at_mut(keep.len() * width);
+        for (t, sum) in keep.clone().zip(sums.chunks_exact_mut(width)) {
             sum.copy_from_slice(&self.kernel_bias);
-            for (k, kernel) in self.kernel.chunks_exact(width).enumerate() {
-                if let Some(j) = (t + k).checked_sub(REACH).filter(|&j| j < size) {
-                    for (i, s) in sum.iter_mut().enumerate() {
-                        *s += kernel[i] * open[j * width + i];
-                    }
-                }
-            }
-            self.kernel_norm.apply(&sum, &mut plain);
-            plain.iter_mut().for_each(|v| *v *= sigmoid(*v));
-            self.along.apply(&plain, &mut sum);
-            row.iter_mut().zip(&sum).for_each(|(r, s)| *r += s);
+            // Places of the kernel before the first note are left out here, and
+            // those after the last by `add_weighted`.
+            let skipped = (reach.start + REACH).saturating_sub(t);
+            let notes = &open[(t + skipped - REACH - reach.start) * width..];
+            add_weighted(sum, &self.kernel[skipped * width..], notes);
         }
+        let normal = &mut rest[..keep.len() * width];
+        self.kernel_norm.apply(sums, normal);
+        swish_all(normal);
+        self.along.apply(rows(normal, width), sums);
+        add(&mut x[keep.start * width..], sums);
     }
 
     /// Add the two dense layers.
-    fn mix(&self, x: &mut [f32], width: usize) {
-        let (mut plain, mut wide) = (vec![0.; width], vec![0.; 2 * width]);
-        for row in x.chunks_exact_mut(width) {
-            self.mix_norm.apply(row, &mut plain);
-            self.widen.apply(&plain, &mut wide);
-            wide.iter_mut().for_each(|v| *v = gelu(*v));
-            self.narrow.apply(&wide, &mut plain);
-            row.iter_mut().zip(&plain).for_each(|(r, p)| *r += p);
-        }
+    fn mix(&self, x: &mut [f32], room: &mut Room) {
+        let width = self.mix_norm.scale.len();
+        let plain = take(&mut room.plain, x.len());
+        let wide = take(&mut room.wide, 2 * x.len());
+        self.mix_norm.apply(x, plain);
+        self.widen.apply(rows(plain, width), wide);
+        gelu_all(wide);
+        self.narrow.apply(rows(wide, 2 * width), plain);
+        add(x, plain);
     }
+}
+
+/// Sizes of a window.
+#[derive(Clone, Copy)]
+struct Shape {
+    notes: usize,
+    width: usize,
+    heads: usize,
+}
+
+/// Memory that is used again by every block and window.
+#[derive(Default)]
+struct Room {
+    plain: Vec<f32>,
+    wide: Vec<f32>,
+    weight: Vec<f32>,
+    totals: Vec<f32>,
+    bias: Vec<f32>,
+}
+
+/// The first `len` numbers of `v`, which hold anything.
+fn take(v: &mut Vec<f32>, len: usize) -> &mut [f32] {
+    if v.len() < len {
+        v.resize(len, 0.);
+    }
+    &mut v[..len]
+}
+
+fn add(x: &mut [f32], more: &[f32]) {
+    x.iter_mut().zip(more).for_each(|(x, m)| *x += m);
 }
 
 impl Mixed {
@@ -264,14 +315,21 @@ impl Mixed {
         if !valid {
             return None;
         }
+        let inner = Dense::decode(lines, inputs, width)?;
+        // The file has a row of one number per head for each case.
+        let mut by_head = |cases: usize| -> Option<Vec<f32>> {
+            let table = row(lines, cases * heads)?;
+            let turned = (0..heads).flat_map(|h| table[h..].iter().step_by(heads));
+            Some(turned.copied().collect())
+        };
         Some(Self {
             width,
             heads,
-            inner: Dense::decode(lines, inputs, width)?,
-            place: row(lines, (2 * NEAR as usize + 1) * heads)?,
-            interval: row(lines, (2 * WIDEST as usize + 1) * heads)?,
-            gap: row(lines, (2 * GAPS_MS.len() + 1) * heads)?,
-            held: row(lines, 4 * heads)?,
+            inner,
+            place: by_head(PLACES)?,
+            interval: by_head(INTERVALS)?,
+            gap: by_head(GAPS)?,
+            held: by_head(HELD)?,
             blocks: (0..layers)
                 .map(|_| Block::decode(lines, width))
                 .collect::<Option<_>>()?,
@@ -283,65 +341,139 @@ impl Mixed {
     /// Bytes and multiply-adds of `notes` notes, at most.
     fn needs(&self, inputs: usize, notes: usize) -> Option<(usize, u64)> {
         let width = self.width;
-        // The window's rows and biases, and per note its inputs, scores, chain
-        // and costs.
-        let window = 4 * WINDOW * (8 * width + WINDOW * self.heads);
+        // The rows and biases of a window for each thread, and per note its
+        // inputs, scores, chain and costs.
+        let window = MAX_THREADS * 4 * WINDOW * (8 * width + WINDOW * (self.heads + 1));
         let per_note = 4 * (inputs + OUTPUTS) + 8 + 2 * 25 * 8 + 5 * 8 + 25 * 2;
         let memory = per_note.checked_mul(notes)?.checked_add(window)?;
         let block = 11 * width * width + KERNEL * width + 2 * WINDOW * width;
         let each = inputs * width + width * OUTPUTS + self.blocks.len() * block;
         // Every note is read once and is context for at most another window.
-        let read = WINDOW / (WINDOW - 2 * MARGIN) * notes + WINDOW;
+        let read = WINDOW / STRIDE * notes + WINDOW;
         Some((memory, (each as u64).checked_mul(read as u64)?))
     }
 
-    /// What attention adds for each head, asking note and other note.
-    fn relations(&self, notes: &[Note], ms: &[i64]) -> Vec<f32> {
-        let (size, heads) = (notes.len(), self.heads);
-        let mut bias = vec![0.; heads * size * size];
-        for (i, a) in notes.iter().enumerate() {
-            for (j, b) in notes.iter().enumerate() {
-                let place = (j as i64 - i as i64).clamp(-NEAR, NEAR) + NEAR;
-                let interval = (b.p - a.p).clamp(-WIDEST, WIDEST) + WIDEST;
-                let apart = ms[j] - ms[i];
-                let count = GAPS_MS.partition_point(|&g| g < apart.abs()) as i64;
-                let gap = count * apart.signum() + GAPS_MS.len() as i64;
-                let held = 2 * usize::from(b.off > a.on) + usize::from(a.off > b.on);
-                for h in 0..heads {
-                    bias[(h * size + i) * size + j] = self.place[place as usize * heads + h]
-                        + self.interval[interval as usize * heads + h]
-                        + self.gap[gap as usize * heads + h]
-                        + self.held[held * heads + h];
+    /// What attention adds for each head, asking note and other note: a number
+    /// each for their distance, interval, time gap and overlap.
+    fn relations(&self, notes: &[Note], ms: &[i64], bias: &mut [f32]) {
+        let size = notes.len();
+        let offs: Vec<i32> = notes.iter().map(|n| n.off).collect();
+        // Notes of one pitch have the same intervals to all others.
+        let mut pitches: Vec<i32> = notes.iter().map(|n| n.p).collect();
+        pitches.sort_unstable();
+        pitches.dedup();
+        let mut intervals = vec![0.; pitches.len() * size];
+        // Notes from `spans[i][g]` to the next lie the g-th gap after note i.
+        // Onsets rise, so each span is one piece.
+        let spans: Vec<[usize; GAPS + 1]> = ms
+            .iter()
+            .map(|now| {
+                std::array::from_fn(|g| match g {
+                    0 => 0,
+                    GAPS => size,
+                    _ if g <= GAPS_MS.len() => {
+                        ms.partition_point(|v| v - now < -GAPS_MS[GAPS_MS.len() - g])
+                    }
+                    _ => ms.partition_point(|v| v - now <= GAPS_MS[g - GAPS_MS.len() - 1]),
+                })
+            })
+            .collect();
+        for (h, bias) in bias.chunks_exact_mut(size * size).enumerate() {
+            let place = &self.place[h * PLACES..][..PLACES];
+            // For the note asking at the middle, `places` holds the others.
+            let places: Vec<f32> = (0..2 * size)
+                .map(|j| place[(j + NEAR).saturating_sub(size).min(2 * NEAR)])
+                .collect();
+            let table = &self.interval[h * INTERVALS..][..INTERVALS];
+            for (p, row) in pitches.iter().zip(intervals.chunks_exact_mut(size)) {
+                for (v, n) in row.iter_mut().zip(notes) {
+                    *v = table[((n.p - p).clamp(-WIDEST, WIDEST) + WIDEST) as usize];
                 }
             }
+            let gaps = &self.gap[h * GAPS..][..GAPS];
+            let held = &self.held[h * HELD..][..HELD];
+            for (i, (a, row)) in notes.iter().zip(bias.chunks_exact_mut(size)).enumerate() {
+                for (span, gap) in spans[i].windows(2).zip(gaps) {
+                    row[span[0]..span[1]].fill(*gap);
+                }
+                let known = pitches.partition_point(|&p| p < a.p) * size;
+                let others = [&places[size - i..][..size], &intervals[known..][..size]];
+                // The asking note lasts into the notes before this one.
+                let reached = notes.partition_point(|b| b.on < a.off);
+                let (before, after) = row.split_at_mut(reached);
+                add_relations(before, others, &offs, a.on, [held[1], held[3]]);
+                let others = others.map(|v| &v[reached..]);
+                add_relations(after, others, &offs[reached..], a.on, [held[0], held[2]]);
+            }
         }
-        bias
     }
 
-    fn score(&self, x: &[f32], notes: &[Note], ms: &[i64], scores: &mut [[f32; OUTPUTS]]) {
+    /// Scores of every note, from windows that `threads` threads share out.
+    fn score(
+        &self,
+        x: &[f32],
+        notes: &[Note],
+        ms: &[i64],
+        scores: &mut [[f32; OUTPUTS]],
+        threads: usize,
+    ) {
+        let threads = threads.min(notes.len().div_ceil(STRIDE)).max(1);
+        let windows = Mutex::new(scores.chunks_mut(STRIDE).enumerate());
+        let work = || {
+            let mut room = Room::default();
+            loop {
+                // Locked only while the next window is taken.
+                let next = windows.lock().unwrap_or_else(|e| e.into_inner()).next();
+                let Some((i, scores)) = next else { break };
+                self.score_window(x, notes, ms, i * STRIDE, scores, &mut room);
+            }
+        };
+        std::thread::scope(|s| {
+            for _ in 1..threads {
+                s.spawn(work);
+            }
+            work();
+        });
+    }
+
+    /// Scores of the notes from `start` on, which one window covers.
+    fn score_window(
+        &self,
+        x: &[f32],
+        notes: &[Note],
+        ms: &[i64],
+        start: usize,
+        scores: &mut [[f32; OUTPUTS]],
+        room: &mut Room,
+    ) {
         let (width, inputs) = (self.width, x.len() / notes.len());
-        let stride = WINDOW - 2 * MARGIN;
-        let mut plain = vec![0.; width];
-        for start in (0..notes.len()).step_by(stride) {
-            let end = (start + stride).min(notes.len());
-            let read = start.saturating_sub(MARGIN)..(end + MARGIN).min(notes.len());
-            let mut rows = vec![0.; read.len() * width];
-            for (t, row) in read.clone().zip(rows.chunks_exact_mut(width)) {
-                self.inner.apply(&x[t * inputs..][..inputs], row);
-                row.iter_mut().for_each(|v| *v = v.max(0.));
-            }
-            let bias = self.relations(&notes[read.clone()], &ms[read.clone()]);
-            for block in &self.blocks {
-                block.attend(&mut rows, &bias, width, self.heads);
-                block.convolve(&mut rows, width);
-                block.mix(&mut rows, width);
-            }
-            for t in start..end {
-                self.norm
-                    .apply(&rows[(t - read.start) * width..][..width], &mut plain);
-                self.output.apply(&plain, &mut scores[t]);
-            }
+        let end = start + scores.len();
+        let read = start.saturating_sub(MARGIN)..(end + MARGIN).min(notes.len());
+        let size = Shape {
+            notes: read.len(),
+            width,
+            heads: self.heads,
+        };
+        let mut all = vec![0.; read.len() * width];
+        self.inner
+            .apply(rows(&x[read.start * inputs..], inputs), &mut all);
+        all.iter_mut().for_each(|v| *v = v.max(0.));
+        let mut bias = std::mem::take(&mut room.bias);
+        let related = take(&mut bias, self.heads * read.len() * read.len());
+        self.relations(&notes[read.clone()], &ms[read.clone()], related);
+        let scored = start - read.start..end - read.start;
+        for (i, block) in self.blocks.iter().enumerate() {
+            // Later blocks read the whole window, the output only its middle.
+            let last = i + 1 == self.blocks.len();
+            let keep = if last { scored.clone() } else { 0..read.len() };
+            block.run(&mut all, related, size, keep, room);
         }
+        room.bias = bias;
+        let found = &all[scored.start * width..scored.end * width];
+        let plain = take(&mut room.plain, found.len());
+        self.norm.apply(found, plain);
+        self.output
+            .apply(rows(plain, width), scores.as_flattened_mut());
     }
 }
 
@@ -350,21 +482,39 @@ impl Network {
         INPUTS + if beside { OTHERS } else { 0 }
     }
 
-    /// A line with the kind, its sizes and whether it sees the other hand, then
-    /// the weights and the two tables of the chain.
-    fn decode<'a>(lines: &mut impl Iterator<Item = &'a str>) -> Option<Self> {
-        let (kind, sizes) = lines.next()?.split_once(' ')?;
-        let sizes: Vec<usize> = sizes
+    /// The kind on the first line, its sizes, and whether it sees the other hand.
+    fn header(line: &str) -> Option<(&str, Vec<usize>, bool)> {
+        let (kind, sizes) = line.split_once(' ')?;
+        let mut sizes: Vec<usize> = sizes
             .split(' ')
             .map(|v| v.parse().ok())
             .collect::<Option<_>>()?;
-        let (&beside, sizes) = sizes.split_last()?;
-        if beside > 1 {
-            return None;
+        match sizes.pop()? {
+            beside @ 0..=1 => Some((kind, sizes, beside == 1)),
+            _ => None,
         }
-        let beside = beside == 1;
+    }
+
+    /// How many lines follow the first one.
+    fn lines(first: &str) -> Option<usize> {
+        let (kind, sizes, _) = Self::header(first)?;
+        let (around, layers, each) = match (kind, &sizes[..]) {
+            // Two dense layers; two directions of three lines.
+            ("lstm", &[_, layers]) => (4, layers, 6),
+            // A dense layer, four tables, a norm and a dense layer; four norms,
+            // six dense layers and the kernel of a block.
+            ("mixed", &[_, layers, _]) => (10, layers, 22),
+            _ => return None,
+        };
+        // The two tables of the chain.
+        layers.checked_mul(each)?.checked_add(around + 2)
+    }
+
+    /// The first line, then the weights and the two tables of the chain.
+    fn decode<'a>(lines: &mut impl Iterator<Item = &'a str>) -> Option<Self> {
+        let (kind, sizes, beside) = Self::header(lines.next()?)?;
         let inputs = Self::inputs(beside);
-        let body = match (kind, sizes) {
+        let body = match (kind, &sizes[..]) {
             ("lstm", &[hidden, layers]) => {
                 let sizes = Sizes::new(1, hidden, layers, inputs, OUTPUTS)?;
                 Body::Lstm(sizes, Member::decode(lines, &sizes)?)
@@ -374,12 +524,13 @@ impl Network {
             }
             _ => return None,
         };
-        Some(Self {
+        let network = Self {
             body,
             beside,
             pair: row(lines, PAIR)?,
             triple: row(lines, TRIPLE)?,
-        })
+        };
+        lines.next().is_none().then_some(network)
     }
 
     /// Bytes and multiply-adds of `notes` notes, at most.
@@ -397,6 +548,7 @@ impl Network {
         other: &[Note],
         pins: &[Option<usize>],
         clock: &Clock,
+        threads: usize,
     ) -> Result<Vec<[f64; 5]>, String> {
         let width = Self::inputs(self.beside);
         let ms = times(notes, clock)?;
@@ -409,8 +561,8 @@ impl Network {
         }
         let mut scores = filled(notes.len(), [0.; OUTPUTS])?;
         match &self.body {
-            Body::Lstm(sizes, member) => member.score(&x, sizes, &mut scores)?,
-            Body::Mixed(m) if !notes.is_empty() => m.score(&x, notes, &ms, &mut scores),
+            Body::Lstm(sizes, member) => member.score(&x, sizes, &mut scores, threads > 1)?,
+            Body::Mixed(m) if !notes.is_empty() => m.score(&x, notes, &ms, &mut scores, threads),
             Body::Mixed(_) => {}
         }
         Chain::new(&scores, 1, [&self.pair, &self.triple], notes, pins)?.marginals()
@@ -418,8 +570,8 @@ impl Network {
 }
 
 impl Networks {
-    /// Bytes and multiply-adds of `notes` notes, at most. The networks run one
-    /// after another, so their work adds up, but only one is in memory at a
+    /// Bytes and multiply-adds of `notes` notes, at most, if the networks run
+    /// one after another: their work adds up, but only one is in memory at a
     /// time, beside the mean.
     fn needs(&self, notes: usize) -> Option<(usize, u64)> {
         let mut most = 0;
@@ -433,6 +585,14 @@ impl Networks {
         Some((most.checked_add(mean)?, total))
     }
 
+    /// Whether all networks may be in memory at the same time.
+    fn fit_together(&self, notes: usize) -> bool {
+        self.0
+            .iter()
+            .try_fold(0usize, |sum, n| sum.checked_add(n.needs(notes)?.0))
+            .is_some_and(|sum| sum <= MAX_MEMORY)
+    }
+
     /// Costs of every note, given the fixed fingers and the notes that the
     /// other hand plays, in that hand's own frame.
     pub(super) fn source(
@@ -443,15 +603,27 @@ impl Networks {
         clock: &Clock,
     ) -> Result<Source<'static>, String> {
         allow(notes.len(), || self.needs(notes.len()))?;
+        let threads = threads(notes.len());
+        let run = |network: &Network| network.marginals(notes, other, pins, clock, threads);
         let mut mean = filled(notes.len(), [0.; 5])?;
-        for network in &self.0 {
-            for (total, row) in mean
-                .iter_mut()
-                .zip(network.marginals(notes, other, pins, clock)?)
-            {
-                for (t, p) in total.iter_mut().zip(row) {
-                    *t += p / self.0.len() as f64;
+        let mut add = |found: Vec<[f64; 5]>| {
+            for (total, p) in mean.as_flattened_mut().iter_mut().zip(found.as_flattened()) {
+                *total += p / self.0.len() as f64;
+            }
+        };
+        if threads > 1 && self.fit_together(notes.len()) {
+            std::thread::scope(|s| {
+                let running: Vec<_> = self.0.iter().map(|n| s.spawn(move || run(n))).collect();
+                for network in running {
+                    add(network
+                        .join()
+                        .unwrap_or_else(|e| std::panic::resume_unwind(e))?);
                 }
+                Ok::<_, String>(())
+            })?;
+        } else {
+            for network in &self.0 {
+                add(run(network)?);
             }
         }
         costs(&mean)
@@ -463,10 +635,32 @@ impl Networks {
         if !(1..=MAX_NETWORKS).contains(&count) {
             return None;
         }
-        let networks = (0..count)
-            .map(|_| Network::decode(&mut lines))
-            .collect::<Option<_>>()?;
-        lines.next().is_none().then_some(Self(networks))
+        // The networks are read at the same time, each from its own lines.
+        let mut parts = Vec::with_capacity(count);
+        for _ in 0..count {
+            let first = lines.next()?;
+            let mut part = vec![first];
+            part.extend(lines.by_ref().take(Network::lines(first)?));
+            parts.push(part);
+        }
+        if lines.next().is_some() {
+            return None;
+        }
+        let read = |part: Vec<&str>| Network::decode(&mut part.into_iter());
+        if count == 1 || std::thread::available_parallelism().map_or(1, |n| n.get()) == 1 {
+            return parts.into_iter().map(read).collect::<Option<_>>().map(Self);
+        }
+        std::thread::scope(|s| {
+            let reading: Vec<_> = parts
+                .into_iter()
+                .map(|p| s.spawn(move || read(p)))
+                .collect();
+            reading
+                .into_iter()
+                .map(|r| r.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .collect::<Option<_>>()
+                .map(Self)
+        })
     }
 }
 
@@ -501,6 +695,132 @@ mod tests {
         }
     }
 
+    /// The lines of a small network with drawn weights.
+    fn lines(kind: &str) -> Vec<String> {
+        let mut seed = 5u64;
+        let mut line = |len: usize| {
+            let number = |_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                format!("{:.5}", (seed % 2000) as f64 / 4000. - 0.25)
+            };
+            (0..len).map(number).collect::<Vec<_>>().join(" ")
+        };
+        let width = 12;
+        let dense = |inputs: usize, outputs: usize| vec![inputs * outputs, outputs];
+        let (first, mut lengths) = match kind {
+            "lstm" => {
+                let direction = |inputs: usize| [inputs * 4 * width, 4 * width * width, 4 * width];
+                let mut all = dense(INPUTS, 96);
+                all.extend([direction(96), direction(96)].concat());
+                all.extend([direction(2 * width), direction(2 * width)].concat());
+                all.extend(dense(2 * width, OUTPUTS));
+                (format!("lstm {width} 2 0"), all)
+            }
+            _ => {
+                let mut all = dense(INPUTS + OTHERS, width);
+                all.extend([PLACES, INTERVALS, GAPS, HELD].map(|n| n * 3));
+                for _ in 0..2 {
+                    all.extend([width; 2]);
+                    all.extend([dense(width, 3 * width), dense(width, width)].concat());
+                    all.extend([width; 2]);
+                    all.extend(dense(width, 2 * width));
+                    all.extend([KERNEL * width, width, width, width]);
+                    all.extend(dense(width, width));
+                    all.extend([width; 2]);
+                    all.extend([dense(width, 2 * width), dense(2 * width, width)].concat());
+                }
+                all.extend([width; 2]);
+                all.extend(dense(width, OUTPUTS));
+                (format!("mixed {width} 2 3 1"), all)
+            }
+        };
+        lengths.extend([PAIR, TRIPLE]);
+        assert_eq!(Network::lines(&first), Some(lengths.len()));
+        let weights = lengths.into_iter().map(&mut line);
+        std::iter::once(first).chain(weights).collect()
+    }
+
+    #[test]
+    fn files_are_split_between_their_networks() {
+        let all: Vec<String> = [vec!["2".into()], lines("lstm"), lines("mixed")].concat();
+        let decode = |lines: &[String]| Networks::decode(lines.iter().map(String::as_str));
+        let networks = decode(&all).unwrap();
+        assert!(matches!(networks.0[0].body, Body::Lstm(..)));
+        assert!(matches!(networks.0[1].body, Body::Mixed(..)));
+        assert_eq!(decode(&all[..all.len() - 1]), None);
+        assert_eq!(decode(&[all.clone(), vec!["0".into()]].concat()), None);
+        for i in [0, 1, 2, lines("lstm").len() + 1] {
+            let mut bad = all.clone();
+            bad[i].push_str(" 1");
+            assert_eq!(decode(&bad), None, "line {i}");
+        }
+    }
+
+    #[test]
+    fn threads_do_not_change_the_result() {
+        let hand = |from: i32| -> Vec<Note> {
+            (0..700)
+                .map(|t| Note {
+                    p: from + t * 7 % 23,
+                    on: t / 2 * 90,
+                    off: t / 2 * 90 + 40 + t % 5 * 60,
+                })
+                .collect()
+        };
+        let (notes, other) = (hand(50), hand(60));
+        let clock = Clock {
+            divisions: 480,
+            ..Clock::default()
+        };
+        for kind in ["lstm", "mixed"] {
+            let lines = lines(kind);
+            let network = Network::decode(&mut lines.iter().map(String::as_str)).unwrap();
+            let pins = vec![None; notes.len()];
+            let run = |threads| network.marginals(&notes, &other, &pins, &clock, threads);
+            let alone = run(1).unwrap();
+            assert_eq!(alone, run(4).unwrap(), "{kind}");
+            // The network does not say the same of every note.
+            assert!(alone.iter().any(|p| (p[0] - alone[0][0]).abs() > 1e-3));
+        }
+    }
+
+    #[test]
+    fn relations_match_their_tables() {
+        let lines = lines("mixed");
+        let network = Network::decode(&mut lines.iter().map(String::as_str)).unwrap();
+        let Body::Mixed(mixed) = &network.body else {
+            unreachable!()
+        };
+        let notes: Vec<Note> = (0..90)
+            .map(|t| Note {
+                p: 30 + t * 11 % 60,
+                on: t / 3 * 100,
+                off: t / 3 * 100 + 50 + t % 7 * 130,
+            })
+            .collect();
+        let ms: Vec<i64> = notes.iter().map(|n| i64::from(n.on)).collect();
+        let size = notes.len();
+        let mut bias = vec![0.; 3 * size * size];
+        mixed.relations(&notes, &ms, &mut bias);
+        for (at, found) in bias.iter().enumerate() {
+            let (h, i, j) = (at / size / size, at / size % size, at % size);
+            let (a, b) = (notes[i], notes[j]);
+            let place = (j as i64 - i as i64).clamp(-32, 32) + 32;
+            let interval = (b.p - a.p).clamp(-WIDEST, WIDEST) + WIDEST;
+            let apart = ms[j] - ms[i];
+            let count = GAPS_MS.partition_point(|&g| g < apart.abs()) as i64;
+            let gap = count * apart.signum() + GAPS_MS.len() as i64;
+            let held = 2 * usize::from(b.off > a.on) + usize::from(a.off > b.on);
+            let expected = mixed.place[h * PLACES + place as usize]
+                + mixed.interval[h * INTERVALS + interval as usize]
+                + mixed.gap[h * GAPS + gap as usize]
+                + mixed.held[h * HELD + held];
+            assert!((found - expected).abs() < 1e-6, "head {h}, {i} to {j}");
+        }
+    }
+
     #[test]
     fn work_of_all_networks_is_bounded_together() {
         let notes = 15_000;
@@ -525,18 +845,37 @@ mod tests {
 
     #[test]
     fn counted_history_setup_failure_does_not_enter_geometry() {
-        use super::super::{solve_counted_history_strict, CountedStrictFailure, DEFAULT};
         use super::super::history::Learned;
+        use super::super::{solve_counted_history_strict, CountedStrictFailure, DEFAULT};
         // The existing memory/work test intentionally supplies the smallest
         // decoded weights billed as two large networks: preflight must stop
         // before using those arrays. This is a setup failure, not no path.
         let model = Learned::Networks(Networks(vec![counted_as(512, 2), counted_as(512, 2)]));
-        let notes = (0..15_000).map(|t| Note {p: 60, on: t, off: t+1}).collect::<Vec<_>>();
-        let clock = Clock {divisions: 480, ..Clock::default()};
+        let notes = (0..15_000)
+            .map(|t| Note {
+                p: 60,
+                on: t,
+                off: t + 1,
+            })
+            .collect::<Vec<_>>();
+        let clock = Clock {
+            divisions: 480,
+            ..Clock::default()
+        };
         let mut remaining = 19;
-        let result = solve_counted_history_strict(&notes, &vec![None; notes.len()],
-            &clock, DEFAULT, Some((&model, &[])), &mut remaining, 10000, 100000);
-        assert!(matches!(result, Err(CountedStrictFailure::History(ref e)) if e.contains("multiply-adds")));
+        let result = solve_counted_history_strict(
+            &notes,
+            &vec![None; notes.len()],
+            &clock,
+            DEFAULT,
+            Some((&model, &[])),
+            &mut remaining,
+            10000,
+            100000,
+        );
+        assert!(
+            matches!(result, Err(CountedStrictFailure::History(ref e)) if e.contains("multiply-adds"))
+        );
         assert_eq!(remaining, 19);
     }
 
@@ -547,18 +886,6 @@ mod tests {
         let all = Networks(vec![small, large]);
         assert_eq!(all.needs(1000).unwrap().0, largest + 40 * 1000);
         assert_eq!(all.needs(usize::MAX), None);
-    }
-
-    #[test]
-    fn gelu_matches_known_values() {
-        for (x, y) in [
-            (0., 0.),
-            (1., 0.841_344_7),
-            (-1., -0.158_655_3),
-            (3., 2.995_950_3),
-        ] {
-            assert!((gelu(x) - y).abs() < 1e-6, "{x}: {}", gelu(x));
-        }
     }
 
     #[test]
