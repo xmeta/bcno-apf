@@ -412,3 +412,7 @@ PIGは入手できないため、PianoVAMの人手ラベル1,800個（11録音�
 既定のBEM-1と中村HMM 2次の差は+0.6ポイントで、95%区間は-2.7〜+4.7ポイントです。優劣はまだ言えません。条件、信頼区間、限界は[評価記録](evaluation/external.md)を参照してください。速度とメモリの同条件比較は未測定です。autofingering、piano_fingering、PianoFingering.jlは未測定です。
 
 比較は [#3](https://github.com/xmeta/bcno-apf/issues/3) の研究目標および [#2](https://github.com/xmeta/bcno-apf/issues/2) の高速化と連動させます。各実装のコミット・依存関係・ライセンス・モデル/データ利用条件を固定し、同一PIG分割、[APF_eval](https://github.com/PRamoneda/APF_eval)、同一CPU/スレッド数で比較します。ソルバー単体と読み込み・推論・書き出しを含む時間は分離し、失敗・タイムアウト・非対応入力を除外せず報告します。共通対応範囲と全入力でのカバレッジを別集計します。合成楽譜の最適化コストは異なる目的関数間で直接比較しません。生データ、再現手順、信頼区間を公開可能な範囲で添付し、実証前にSOTAを主張しません。
+
+## Research reports
+
+- [Event-aware multiscale encoder development study](research/event_encoder/README.md) (development-only; not an independent test).

@@ -1,0 +1,446 @@
+{
+  "baseline": [
+    {
+      "fold": 0,
+      "kind": "lstm",
+      "correct": 34847,
+      "total": 51088,
+      "parameters": 214146,
+      "train_seconds": 29.47208595275879,
+      "score_seconds": 8.529281854629517
+    },
+    {
+      "fold": 0,
+      "kind": "graph",
+      "correct": 35748,
+      "total": 51088,
+      "parameters": 301882,
+      "train_seconds": 32.03753972053528,
+      "score_seconds": 7.884290933609009
+    },
+    {
+      "fold": 0,
+      "kind": "mixed",
+      "correct": 35882,
+      "total": 51088,
+      "parameters": 404026,
+      "train_seconds": 31.590749263763428,
+      "score_seconds": 9.455121517181396
+    },
+    {
+      "fold": 1,
+      "kind": "lstm",
+      "correct": 29432,
+      "total": 43118,
+      "parameters": 214146,
+      "train_seconds": 28.340645790100098,
+      "score_seconds": 6.906713247299194
+    },
+    {
+      "fold": 1,
+      "kind": "graph",
+      "correct": 29391,
+      "total": 43118,
+      "parameters": 301882,
+      "train_seconds": 28.922637462615967,
+      "score_seconds": 7.085035085678101
+    },
+    {
+      "fold": 1,
+      "kind": "mixed",
+      "correct": 29484,
+      "total": 43118,
+      "parameters": 404026,
+      "train_seconds": 28.29828715324402,
+      "score_seconds": 7.375720262527466
+    },
+    {
+      "fold": 2,
+      "kind": "lstm",
+      "correct": 15739,
+      "total": 24423,
+      "parameters": 214146,
+      "train_seconds": 32.39284682273865,
+      "score_seconds": 3.357879161834717
+    },
+    {
+      "fold": 2,
+      "kind": "graph",
+      "correct": 15760,
+      "total": 24423,
+      "parameters": 301882,
+      "train_seconds": 33.040993452072144,
+      "score_seconds": 3.785033702850342
+    },
+    {
+      "fold": 2,
+      "kind": "mixed",
+      "correct": 15607,
+      "total": 24423,
+      "parameters": 404026,
+      "train_seconds": 33.60564708709717,
+      "score_seconds": 3.968533754348755
+    },
+    {
+      "fold": 3,
+      "kind": "lstm",
+      "correct": 24907,
+      "total": 38589,
+      "parameters": 214146,
+      "train_seconds": 28.817638397216797,
+      "score_seconds": 5.42143177986145
+    },
+    {
+      "fold": 3,
+      "kind": "graph",
+      "correct": 25700,
+      "total": 38589,
+      "parameters": 301882,
+      "train_seconds": 30.238564252853394,
+      "score_seconds": 6.085547924041748
+    },
+    {
+      "fold": 3,
+      "kind": "mixed",
+      "correct": 25494,
+      "total": 38589,
+      "parameters": 404026,
+      "train_seconds": 31.571746349334717,
+      "score_seconds": 6.538189888000488
+    }
+  ],
+  "fixed_hybrid": [
+    {
+      "fold": 0,
+      "kind": "fastgraph",
+      "correct": 35508,
+      "total": 51088,
+      "parameters": 337466,
+      "train_seconds": 33.072827100753784,
+      "score_seconds": 7.573272943496704
+    },
+    {
+      "fold": 0,
+      "kind": "zipconformer",
+      "correct": 35360,
+      "total": 51088,
+      "parameters": 404626,
+      "train_seconds": 29.50462317466736,
+      "score_seconds": 8.203945398330688
+    },
+    {
+      "fold": 1,
+      "kind": "fastgraph",
+      "correct": 29430,
+      "total": 43118,
+      "parameters": 337466,
+      "train_seconds": 29.13220477104187,
+      "score_seconds": 7.607814073562622
+    },
+    {
+      "fold": 1,
+      "kind": "zipconformer",
+      "correct": 29715,
+      "total": 43118,
+      "parameters": 404626,
+      "train_seconds": 29.741912841796875,
+      "score_seconds": 7.967255115509033
+    },
+    {
+      "fold": 2,
+      "kind": "fastgraph",
+      "correct": 16005,
+      "total": 24423,
+      "parameters": 337466,
+      "train_seconds": 34.34915375709534,
+      "score_seconds": 5.071656227111816
+    },
+    {
+      "fold": 2,
+      "kind": "zipconformer",
+      "correct": 15775,
+      "total": 24423,
+      "parameters": 404626,
+      "train_seconds": 38.44412612915039,
+      "score_seconds": 4.924292802810669
+    },
+    {
+      "fold": 3,
+      "kind": "fastgraph",
+      "correct": 25366,
+      "total": 38589,
+      "parameters": 337466,
+      "train_seconds": 32.70903706550598,
+      "score_seconds": 6.731086492538452
+    },
+    {
+      "fold": 3,
+      "kind": "zipconformer",
+      "correct": 25081,
+      "total": 38589,
+      "parameters": 404626,
+      "train_seconds": 33.265668869018555,
+      "score_seconds": 7.380819320678711
+    }
+  ],
+  "event": [
+    {
+      "fold": 0,
+      "kind": "fastgraph",
+      "correct": 37757,
+      "total": 51088,
+      "parameters": 370491,
+      "train_seconds": 32.458258628845215,
+      "score_seconds": 8.284332275390625
+    },
+    {
+      "fold": 0,
+      "kind": "zipconformer",
+      "correct": 37147,
+      "total": 51088,
+      "parameters": 437651,
+      "train_seconds": 30.49418592453003,
+      "score_seconds": 8.592362403869629
+    },
+    {
+      "fold": 1,
+      "kind": "fastgraph",
+      "correct": 30407,
+      "total": 43118,
+      "parameters": 370491,
+      "train_seconds": 28.9244544506073,
+      "score_seconds": 8.085131406784058
+    },
+    {
+      "fold": 1,
+      "kind": "zipconformer",
+      "correct": 30341,
+      "total": 43118,
+      "parameters": 437651,
+      "train_seconds": 30.692086219787598,
+      "score_seconds": 8.431385040283203
+    },
+    {
+      "fold": 2,
+      "kind": "fastgraph",
+      "correct": 16613,
+      "total": 24423,
+      "parameters": 370491,
+      "train_seconds": 35.21017575263977,
+      "score_seconds": 4.283680200576782
+    },
+    {
+      "fold": 2,
+      "kind": "zipconformer",
+      "correct": 16467,
+      "total": 24423,
+      "parameters": 437651,
+      "train_seconds": 36.40966463088989,
+      "score_seconds": 4.885934114456177
+    },
+    {
+      "fold": 3,
+      "kind": "fastgraph",
+      "correct": 26088,
+      "total": 38589,
+      "parameters": 370491,
+      "train_seconds": 30.730462074279785,
+      "score_seconds": 7.136537313461304
+    },
+    {
+      "fold": 3,
+      "kind": "zipconformer",
+      "correct": 25810,
+      "total": 38589,
+      "parameters": 437651,
+      "train_seconds": 33.650357723236084,
+      "score_seconds": 7.2415173053741455
+    }
+  ],
+  "seed1": [
+    {
+      "fold": 0,
+      "kind": "fastgraph",
+      "correct": 38145,
+      "total": 51088,
+      "parameters": 370491,
+      "train_seconds": 31.27200198173523,
+      "score_seconds": 8.32485032081604
+    },
+    {
+      "fold": 1,
+      "kind": "fastgraph",
+      "correct": 30358,
+      "total": 43118,
+      "parameters": 370491,
+      "train_seconds": 29.472593069076538,
+      "score_seconds": 8.552151679992676
+    },
+    {
+      "fold": 2,
+      "kind": "fastgraph",
+      "correct": 16668,
+      "total": 24423,
+      "parameters": 370491,
+      "train_seconds": 35.26172423362732,
+      "score_seconds": 4.51377272605896
+    },
+    {
+      "fold": 3,
+      "kind": "fastgraph",
+      "correct": 26152,
+      "total": 38589,
+      "parameters": 370491,
+      "train_seconds": 31.791742086410522,
+      "score_seconds": 6.974682092666626
+    }
+  ],
+  "ablation": [
+    {
+      "fold": 0,
+      "kind": "mean",
+      "correct": 37709,
+      "total": 51088,
+      "parameters": 370491,
+      "train_seconds": 30.707008838653564,
+      "score_seconds": 8.365026473999023
+    },
+    {
+      "fold": 0,
+      "kind": "nogate",
+      "correct": 37522,
+      "total": 51088,
+      "parameters": 370491,
+      "train_seconds": 28.665412187576294,
+      "score_seconds": 7.937954902648926
+    },
+    {
+      "fold": 0,
+      "kind": "fixed",
+      "correct": 35633,
+      "total": 51088,
+      "parameters": 370491,
+      "train_seconds": 29.302572011947632,
+      "score_seconds": 8.572653770446777
+    },
+    {
+      "fold": 1,
+      "kind": "mean",
+      "correct": 30401,
+      "total": 43118,
+      "parameters": 370491,
+      "train_seconds": 29.250059127807617,
+      "score_seconds": 8.550061702728271
+    },
+    {
+      "fold": 1,
+      "kind": "nogate",
+      "correct": 30332,
+      "total": 43118,
+      "parameters": 370491,
+      "train_seconds": 28.750762939453125,
+      "score_seconds": 8.006435632705688
+    },
+    {
+      "fold": 1,
+      "kind": "fixed",
+      "correct": 29332,
+      "total": 43118,
+      "parameters": 370491,
+      "train_seconds": 28.160508394241333,
+      "score_seconds": 7.889047622680664
+    },
+    {
+      "fold": 2,
+      "kind": "mean",
+      "correct": 16579,
+      "total": 24423,
+      "parameters": 370491,
+      "train_seconds": 33.83891320228577,
+      "score_seconds": 4.246881723403931
+    },
+    {
+      "fold": 2,
+      "kind": "nogate",
+      "correct": 16575,
+      "total": 24423,
+      "parameters": 370491,
+      "train_seconds": 33.584938049316406,
+      "score_seconds": 4.45691704750061
+    },
+    {
+      "fold": 2,
+      "kind": "fixed",
+      "correct": 15955,
+      "total": 24423,
+      "parameters": 370491,
+      "train_seconds": 33.908751010894775,
+      "score_seconds": 5.0727152824401855
+    },
+    {
+      "fold": 3,
+      "kind": "mean",
+      "correct": 26115,
+      "total": 38589,
+      "parameters": 370491,
+      "train_seconds": 30.63159489631653,
+      "score_seconds": 6.921119689941406
+    },
+    {
+      "fold": 3,
+      "kind": "nogate",
+      "correct": 26025,
+      "total": 38589,
+      "parameters": 370491,
+      "train_seconds": 30.902231454849243,
+      "score_seconds": 6.549219608306885
+    },
+    {
+      "fold": 3,
+      "kind": "fixed",
+      "correct": 25380,
+      "total": 38589,
+      "parameters": 370491,
+      "train_seconds": 30.71134042739868,
+      "score_seconds": 6.586563587188721
+    }
+  ],
+  "checkpoint": [
+    {
+      "fold": 0,
+      "kind": "fastgraph",
+      "correct": 37750,
+      "total": 51088,
+      "parameters": 370491,
+      "train_seconds": 32.15461850166321,
+      "score_seconds": 12.568559885025024
+    },
+    {
+      "fold": 1,
+      "kind": "fastgraph",
+      "correct": 30415,
+      "total": 43118,
+      "parameters": 370491,
+      "train_seconds": 28.895024061203003,
+      "score_seconds": 9.7583749294281
+    },
+    {
+      "fold": 2,
+      "kind": "fastgraph",
+      "correct": 16613,
+      "total": 24423,
+      "parameters": 370491,
+      "train_seconds": 34.93237614631653,
+      "score_seconds": 5.511077642440796
+    },
+    {
+      "fold": 3,
+      "kind": "fastgraph",
+      "correct": 26113,
+      "total": 38589,
+      "parameters": 370491,
+      "train_seconds": 31.70244789123535,
+      "score_seconds": 7.875654458999634
+    }
+  ]
+}
