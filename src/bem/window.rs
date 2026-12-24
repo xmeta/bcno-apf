@@ -5,6 +5,7 @@
 //! that depend only on the interval to the last note and to the one before it.
 //! The network is evaluated once per note, before the search.
 use super::history::{colours, step, Source, MAX_COST, STEPS, UNITS};
+use super::packed::Line;
 use super::Clock;
 use crate::Note;
 
@@ -50,7 +51,7 @@ pub struct Window {
     triple: Vec<i16>,
 }
 
-const SHAPES: [(usize, usize); 3] = [(INPUTS, WIDE), (WIDE, NARROW), (NARROW, OUTPUTS)];
+pub(super) const SHAPES: [(usize, usize); 3] = [(INPUTS, WIDE), (WIDE, NARROW), (NARROW, OUTPUTS)];
 pub(super) const PAIR: usize = 2 * STEPS * 4 * 25;
 pub(super) const TRIPLE: usize = STEPS * 125;
 
@@ -150,17 +151,8 @@ impl Window {
     }
 
     /// Lines after the format name: weights and bias of each layer, then the tables.
-    pub(super) fn decode<'a>(mut lines: impl Iterator<Item = &'a str>) -> Option<Self> {
-        let mut row = |len: usize| -> Option<Vec<f32>> {
-            let values: Vec<f32> = lines
-                .next()?
-                .split(' ')
-                .map(|v| v.parse().ok())
-                .collect::<Option<_>>()?;
-            // The bound keeps every sum in the network finite.
-            let bounded = values.iter().all(|v| v.abs() <= 1000.);
-            (values.len() == len && bounded).then_some(values)
-        };
+    pub(super) fn decode<'a>(mut lines: impl Iterator<Item = Line<'a>>) -> Option<Self> {
+        let mut row = |len: usize| super::recurrent::row(&mut lines, len);
         let mut layer = |(from, to): (usize, usize)| {
             Some(Layer {
                 weights: row(from * to)?,
@@ -200,7 +192,7 @@ mod tests {
             row.join(" ")
         });
         let text: Vec<_> = std::iter::once(FORMAT.to_string()).chain(rows).collect();
-        Learned::decode(&text.join("\n")).unwrap()
+        Learned::decode(text.join("\n").as_bytes()).unwrap()
     }
 
     // The quantized objective is minimized exactly, whatever the pins, tempo

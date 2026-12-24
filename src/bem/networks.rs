@@ -8,6 +8,7 @@ use super::kernel::{
     add_relations, add_weighted, gated, gelu_all, multiply, normalize, rows, swish_all, weigh,
     Blocks, LANES,
 };
+use super::packed::Line;
 use super::recurrent::{
     allow, costs, filled, row, threads, Chain, Dense, Member, Sizes, CHAIN_FIXED, CHAIN_PER_NOTE,
     MAX_MEMORY, MAX_THREADS,
@@ -20,6 +21,7 @@ use std::sync::Mutex;
 
 pub(super) const FORMAT: &str = "BEM-1-networks-v1";
 const MAX_NETWORKS: usize = 8;
+const MAX_LAYERS: usize = 16;
 /// Inputs for each note of the other hand that is described, and how many are:
 /// the last two attacked by the time of a note, and the next two.
 const BESIDE: usize = 5;
@@ -106,7 +108,7 @@ struct Norm {
 }
 
 impl Norm {
-    fn decode<'a>(lines: &mut impl Iterator<Item = &'a str>, width: usize) -> Option<Self> {
+    fn decode<'a>(lines: &mut impl Iterator<Item = Line<'a>>, width: usize) -> Option<Self> {
         Some(Self {
             scale: row(lines, width)?,
             shift: row(lines, width)?,
@@ -151,7 +153,7 @@ fn apart(clock: &Clock, from: i32, to: i32) -> i64 {
 }
 
 impl Block {
-    fn decode<'a>(lines: &mut impl Iterator<Item = &'a str>, width: usize) -> Option<Self> {
+    fn decode<'a>(lines: &mut impl Iterator<Item = Line<'a>>, width: usize) -> Option<Self> {
         Some(Self {
             attend_norm: Norm::decode(lines, width)?,
             ask: Dense::decode(lines, width, 3 * width)?,
@@ -309,12 +311,12 @@ fn add(x: &mut [f32], more: &[f32]) {
 
 impl Mixed {
     fn decode<'a>(
-        lines: &mut impl Iterator<Item = &'a str>,
+        lines: &mut impl Iterator<Item = Line<'a>>,
         [width, layers, heads]: [usize; 3],
         inputs: usize,
     ) -> Option<Self> {
         let valid = (1..=512).contains(&width)
-            && (1..=16).contains(&layers)
+            && (1..=MAX_LAYERS).contains(&layers)
             && (1..=16).contains(&heads)
             && width % heads == 0;
         if !valid {
@@ -520,13 +522,16 @@ impl Network {
             ("mixed", &[_, layers, _]) => (10, layers, 22),
             _ => return None,
         };
+        if layers > MAX_LAYERS {
+            return None;
+        }
         // The two tables of the chain.
         layers.checked_mul(each)?.checked_add(around + 2)
     }
 
     /// The first line, then the weights and the two tables of the chain.
-    fn decode<'a>(lines: &mut impl Iterator<Item = &'a str>) -> Option<Self> {
-        let (kind, sizes, beside) = Self::header(lines.next()?)?;
+    fn decode<'a>(lines: &mut impl Iterator<Item = Line<'a>>) -> Option<Self> {
+        let (kind, sizes, beside) = Self::header(lines.next()?.text()?)?;
         let inputs = Self::inputs(beside);
         let body = match (kind, &sizes[..]) {
             ("lstm", &[hidden, layers]) => {
@@ -646,8 +651,8 @@ impl Networks {
     }
 
     /// Lines after the format name: the number of networks, then each of them.
-    pub(super) fn decode<'a>(mut lines: impl Iterator<Item = &'a str>) -> Option<Self> {
-        let count: usize = lines.next()?.parse().ok()?;
+    pub(super) fn decode<'a>(mut lines: impl Iterator<Item = Line<'a>>) -> Option<Self> {
+        let count: usize = lines.next()?.text()?.parse().ok()?;
         if !(1..=MAX_NETWORKS).contains(&count) {
             return None;
         }
@@ -656,13 +661,13 @@ impl Networks {
         for _ in 0..count {
             let first = lines.next()?;
             let mut part = vec![first];
-            part.extend(lines.by_ref().take(Network::lines(first)?));
+            part.extend(lines.by_ref().take(Network::lines(first.text()?)?));
             parts.push(part);
         }
         if lines.next().is_some() {
             return None;
         }
-        let read = |part: Vec<&str>| Network::decode(&mut part.into_iter());
+        let read = |part: Vec<Line>| Network::decode(&mut part.into_iter());
         if count == 1 || std::thread::available_parallelism().map_or(1, |n| n.get()) == 1 {
             return parts.into_iter().map(read).collect::<Option<_>>().map(Self);
         }
@@ -699,7 +704,7 @@ mod tests {
             .chain([2 * OUTPUTS, OUTPUTS])
             .map(|len| vec!["0"; len].join(" "))
             .collect();
-        let member = Member::decode(&mut lines.iter().map(String::as_str), &small).unwrap();
+        let member = Member::decode(&mut lines.iter().map(|l| Line::Text(l)), &small).unwrap();
         Network {
             body: Body::Lstm(
                 Sizes::new(1, hidden, layers, INPUTS, OUTPUTS).unwrap(),
@@ -765,7 +770,7 @@ mod tests {
     #[test]
     fn files_are_split_between_their_networks() {
         let all: Vec<String> = [vec!["2".into()], lines("lstm"), lines("mixed")].concat();
-        let decode = |lines: &[String]| Networks::decode(lines.iter().map(String::as_str));
+        let decode = |lines: &[String]| Networks::decode(lines.iter().map(|l| Line::Text(l)));
         let networks = decode(&all).unwrap();
         assert!(matches!(networks.0[0].body, Body::Lstm(..)));
         assert!(matches!(networks.0[1].body, Body::Mixed(..)));
@@ -793,7 +798,7 @@ mod tests {
         let pins = vec![None; notes.len()];
         for (kind, width, heads) in [("lstm", 128, 1), ("mixed", 128, 8), ("mixed", 12, 3)] {
             let lines = sized_lines(kind, width, heads);
-            let network = Network::decode(&mut lines.iter().map(String::as_str)).unwrap();
+            let network = Network::decode(&mut lines.iter().map(|l| Line::Text(l))).unwrap();
             let (mut first, mut fusing) = (None, None);
             super::super::kernel::levels::each(|name, fused| {
                 // One thread: others would not use the instructions under test.
@@ -836,7 +841,7 @@ mod tests {
             ("mixed", 128, 8),
         ] {
             let lines = sized_lines(kind, width, heads);
-            let network = Network::decode(&mut lines.iter().map(String::as_str)).unwrap();
+            let network = Network::decode(&mut lines.iter().map(|l| Line::Text(l))).unwrap();
             // Around the sizes of a window, its stride and a block of gates.
             for size in [1, 31, 32, 33, 127, 128, 129, 255, 256, 257, 3000] {
                 let notes = spread(size);
@@ -893,7 +898,7 @@ mod tests {
         };
         let read = |kind: &str, width, heads| {
             let lines = sized_lines(kind, width, heads);
-            Network::decode(&mut lines.iter().map(String::as_str)).unwrap()
+            Network::decode(&mut lines.iter().map(|l| Line::Text(l))).unwrap()
         };
         let pair = Networks(vec![read("lstm", 128, 1), read("mixed", 128, 8)]);
         // The last size keeps all threads that are counted busy.
@@ -923,6 +928,31 @@ mod tests {
     }
 
     #[test]
+    fn packed_files_hold_the_same_networks() {
+        use super::super::history::{pack_model, Learned};
+        let first = [FORMAT.to_string(), "2".into()];
+        let text = [first.to_vec(), lines("lstm"), lines("mixed")]
+            .concat()
+            .join("\n")
+            // Some negative zeros, which a comparison takes for zeros.
+            .replace(" 0.1", " -0.0000000");
+        let packed = pack_model(&text).unwrap();
+        let model = Learned::decode(text.as_bytes()).unwrap();
+        let unpacked = Learned::decode(&packed).unwrap();
+        // The text of a number tells all its bits, also the sign of zero.
+        assert_eq!(format!("{unpacked:?}"), format!("{model:?}"));
+        assert!(packed.len() < text.len());
+        // Damage, numbers that are no model, and a file that is packed already.
+        assert_eq!(Learned::decode(&packed[..packed.len() - 1]), None);
+        let mut bad = packed.clone();
+        let last = bad.len() - 4;
+        bad[last..].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert_eq!(Learned::decode(&bad), None);
+        assert_eq!(pack_model(&text[..text.len() / 2]), None);
+        assert_eq!(pack_model("BEM-1-packed-v1\n"), None);
+    }
+
+    #[test]
     fn threads_do_not_change_the_result() {
         let hand = |from: i32| -> Vec<Note> {
             (0..700)
@@ -940,7 +970,7 @@ mod tests {
         };
         for kind in ["lstm", "mixed"] {
             let lines = lines(kind);
-            let network = Network::decode(&mut lines.iter().map(String::as_str)).unwrap();
+            let network = Network::decode(&mut lines.iter().map(|l| Line::Text(l))).unwrap();
             let pins = vec![None; notes.len()];
             let run = |threads| network.marginals(&notes, &other, &pins, &clock, threads);
             let alone = run(1).unwrap();
@@ -953,7 +983,7 @@ mod tests {
     #[test]
     fn relations_match_their_tables() {
         let lines = lines("mixed");
-        let network = Network::decode(&mut lines.iter().map(String::as_str)).unwrap();
+        let network = Network::decode(&mut lines.iter().map(|l| Line::Text(l))).unwrap();
         let Body::Mixed(mixed) = &network.body else {
             unreachable!()
         };

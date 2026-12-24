@@ -37,6 +37,8 @@ bcno-apf train-history MODEL SCORE1.xml [SCORE2.xml ...] | --score-list FILE
   手の制約を満たす運指がない場合は制約を緩めて出力。--strict でエラーにする。
   --relaxation-report は緩めた音（早く離す時刻、開きの超過）を JSON で書き出す。
   既定は厳密探索。--beam N で探索幅を制限。出力先は新規ファイル。
+bcno-apf pack-model INPUT.model OUTPUT.model
+  テキスト形式のニューラルネットを、読み込みの速いバイナリ形式に変換する（運指は同じ）。
 bcno-apf bench    合成データのベンチマーク";
 
 pub fn run() -> Result<()> {
@@ -85,6 +87,12 @@ pub fn run() -> Result<()> {
             }
         }
         return midi::export_timeline(&args[1], &args[2], repair, tempo_map);
+    }
+    if args[0] == "pack-model" {
+        return match &args[1..] {
+            [input, output] => pack_model(input, output),
+            _ => Err("pack-model INPUT.model OUTPUT.model".into()),
+        };
     }
     if args[0] == "train-crf" {
         return train_crf(&args[1..]);
@@ -1687,7 +1695,7 @@ fn load_weights(file: &str) -> Result<bem::Features> {
     Ok(w)
 }
 
-fn read_model(file: &str, limit: usize) -> Result<String> {
+fn read_model(file: &str, limit: usize) -> Result<Vec<u8>> {
     use std::io::Read;
     let input = fs::File::open(file).map_err(|e| format!("{file}: {e}"))?;
     // One allocation for the usual file; pipes and the like report no length.
@@ -1700,20 +1708,34 @@ fn read_model(file: &str, limit: usize) -> Result<String> {
     if bytes.len() > limit {
         return Err(format!("{file}: model exceeds {limit} bytes"));
     }
-    String::from_utf8(bytes).map_err(|e| format!("{file}: {e}"))
+    Ok(bytes)
+}
+
+fn read_text_model(file: &str, limit: usize) -> Result<String> {
+    String::from_utf8(read_model(file, limit)?).map_err(|e| format!("{file}: {e}"))
+}
+
+/// Write a text model with networks in the binary form.
+fn pack_model(input: &str, output: &str) -> Result<()> {
+    let text = read_text_model(input, bem::history::MAX_BYTES)?;
+    let packed = bem::history::pack_model(&text)
+        .ok_or_else(|| format!("{input}: テキスト形式のニューラルネットではありません"))?;
+    write_new_atomic(output, &packed)?;
+    println!("{} バイト → {} バイト: {output}", text.len(), packed.len());
+    Ok(())
 }
 
 fn load_history(file: &str) -> Result<&'static bem::history::Learned> {
-    let text = read_model(file, bem::history::MAX_BYTES)?;
-    let model = bem::history::Learned::decode(&text)
+    let bytes = read_model(file, bem::history::MAX_BYTES)?;
+    let model = bem::history::Learned::decode(&bytes)
         .ok_or_else(|| format!("{file}: invalid history model"))?;
     // One model per process, kept until exit.
     Ok(Box::leak(Box::new(model)))
 }
 
 fn load_hands(file: &str) -> Result<bem::hands::Hands> {
-    let text = read_model(file, bem::history::MAX_BYTES)?;
-    bem::hands::Hands::decode(&text).ok_or_else(|| format!("{file}: invalid hand model"))
+    let bytes = read_model(file, bem::history::MAX_BYTES)?;
+    bem::hands::Hands::decode(&bytes).ok_or_else(|| format!("{file}: invalid hand model"))
 }
 
 // Bounds training time; memory is bounded by the largest single score.
@@ -1782,7 +1804,7 @@ fn read_score_list(file: &str) -> Result<Vec<String>> {
 }
 
 fn load_context_model(file: &str) -> Result<bem::context::ContextWeights> {
-    let text = read_model(file, bem::context::MODEL_MAX_BYTES)?;
+    let text = read_text_model(file, bem::context::MODEL_MAX_BYTES)?;
     bem::context::decode_model(&text).map_err(|e| format!("{file}: {e}"))
 }
 

@@ -91,6 +91,30 @@ impl Potentials<'_> {
     }
 }
 
+/// The packed form of a text file with networks, for the fingers or the hands.
+/// None if it is no such file, or if the packed form would not give the same
+/// networks.
+pub fn pack_model(text: &str) -> Option<Vec<u8>> {
+    use super::hands::Hands;
+    use super::packed::{holds, pack};
+    // The text is read first: only a model has a bounded number of lines.
+    let (packed, same) = match Learned::decode(text.as_bytes()) {
+        Some(Learned::History(_)) => return None,
+        Some(model) => {
+            let packed = pack(text)?;
+            let same = Learned::decode(&packed)? == model;
+            (packed, same)
+        }
+        None => {
+            let model = Hands::decode(text.as_bytes())?;
+            let packed = pack(text)?;
+            let same = Hands::decode(&packed)? == model;
+            (packed, same)
+        }
+    };
+    (same && holds(&packed, text)).then_some(packed)
+}
+
 /// A model file for `--history-model`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Learned {
@@ -100,15 +124,16 @@ pub enum Learned {
     Networks(super::networks::Networks),
 }
 impl Learned {
-    pub fn decode(text: &str) -> Option<Self> {
-        let mut lines = text.lines();
-        match lines.next()? {
+    /// A file of text or, for networks, packed by `pack_model`.
+    pub fn decode(file: &[u8]) -> Option<Self> {
+        let mut lines = super::packed::Lines::new(file)?;
+        match lines.next()?.text()? {
             super::window::FORMAT => super::window::Window::decode(lines).map(Self::Window),
             super::recurrent::FORMAT => {
                 super::recurrent::Recurrent::decode(lines).map(Self::Recurrent)
             }
             super::networks::FORMAT => super::networks::Networks::decode(lines).map(Self::Networks),
-            _ => History::decode(text).map(Self::History),
+            _ => History::decode(std::str::from_utf8(file).ok()?).map(Self::History),
         }
     }
 

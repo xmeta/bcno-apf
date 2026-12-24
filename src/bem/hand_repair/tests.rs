@@ -8,7 +8,7 @@ fn hand_model(bias: &str) -> Hands {
     let mut rows = vec!["BEM-1-hands-v1".into(), "1 1 1".into()];
     rows.extend([zeros(98*96), zeros(96), zeros(96*4), zeros(4), zeros(4),
                  zeros(96*4), zeros(4), zeros(4), zeros(2), bias.into()]);
-    Hands::decode(&rows.join("\n")).unwrap()
+    Hands::decode(rows.join("\n").as_bytes()).unwrap()
 }
 fn cross_model() -> Learned {
     // A minimal, opaque coefficient fixture with one opposite-side feature.
@@ -19,7 +19,7 @@ fn cross_model() -> Learned {
     rows.extend([row(&inner), zeros(96), row(&forward), zeros(4), row(&[4., -4., 0., 4.]),
         zeros(96*4), zeros(4), zeros(4), row(&output), zeros(30), zeros(2*49*4*25),
         zeros(49*125)]);
-    Learned::decode(&rows.join("\n")).unwrap()
+    Learned::decode(rows.join("\n").as_bytes()).unwrap()
 }
 fn clock() -> Clock {
     let mut c = Clock { divisions: 480, ..Clock::default() };

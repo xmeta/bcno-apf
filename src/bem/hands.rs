@@ -4,6 +4,7 @@
 //! onset, then pitch order and give the log-odds that the left hand plays each.
 //! Attacks that one hand could not strike are then split again, at the least
 //! loss of log-odds. The fingers are solved afterwards, hand by hand.
+use super::packed::Lines;
 use super::recurrent::{check, threads, Member, Sizes};
 use super::window::{inputs, times};
 use super::Clock;
@@ -93,12 +94,12 @@ impl Hands {
 
     /// The format name, the numbers of networks, hidden units and layers, then
     /// the weights of each network.
-    pub fn decode(text: &str) -> Option<Self> {
-        let mut lines = text.lines();
-        if lines.next()? != FORMAT {
+    pub fn decode(file: &[u8]) -> Option<Self> {
+        let mut lines = Lines::new(file)?;
+        if lines.next()?.text()? != FORMAT {
             return None;
         }
-        let sizes = Sizes::decode(lines.next()?, 1)?;
+        let sizes = Sizes::decode(lines.next()?.text()?, 1)?;
         let members = (0..sizes.members)
             .map(|_| Member::decode(&mut lines, &sizes))
             .collect::<Option<_>>()?;
@@ -160,7 +161,7 @@ mod raw_logits_panel {
                 rows.extend([zeros(98*96),zeros(96),zeros(96*4),zeros(4),zeros(4),
                              zeros(96*4),zeros(4),zeros(4),zeros(2),b.into()]);
             }
-            let model=Hands::decode(&rows.join("\n")).unwrap();
+            let model=Hands::decode(rows.join("\n").as_bytes()).unwrap();
             let clock=Clock {divisions:480,..Clock::default()};
             let notes=(0..6).map(|i| Note {p: 50+i,on:0,off:1}).collect::<Vec<_>>();
             // Frozen legacy body, no extra model or new assign in the comparison.
