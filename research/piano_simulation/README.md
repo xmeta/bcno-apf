@@ -4,7 +4,7 @@ For #227. One right hand moved only by muscles strikes one piano key in MuJoCo. 
 
 **Not validated against people.** The checks below show that the equations are solved correctly and how much the result depends on uncertain numbers. They do not show that the model moves, tires or loads its joints like a pianist.
 
-There are two models. The hand on a fixed elbow (`model.py`) is the diagnostic pilot of #227, so conclusions about effort stop at the elbow there. The seated whole body (`body.py`) has both arms, trunk, pelvis, legs, bench and floor. `body_piano.py` puts keys in front of it. Pedals are missing. See [Whole body](#whole-body).
+There are two models. The hand on a fixed elbow (`model.py`) is the diagnostic pilot of #227, so conclusions about effort stop at the elbow there. The seated whole body (`body.py`) has both arms, trunk, pelvis, legs, bench and floor. `body_piano.py` puts keys in front of it. `pedal.py` adds the damper pedal; the other two pedals are missing. See [Whole body](#whole-body).
 
 ## Run
 
@@ -16,7 +16,7 @@ pip install -r requirements.txt
 python -m unittest test_piano_simulation test_keyboard    # about 10 s
 python validate.py                           # about 30 s on 4 cores, writes reference/validation.json
 python make_reference.py                     # writes reference/stroke.json
-python -m unittest test_body test_body_piano  # about 2 min
+python -m unittest test_body test_body_piano test_pedal  # about 2 min
 python validate_body.py                      # about 10 s, writes reference/body.json
 ```
 
@@ -209,7 +209,28 @@ The thumb is the weak spot: 15 to 18 ms late and too slow. What made several fin
 - The finger comes down on the key before it takes it along, and the plan includes the force to accelerate the key. With its hammer a key is heavier than a finger, and one that is hit in flight stops the finger. This also cured the wrong key in the fast leap.
 - Joint ranges hold while the hand is spread over its keys. In a hand whose thumb plays, the longer fingers reach further into the keys (`INTO_WITH_THUMB`, assumed).
 
-This shows that the model can play while it balances. It says nothing yet about good technique: which joints move is our choice (`FROM_THE_FINGER`, `FROM_THE_ARM`), the trunk only holds still, and holding idle fingers up costs effort that a pianist may not spend. Passing the thumb under has not been tried, and there are no pedals yet.
+This shows that the model can play while it balances. It says nothing yet about good technique: which joints move is our choice (`FROM_THE_FINGER`, `FROM_THE_ARM`), the trunk only holds still, and holding idle fingers up costs effort that a pianist may not spend. Passing the thumb under has not been tried.
+
+**Damper pedal.** With `pedal=DamperPedal()` the right foot stands with its heel on the floor and its ball over the pedal. The ankle and the rest of the leg press it with muscles, while the other foot and the bench carry the body.
+
+```python
+from pedal import DamperPedal, Press
+piano = BodyPiano((Place("r", 1, 72), Place("r", 3, 76), Place("r", 5, 79)), pedal=DamperPedal())
+chord = {i: [Stroke(3, t, 0.25, hold=0.25, up=0.08) for t in (0.3, 0.95)] for i in range(3)}
+Performer(piano, piano.ready(), chord, 1.3, pedal=[Press(0.42, 0.95, move=0.12)]).play()
+piano.pedal.events
+```
+
+The triad sounds twice, and the pedal joins the two: the dampers leave the strings at 0.438 s (wanted 0.420), after the first chord, and come back at 0.951 s (wanted 0.950), with the second one. No wrong key sounds.
+
+| Pedal value | Used | Range | Basis |
+| --- | --- | --- | --- |
+| Height above the floor | 65 mm | 46 to 87 mm | nine pianos, a technician's measurements |
+| Travel | 22 mm | 20.6 to 24.6 mm | the same |
+| Force at the bottom | 40 N | 30 to 60 N | measured 25 mm from the end, player piano builder |
+| Force at rest, friction, mass, damping, lever, width, place | see `pedal.json` | see there | assumed |
+
+The sources are a forum and a builder's web page, not a standard or a paper. Dampers are simply on or off; half pedal is not modelled, nor are sound, the soft pedal and the sostenuto pedal. The foot has no shoe, and since its contact shape is two rods with a gap, the end of the pedal is wider for the contact than it is drawn.
 
 Settling matters. Pulled back for ever to a computed posture that the bench does not quite allow, the model kept its hip flexors at 0.85 and spent almost three times the effort of sitting (5.0 instead of 1.8).
 
@@ -223,4 +244,6 @@ With other jobs on the machine, set `OMP_NUM_THREADS=1`; the matrices are small 
 - Gillespie, [thesis, chapter 3](https://public.websites.umich.edu/~brentg/Publications/Thesis/Chapter3.pdf) (citing Dijksterhuis for the key's mass)
 - Somma, Roudet, Fabre 2024, [Pianist-controlled engaged mass](https://doi.org/10.1051/aacus/2024063)
 - DIN 8996, January 1985, Klaviatur für Pianos und Flügel, sections 1 to 3, read from a scan
+- F. Gadd, [Sustain pedal height and travel](https://my.ptg.org/discussion/sustain-pedal-height-and-travel), Piano Technicians Guild forum
+- G.-W. Raes, [Player piano pedal robot](https://www.logosfoundation.org/instrum_gwr/pedal.html), Logos Foundation
 - Zatsiorsky, Li, Latash 2000, [Enslaving effects in multi-finger force production](https://pure.psu.edu/en/publications/enslaving-effects-in-multi-finger-force-production/)

@@ -1,0 +1,16 @@
+{
+  "comment": "SI units. Right (damper) pedal of a grand piano. Same fields as parameters.json. Depths and forces hold where the foot presses, `load_inset` behind the front end.",
+  "height": {"value": 0.065, "low": 0.046, "high": 0.087, "unit": "m", "basis": "literature", "source": "Resting top above the floor. low and high: range over nine pianos, F. Gadd, Piano Technicians Guild forum, 'Sustain pedal height and travel'; value: about their middle."},
+  "travel": {"value": 0.022, "low": 0.0206, "high": 0.0246, "unit": "m", "basis": "literature", "source": "Same post: 0.81 in, at the low end of nine pianos, and 0.97 in for an instructor's preferred piano."},
+  "force_at_bottom": {"value": 40.0, "low": 30.0, "high": 60.0, "unit": "N", "basis": "literature", "source": "Force needed for the damper pedal, 25 mm from the front end: below 30 N in light actions, 50 N on a Kawai baby grand, up to 60 N. G.-W. Raes, Logos Foundation, player piano pedal robot. That it is reached only at the bottom is our reading."},
+  "force_at_rest": {"value": 15.0, "low": 5.0, "high": 30.0, "unit": "N", "basis": "assumed", "source": "Force at which the pedal starts to sink. No measurement found."},
+  "friction": {"value": 2.0, "low": 0.0, "high": 6.0, "unit": "N", "basis": "assumed", "source": "No measurement found."},
+  "damping": {"value": 10.0, "low": 0.0, "high": 50.0, "unit": "N s/m", "basis": "assumed", "source": "No measurement found."},
+  "mass": {"value": 1.0, "low": 0.3, "high": 3.0, "unit": "kg", "basis": "assumed", "source": "Pedal, trapwork and dampers, referred to the foot. No measurement found."},
+  "lift_depth": {"value": 0.010, "low": 0.005, "high": 0.015, "unit": "m", "basis": "assumed", "source": "Depth at which the dampers count as off the strings. Real dampers leave gradually (half pedal), which is not modelled."},
+  "load_inset": {"value": 0.025, "low": 0.015, "high": 0.04, "unit": "m", "basis": "literature", "source": "Where Raes measured the force."},
+  "lever": {"value": 0.25, "low": 0.18, "high": 0.35, "unit": "m", "basis": "assumed", "source": "Front end to pivot."},
+  "width": {"value": 0.05, "low": 0.04, "high": 0.06, "unit": "m", "basis": "assumed", "source": "Width of the front part."},
+  "aside": {"value": 0.07, "low": 0.05, "high": 0.09, "unit": "m", "basis": "assumed", "source": "From the middle of the keyboard to the right."},
+  "setback": {"value": 0.15, "low": 0.0, "high": 0.2, "unit": "m", "basis": "assumed", "source": "Front end behind the front edge of the white keys, seen from the player. Pianists shift the bench to suit."}
+}
