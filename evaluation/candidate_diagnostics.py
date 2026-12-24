@@ -3,7 +3,49 @@ import argparse
 import csv
 import json
 import math
+from bisect import bisect_left, bisect_right
 from pathlib import Path
+
+
+def _match(group, onset, tolerance):
+    """Find and consume nearest row; retain CSV-order greedy matching."""
+    if isinstance(group, dict):
+        # Legacy fallback for other numeric types and malformed direct calls.
+        distance, idx = min(((abs(t - onset), i) for i, t in group.items()),
+                            default=(math.inf, None))
+        if distance <= tolerance:
+            del group[idx]
+            return idx
+        return None
+    k = bisect_left(group, (onset, -1))
+    left, right = k - 1, k
+    distance = min(abs(group[j][0] - onset)
+                   for j in (left, right) if 0 <= j < len(group)) if group else math.inf
+    if distance > tolerance:
+        return None
+    best = None
+    # Equal rounded distances can span distinct timestamps as well as
+    # duplicate onsets. Scan both equal-distance runs for the earliest row.
+    while left >= 0 and abs(group[left][0] - onset) == distance:
+        first = bisect_left(group, (group[left][0], -1), 0, left + 1)
+        entry = (group[first][1], first)
+        best = entry if best is None else min(best, entry)
+        left = first - 1
+    while right < len(group) and abs(group[right][0] - onset) == distance:
+        entry = (group[right][1], right)
+        best = entry if best is None else min(best, entry)
+        right = bisect_right(group, (group[right][0], math.inf), right)
+    idx, position = best
+    group.pop(position)
+    return idx
+
+
+def _indexed(group):
+    """Sort only ordinary finite JSON numbers; preserve other input semantics."""
+    if all((type(t) is float and math.isfinite(t))
+           or (type(t) is int and abs(t) <= 2**53) for t in group.values()):
+        return sorted((t, i) for i, t in group.items())
+    return group
 
 
 def evaluate(result, timeline, references, tolerance_ms=10):
@@ -41,13 +83,13 @@ def evaluate(result, timeline, references, tolerance_ms=10):
         onset = float(r["onset"])
         if not math.isfinite(onset):
             raise ValueError("invalid reference onset")
-        group = by_pitch.get(int(r["pitch"]), {})
-        # CSV order, nearest unused onset of this pitch; earlier MIDI row wins ties.
-        distance, idx = min(((abs(t - onset), i) for i, t in group.items()),
-                            default=(math.inf, None))
-        found = distance <= tolerance_ms / 1000
-        if found:
-            del group[idx]
+        pitch = int(r["pitch"])
+        group = by_pitch.get(pitch, [])
+        if isinstance(group, dict):
+            group = _indexed(group)
+            by_pitch[pitch] = group
+        idx = _match(group, onset, tolerance_ms / 1000)
+        found = idx is not None
         if not r["hand"] or not r["finger"]:
             continue
         truth = {"L": -1, "R": 1}[r["hand"]] * int(r["finger"])
