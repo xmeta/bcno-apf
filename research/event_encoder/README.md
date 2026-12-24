@@ -33,6 +33,23 @@ PianoVAM v1.2 training-role subset: 30 recordings, 13 work groups, 201932 notes,
 
 Per-fold counts and timings are in [aggregate.json](aggregate.json). Checkpoint score timing includes reload and a representative-recording parity check, so is not directly comparable. Ablations retain unused parameters.
 
+## Mathematical formulation
+
+For note embeddings h_i and onset event g(i), define a_i = sigmoid(w^T h_i + b) and z_j = sum_{i:g(i)=j} a_i h_i / sum_{i:g(i)=j} a_i over valid notes. Event attention transforms z into u using relative pitch, time and overlap features. The output is LayerNorm(h_i + sigmoid(W[h_i;u_g(i)] + c) elementwise-multiplied by u_g(i)). The event representation uses minimum onset, maximum offset and floored mean pitch. Padding is masked. With N notes and E events, coarse dense attention has O(E^2) pair count rather than O(N^2); E <= N, so no asymptotic gain is guaranteed for monophony. This is not a measured runtime bound.
+
+## Paired uncertainty analysis
+
+Resample the 13 work groups with replacement, 10000 draws, NumPy RNG seed 42. Each draw computes the difference in pooled label agreement, weighting by known label counts. Percentile intervals are descriptive, not adjusted for model selection or multiple comparisons.
+
+| Comparator | Difference (pp) | 95% interval (pp) | Improved works |
+|---|---:|---:|---:|
+| lstm | 3.778 | [2.626, 4.909] | 13/13 |
+| graph | 2.713 | [1.556, 3.792] | 12/13 |
+| mixed | 2.797 | [1.858, 3.841] | 12/13 |
+| mean | 0.039 | [-0.026, 0.103] | 10/13 |
+| nogate | 0.261 | [0.103, 0.432] | 10/13 |
+| fixed | 2.904 | [1.814, 4.169] | 13/13 |
+
 ## Interpretation and limitations
 
 Fixed four-note pooling loses about 2.90 percentage points versus event pooling; mean pooling loses 0.039 and removing the gate loses 0.261. This supports event grouping, but does not establish mean-pooling noninferiority. Two seeds are insufficient to characterize training variance. CUDA scatter operations may be nondeterministic. The prototype layers argument does not control its fixed two-stage depth. Automatic labels are not independent human judgments. Development model selection introduces optimism. No peak memory measurement, constrained decoding result for the event model, or WASM result is available. The baseline process returned exit 1 despite complete saved results; cause unknown.
