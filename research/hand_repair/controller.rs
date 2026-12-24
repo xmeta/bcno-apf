@@ -3,6 +3,7 @@ mod hand_loss;
 mod geometry;
 mod fixtures;
 mod adapter;
+mod preflight;
 #[cfg(not(test))]
 mod locked_replay;
 #[cfg(not(test))]
@@ -23,7 +24,7 @@ struct Limits { states:usize, transitions:u64, candidates:usize, queue:usize, in
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 enum Status { Preserved, Optimal, FeasibleUnproven, Infeasible, Limit, Invalid, Allocation }
 #[derive(Debug)]
-struct Report { status:Status, best:Option<(Loss,Vec<bool>)>, used:u64, attempts:usize, state_peak:usize, queue_peak:usize, index_peak:usize }
+struct Report { status:Status, best:Option<(Loss,Vec<bool>)>, used:u64, attempts:usize, state_peak:usize, queue_peak:usize, index_peak:usize, screen_trials:u64, screen_snapshots:u64, obstruction:Option<preflight::Obstruction> }
 fn validate(rows:&[Row],lim:Limits)->bool {
     if rows.len()>100_000 || lim.states==0 || lim.states>100_000
         || lim.transitions==0 || lim.transitions>100_000_000
@@ -58,8 +59,11 @@ fn check(rows:&[Row],hands:&[bool],buf:&mut [Vec<ProofNote>;2],lim:Limits,budget
     }
     Decision::Feasible
 }
-fn repair(rows:&[Row],lim:Limits)->Report {
-    let mut out=Report{status:Status::Invalid,best:None,used:0,attempts:0,state_peak:0,queue_peak:0,index_peak:0};
+fn repair(rows:&[Row],lim:Limits)->Report {repair_impl(rows,lim,None)}
+#[cfg(not(test))]
+fn repair_screened(rows:&[Row],lim:Limits,local:bool)->Report {repair_impl(rows,lim,Some(local))}
+fn repair_impl(rows:&[Row],lim:Limits,screened:Option<bool>)->Report {
+    let mut out=Report{status:Status::Invalid,best:None,used:0,attempts:0,state_peak:0,queue_peak:0,index_peak:0,screen_trials:0,screen_snapshots:0,obstruction:None};
     if !validate(rows,lim) {return out;}
     let mut budget=TransitionBudget{remaining:lim.transitions};
     let mut buf=[Vec::new(),Vec::new()];
@@ -97,6 +101,15 @@ fn repair(rows:&[Row],lim:Limits)->Report {
         Decision::InvalidInput=>return out,
         Decision::Allocation=>{out.status=Status::Allocation;return out;},
         _=>{out.status=Status::Limit;return out;},
+    }
+    if let Some(local)=screened{
+        let screen=preflight::screen(rows,if local{(budget.remaining/20).min(2000)}else{0});
+        budget.remaining-=screen.tried;
+        out.used=lim.transitions-budget.remaining;
+        out.screen_trials=screen.tried;out.screen_snapshots=screen.snapshots;
+        if let preflight::Status::Obstruction(c)=screen.status{
+            out.obstruction=Some(c);out.status=Status::Infeasible;return out;
+        }
     }
     sorted.sort_unstable();
     heap.push(Reverse((forced_loss,Vec::new())));
