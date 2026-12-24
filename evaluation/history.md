@@ -494,3 +494,13 @@ The output files of the 281 scores above are byte-identical with the packed mode
 Lines of either form are read one at a time, and a line with the wrong count of numbers is
 refused before they are stored. So a damaged file takes little memory beyond its own bytes: 128
 MiB of line breaks, the largest file accepted, peak at 131 MiB.
+
+Models beyond these sizes are refused, in either form:
+
+| Part | Limit |
+|---|---|
+| file | 128 MiB |
+| line with a format name or sizes | 256 bytes, since `pack-model` was added |
+| networks in a `networks` file | 8 |
+| LSTM | 4 layers, 512 hidden units; 16 members in a `recurrent` or `hands` file |
+| mixed network | 16 layers, width 512, 16 heads |
