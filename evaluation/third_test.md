@@ -8,8 +8,9 @@ This one uses fingering that people wrote into scores.
 
 ## Result (2026-12-24)
 
-By the rule fixed beforehand, BEM-1 with the mixed networks is ahead of the other methods
-tested. Agreement with the printed finger on 13,754 labels in 123 scores, and in brackets
+By the rule fixed beforehand, BEM-1 with the mixed networks is ahead of the seven rivals named
+in it: BEM-1, the HMM, the rules, and ArLSTM and ArGNN, each published and fine-tuned. It is
+not shown to be the best of all ten systems. Agreement with the printed finger on 13,754 labels in 123 scores, and in brackets
 the lead of the mixed networks in points with its 95% interval over 88 groups:
 
 | System | Labels weighted equally | Groups weighted equally |
@@ -37,7 +38,7 @@ The last two rows are our own earlier networks, which the rule leaves out.
 - One score, Liszt's Gnomenreigen, has 16% of the labels. The second column does not depend
   on it to that degree.
 - This is agreement on public scores that lean towards short, easy pieces, and not a result
-  on PIG, the usual benchmark. It shows the best of the methods tested here, not of all.
+  on PIG, the usual benchmark. It shows a lead over those seven rivals only.
 
 It ran once, from commit `f6ffaeb`, started 07:01 UTC and finished on that start. No passage
 failed for any system. Before it, the files matched the committed hashes and the ledger did
