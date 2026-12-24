@@ -20,7 +20,7 @@ import cma
 import numpy as np
 
 from control import MuscleTracker
-from model import POSTURE
+from model import FINGERS, POSTURE, lowest_tip
 from repetition import (CONTROL_S, SCORED, START, WARMUP, Condition, Recorder, build, effort_scale, judge)
 
 BINS = 10
@@ -160,10 +160,18 @@ class RepeatEnv:
             (s["qpos"] - rest) * 3, np.clip(s["qvel"] / 10, -5, 5), s["act"], s["key_depth"] * 100,
             np.clip(s["key_velocity"] * 3, -3, 3), s["key_ready"], np.array(ahead) * 5, [since * 5], near]).astype(np.float32)
 
-    def wanted_depth(self, t):
-        """Key down for 40% of the interval after each onset, up otherwise."""
+    def due(self, t):
+        """The key should be down for 40% of the interval after each onset, up otherwise."""
         since = min([9.0] + [t - w for w in self.wanted if w <= t + 0.02])
-        return self.sim.p["key_travel"] if since < 0.4 * self.condition.ioi else 0.0
+        return since < 0.4 * self.condition.ioi
+
+    def gap(self):
+        """Distance (m) from the key's surface to the nearest fingertip, whichever finger that is."""
+        s, d = self.sim, self.sim.data
+        top = d.body("key0").xpos
+        side, depth = s.keyboard.white_width / 2, s.key_depth()[0]
+        tips = np.array([lowest_tip(s.model, d, f) for f in FINGERS])
+        return float(np.hypot(np.maximum(np.abs(tips[:, 0] - top[0]) - side, 0), np.maximum(tips[:, 2] - top[2] + depth, 0)).min())
 
     def step(self, action):
         excitation = np.clip(self.rows[0] + 0.25 * action, 0, 1)
@@ -179,8 +187,12 @@ class RepeatEnv:
                         self.answered.add(i)
                         reward += 3 * np.exp(-late / 0.02) * (0.3 + 0.7 * np.exp(-fast / 0.3))
         self.count += 1
-        depth = self.sim.key_depth()[0]
-        reward += 0.1 * np.exp(-abs(depth - self.wanted_depth(self.sim.data.time)) / 0.003)
+        # Staying up all the time must not be a comfortable answer, so the time down counts more.
+        depth = float(np.clip(self.sim.key_depth()[0] / self.sim.p["key_travel"], 0, 1))
+        if self.due(self.sim.data.time):
+            reward += 0.3 * depth + 0.1 * np.exp(-self.gap() / 0.01)
+        else:
+            reward += 0.1 * (1 - depth)
         reward -= self.effort_weight * float(self.sim.data.act.mean())
         # Bending joints past their stops or pressing through the key is not playing.
         reward -= 0.1 * max(0.0, self.sim.peaks["limit_overshoot"] - 0.05) * 10
