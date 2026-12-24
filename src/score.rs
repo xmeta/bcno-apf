@@ -1805,9 +1805,14 @@ fn generate(
     Ok((output, fingering_count))
 }
 
-/// The first tick in a search error, written as `tick=N` by the solvers.
+/// The first tick in a search error, written as `tick=N` by the solvers or
+/// `tick: N` in the joint search's debug form.
 fn failure_tick(detail: &str) -> Option<i32> {
-    let rest = &detail[detail.find("tick=")? + 5..];
+    let (at, len) = ["tick=", "tick: "]
+        .iter()
+        .filter_map(|key| Some((detail.find(key)?, key.len())))
+        .min()?;
+    let rest = &detail[at + len..];
     let end = rest
         .char_indices()
         .find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && c == '-')))
@@ -1872,9 +1877,19 @@ fn measure_label(measure: Node) -> String {
 
 /// Measure and notes (low to high) of the attack at `tick`, for error messages.
 fn place(events: &[Event<'_, '_>], tick: i32) -> Option<String> {
-    let (measure, on) = measure_at(events, tick)?;
-    let mut names: Vec<(i32, String)> = events
+    place_in(&[events], tick)
+}
+
+/// Like `place`, over several hands: the attack is the latest onset at or
+/// before `tick` in any of them, and its notes come from all of them.
+fn place_in(lists: &[&[Event<'_, '_>]], tick: i32) -> Option<String> {
+    let (measure, on) = lists
         .iter()
+        .filter_map(|events| measure_at(events, tick))
+        .max_by_key(|(_, on)| *on)?;
+    let mut names: Vec<(i32, String)> = lists
+        .iter()
+        .flat_map(|events| events.iter())
         .filter(|e| e.note.on == on)
         .filter_map(|e| Some((pitch(e.xml).ok()?, spelled(e.xml)?)))
         .collect();
@@ -1887,6 +1902,20 @@ fn place(events: &[Event<'_, '_>], tick: i32) -> Option<String> {
     } else {
         format!("小節 {number} の {}", names.join(", "))
     })
+}
+
+/// Puts the measure and notes in front of a joint (`--auto-hands`) failure.
+fn joint_located(hands: &[Vec<Event<'_, '_>>], detail: String) -> String {
+    let lists: Vec<&[Event]> = hands.iter().map(Vec::as_slice).collect();
+    let Some(place) = failure_tick(&detail).and_then(|tick| place_in(&lists, tick)) else {
+        return detail;
+    };
+    let hint = if detail.contains("IntrinsicAttack") {
+        "左右どちらにどう分けても、この打鍵は手の制約を満たせません。"
+    } else {
+        ""
+    };
+    format!("両手: {place} で止まりました。{hint}詳細: {detail}")
 }
 
 /// Distinct measures (by XML node, in score order) of the given tick ranges,
@@ -3166,7 +3195,8 @@ fn joint_output(
         reattack,
         cross_weight,
         adaptive,
-    )?;
+    )
+    .map_err(|e| joint_located(&hands, e))?;
     let counts = format!(
         r#""split_ties":{},"rolled_chords":{}"#,
         repairs.gaps.len(),
@@ -3692,6 +3722,10 @@ fn failure_tick_reads_first_solver_tick() {
         Some(96)
     );
     assert_eq!(failure_tick("mono state limit at tick=-3"), Some(-3));
+    assert_eq!(
+        failure_tick("joint preflight: IntrinsicAttack { tick: 12, pitches: [36] }"),
+        Some(12)
+    );
     assert_eq!(failure_tick("search or path validation failed"), None);
 }
 
@@ -3867,3 +3901,38 @@ fn repeated_measure_numbers_stay_distinct() {
         "：小節 1（1番目の小節）, 2, 1（3番目の小節）"
     );
 }
+
+#[test]
+fn joint_failure_names_measure_and_both_hands_notes() {
+    // Eleven keys at once: no split over two hands can play them.
+    let keys = [
+        ("C", 2),
+        ("F", 2),
+        ("C", 3),
+        ("E", 4),
+        ("G", 4),
+        ("C", 5),
+        ("E", 6),
+        ("C", 7),
+        ("E", 7),
+        ("G", 7),
+        ("C", 8),
+    ];
+    let chord: String = keys
+        .iter()
+        .enumerate()
+        .map(|(i, (step, octave))| {
+            let chord = if i == 0 { "" } else { "<chord/>" };
+            format!("<note>{chord}<pitch><step>{step}</step><octave>{octave}</octave></pitch><duration>4</duration></note>")
+        })
+        .collect();
+    let xml = format!(
+        r#"<score-partwise><part id="P"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure><measure number="9">{chord}</measure></part></score-partwise>"#
+    );
+    let error = joint_json(&xml, Model::default(), 16, false).unwrap_err();
+    assert!(
+        error.starts_with("両手: 小節 9 の C2, F2, C3, E4, G4, C5, E6, C7, E7, G7, C8 で止まりました。左右どちらにどう分けても、この打鍵は手の制約を満たせません。詳細: joint preflight: IntrinsicAttack"),
+        "{error}"
+    );
+}
+
