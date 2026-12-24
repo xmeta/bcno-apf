@@ -267,7 +267,7 @@ cargo run --release -- train-context model.bem2 piece1.musicxml --next piece2.mu
     python evaluation/recurrent_model.py PIANOVAM FOR_ELISE works.json model.recurrent
     bcno-apf input.musicxml output.musicxml --history-model model.recurrent
 
-再帰型ネットと、Transformerに畳み込みを加えたネットを平均すると、交差検証での一致率がさらに少し上がります。後者は反対の手の音も見ます。差は小さく、本体の出力で77.5%から77.7%です（95%区間 +0.1〜+0.3ポイント）。1,000音の処理には約0.44秒かかり、再帰型ネットだけの約1.8倍です。
+再帰型ネットと、Transformerに畳み込みを加えたネットを平均すると、交差検証での一致率がさらに少し上がります。後者は反対の手の音も見ます。差は小さく、本体の出力で77.5%から77.7%です（95%区間 +0.1〜+0.3ポイント）。1,000音の処理には、4コアで約0.06秒、1コアで約0.11秒かかります（モデルの読み込みを含む。[計測の条件](evaluation/history.md#vector-instructions-and-threads)）。
 
     python evaluation/encoder_study.py fit PIANOVAM LABELS works.json lstm.network --encoder lstm
     python evaluation/encoder_study.py fit PIANOVAM LABELS works.json mixed.network --encoder mixed --across --width 128 --epochs 10 --rate 1e-3 --warm 200
