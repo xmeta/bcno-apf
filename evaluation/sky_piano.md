@@ -1,6 +1,6 @@
 # Six SKY-Piano pieces (2026-12-24)
 
-    python evaluation/sky_piano.py freeze SKYPIANO record.json --binary BINARY --hands HANDS --networks NETWORKS --recurrent RECURRENT --works WORKS
+    python evaluation/sky_piano.py freeze SKYPIANO record.json --binary BINARY --hands HANDS --networks NETWORKS --recurrent RECURRENT --works WORKS --same SAME
     python evaluation/sky_piano.py score SKYPIANO record.json out.json (the same files)
 
 Six sample pieces of SKY-Piano (CC BY-NC-ND 4.0; five professional pianists) were scored
@@ -10,7 +10,7 @@ with models and settings fixed beforehand. Nothing was trained or chosen on them
 before this run (see below), two of them, Chopin and Schubert, also earlier in the project.
 Three are works of the training data: Clementi op. 36, Mozart K. 545 and Chopin op. 28
 no. 4. For this check all learned models were trained without those works, on 221
-recordings. Labels are automatic, and six pieces cannot show how good a method is in general.
+recordings; see "Training". Labels are automatic, and six pieces cannot show how good a method is in general.
 
 Only attacks whose hand and finger the data set gives are scored: 2,465 of 3,355. All
 columns have this denominator. Hand and finger together, from MIDI without hands, and the
@@ -39,19 +39,33 @@ same millisecond become one attack, held until the latest release. If their labe
 the attack is played but not scored. A key struck again while held ends there. Every method
 then gets the same attacks in the same passages.
 
-This is the third scoring. The first failed on four passages with given hands because of
+This way of counting came with the third scoring. The first failed on four passages with given hands because of
 the notes listed twice. The second joined them for given hands only, so a copy could count
-as unanswered in the other columns, and the passages of the columns differed. This run
-replaces both, in all columns. Models and options are the same in all three; the total of
+as unanswered in the other columns, and the passages of the columns differed. The third
+replaced both, in all columns. Models and options are the same in all three; the total of
 each column moved by about 0.3 points or less from the second.
+
+## Training
+
+The training code writes next to each model what it was trained on
+([training_record.py](training_record.py)): the SHA-256 of the model and of the works file, the
+work of each recording used, a digest of its notes and labels, and the settings. `freeze`
+and `score` stop unless every model here was trained on exactly the 221 training recordings
+of the works file, all with the same notes, and none on a scored work. The models scored before had no such record,
+so all four networks and the hand model were trained again with it. Every file came out identical, bit
+for bit, and a fourth scoring through the check gave the same counts.
+
+What the check cannot show: which recordings are the same work was found by title and is
+an input to it (six recordings), and the record is the trainer's own statement. By title, the training
+data still holds other preludes of Chopin's op. 28 and Schubert's op. 90 no. 3.
 
 ## Record
 
 `freeze` writes the SHA-256 of each file by role, the options and the commit of the code
 before anything is scored. `score` refuses other files, options or code, and logs the run
 next to the record, which can be scored once. This stops a repeat with the same record; it
-cannot show that no other record was made. The record of this run has SHA-256
-`e1fc860509a11417dad4b20c75fbea70ebecc2d9c9fc4415aceedaa54eff8f29`, made at commit `88d00e41ecaa` of PR 215.
+cannot show that no other record was made. The record of the last run has SHA-256
+`3f8fdedf094503338afefb710c80227a4ddec5cf5ca9d90b9b4f631662041fe7`, made at commit `7e72fd724e40` of PR 215.
 
 | Role | SHA-256 |
 |---|---|
@@ -60,6 +74,10 @@ cannot show that no other record was made. The record of this run has SHA-256
 | networks | `a4f4fac7a5d3185e3471853995e6f4afe9fb16421572d0deb33f78b5cb39a8a9` |
 | recurrent | `0eb37e206273dbdb3786cfeef021bbc71f87346454381991832e6d0cdbb6adfc` |
 | works | `3833eb9191591951bf975bce33288fa975e35c9d7d9223644d2d6259c7a2e7bd` |
+| same | `53c1142f664a5d4cc0e44379ed0867a1b7f9b7d730f5bae1c3e42c398526ce9a` |
+| training record, hands | `9621016ab686ac821f429e3234d7ba6eb594e7ea43b5d829d01fa12d450201f7` |
+| training record, networks | `d15fab0ff0429c0ee105f31c619079160225f0708dc70244626e566cb823d464` |
+| training record, recurrent | `2902f6ab870ddda633dbe2f9a1a5bacebfe0ab2d24e9ef8baaf23f5e6a5fe2bd` |
 | input 240828_C0_N4_T2_Clementi_Op36_No1 | `3c431bf8f26b37094485a97b82130dfcc997fc0fa456c337b05959e47e976d50` |
 | input 240828_C0_N5_T2_Bach_MinuetG | `8698cc63e3df0c29a7d71b3042060d1b4cc4af5703bbf638b34f84154b228546` |
 | input 240828_C0_N6_T2_Schubert_Op90_No4 | `22c15d4d4a181cacdb1e7213c8cb435c1a428aaec0fad5ebc7e38875e1c59b6c` |
