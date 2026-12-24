@@ -12,6 +12,8 @@ import os
 from pathlib import Path
 import subprocess
 import struct
+import re
+import zipfile
 from tempfile import TemporaryDirectory
 import unittest
 from fractions import Fraction
@@ -139,6 +141,78 @@ class RepresentationFixture(unittest.TestCase):
 
 @unittest.skipUnless(BIN, "BCNO_BIN not set")
 class RepresentationCLI(unittest.TestCase):
+    def test_native_readonly_clock_and_attack_comparison(self):
+        # Reuse only the preexisting artificial technical fixtures. All
+        # negative variants below alter metadata or compare two existing
+        # fixtures, never create/retime new musical note material.
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            smf, xml = root / "fixture.mid", root / "fixture.musicxml"
+
+            def check(raw, text, opts=("--split-midi", "60"), status="ALIGNED"):
+                smf.write_bytes(raw)
+                xml.write_text(text, encoding="utf-8")
+                before = (smf.read_bytes(), xml.read_bytes())
+                result = subprocess.run([BIN, "compare-timeline", str(smf), str(xml), *opts],
+                                        capture_output=True, timeout=30)
+                self.assertEqual((smf.read_bytes(), xml.read_bytes()), before)
+                if status == "ALIGNED":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    row = json.loads(result.stdout)
+                    self.assertEqual(set(row), {"version", "status", "ppqn", "tempo_entries",
+                                                "physical_attacks", "left", "right"})
+                    self.assertEqual((row["version"], row["status"], row["ppqn"],
+                                      row["physical_attacks"]), (1, "ALIGNED", 480, 3))
+                    self.assertEqual(row["left"] + row["right"], 3)
+                    return row
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(status.encode(), result.stderr)
+                return None
+
+            row = check(SMF, SCORE)
+            self.assertEqual((row["tempo_entries"], row["left"], row["right"]), (3, 1, 2))
+            faster, fast_xml = fast_fixture()
+            check(faster, fast_xml)
+            poly, poly_xml, _ = poly_fixture()
+            row = check(poly, poly_xml)
+            self.assertEqual((row["tempo_entries"], row["left"], row["right"]), (1, 0, 3))
+            self.assertEqual(check(poly, poly_xml, opts=("--left",))["left"], 3)
+
+            check(SMF, SCORE.replace('tempo="89.9999550000225"', 'tempo="90"'),
+                  status="MISMATCH: effective native clock")
+            conflict = SCORE.replace("<forward>", '<direction><offset>0</offset>'
+                                     '<sound tempo="121"/></direction><forward>', 1)
+            check(SMF, conflict, status="INCOMPARABLE: conflicting MusicXML tempos")
+            check(SMF, SCORE.replace("<divisions>480</divisions>", "<divisions>960</divisions>"),
+                  status="INCOMPARABLE: different PPQN")
+            pin = SCORE.replace("</note>", "<notations><technical><fingering>1</fingering>"
+                                "</technical></notations></note>", 1)
+            check(SMF, pin, status="INCOMPARABLE: MusicXML finger pins")
+            tie = SCORE.replace("</note>", '<tie type="start"/></note>', 1)
+            check(SMF, tie, status="INCOMPARABLE: MusicXML tie")
+            pedal = SCORE.replace("<forward>", '<direction><direction-type><pedal type="start"/></direction-type></direction><forward>', 1)
+            check(SMF, pedal, status="INCOMPARABLE: MusicXML pedal")
+            tempo_free = re.sub(r"<direction>.*?</direction>", "", SCORE)
+            check(poly, tempo_free, status="MISMATCH: fixed-hand physical attack tuples")
+
+            # Archive the same preexisting synthetic SCORE bytes, unmodified.
+            smf.write_bytes(SMF)
+            mxl = root / "fixture.mxl"
+            container = ('<?xml version="1.0"?><container><rootfiles>'
+                         '<rootfile full-path="score.musicxml" media-type="application/vnd.recordare.musicxml+xml"/>'
+                         '</rootfiles></container>')
+            with zipfile.ZipFile(mxl, "w") as archive:
+                archive.writestr("mimetype", "application/vnd.recordare.musicxml")
+                archive.writestr("META-INF/container.xml", container)
+                archive.writestr("score.musicxml", SCORE.encode("utf-8"))
+            before = (smf.read_bytes(), mxl.read_bytes())
+            result = subprocess.run([BIN, "compare-timeline", str(smf), str(mxl),
+                                     "--split-midi", "60"], capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["status"], "ALIGNED")
+            self.assertEqual((smf.read_bytes(), mxl.read_bytes()), before)
+
     def test_fixed_hand_baseline(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

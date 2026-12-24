@@ -5,6 +5,7 @@ use std::{cmp::Reverse, collections::HashMap, fs, io::Write};
 mod learned_repair;
 mod midi;
 mod mxl;
+mod timeline_compare;
 
 type Result<T> = std::result::Result<T, String>;
 const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts | --hand-model FILE] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps] [--strict | --relaxation-report FILE.json] [--history-model FILE]
@@ -14,6 +15,7 @@ bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} --context-model FILE [--left
 bcno-apf INPUT.{mid,midi} OUTPUT.json (--left | --split-midi N | --hand-model FILE) [--beam N] [--bpm N] [--weights FILE] [--context-model FILE] [--strict | --relaxation-report FILE.json] [--history-model FILE] [--repair-midi]
   MIDI 入力は実験的。指番号を JSON で出力する。
 bcno-apf midi-timeline INPUT.mid OUTPUT.json [--repair-midi] [--tempo-map]
+bcno-apf compare-timeline INPUT.mid INPUT.{musicxml,mxl} (--left | --split-midi N)
   --repair-midi は同じ鍵の重なりや閉じていない音などを直し、直した件数を JSON の midi_repairs に書く。
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts | --repair-score] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000]
 bcno-apf INPUT.{mid,midi} OUTPUT.json --auto-hands [--repair-midi] [--release-on-block] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000]
@@ -54,6 +56,20 @@ pub fn run() -> Result<()> {
         }
         [_, _, ..] => {}
         _ => return Err(HELP.into()),
+    }
+    if args[0] == "compare-timeline" {
+        const USAGE: &str = "compare-timeline INPUT.mid INPUT.{musicxml,mxl} (--left | --split-midi N)";
+        let (left, split) = match args.as_slice() {
+            [_, _, _, flag] if flag == "--left" => (true, None),
+            [_, _, _, flag, value] if flag == "--split-midi" => (false, Some(
+                value.parse::<i32>().ok().filter(|s| (22..=108).contains(s)).ok_or(USAGE)?
+            )),
+            _ => return Err(USAGE.into()),
+        };
+        if !midi::is_midi(&args[1]) || ![".xml", ".musicxml", ".mxl"].iter().any(|e|args[2].to_ascii_lowercase().ends_with(e)) {
+            return Err(USAGE.into());
+        }
+        return compare_timeline(&args[1], &args[2], left, split);
     }
     if args[0] == "midi-timeline" {
         const USAGE: &str = "midi-timeline INPUT.mid OUTPUT.json [--repair-midi] [--tempo-map]";
@@ -471,6 +487,7 @@ fn read_part<'a, 'b>(
     clock: &mut bem::Clock,
     split: Option<i32>,
     mut boundaries: Option<&mut Vec<i32>>,
+    strict_tempos: bool,
     mut repairs: Option<&mut ScoreRepairs>,
 ) -> Result<[Vec<Event<'a, 'b>>; 2]> {
     let mut hands: [Vec<Event>; 2] = [vec![], vec![]];
@@ -514,7 +531,7 @@ fn read_part<'a, 'b>(
                                 .filter(|t| *t >= 0)
                                 .ok_or("テンポ位置が範囲外です")?;
                             let tempo = bpm(value)?;
-                            if boundaries.is_some()
+                            if strict_tempos
                                 && clock.changes.get(&tick).is_some_and(|old| *old != tempo)
                             {
                                 return Err("conflicting tempos within part".into());
@@ -755,6 +772,17 @@ fn extract_score<'a, 'b>(
     split: Option<i32>,
     repairs: Option<&mut ScoreRepairs>,
 ) -> Result<[Vec<Event<'a, 'b>>; 2]> {
+    extract_score_with_clock_policy(doc, left, clock, split, repairs, false)
+}
+
+fn extract_score_with_clock_policy<'a, 'b>(
+    doc: &'a Document<'b>,
+    left: bool,
+    clock: &mut bem::Clock,
+    split: Option<i32>,
+    repairs: Option<&mut ScoreRepairs>,
+    strict_tempos: bool,
+) -> Result<[Vec<Event<'a, 'b>>; 2]> {
     if doc
         .descendants()
         .any(|n| n.is_element() && n.tag_name().namespace().is_some())
@@ -770,7 +798,7 @@ fn extract_score<'a, 'b>(
     if parts.next().is_some() {
         return Err("ピアノ1パートのみを指定してください".into());
     }
-    let mut hands = read_part(part, left, clock, split, None, repairs)?;
+    let mut hands = read_part(part, left, clock, split, None, strict_tempos, repairs)?;
     if hands.iter().all(Vec::is_empty) {
         return Err("音符がありません".into());
     }
@@ -778,6 +806,45 @@ fn extract_score<'a, 'b>(
         events.sort_by_key(|e| (e.note.on, e.note.p));
     }
     Ok(hands)
+}
+
+// No source files or output score are changed: compare parsed fixed-hand
+// physical attacks and exact effective native clock only.
+fn compare_timeline(midi_path: &str, xml_path: &str, left: bool, split: Option<i32>) -> Result<()> {
+    use timeline_compare::{incomparable, snapshot, compare, Attack};
+    let midi_snapshot = midi::comparison_snapshot(midi_path, left, split)?;
+    let input = mxl::read(xml_path).map_err(|_| incomparable("cannot read MusicXML/MXL input"))?;
+    let doc = parse_xml(&input).map_err(|_| incomparable("invalid MusicXML input"))?;
+    for n in doc.descendants().filter(|n| n.is_element()) {
+        let reason = match n.tag_name().name() {
+            "tie" | "tied" => Some("MusicXML tie"),
+            "grace" => Some("MusicXML grace note"),
+            "pedal" => Some("MusicXML pedal"),
+            _ if ["damper-pedal","sostenuto-pedal","soft-pedal"].iter().any(|a| n.attribute(*a).is_some()) => Some("MusicXML pedal"),
+            _ if is_hand_mark(n) => Some("existing learned-hand metadata"),
+            _ => None,
+        };
+        if let Some(reason) = reason {return Err(incomparable(reason));}
+    }
+    let mut clock = bem::Clock::default();
+    let hands = extract_score_with_clock_policy(&doc, left, &mut clock, split, None, true)
+        .map_err(|e| match e.as_str() {
+            "conflicting tempos within part" => incomparable("conflicting MusicXML tempos"),
+            _ => incomparable("native MusicXML parser rejected input"),
+        })?;
+    clock.divisions = clock.divisions.max(1);
+    let mut attacks = Vec::new();
+    for (h, group) in hands.iter().enumerate() {
+        for event in group {
+            if event.fixed.is_some() {
+                return Err(incomparable("MusicXML finger pins have no paired MIDI constraint"));
+            }
+            let n = event.note;
+            attacks.push(Attack {on:n.on, off:n.off, pitch:if h==1{124-n.p}else{n.p}, left:h==1});
+        }
+    }
+    println!("{}", compare(&midi_snapshot, &snapshot(&clock, attacks)?)?);
+    Ok(())
 }
 
 // Explicit two-part convention: first part right, second part left.
@@ -814,7 +881,7 @@ fn extract_two<'a, 'b>(
             ..Default::default()
         };
         let mut boundaries = Vec::new();
-        let mut hands = read_part(part, i == 1, &mut local, None, Some(&mut boundaries), None)?;
+        let mut hands = read_part(part, i == 1, &mut local, None, Some(&mut boundaries), true, None)?;
         if let Some(expected) = &expected_boundaries {
             if expected != &boundaries {
                 return Err("two-part measure boundaries must match".into());
@@ -2218,6 +2285,23 @@ mod tests {
                 + &note("E", "")),
         )
     }
+    #[test]
+    fn paired_clock_conflict_does_not_change_legacy_single_part() {
+        // Use existing tie/voice fixture unchanged; add only tempo metadata.
+        let xml = tied_voice_fixture().replacen(
+            "<measure>",
+            r#"<measure><direction><sound tempo="120"/></direction><direction><sound tempo="90"/></direction>"#,
+            1,
+        );
+        let doc = parse_xml(&xml).unwrap();
+        let mut old = bem::Clock::default();
+        extract(&doc, false, &mut old, None).unwrap();
+        assert_eq!(old.changes.get(&0), Some(&90.));
+        let mut strict = bem::Clock::default();
+        assert_eq!(extract_score_with_clock_policy(&doc, false, &mut strict, None, None, true)
+                       .err().as_deref(), Some("conflicting tempos within part"));
+    }
+
     #[test]
     fn tie_across_bar_and_second_voice() {
         let xml = tied_voice_fixture();

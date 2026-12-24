@@ -65,7 +65,15 @@ fn parse(bytes: &[u8], repair: bool) -> Result<(Vec<Event>, bem::Clock, Repairs)
 fn parse_with_tempos(
     bytes: &[u8],
     repair: bool,
+    effective_tempos: Option<&mut BTreeMap<i32, u32>>,
+) -> Result<(Vec<Event>, bem::Clock, Repairs)> {
+    parse_native(bytes, repair, effective_tempos, false)
+}
+
+fn parse_native(
+    bytes: &[u8], repair: bool,
     mut effective_tempos: Option<&mut BTreeMap<i32, u32>>,
+    reject_pedal: bool,
 ) -> Result<(Vec<Event>, bem::Clock, Repairs)> {
     let smf = Smf::parse(bytes).map_err(|e| e.to_string())?;
     if smf.header.format == Format::Sequential {
@@ -120,6 +128,11 @@ fn parse_with_tempos(
                             (key.as_int(), vel.as_int(), vel.as_int() != 0)
                         }
                         MidiMessage::NoteOff { key, .. } => (key.as_int(), 0, false),
+                        MidiMessage::Controller { controller, .. }
+                            if reject_pedal && matches!(controller.as_int(), 64 | 66 | 67 | 69) =>
+                        {
+                            return Err("pedal controller in fixed-hand comparison".into());
+                        }
                         _ => continue,
                     };
                     if ch == 9 || !(21..=108).contains(&key) {
@@ -252,6 +265,31 @@ fn read_events(input: &str, model: &Model) -> Result<(Vec<Event>, bem::Clock, Re
     let (events, mut clock, repairs) = parse(&bytes, model.repair_midi)?;
     clock.override_bpm = model.bpm;
     Ok((events, clock, repairs))
+}
+
+// Strict native parsed attack/clock snapshot for read-only paired comparison.
+// No repair, no BPM override, and no alternate note parser.
+pub(super) fn comparison_snapshot(
+    input: &str, left: bool, split: Option<i32>,
+) -> Result<super::timeline_compare::Snapshot> {
+    use super::timeline_compare::{incomparable, Attack, snapshot};
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    fs::File::open(input).map_err(|_| incomparable("cannot read MIDI input"))?
+        .take(16 * 1024 * 1024 + 1).read_to_end(&mut bytes)
+        .map_err(|_| incomparable("cannot read MIDI input"))?;
+    if bytes.len() > 16 * 1024 * 1024 {return Err(incomparable("MIDI input size limit"));}
+    let (events, clock, _) = parse_native(&bytes, false, None, true).map_err(|e|
+        match e.as_str() {
+            "conflicting MIDI tempos" => incomparable("conflicting MIDI tempos"),
+            "pedal controller in fixed-hand comparison" => incomparable("MIDI pedal controller"),
+            _ => incomparable("native strict MIDI parser rejected input"),
+        })?;
+    let attacks = events.into_iter().map(|e| Attack {
+        on:e.note.on, off:e.note.off, pitch:e.note.p,
+        left:left || split.is_some_and(|s| e.note.p < s),
+    }).collect();
+    snapshot(&clock, attacks)
 }
 
 pub(super) fn joint(
@@ -670,6 +708,15 @@ mod repair_tests {
         let mut tracks = tempo_tracks.to_vec();
         tracks.push(&existing);
         smf(1, &tracks)
+    }
+
+    #[test]
+    fn comparison_rejects_pedal_metadata_without_changing_ordinary_parser() {
+        let source = tempo_fixture(&[&[(0, b"\xb0\x40\x7f")]]);
+        let (ordinary, _, _) = parse(&source, false).unwrap();
+        assert_eq!(ordinary.len(), 1);
+        assert_eq!(parse_native(&source, false, None, true).err().as_deref(),
+                   Some("pedal controller in fixed-hand comparison"));
     }
 
     #[test]
