@@ -153,6 +153,47 @@ class Oracle(unittest.TestCase):
                                    default=None)
                     self.assertEqual(press_oracle(notes, labels, rule, soft, hard), expected)
 
+    def test_free_switch_reduction_preserves_logical_budget(self):
+        from unittest.mock import patch
+
+        # The old product DP is still selected by a non-integer state cap.
+        # Compare the exact same integer penalties and logical cap, including
+        # each point of partial-reference budget overflow.
+        fixtures = [
+            ([(0, 2, 60, 0), (0, 1, 64, 1), (1, 2, 62, 2)],
+             [["1", "3", "2"], ["2", "4", "3"], ["1", "3", "2"]]),
+            ([(2, 4, 60, 0), (0, 3, 64, 1), (1, 2, 62, 2)],
+             [["-1_2", "2", "3"], ["-5", "1", "2"], ["-1_2", "2", "3"]]),
+            ([(0, 1, 60, 0), (0, 1, 60, 1)],
+             [["1", "2"], ["3", "4"]]),
+        ]
+        def outcome(notes, labels, rule, cap):
+            stats = {"peak_states": 7}
+            try:
+                value = press_oracle(notes, labels, rule, 0, 0,
+                                     max_states=cap, stats=stats)
+                return ("ok", value, stats)
+            except ResourceLimit as exc:
+                return ("limit", str(exc), stats)
+
+        for notes, labels in fixtures:
+            for rule in ("bem", "classic", "relaxed"):
+                for cap in range(41):
+                    self.assertEqual(outcome(notes, labels, rule, cap),
+                                     outcome(notes, labels, rule, float(cap)))
+                self.assertEqual(outcome(notes, labels, rule, 100000),
+                                 outcome(notes, labels, rule, 100000.0))
+        # Force the newly reduced route rather than a coincidentally correct
+        # return from the older reference-level frontier.
+        notes, labels = fixtures[0]
+        expected = outcome(notes, labels, "bem", 100000.0)
+        with patch("oracle.reference_frontier", side_effect=AssertionError("product route")):
+            self.assertEqual(outcome(notes, labels, "bem", 100000), expected)
+        self.assertEqual(press_oracle([], [], "bem", 0, 0), 0)
+        self.assertIsNone(press_oracle([(0, 1, 60, 0)], [], "bem", 0, 0))
+        with self.assertRaises(IndexError):
+            press_oracle([(0, 1, 60, 1)], [["1"]], "bem", 0, 0)
+
     def test_finite_switch_and_limit(self):
         notes = [(i, i+1, 0, i) for i in range(6)]
         # Force a fixed path by testing the evaluator's finite switch boundary.
