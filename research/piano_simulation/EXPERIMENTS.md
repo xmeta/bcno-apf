@@ -28,7 +28,7 @@ Two seeds each; one number where they agree. "Lacks" is the largest joint torque
 - **One octave needs no trunk.** The searches that could use it found nothing cheaper. They came out up to 16% dearer, although keeping still was open to them, so they had not finished. The difference is the error of the search, not a cost of moving.
 - **Two octaves up and the highest key need it.** Without the trunk the hand gets 60 to 67% of the way.
 - **Haste is paid for by trunk and legs.** Two octaves in 0.6 s cost more than twice the effort of 0.9 s. In 0.6 s only one of two seeds found a playable plan.
-- **Free support hides most of the effort.** Clamping the trunk leaves out more than half of it, even in the leap that needs no trunk movement.
+- **Free support hides most of the effort.** Clamping the trunk leaves out about two thirds of it, even in the leap that needs no trunk movement.
 - **Crossing two octaves down in 0.6 s was not solved**, and even in 0.9 s the controller touched neighbouring keys when the trunk moved.
 
-Limits: the bench does not move and the pelvis cannot be planned, only one finger plays, the other arm hangs at its keys, the search has nine numbers and the shape of the path is fixed, so a pianist's leap may be cheaper. Key speeds were not equal: the second note came out at 0.10 to 0.23 m/s where 0.25 was wanted. Trunk angles were not compared with people.
+Limits: the bench does not move and the pelvis cannot be planned, only one finger plays, the other arm hangs at its keys, the search has nine numbers and the shape of the path is fixed, so a pianist's leap may be cheaper. Key speeds were not equal: the second note came out at 0.05 to 0.23 m/s where 0.25 was wanted. Trunk angles were not compared with people.
