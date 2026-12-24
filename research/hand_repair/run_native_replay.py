@@ -81,7 +81,7 @@ def main():
         for source in sorted(bem.rglob("*.rs")):
             copy_source(source, work / "bem" / source.relative_to(bem))
         for name in ("controller.rs", "geometry.rs", "hand_loss.rs",
-                     "fixtures.rs", "native_replay.rs", "adapter.rs", "locked_replay.rs", "preflight.rs"):
+                     "fixtures.rs", "native_replay.rs", "adapter.rs", "locked_replay.rs", "preflight.rs", "candidate_cheap.rs"):
             copy_source(research / name, work / name)
         binary = work / ("native_replay.exe" if os.name == "nt" else "native_replay")
         subprocess.run([compiler, "--edition=2021", "-O", str(work / "controller.rs"),
