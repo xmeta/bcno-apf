@@ -12,13 +12,13 @@ mod geometry;
 mod hand_loss;
 mod preflight;
 
-use super::{Clock, CountedStrictFailure, Features, Plan, SearchFailure};
-use super::{hands::Hands, history::Learned};
-use crate::Note;
 use self::core::{repair, span, Limits, Row, Status};
-use geometry::ProofNote;
+use super::{hands::Hands, history::Learned};
+use super::{Clock, CountedStrictFailure, Features, Plan, SearchFailure};
+use crate::Note;
 use adapter::{Assignment, Canonical, Score};
 pub(crate) use adapter::{Output, Source};
+use geometry::ProofNote;
 pub(crate) use hand_loss::Loss;
 
 #[derive(Clone, Copy, Debug)]
@@ -107,7 +107,9 @@ pub(crate) struct Report {
 
 fn allocated<T>(size: usize) -> Result<Vec<T>, Failure> {
     let mut values = Vec::new();
-    values.try_reserve_exact(size).map_err(|_| Failure::Allocation)?;
+    values
+        .try_reserve_exact(size)
+        .map_err(|_| Failure::Allocation)?;
     Ok(values)
 }
 
@@ -119,7 +121,10 @@ fn valid_options(clock: &Clock, weights: Features, limits: RepairLimits) -> bool
         && (1..=100_000).contains(&limits.queue)
         && limits.indices <= 5_000_000
         && clock.divisions > 0
-        && clock.changes.iter().all(|(&t, &b)| t >= 0 && b.is_finite() && b > 0.)
+        && clock
+            .changes
+            .iter()
+            .all(|(&t, &b)| t >= 0 && b.is_finite() && b > 0.)
         && clock.override_bpm.is_none_or(|b| b.is_finite() && b > 0.)
         && weights.iter().all(|w| (0..=1000).contains(w))
 }
@@ -133,14 +138,19 @@ impl Prepared {
     fn new(source: &[Source]) -> Result<Self, Failure> {
         let canonical = adapter::normalize(source)?;
         let mut input = allocated(canonical.attacks().len())?;
-        input.extend(canonical.attacks().iter().map(|a| Note { p: a.p, on: a.on, off: a.off }));
+        input.extend(canonical.attacks().iter().map(|a| Note {
+            p: a.p,
+            on: a.on,
+            off: a.off,
+        }));
         Ok(Self { canonical, input })
     }
 
     fn score(&self, model: &Hands, clock: &Clock) -> Result<Vec<Score>, Failure> {
         // No detached vector is accepted by the public opt-in entry; both
         // outputs come from the same trusted in-process model invocation.
-        let (left, raw) = model.assign_with_logits(&self.input, clock)
+        let (left, raw) = model
+            .assign_with_logits(&self.input, clock)
             .map_err(Failure::HandModel)?;
         if left.len() != self.input.len() || raw.len() != self.input.len() {
             return Err(Failure::Binding);
@@ -150,9 +160,16 @@ impl Prepared {
         }
         let mut scores = allocated(self.input.len())?;
         scores.extend(self.canonical.attacks().iter().zip(raw).zip(left).map(
-            |((&attack, [logit]), baseline)| Score { attack, logit, baseline },
+            |((&attack, [logit]), baseline)| Score {
+                attack,
+                logit,
+                baseline,
+            },
         ));
-        if scores.iter().any(|s| s.attack.lock.is_some_and(|h| h != s.baseline)) {
+        if scores
+            .iter()
+            .any(|s| s.attack.lock.is_some_and(|h| h != s.baseline))
+        {
             return Err(Failure::BaselineLockMismatch);
         }
         self.canonical.bind(&scores)?;
@@ -167,16 +184,24 @@ struct Part {
 }
 
 fn parts(c: &Canonical, hands: &[bool]) -> Result<[Part; 2], Failure> {
-    if hands.len() != c.attacks().len() { return Err(Failure::Binding); }
+    if hands.len() != c.attacks().len() {
+        return Err(Failure::Binding);
+    }
 
     let left = hands.iter().filter(|&&h| h).count();
     let make = |n| -> Result<Part, Failure> {
-        Ok(Part { order: allocated(n)?, notes: allocated(n)?, pins: allocated(n)? })
+        Ok(Part {
+            order: allocated(n)?,
+            notes: allocated(n)?,
+            pins: allocated(n)?,
+        })
     };
     let mut parts = [make(hands.len() - left)?, make(left)?];
     for (i, &left) in hands.iter().enumerate() {
         let attack = c.attacks()[i];
-        if attack.lock.is_some_and(|h| h != left) { return Err(Failure::Binding); }
+        if attack.lock.is_some_and(|h| h != left) {
+            return Err(Failure::Binding);
+        }
         parts[left as usize].order.push(i);
     }
     for (left, part) in parts.iter_mut().enumerate() {
@@ -187,7 +212,11 @@ fn parts(c: &Canonical, hands: &[bool]) -> Result<[Part; 2], Failure> {
         });
         for &i in &part.order {
             let a = c.attacks()[i];
-            part.notes.push(Note { p: pitch(a.p), on: a.on, off: a.off });
+            part.notes.push(Note {
+                p: pitch(a.p),
+                on: a.on,
+                off: a.off,
+            });
             part.pins.push(a.pin.map(usize::from));
         }
     }
@@ -199,29 +228,44 @@ fn native_failure(error: CountedStrictFailure, stage: Stage) -> Failure {
         CountedStrictFailure::InvalidInput => Failure::Contradiction,
         CountedStrictFailure::History(error) => Failure::HistoryModel { stage, error },
         CountedStrictFailure::Search(error) => match error {
-            SearchFailure::TransitionLimit { .. } | SearchFailure::StateLimit { .. }
+            SearchFailure::TransitionLimit { .. }
+            | SearchFailure::StateLimit { .. }
             | SearchFailure::TraceLimit { .. } => Failure::NativeLimit { stage, error },
-            SearchFailure::NoFeasibleState { truncated: false, .. } =>
-                Failure::NativeInfeasible { stage },
+            SearchFailure::NoFeasibleState {
+                truncated: false, ..
+            } => Failure::NativeInfeasible { stage },
             _ => Failure::NativeOther { stage, error },
         },
     }
 }
 
 fn exact_loss(scores: &[Score], hands: &[bool]) -> Result<Loss, Failure> {
-    if scores.len() != hands.len() { return Err(Failure::Binding); }
-    scores.iter().zip(hands).try_fold(Loss::ZERO, |loss, (s, &h)| {
-        if h == (s.logit > 0.) { return Ok(loss); }
-        let term = Loss::from_f32(s.logit).ok_or(Failure::Binding)?;
-        loss.checked_add(term).ok_or(Failure::Contradiction)
-    })
+    if scores.len() != hands.len() {
+        return Err(Failure::Binding);
+    }
+    scores
+        .iter()
+        .zip(hands)
+        .try_fold(Loss::ZERO, |loss, (s, &h)| {
+            if h == (s.logit > 0.) {
+                return Ok(loss);
+            }
+            let term = Loss::from_f32(s.logit).ok_or(Failure::Binding)?;
+            loss.checked_add(term).ok_or(Failure::Contradiction)
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
 fn verify(
-    prepared: &Prepared, scores: &[Score], hands: &[bool], clock: &Clock,
-    weights: Features, history: Option<&Learned>, limits: RepairLimits,
-    remaining: &mut usize, stage: Stage,
+    prepared: &Prepared,
+    scores: &[Score],
+    hands: &[bool],
+    clock: &Clock,
+    weights: Features,
+    history: Option<&Learned>,
+    limits: RepairLimits,
+    remaining: &mut usize,
+    stage: Stage,
 ) -> Result<Verified, Failure> {
     let parts = parts(&prepared.canonical, hands)?;
     let mut assignments = allocated(hands.len())?;
@@ -230,85 +274,160 @@ fn verify(
     for h in 0..2 {
         let part = &parts[h];
         // Always evaluate against this assignment's own *and opposite* notes.
-        let Plan { path, total_cost, relaxed, .. } = super::solve_counted_history_strict(
-            &part.notes, &part.pins, clock, weights,
-            history.map(|m| (m, &parts[1-h].notes[..])),
-            remaining, limits.states, limits.trace,
-        ).map_err(|e| native_failure(e, stage))?;
+        let Plan {
+            path,
+            total_cost,
+            relaxed,
+            ..
+        } = super::solve_counted_history_strict(
+            &part.notes,
+            &part.pins,
+            clock,
+            weights,
+            history.map(|m| (m, &parts[1 - h].notes[..])),
+            remaining,
+            limits.states,
+            limits.trace,
+        )
+        .map_err(|e| native_failure(e, stage))?;
         if !relaxed.is_empty() || path.len() != part.order.len() {
             return Err(Failure::Contradiction);
         }
         native_cost[h] = total_cost;
         for (&i, f) in part.order.iter().zip(path) {
             let finger = u8::try_from(f).map_err(|_| Failure::Contradiction)?;
-            if assignments[i].replace(Assignment {
-                attack: prepared.canonical.attacks()[i], hand: h == 1, finger,
-            }).is_some() { return Err(Failure::Binding); }
+            if assignments[i]
+                .replace(Assignment {
+                    attack: prepared.canonical.attacks()[i],
+                    hand: h == 1,
+                    finger,
+                })
+                .is_some()
+            {
+                return Err(Failure::Binding);
+            }
         }
     }
     let mut ordered = allocated(assignments.len())?;
-    for a in assignments { ordered.push(a.ok_or(Failure::Binding)?); }
+    for a in assignments {
+        ordered.push(a.ok_or(Failure::Binding)?);
+    }
     let output = prepared.canonical.scatter(hands, &ordered)?;
-    Ok(Verified { output, native_cost, hand_loss: exact_loss(scores, hands)? })
+    Ok(Verified {
+        output,
+        native_cost,
+        hand_loss: exact_loss(scores, hands)?,
+    })
 }
 
 fn solve_inner(
-    source: &[Source], hand_model: &Hands, history: Option<&Learned>, clock: &Clock,
-    weights: Features, limits: RepairLimits, usage: &mut Usage,
+    source: &[Source],
+    hand_model: &Hands,
+    history: Option<&Learned>,
+    clock: &Clock,
+    weights: Features,
+    limits: RepairLimits,
+    usage: &mut Usage,
 ) -> Result<Verdict, Failure> {
-    if !valid_options(clock, weights, limits) { return Err(Failure::InvalidInput); }
+    if !valid_options(clock, weights, limits) {
+        return Err(Failure::InvalidInput);
+    }
     let prepared = Prepared::new(source)?;
     let scores = prepared.score(hand_model, clock)?;
     let mut initial = allocated(scores.len())?;
     initial.extend(scores.iter().map(|s| s.baseline));
     let mut rows = allocated(scores.len())?;
     rows.extend(scores.iter().map(|s| Row {
-        on: s.attack.on, off: s.attack.off, p: s.attack.p, pin: s.attack.pin,
-        lock: s.attack.lock, logit: s.logit, baseline: s.baseline,
+        on: s.attack.on,
+        off: s.attack.off,
+        p: s.attack.p,
+        pin: s.attack.pin,
+        lock: s.attack.lock,
+        logit: s.logit,
+        baseline: s.baseline,
     }));
 
     let mut remaining = limits.transitions as usize;
-    let baseline = verify(&prepared, &scores, &initial, clock, weights, history,
-                          limits, &mut remaining, Stage::Baseline);
+    let baseline = verify(
+        &prepared,
+        &scores,
+        &initial,
+        clock,
+        weights,
+        history,
+        limits,
+        &mut remaining,
+        Stage::Baseline,
+    );
     usage.baseline = limits.transitions - remaining as u64;
     usage.remaining = remaining as u64;
     match baseline {
         Ok(v) => return Ok(Verdict::Preserved(v)),
-        Err(Failure::NativeInfeasible { stage: Stage::Baseline }) => {}
+        Err(Failure::NativeInfeasible {
+            stage: Stage::Baseline,
+        }) => {}
         Err(e) => return Err(e),
     }
     if usage.remaining == 0 {
-        return Err(Failure::GeometryLimit { feasible_unproven: false });
+        return Err(Failure::GeometryLimit {
+            feasible_unproven: false,
+        });
     }
 
     usage.repair_attempted = true;
-    let candidate = repair(&rows, Limits {
-        transitions: usage.remaining, states: limits.states, candidates: limits.candidates,
-        queue: limits.queue, indices: limits.indices,
-    });
+    let candidate = repair(
+        &rows,
+        Limits {
+            transitions: usage.remaining,
+            states: limits.states,
+            candidates: limits.candidates,
+            queue: limits.queue,
+            indices: limits.indices,
+        },
+    );
     usage.geometry = candidate.used;
     usage.remaining -= candidate.used;
     match candidate.status {
         Status::Optimal => {}
         Status::Infeasible => return Err(Failure::GeometryInfeasible),
-        Status::Limit => return Err(Failure::GeometryLimit { feasible_unproven: false }),
-        Status::FeasibleUnproven => return Err(Failure::GeometryLimit { feasible_unproven: true }),
+        Status::Limit => {
+            return Err(Failure::GeometryLimit {
+                feasible_unproven: false,
+            })
+        }
+        Status::FeasibleUnproven => {
+            return Err(Failure::GeometryLimit {
+                feasible_unproven: true,
+            })
+        }
         Status::Allocation => return Err(Failure::Allocation),
         _ => return Err(Failure::Contradiction),
     }
 
     let (loss, hands) = candidate.best.ok_or(Failure::Contradiction)?;
     let mut remaining = usage.remaining as usize;
-    let verified = verify(&prepared, &scores, &hands, clock, weights, history,
-                          limits, &mut remaining, Stage::Replay);
+    let verified = verify(
+        &prepared,
+        &scores,
+        &hands,
+        clock,
+        weights,
+        history,
+        limits,
+        &mut remaining,
+        Stage::Replay,
+    );
     usage.replay = usage.remaining - remaining as u64;
     usage.remaining = remaining as u64;
     let verified = match verified {
-        Err(Failure::NativeInfeasible { stage: Stage::Replay }) =>
-            return Err(Failure::Contradiction),
+        Err(Failure::NativeInfeasible {
+            stage: Stage::Replay,
+        }) => return Err(Failure::Contradiction),
         other => other?,
     };
-    if verified.hand_loss != loss { return Err(Failure::Contradiction); }
+    if verified.hand_loss != loss {
+        return Err(Failure::Contradiction);
+    }
     Ok(Verdict::RepairedOptimal(verified))
 }
 
@@ -319,17 +438,28 @@ fn solve_inner(
 /// An independently valid explicit lock cannot be overridden to rescue a
 /// different legacy assignment. Unproven or partly verified output is refused.
 pub(crate) fn solve(
-    source: &[Source], hand_model: &Hands, history: Option<&Learned>, clock: &Clock,
-    weights: Features, limits: RepairLimits,
+    source: &[Source],
+    hand_model: &Hands,
+    history: Option<&Learned>,
+    clock: &Clock,
+    weights: Features,
+    limits: RepairLimits,
 ) -> Report {
     let mut usage = Usage {
-        baseline: 0, geometry: 0, replay: 0, remaining: limits.transitions,
+        baseline: 0,
+        geometry: 0,
+        replay: 0,
+        remaining: limits.transitions,
         repair_attempted: false,
     };
-    let verdict = solve_inner(source, hand_model, history, clock, weights, limits, &mut usage)
-        .unwrap_or_else(Verdict::Rejected);
-    debug_assert_eq!(usage.baseline + usage.geometry + usage.replay + usage.remaining,
-                     limits.transitions);
+    let verdict = solve_inner(
+        source, hand_model, history, clock, weights, limits, &mut usage,
+    )
+    .unwrap_or_else(Verdict::Rejected);
+    debug_assert_eq!(
+        usage.baseline + usage.geometry + usage.replay + usage.remaining,
+        limits.transitions
+    );
     Report { verdict, usage }
 }
 

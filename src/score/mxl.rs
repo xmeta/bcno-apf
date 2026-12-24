@@ -69,7 +69,10 @@ fn read_plain(path: &str, limit: u64) -> Result<String> {
 
 fn read_plain_bytes(reader: impl Read, limit: u64) -> Result<String> {
     let mut bytes = Vec::new();
-    reader.take(limit + 1).read_to_end(&mut bytes).map_err(err)?;
+    reader
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(err)?;
     if bytes.len() as u64 > limit {
         return Err("MusicXML input exceeds size limit".into());
     }
@@ -106,7 +109,11 @@ pub fn write(path: &str, xml: &str) -> Result<()> {
 
 // New opt-in repair path publishes only after the complete verified output is ready.
 pub(super) fn write_atomic(path: &str, xml: &str) -> Result<()> {
-    let bytes = if is_mxl(path) { encode(xml, LIMIT)? } else { xml.as_bytes().to_vec() };
+    let bytes = if is_mxl(path) {
+        encode(xml, LIMIT)?
+    } else {
+        xml.as_bytes().to_vec()
+    };
     super::write_new_atomic(path, &bytes)
 }
 fn write_limited(path: &str, xml: &str, limit: u64) -> Result<()> {
@@ -132,15 +139,22 @@ mod tests {
                 self.0.read(&mut out[..n])
             }
         }
-        assert_eq!(read_plain_bytes(OneByte(Cursor::new(b"abc")), 3).unwrap(), "abc");
+        assert_eq!(
+            read_plain_bytes(OneByte(Cursor::new(b"abc")), 3).unwrap(),
+            "abc"
+        );
         assert!(read_plain_bytes(OneByte(Cursor::new(b"abcd")), 3)
-            .unwrap_err().contains("MusicXML input exceeds size limit"));
+            .unwrap_err()
+            .contains("MusicXML input exceeds size limit"));
         assert!(read_plain_bytes(Cursor::new([0xff]), 1).is_err());
         assert_eq!(read_plain_bytes(Cursor::new(b""), 0).unwrap(), "");
         let dir = std::env::temp_dir().join(format!(
-            "bcno-plain-input-limit-{}-{}", std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-                .unwrap().as_nanos()
+            "bcno-plain-input-limit-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         fs::create_dir(&dir).unwrap();
         let path = dir.join("metadata.musicxml");
@@ -149,7 +163,8 @@ mod tests {
         let name = path.to_str().unwrap();
         assert_eq!(read_plain(name, xml.len() as u64).unwrap(), xml);
         assert!(read_plain(name, xml.len() as u64 - 1)
-            .unwrap_err().contains("MusicXML input exceeds size limit"));
+            .unwrap_err()
+            .contains("MusicXML input exceeds size limit"));
         fs::write(&path, [0xff]).unwrap();
         assert!(read_plain(name, 1).is_err());
         fs::remove_dir_all(dir).unwrap();
@@ -157,9 +172,12 @@ mod tests {
     #[test]
     fn atomic_publication_preserves_existing_output() {
         let dir = std::env::temp_dir().join(format!(
-            "bcno-mxl-atomic-{}-{}", std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-                .unwrap().as_nanos()
+            "bcno-mxl-atomic-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         fs::create_dir(&dir).unwrap();
         for extension in ["mxl", "musicxml"] {

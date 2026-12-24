@@ -127,7 +127,7 @@ fn beside(notes: &[Note], other: &[Note], clock: &Clock, t: usize) -> [f32; OTHE
     let mut x = [0.; OTHERS];
     let n = notes[t];
     let next = other.partition_point(|v| v.on <= n.on);
-    for (i, out) in x.chunks_exact_mut(BESIDE).enumerate() {
+    for (i, out) in x.as_chunks_mut::<BESIDE>().0.iter_mut().enumerate() {
         let Some(v) = (next + i).checked_sub(2).and_then(|j| other.get(j)) else {
             continue;
         };
