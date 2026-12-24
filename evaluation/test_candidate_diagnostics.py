@@ -38,6 +38,52 @@ class CandidateDiagnostics(unittest.TestCase):
         with self.assertRaises(ValueError):
             evaluate(self.result, self.timeline, refs)
 
+    def test_indexed_greedy_matches_linear_at_ties_and_float_edges(self):
+        import math
+        from candidate_diagnostics import _indexed, _match
+
+        rng = random.Random(212)
+        times = [0., -0., .1, .2, 1., math.nextafter(1., 0.),
+                 math.nextafter(1., 2.), 2**53, -1e308, 1e308]
+        for _ in range(250):
+            linear = {i: rng.choice(times) for i in range(rng.randrange(1, 35))}
+            indexed = _indexed(linear.copy())
+            self.assertIsInstance(indexed, list)
+            for _ in range(40):
+                onset = rng.choice(times)
+                tolerance = rng.choice([0., .1, .5, 1., 1e305])
+                distance, idx = min(((abs(t - onset), i) for i, t in linear.items()),
+                                    default=(math.inf, None))
+                if distance <= tolerance:
+                    del linear[idx]
+                else:
+                    idx = None
+                self.assertEqual(_match(indexed, onset, tolerance), idx)
+                self.assertEqual(dict((i, t) for t, i in indexed), linear)
+
+        # Nonfinite or unusual original timeline values are not normalized.
+        for value in (math.nan, math.inf, -math.inf, 10**400, True, None, "bad"):
+            group = {0: value, 1: 0.}
+            self.assertIs(_indexed(group), group)
+            try:
+                distance, idx = min((abs(t - 0.), i) for i, t in group.items())
+            except (TypeError, OverflowError) as exc:
+                with self.assertRaises(type(exc)):
+                    _match(group, 0., 0.)
+            else:
+                self.assertEqual(_match(group, 0., 0.), idx if distance <= 0 else None)
+
+    def test_unlabelled_reference_consumes_earliest_duplicate(self):
+        self.timeline["notes"][0]["onset_seconds"] = 1.
+        self.timeline["notes"][1]["onset_seconds"] = 0.
+        self.timeline["notes"][2]["onset_seconds"] = 1.
+        self.result["notes"][2]["candidate_fingers"][1] = 3
+        refs = [dict(pitch=60, onset=1., hand="", finger=""),
+                dict(pitch=60, onset=1., hand="R", finger="3"),
+                dict(pitch=60, onset=1., hand="R", finger="2")]
+        a = evaluate(self.result, self.timeline, refs, tolerance_ms=0)
+        self.assertEqual((a["labelled"], a["matched"], a["candidate_hits"]), (2, 1, [0, 1]))
+
     @unittest.skipUnless(os.getenv("BCNO_BIN"), "requires release binary")
     def test_recurrent_alternatives_are_diagnostic(self):
         from test_recurrent import random_model, write
