@@ -78,21 +78,23 @@ The two hammer events are a first-order approximation. Their time and speed are 
 ```python
 from keyboard import KeyboardGeometry
 piano = KeyboardGeometry()
-piano.distance(60, 64), piano.distance(64, 65)   # 0.0472 and 0.0236 m: not proportional to semitones
+piano.distance(60, 64), piano.distance(64, 65)   # 0.0470 and 0.0235 m: not proportional to semitones
 piano.parts(61)                                  # boxes of C sharp: left, right, front, back, heights
 ```
 
 | Size | Value | Basis |
 | --- | ---: | --- |
-| Octave, white key pitch | 165.2, 23.6 mm | DIN 8996 (1985). Its 23.6 mm includes machining allowance |
+| White key width, gap between white keys | 22.5, 1.0 mm | chosen by the project owner (2026-12-24) |
+| White key pitch, octave, 88 keys | 23.5, 164.5, 1221 mm | follow from these. DIN 8996 (1985): 23.6 mm including machining allowance, 165.2, 1227 mm |
+| Floor to white key tops | 730 mm | chosen by the project owner (2026-12-24); `key_height` of `BodyPiano`, not part of the shape |
 | White key length, wide front part | 150, 50 mm | DIN 8996 |
 | Black key length, width | 95, 11.5 mm | DIN 8996 |
 | Black key height, front and back | 13, 11 mm | DIN 8996 |
-| Gap between white keys | 0.6 mm | assumed; makes white surfaces 23.0 mm wide |
-| Black keys off the line between white keys | 2.0 mm in the group of two, 3.0 and 0 mm in the group of three | assumed, not in DIN; gives equally wide white tails within each group |
+| Gap beside black keys | 1.0 mm | assumed, as between white keys |
+| Black keys off the line between white keys | 2.1 mm in the group of two, 3.1 and 0 mm in the group of three | assumed, not in DIN; gives equally wide white tails within each group |
 | Key dip | 10 mm, white and black | assumed, not in DIN; in `parameters.json` with the other mechanics |
 
-White and black keys turn about the same line, so a black key's lever is 50 mm shorter. Weight, inertia, damping and dip apply at the front edge of either kind; real black keys are weighted separately, which we did not look up. Until this version our keys were 22.5 mm wide at a pitch of 23.5 mm.
+White and black keys turn about the same line, so a black key's lever is 50 mm shorter. Weight, inertia, damping and dip apply at the front edge of either kind; real black keys are weighted separately, which we did not look up.
 
 ## Checks
 
@@ -188,9 +190,9 @@ Middle finger, wanted speed 0.25 m/s, keys held 0.08 s and released in 0.08 s:
 | Task | Wanted onsets (s) | Played (s) | Speed (m/s) | Wrong keys |
 | --- | --- | --- | --- | --- |
 | Right G5, then left D3 | 0.300, 0.500 | 0.307, 0.507 | 0.27, 0.27 | none |
-| G5, then G6 with the same finger | 0.250, 1.050 | 0.256, 1.056 | 0.27, 0.27 | none |
-| G5, then B flat 5 (black) with the same finger | 0.250, 0.850 | 0.256, 0.856 | 0.27, 0.27 | none |
-| G5, then G6 in 0.5 s instead of 0.8 s | 0.250, 0.750 | 0.256, 0.784 | 0.27, 0.14 | A6 sounds first |
+| G5, then G6 with the same finger | 0.250, 1.050 | 0.257, 1.056 | 0.27, 0.27 | none |
+| G5, then B flat 5 (black) with the same finger | 0.250, 0.850 | 0.257, 0.856 | 0.27, 0.27 | none |
+| G5, then G6 in 0.5 s instead of 0.8 s | 0.250, 0.750 | 0.257, 0.786 | 0.27, 0.13 | A6 sounds first |
 
 The first version had a key under each playing finger and no others. With real neighbours it turned out to press up to two wrong keys with every note. Two changes cured that: idle fingers and the thumb are held 25 mm higher, and the controller now plans only with activations that a muscle can reach within the next interval. Before, it counted on muscles to relax at once, and the hand drifted several mm sideways.
 

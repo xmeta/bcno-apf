@@ -246,7 +246,7 @@ class Running(unittest.TestCase):
         sim = PianoHand(aim=(2,), keys=(-1, 0, 1))
         sim.reset()
         x = [sim.data.body(f"key{i}").xpos[0] for i in range(3)]
-        self.assertAlmostEqual(x[0] - x[1], 0.0236)
+        self.assertAlmostEqual(x[0] - x[1], 0.0235)
         self.assertGreater(x[0], x[2])      # higher keys lie to the player's right, at -x
         self.assertEqual(sim.key_depth().shape, (3,))
 

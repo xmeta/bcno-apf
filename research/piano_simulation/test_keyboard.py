@@ -10,17 +10,17 @@ class KeyboardTest(unittest.TestCase):
         k, notes = self.keyboard, range(21, 109)
         self.assertEqual(sum(k.is_black(n) for n in notes), 36)
         self.assertEqual(sum(not k.is_black(n) for n in notes), 52)
-        # DIN 8996: 1227 mm (+4, -0) with machining allowance; ours has finished edges.
-        self.assertAlmostEqual(k.width, 1.2266, 6)
-        self.assertAlmostEqual(k.width + k.gap, 1.2272, 6)
+        self.assertAlmostEqual(k.white_width + k.gap, k.pitch, 9)
+        # DIN 8996 has 1227 mm (+4, -0), so ours is 6 mm narrower.
+        self.assertAlmostEqual(k.width, 1.2210, 6)
 
     def test_distances_follow_white_keys_not_semitones(self):
-        for note, millimetres in ((62, 23.6), (64, 47.2), (65, 70.8), (67, 94.4), (69, 118.0), (71, 141.6),
-                                  (72, 165.2), (74, 188.8), (76, 212.4)):
+        for note, millimetres in ((62, 23.5), (64, 47.0), (65, 70.5), (67, 94.0), (69, 117.5), (71, 141.0),
+                                  (72, 164.5), (74, 188.0), (76, 211.5)):
             self.assertAlmostEqual(1000 * self.keyboard.distance(60, note), millimetres, 6)
         self.assertAlmostEqual(self.keyboard.distance(64, 65), self.keyboard.distance(60, 62), 9)
         for note in range(21, 97):
-            self.assertAlmostEqual(self.keyboard.distance(note, note + 12), 0.1652, 9)
+            self.assertAlmostEqual(self.keyboard.distance(note, note + 12), 0.1645, 9)
 
     def test_keys_do_not_overlap(self):
         for k in (self.keyboard, self.keyboard.scaled(0.9)):
