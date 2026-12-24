@@ -11,6 +11,7 @@ pub(crate) mod joint;
 mod motion_research;
 mod kernel;
 mod networks;
+mod packed;
 mod recurrent;
 mod window;
 use crate::{x, Note};
@@ -2225,7 +2226,7 @@ mod strict_counted_panel {
                      zeros(96 * 4), zeros(4), zeros(4)]);
         let mut out = vec![0.; 2 * 30]; out[0] = 8.;
         rows.extend([row(&out), zeros(30), zeros(2 * 49 * 4 * 25), zeros(49 * 125)]);
-        history::Learned::decode(&rows.join("\n")).unwrap()
+        history::Learned::decode(rows.join("\n").as_bytes()).unwrap()
     }
 
     #[test]

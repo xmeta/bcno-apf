@@ -150,7 +150,7 @@ mod tests {
         let z=|n|vec!["0";n].join(" ");
         let mut rows=vec!["BEM-1-hands-v1".into(),"1 1 1".into()];
         rows.extend([z(98*96),z(96),z(96*4),z(4),z(4),z(96*4),z(4),z(4),z(2),"-1".into()]);
-        bem::hands::Hands::decode(&rows.join("\n")).unwrap()
+        bem::hands::Hands::decode(rows.join("\n").as_bytes()).unwrap()
     }
     #[test]
     fn flag_and_mapping_contract() {

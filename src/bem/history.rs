@@ -91,6 +91,20 @@ impl Potentials<'_> {
     }
 }
 
+/// The packed form of a text file with networks, for the fingers or the hands.
+/// None if it is no such file, or if the packed form would not give the same
+/// networks.
+pub fn pack_model(text: &str) -> Option<Vec<u8>> {
+    use super::hands::Hands;
+    let packed = super::packed::pack(text)?;
+    let same = match Learned::decode(text.as_bytes()) {
+        Some(Learned::History(_)) => false,
+        Some(model) => Learned::decode(&packed)? == model,
+        None => Hands::decode(&packed)? == Hands::decode(text.as_bytes())?,
+    };
+    same.then_some(packed)
+}
+
 /// A model file for `--history-model`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Learned {
@@ -100,15 +114,16 @@ pub enum Learned {
     Networks(super::networks::Networks),
 }
 impl Learned {
-    pub fn decode(text: &str) -> Option<Self> {
-        let mut lines = text.lines();
-        match lines.next()? {
+    /// A file of text or, for networks, packed by `pack_model`.
+    pub fn decode(file: &[u8]) -> Option<Self> {
+        let mut lines = super::packed::lines(file)?.into_iter();
+        match lines.next()?.text()? {
             super::window::FORMAT => super::window::Window::decode(lines).map(Self::Window),
             super::recurrent::FORMAT => {
                 super::recurrent::Recurrent::decode(lines).map(Self::Recurrent)
             }
             super::networks::FORMAT => super::networks::Networks::decode(lines).map(Self::Networks),
-            _ => History::decode(text).map(Self::History),
+            _ => History::decode(std::str::from_utf8(file).ok()?).map(Self::History),
         }
     }
 

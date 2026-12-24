@@ -6,7 +6,8 @@
 //! each finger on each note, summed over all paths, so that minimizing the cost
 //! maximizes the expected number of agreeing notes.
 use super::history::{colours, step, Source, MAX_COST, STEPS};
-use super::kernel::{multiply, numbers, recur, rows, Blocks, Rows, LANES, LONG};
+use super::kernel::{multiply, recur, rows, Blocks, Rows, LANES, LONG};
+use super::packed::Line;
 use super::window::{inputs, times, INPUTS, OUTPUTS, PAIR, TRIPLE};
 use super::Clock;
 use crate::Note;
@@ -115,7 +116,7 @@ pub(super) fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>, String> {
 
 impl Dense {
     pub(super) fn decode<'a>(
-        lines: &mut impl Iterator<Item = &'a str>,
+        lines: &mut impl Iterator<Item = Line<'a>>,
         inputs: usize,
         outputs: usize,
     ) -> Option<Self> {
@@ -216,7 +217,7 @@ impl Member {
     }
 
     pub(super) fn decode<'a>(
-        lines: &mut impl Iterator<Item = &'a str>,
+        lines: &mut impl Iterator<Item = Line<'a>>,
         sizes: &Sizes,
     ) -> Option<Self> {
         let hidden = sizes.hidden;
@@ -247,8 +248,8 @@ impl Member {
 }
 
 /// The next line, as `len` numbers.
-pub(super) fn row<'a>(lines: &mut impl Iterator<Item = &'a str>, len: usize) -> Option<Vec<f32>> {
-    let values = numbers(lines.next()?, len)?;
+pub(super) fn row<'a>(lines: &mut impl Iterator<Item = Line<'a>>, len: usize) -> Option<Vec<f32>> {
+    let values = lines.next()?.numbers(len)?;
     // The bound keeps every sum in the network finite.
     let bounded = values.iter().all(|v| v.abs() <= 1000.);
     (values.len() == len && bounded).then_some(values)
@@ -611,8 +612,8 @@ impl Recurrent {
 
     /// Lines after the format name: the numbers of networks, hidden units and
     /// layers, the weights of each network, then the tables.
-    pub(super) fn decode<'a>(mut lines: impl Iterator<Item = &'a str>) -> Option<Self> {
-        let sizes = Sizes::decode(lines.next()?, OUTPUTS)?;
+    pub(super) fn decode<'a>(mut lines: impl Iterator<Item = Line<'a>>) -> Option<Self> {
+        let sizes = Sizes::decode(lines.next()?.text()?, OUTPUTS)?;
         let members = (0..sizes.members)
             .map(|_| Member::decode(&mut lines, &sizes))
             .collect::<Option<_>>()?;

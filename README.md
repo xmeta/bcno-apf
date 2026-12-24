@@ -50,6 +50,7 @@ cargo run --release -- examples/scale.musicxml scale-fingered.musicxml
 | `check-context`、`release-context` | MusicXML、MXL | 標準出力 |
 | `export-partial-context` | MusicXML、MXL | 非圧縮XML |
 | `midi-timeline` | MIDI | JSON（指番号なし） |
+| `pack-model` | テキスト形式のニューラルネット | バイナリ形式のニューラルネット |
 
 - 未対応: MIDIの出力、MIDIでの学習、装飾音、指替え、ペダルや反復の演奏展開。
 - 各形式の詳細は[圧縮MusicXML](#圧縮musicxmlmxl)、[MIDI入力](#midi入力実験的)、[手の割り当て](#手の割り当て)、[補助のコマンド](#補助のコマンド)を参照してください。
@@ -273,6 +274,11 @@ cargo run --release -- train-context model.bem2 piece1.musicxml --next piece2.mu
     python evaluation/encoder_study.py fit PIANOVAM LABELS works.json mixed.network --encoder mixed --across --width 128 --epochs 10 --rate 1e-3 --warm 200
     python evaluation/encoder_study.py join model.networks lstm.network mixed.network
     bcno-apf input.musicxml output.musicxml --history-model model.networks
+
+ニューラルネットのモデルは、読み込みの速いバイナリ形式に変換できます。運指は変わりません。テキスト形式もそのまま使えます。`--hand-model` のモデルも変換できます。
+
+    bcno-apf pack-model model.networks model.packed
+    bcno-apf input.musicxml output.musicxml --history-model model.packed
 
 公開楽譜（PDMX）に人が書き込んだ指番号との一致率を、曲、手順、モデルを先に固定して1回だけ調べた結果は次のとおりです（123曲、13,754個）。
 

@@ -475,4 +475,18 @@ changes the results. Measured on that sixth, against the pair:
 | the LSTM alone (77.3% instead of 77.7% [in cross-validation](#two-kinds-of-network-in-the-cli)) | 36 ms | 4.6% |
 
 So neither reaches it. About 30 ms of the first row, and 15 ms of the last, are spent reading
-the model from text, which a binary file could mostly save. The default is unchanged.
+the model from text; see below. The default is unchanged.
+
+### Packed model files
+
+`bcno-apf pack-model` writes a text model with networks in binary form
+([packed.rs](../src/bem/packed.rs)), with the same numbers to the bit; it reads the result
+back and compares the networks before it writes. The chosen pair shrinks from 14.8 to 5.7 MB.
+Wall time of the whole program on the machine above, median of 25 alternating runs:
+
+| Input | 1 CPU, text | 1 CPU, packed | 4 CPUs, text | 4 CPUs, packed |
+|---|---:|---:|---:|---:|
+| 8 notes: mostly reading the model | 29 ms | 9 ms | 20 ms | 7 ms |
+| `line(1000)` | 104 ms | 86 ms | 59 ms | 44 ms |
+
+The output files of the 281 scores above are byte-identical with the packed model too.
