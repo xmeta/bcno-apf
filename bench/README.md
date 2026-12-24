@@ -12,6 +12,19 @@ scale, overlapping arpeggio, chromatic, repetition, chord and leaps from synth
 (deterministic, no RNG). BEM uses 480 divisions and default tempo/weights.
 Timing covers exact solve including BEM replay, excluding setup, I/O, and the
 external classic check. Peak is Windows process peak working set through solve.
+The optional `--timeout 60` is a single deadline in seconds per fresh driver sample
+(first result header, peak query and process completion); a failure terminates the
+child and does not publish partial CSV. The `--output` path defaults to
+`bench/results.csv`; it is replaced only after all 240 rows have matched,
+using a temporary file in the same directory. Both builds use a single copy of
+the current harness driver, and even equal revisions get separate build dirs.
+Build inputs include revision-specific build.rs, optional toolchain and .cargo
+files and fixed BCNO_GIT_COMMIT, in addition to Cargo and src files. The
+peak query is followed by a remaining-deadline check; it is not interrupted
+by an independent watchdog.
+The benchmark remains Windows-only for actual peak working-set data. Run
+`python bench/test_paired.py` for platform-independent ASCII protocol and
+publication regression tests; no psutil or real score data are needed.
 Every pair matched in full path and cost within its model. Never compare costs
 across models. The additional test uses seed 42, a separate exhaustive path
 enumeration and interval checks, sharing BEM feature definitions.
