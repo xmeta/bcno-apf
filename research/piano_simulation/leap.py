@@ -23,6 +23,7 @@ import numpy as np
 from body import SUPPORT, share
 from body_piano import BodyPiano, OutOfReach, Performer, Place
 from control import Stroke, smooth
+from runs import finished, revision
 
 FIRST, HOLD, UP, SPEED = 0.25, 0.05, 0.08, 0.25     # s, s, s, m/s
 START = 79                                          # first key (G5), 0.2 m to the right of the middle
@@ -32,6 +33,12 @@ WAYS = ("clamped", "held", "mobile")
 ARM = ("elbow_flexion", "elv_angle", "shoulder_elv", "shoulder_rot", "pro_sup")
 BUDGET, STEP = 120, 0.01
 UNMET, OVER = 1.0, 0.02                             # tolerances: N m, rad beyond a joint limit
+ROOT_N, ROOT_NM = 1.0, 1.0                          # what bench and floor may fail to carry: N, N m
+ONSET, SPEED_SHARE = 0.020, 0.2                     # a note is played well within these: s, share of SPEED
+
+
+REVISION = revision("body.py", "body_piano.py", "keys.py", "keyboard.py", "keyboard.json", "parameters.json", "control.py",
+                    "leap.py", budget=BUDGET)
 
 
 class Leap:
@@ -70,7 +77,7 @@ class Leap:
         angles = plan.path[:, self.positions]
         over = float(np.maximum(self.low - angles, angles - self.high).max())
         keep = ~self.trunk_rows if clamped else np.ones(len(b.free), bool)
-        activation, unmet, supports, com, start = [], [], [], [], None
+        activation, unmet, root, supports, com, start = [], [], [], [], [], None
         for i in range(1, len(plan.times) - 1):
             q = plan.path[i]
             d.qpos[:], d.qvel[:], d.ctrl[:] = q, b.tangent(q) @ plan.speed[i], 0
@@ -82,7 +89,10 @@ class Leap:
                 top = top[:m.nu]
             x_, start = share((A * weight[:, None])[keep], (need * weight)[keep], 1e-3, start, top)
             activation.append(x_[:m.nu])
-            unmet.append(float(np.abs((A @ x_ - need)[keep & (np.arange(len(keep)) >= 6)]).max()))
+            missing = A @ x_ - need
+            unmet.append(float(np.abs(missing[keep & (np.arange(len(keep)) >= 6)]).max()))
+            if not clamped:         # the pelvis floats freely, so its six rows are the balance of the whole body
+                root.append([np.linalg.norm(missing[:3]), np.linalg.norm(missing[3:6])])
             com.append(d.subtree_com[0].copy())
             if not clamped:
                 _, owner = b.support_columns(d, plan.friction)
@@ -95,14 +105,17 @@ class Leap:
                 self.group = np.where(strength[self.trunk_rows].max(0) > strength[~self.trunk_rows].max(0),
                                       "trunk and legs", "arms and hands")
         a = np.array(activation) ** 2 * STEP
+        force, moment = (float(v) for v in np.max(root, 0)) if root else (None, None)
+        balanced = clamped or (force <= ROOT_N and moment <= ROOT_NM)
         return {
             "effort": float(a.sum()), "unmet_Nm": max(unmet), "unmet_total": float(np.sum(unmet) * STEP), "over_rad": over,
+            "root_N": force, "root_Nm": moment,
             "effort_arms": float(a[:, self.group == "arms and hands"].sum()),
             "effort_trunk": float(a[:, self.group == "trunk and legs"].sum()),
             "com_travel_m": float(np.linalg.norm(np.ptp(np.array(com), 0))),
             "seat_N": np.ptp(np.array(supports)[:, 0]).item() if supports else None,
             "feet_N": np.ptp(np.array(supports)[:, 1]).item() if supports else None,
-            "feasible": max(unmet) <= UNMET and over <= OVER}
+            "feasible": max(unmet) <= UNMET and over <= OVER and balanced}
 
     def cost(self, x, clamped):
         r = self.judge(x, clamped)
@@ -116,6 +129,18 @@ class Leap:
         rows = player.play()
         return {"onsets": [[self.body.keys[e.key], round(e.time, 4), round(e.velocity, 3)] for e in self.body.events if e.kind == "onset"],
                 "effort": float(rows[:, -1].sum() * 0.002), "unmet_Nm": player.unmet}
+
+
+def played_well(record):
+    """Whether the controller struck the two keys, no other, in time and at about the wanted speed.
+    None: the plan was not played."""
+    played = record.get("played")
+    if not played:
+        return None
+    onsets, wanted = played.get("onsets", []), ((START, FIRST), (record["note"], FIRST + record["seconds"]))
+    return len(onsets) == 2 and all(
+        key == note and abs(time - when) <= ONSET and abs(speed / SPEED - 1) <= SPEED_SHARE
+        for (key, time, speed), (note, when) in zip(onsets, wanted))
 
 
 def search(note, seconds, way, seed, budget=BUDGET):
@@ -154,13 +179,13 @@ def search(note, seconds, way, seed, budget=BUDGET):
 def main(path):
     path = Path(path)
     label = lambda r: (r["note"], r["seconds"], r["way"], r["seed"])     # noqa: E731
-    done = {label(json.loads(line)) for line in path.read_text().splitlines()} if path.exists() else set()
+    done = {label(r) for r in finished(path, REVISION)}
     jobs = [(d, t, w, s) for s in (0, 1) for t in TIMES for d in LEAPS for w in WAYS
             if (d, t, w, s) not in done]
     with ProcessPoolExecutor(int(os.environ.get("WORKERS", os.cpu_count()))) as pool, path.open("a") as out:
         for future in as_completed([pool.submit(search, *job) for job in jobs]):
             record = future.result()
-            out.write(json.dumps(record) + "\n")
+            out.write(json.dumps({"revision": REVISION, **record}) + "\n")
             out.flush()
             print(label(record), record["result"], record.get("played"), record["wall_s"], flush=True)
 

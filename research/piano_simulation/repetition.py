@@ -20,6 +20,7 @@ from model import FINGERS, POSTURE, PianoHand
 
 WARMUP, SCORED = 2, 4
 CONTROL_S = 0.004       # s between commands to the muscles
+TRIES = 8               # cheapest plans of a search that are checked with half the time step
 AHEAD = 3               # commands in which a muscle may reach what is wanted
 START = 0.3             # s of the first wanted onset
 SPEED_TOLERANCE = 0.2   # share of the wanted speed
@@ -37,7 +38,7 @@ class Condition:
     ioi: float              # s between onsets
     speed: float            # m/s of the key at let-off
     overrides: dict = field(default_factory=dict)       # simulator parameters
-    changes: tuple = ()     # "no_force_velocity", "locked_forearm", "locked_wrist"
+    changes: tuple = ()     # "no_force_velocity", "damped_forearm", "damped_wrist"
     effort: str = "activation"
 
 
@@ -97,9 +98,9 @@ def build(condition, timestep=0.001):
     for change in condition.changes:
         if change == "no_force_velocity":
             m.actuator_gainprm[:, 6] = 1e6      # maximal shortening speed far out of reach
-        elif change == "locked_forearm":
+        elif change == "damped_forearm":
             m.dof_damping[m.joint("pro_sup_r").dofadr[0]] = 100.0
-        elif change == "locked_wrist":
+        elif change == "damped_wrist":
             for name in ("flexion_r", "deviation_r"):
                 m.dof_damping[m.joint(name).dofadr[0]] = 100.0
         else:
@@ -233,8 +234,10 @@ def check_by_replay(condition, x):
     return result
 
 
-def sturdy(condition, plans, tries=8):
-    """The cheapest plan that also plays with half the time step, and its rank; None if there is none.
+def sturdy(condition, plans, tries=TRIES):
+    """The cheapest plan that also plays with half the time step, and its rank.
+
+    Only the `tries` cheapest are checked, so None says nothing about dearer ones.
 
     A plan that works at one time step only owes its notes to small numerical accidents.
     """

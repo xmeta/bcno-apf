@@ -3,7 +3,8 @@
     python study.py grid OUT.jsonl        # patterns x intervals x speeds x seeds
     python study.py ablations OUT.jsonl   # one change at a time
 
-Finished searches in OUT.jsonl are skipped, so a run can be stopped and resumed.
+Finished searches in OUT.jsonl are skipped, so a run can be stopped and resumed. Results of other
+code or another budget are refused.
 """
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict
@@ -14,8 +15,11 @@ import sys
 import time
 
 from repetition import Condition, run_search
+from runs import finished, revision
 
 BUDGET = 192
+REVISION = revision("model.py", "keys.py", "keyboard.py", "keyboard.json", "parameters.json", "control.py", "repetition.py",
+                    budget=BUDGET)
 PATTERNS = ((2,), (3,), (2, 3), (2, 3, 4), (2, 3, 4, 5))
 INTERVALS = (0.05, 0.075, 0.1, 0.15, 0.2, 0.3, 0.5)
 ABLATIONS = {
@@ -23,8 +27,8 @@ ABLATIONS = {
     "no enslaving": {"overrides": {"enslaving": 0.0}},
     "strong enslaving": {"overrides": {"enslaving": 0.3}},
     "no force-velocity": {"changes": ("no_force_velocity",)},
-    "locked forearm": {"changes": ("locked_forearm",)},
-    "locked wrist": {"changes": ("locked_wrist",)},
+    "damped forearm": {"changes": ("damped_forearm",)},
+    "damped wrist": {"changes": ("damped_wrist",)},
     "hammer stays on key": {"overrides": {"key_mass_after_letoff": 0.208}},
     "MyoSim joint damping": {"overrides": {
         "finger_mcp_damping": 0.05, "finger_pip_damping": 0.05, "finger_dip_damping": 0.05}},
@@ -53,9 +57,7 @@ def key(name, condition, seed):
 
 def main(which, path):
     path = Path(path)
-    done = set()
-    if path.exists():
-        done = {json.loads(line)["key"] for line in path.read_text(encoding="utf-8").splitlines()}
+    done = {r["key"] for r in finished(path, REVISION)}
     jobs = [j for j in {"grid": grid, "ablations": ablations}[which]() if key(j[0], j[1], j[3]) not in done]
     print(len(done), "done,", len(jobs), "to do", flush=True)
     with ProcessPoolExecutor(int(os.environ.get("WORKERS", os.cpu_count()))) as pool, path.open("a", encoding="utf-8") as out:
@@ -63,7 +65,7 @@ def main(which, path):
         for future in as_completed(started):
             name, condition, seed, _ = started[future]
             result = future.result()
-            out.write(json.dumps({"key": key(name, condition, seed), "name": name, **result}) + "\n")
+            out.write(json.dumps({"key": key(name, condition, seed), "name": name, "revision": REVISION, **result}) + "\n")
             out.flush()
             best = result["best"]
             print(name, condition.fingers, condition.ioi, condition.speed, "seed", seed,
