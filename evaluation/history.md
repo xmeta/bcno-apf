@@ -268,9 +268,9 @@ seed 0, on four folds of 221 recordings that share no work and no FürElise pian
 |---|---:|---:|---:|---:|
 | LSTM | 0.66 M | 74.0% | 79.0% | |
 | Graph Transformer: attention sees interval, time gap and overlap | 0.57 M | 73.4% | 78.8% | -0.6 to -0.1 |
-| the same with a convolution in each block | 0.77 M | 74.0% | 79.1% | -0.2 to +0.4 |
-| mean of LSTM and Graph Transformer | | 74.6% | 79.7% | +0.5 to +0.8 |
-| mean of LSTM and Graph Transformer with convolution | | 74.7% | 79.7% | +0.6 to +0.9 |
+| the same with a convolution in each block | 0.77 M | 74.0% | 79.1% | -0.2 to +0.3 |
+| mean of LSTM and Graph Transformer | | 74.6% | 79.7% | +0.5 to +0.9 |
+| mean of LSTM and Graph Transformer with convolution | | 74.7% | 79.8% | +0.6 to +0.9 |
 
 The leads are 95% paired intervals over works, in points. No Transformer beat the LSTM
 alone, although they trained for 10 epochs against 6. Averaging two networks helps;
