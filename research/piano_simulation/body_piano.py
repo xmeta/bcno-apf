@@ -5,15 +5,18 @@ import re
 import mujoco
 import numpy as np
 
-from body import Holder, SeatedBody, whole
+from body import SINK, Holder, SeatedBody, whole
 from control import Stroke, smooth
 from keyboard import KeyboardGeometry
 from keys import KeyMechanics, resolve
 from model import _joint_settings
+from pedal import DamperPedal, Press
 
 HAND_JOINTS = ("mcp", "pm", "md", "cmc", "mp_", "ip_")
 WRIST_JOINTS = ("pro_sup", "flexion", "deviation")
 ARM_JOINTS = ("elbow_flexion", "elv_angle", "shoulder_elv", "shoulder_rot")
+RIGHT_LEG = ("hip_flexion_r", "hip_adduction_r", "hip_rotation_r", "knee_angle_r", "ankle_angle_r", "subtalar_angle_r")
+SOLE = ("foot_col1_r", "foot_col3_r")            # the long capsules under the right foot
 
 
 def plain(name):
@@ -29,6 +32,10 @@ class Place:
     note: int            # MIDI number of the key
 
 
+class FootOffPedal(ArithmeticError):
+    """The foot lies so that no point of its sole is over the pedal."""
+
+
 class BodyPiano(SeatedBody, KeyMechanics):
     """Whole body, bench and part of a keyboard. One call of step() advances one time step.
 
@@ -42,10 +49,12 @@ class BodyPiano(SeatedBody, KeyMechanics):
     INTO_WHITE, INTO_BLACK = 0.030, 0.020        # m from a key's front edge to where a tip goes down
     INTO_WITH_THUMB = {1: 0.020, 2: 0.035, 3: 0.040, 4: 0.037, 5: 0.030}   # white keys, hand whose thumb plays
 
+    BALL = 0.005                                 # m, ball of the foot beyond the end of the pedal
+
     def __init__(self, places=(Place("r", 3, 79), Place("l", 3, 50)), overrides=None, *,
-                 key_height=0.73, key_front=-0.374, keyboard=None, **body):
+                 key_height=0.73, key_front=-0.374, keyboard=None, pedal=None, **body):
         """key_height: floor to the resting top of the white keys (73 cm, set by the project owner).
-        key_front: y of their edges nearest the player.
+        key_front: y of their edges nearest the player. pedal: a DamperPedal under the right foot.
         """
         if any(p.side not in ("r", "l") or p.finger not in (1, 2, 3, 4, 5) for p in places):
             raise ValueError("a place needs side r or l and a finger from 1 to 5")
@@ -59,15 +68,20 @@ class BodyPiano(SeatedBody, KeyMechanics):
                               min(self.keyboard.highest, max(notes) + self.NEAR) + 1))
         self.keys = tuple(sorted(keys))
         self.key_height, self.key_front = key_height, key_front
+        self.pedal = pedal
         super().__init__(**body)
         self.timestep, self.scratch = self.model.opt.timestep, mujoco.MjData(self.model)
         self._bind_keys()
+        if pedal:
+            pedal.bind(self.model)
         # Free coordinates with a range, as positions in `free`.
         self.limited = np.flatnonzero(self.model.jnt_limited[self.model.dof_jntid[self.free]])
         self.work = {"hammer": 0.0}
         self._reset_keys()
 
     def _extend(self, spec):
+        if self.pedal:
+            self.pedal.add(spec, self.key_front)
         for i, note in enumerate(self.keys):
             self._add_key(spec, f"key{i}", self.key_x(note), self.key_front, self.key_height, note)
         # The measured finger and wrist values of the single hand, on both sides.
@@ -104,6 +118,8 @@ class BodyPiano(SeatedBody, KeyMechanics):
         d.qpos[:], d.act[:] = q, activation
         self.work = {"hammer": 0.0}
         self._reset_keys()
+        if self.pedal:
+            self.pedal.events = []
         mujoco.mj_forward(self.model, d)
 
     def ready(self, reach=0.46, height=None, **posture):
@@ -126,6 +142,10 @@ class BodyPiano(SeatedBody, KeyMechanics):
             if q is None:
                 raise ValueError("the fingers do not reach their first keys together")
         q = self._raise_idle(q, goal[:, 2].max())
+        if self.pedal:
+            q = self.tread(q, Performer.OVER_PEDAL)
+            if q is None:
+                raise ValueError("the right foot does not reach the pedal")
         self.start(q, self.balance(q)["activation"])
         return Holder(self, q).settle()
 
@@ -166,7 +186,7 @@ class BodyPiano(SeatedBody, KeyMechanics):
         the direction of gravity as the hand sees it. axes: which of x, y, z must match.
         """
         m, d, q = self.model, self.scratch, q.copy()
-        low, high, limited = self.joint_ranges(q)
+        ranges = self.joint_ranges(q)
         turn, arm = np.zeros((3, m.nv)), 0.1         # 0.1 m times rad: how much a tilt counts
         if level and vertical is None:
             self.look(q)
@@ -184,23 +204,128 @@ class BodyPiano(SeatedBody, KeyMechanics):
             J, miss = np.vstack(J), np.concatenate(miss)
             if np.abs(miss).max() < tolerance:
                 return q
-            # Joints that would leave their range stay at its end, and the others do the rest.
-            now, free = q[limited], give.copy()
-            for _ in range(5):
-                change = free * (J.T @ np.linalg.solve(J * free @ J.T + 1e-9 * np.eye(len(J)), miss))
-                change = np.clip(change, -0.1, 0.1)
-                turned = change[self.limited]
-                kept = np.clip(turned, low - now, high - now)
-                out = np.abs(kept - turned) > 1e-9
-                if not out.any():
-                    break
-                free[self.limited[out]] = 0
-            change[self.limited] = kept
-            full = np.zeros(m.nv)
-            full[self.free] = change
-            mujoco.mj_integratePos(m, q, full, 1.0)
-            self.expand(q)
+            self._approach(q, J, miss, give, ranges)
         return None
+
+    def _approach(self, q, J, miss, give, ranges):
+        """Change q by one step that removes `miss`, where J is d(what is missed)/d(free coordinates)."""
+        low, high, limited = ranges
+        # Joints that would leave their range stay at its end, and the others do the rest.
+        now, free = q[limited], give.copy()
+        for _ in range(5):
+            change = free * (J.T @ np.linalg.solve(J * free @ J.T + 1e-9 * np.eye(len(J)), miss))
+            change = np.clip(change, -0.1, 0.1)
+            turned = change[self.limited]
+            kept = np.clip(turned, low - now, high - now)
+            out = np.abs(kept - turned) > 1e-9
+            if not out.any():
+                break
+            free[self.limited[out]] = 0
+        change[self.limited] = kept
+        full = np.zeros(self.model.nv)
+        full[self.free] = change
+        mujoco.mj_integratePos(self.model, q, full, 1.0)
+        self.expand(q)
+
+    def sole_forces(self, data, force):
+        """(N on the foot, point, direction) per capsule, if it alone balances `force` at the load point."""
+        hinge, axis = data.body(DamperPedal.NAME).xpos, np.array([-1.0, 0, 0])
+        rows = []
+        for _, point, up in self.sole(data):
+            turn = axis @ np.cross(point - hinge, -up)          # of the pedal, per N that the foot pushes
+            if not turn > 0.1 * self.pedal.nose_arm:
+                raise FootOffPedal("the foot cannot push the pedal down from here")
+            rows.append((force * self.pedal.arm / turn, point, up))
+        return rows
+
+    def heel(self, data):
+        """Points under the back ends of the two long capsules of the right foot: (point, direction) each."""
+        rows = []
+        for name in SOLE:
+            g = self.model.geom(name)
+            along = data.geom_xmat[g.id].reshape(3, 3)[:, 2] * g.size[1]
+            end = data.geom_xpos[g.id] + (along if along[1] > 0 else -along)
+            rows.append((end - [0, 0, g.size[0]], np.array([0, 0, 1.0])))
+        return rows
+
+    def sole(self, data):
+        """Where the two capsules come nearest to the pedal's end: (gap, point on the foot, direction of the gap)."""
+        nose, rows = self.model.geom(DamperPedal.NAME), []
+        across, middle = data.geom_xmat[nose.id].reshape(3, 3)[:, 2], data.geom_xpos[nose.id]
+        for name in SOLE:
+            g = self.model.geom(name)
+            along, centre = data.geom_xmat[g.id].reshape(3, 3)[:, 2], data.geom_xpos[g.id]
+            slant, apart = along @ across, centre - middle
+            if 1 - slant ** 2 < 0.01:
+                raise FootOffPedal("the foot lies along the pedal's end")
+            # Nearest points of the two axes, which end where the round caps begin (Ericson 2005, 5.1.9).
+            on_foot = np.clip((slant * (apart @ across) - apart @ along) / (1 - slant ** 2), -g.size[1], g.size[1])
+            on_nose = apart @ across + slant * on_foot
+            if abs(on_nose) > nose.size[1]:
+                on_nose = np.clip(on_nose, -nose.size[1], nose.size[1])
+                on_foot = np.clip(slant * on_nose - apart @ along, -g.size[1], g.size[1])
+            axis = centre + on_foot * along
+            up = axis - middle - on_nose * across
+            # Below the pedal, where the search for a posture starts, the distance counts as negative.
+            distance = np.linalg.norm(up) * (1 if up[2] > 0 else -1)
+            if abs(distance) < 1e-6:
+                raise FootOffPedal("the axes of the foot and of the pedal's end cross")
+            up /= distance
+            rows.append((distance - g.size[0] - nose.size[0], axis - g.size[0] * up, up))
+        return rows
+
+    def on_pedal(self, data):
+        """Whether both capsules are over the pedal, and neither beside its ends nor against its edge."""
+        nose = self.model.geom(DamperPedal.NAME)
+        across = data.geom_xmat[nose.id].reshape(3, 3)[:, 2]
+        return all(abs((point - data.geom_xpos[nose.id]) @ across) < nose.size[1] and up[2] > 0.5
+                   and gap > -nose.size[0] for gap, point, up in self.sole(data))
+
+    def foot_slope(self, data, point, direction):
+        """d(point of the right foot along direction)/d(all joint speeds)."""
+        J = np.zeros((3, self.model.nv))
+        mujoco.mj_jac(self.model, data, J, None, point, self.model.body("calcn_r").id)
+        return direction @ J
+
+    def tread(self, q, above, tolerance=1e-6):
+        """The nearest posture to q with the right heel on the floor and the sole over or on the pedal, or
+        None. Only the right leg moves. The pedal lies under the middle of the foot, whose ball is BALL
+        beyond the end.
+
+        above: minus the depth of the pedal's load point, where all depths and forces hold. The sole rests
+        on the end of the lever, which moves further. For positive values it goes where the lever would
+        be if it could turn up beyond its rest, so the foot keeps its speed when it meets the pedal.
+        """
+        d, q, ranges = self.scratch, q.copy(), self.joint_ranges(q)
+        give = np.array([1.0 if n in RIGHT_LEG else 0.0 for n in self.names])
+        self.pedal.set_depth(q, -above, beyond_rest=True)
+        side, forward = np.eye(3)[:2]
+        for _ in range(100):
+            self.look(q)
+            try:
+                G, heel, sole = self.tangent(q), self.heel(d), self.sole(d)
+            except FootOffPedal:
+                return None
+            ball = np.mean([self.ball(d, name) for name in SOLE], 0)
+            middle = np.mean([point for _, point, _ in sole], 0)
+            miss = np.array([-SINK - heel[0][0][2], -SINK - heel[1][0][2],
+                             -np.mean([gap for gap, _, _ in sole]),
+                             -self.pedal.p["aside"] - middle[0], self.pedal.front - self.BALL - ball[1]])
+            if np.abs(miss).max() < tolerance:
+                over = self.on_pedal(d)
+                self.pedal.set_depth(q, -above)
+                return q if over else None
+            J = np.array([self.foot_slope(d, *heel[0]), self.foot_slope(d, *heel[1]),
+                          np.mean([self.foot_slope(d, point, up) for _, point, up in sole], 0),
+                          self.foot_slope(d, middle, side), self.foot_slope(d, ball, forward)]) @ G
+            self._approach(q, J, miss, give, ranges)
+        return None
+
+    def ball(self, data, name):
+        """Front end of a capsule of the foot."""
+        g = self.model.geom(name)
+        along = data.geom_xmat[g.id].reshape(3, 3)[:, 2] * g.size[1]
+        return data.geom_xpos[g.id] - (along if along[1] > 0 else -along)
 
     def joint_ranges(self, q):
         """(lowest, highest, addresses in q) of the `limited` free coordinates; a joint that is beyond
@@ -225,6 +350,8 @@ class BodyPiano(SeatedBody, KeyMechanics):
         names = [plain(n) for n in self.names]
         stiff = np.array([2500.0 if n.startswith(HAND_JOINTS) or n in WRIST_JOINTS
                           else 900.0 if n in ARM_JOINTS else 100.0 for n in names])
+        if self.pedal:
+            stiff[[n in RIGHT_LEG for n in self.names]] = 2500.0
         return stiff, np.where(stiff == 100, 20.0, 1.6 * np.sqrt(stiff))
 
     def _raise_idle(self, q, height):
@@ -248,10 +375,13 @@ class BodyPiano(SeatedBody, KeyMechanics):
     def step(self, excitation):
         """Advance one time step with 416 excitations; return new events."""
         depth, velocity = self.key_depth(), self.key_velocity()
+        pedal = self.pedal.depth(self.data) if self.pedal else 0.0
         self.data.ctrl[:] = np.clip(excitation, 0, 1)
         mujoco.mj_step(self.model, self.data)
         if not np.isfinite(self.data.qpos).all() or self.data.warning.number.any():
             raise FloatingPointError("the simulation became unstable")
+        if self.pedal:
+            self.pedal.note(pedal, self.data, self.timestep)
         return self._key_events(depth, velocity)
 
     def tip(self, i, data=None):
@@ -291,10 +421,10 @@ TRUNK = ("flex_extension", "lat_bending", "axial_rotation")
 
 
 class OutOfReach(ArithmeticError):
-    """No posture puts a fingertip where the plan wants it. `share`: how much of the plan went well."""
+    """No posture puts a fingertip or the foot where the plan wants it. `share`: how much of the plan went well."""
 
     def __init__(self, share):
-        super().__init__(f"a fingertip cannot follow its plan after {100 * share:.0f}% of it")
+        super().__init__(f"a fingertip or the foot cannot follow its plan after {100 * share:.0f}% of it")
         self.share = share
 
 
@@ -310,18 +440,22 @@ class Performer(Holder):
     PRESS = 2.0          # N, planned push on the key bed
     OFF = 0.012          # m, how far from the middle of the touching area a finger may start
     APPROACH = 0.15      # s, time to get there
+    OVER_PEDAL = 0.003   # m, sole above the resting pedal, as a depth at its load point
+    PRESS_PEDAL = 10.0   # N, planned push on the pedal's stop
     ARCH = 0.03          # extra height halfway through a move between keys, m per 0.3 m, at most
 
-    def __init__(self, body, ready, strokes, seconds, interval=0.002, trunk=None, arm=None):
+    def __init__(self, body, ready, strokes, seconds, interval=0.002, trunk=None, arm=None, pedal=()):
         """strokes: {place index: [Stroke]}; only onset, speed, hold and up are used.
 
         trunk: rows of (flexion, side bend, turn) to add to the posture, one per time in
-        `timetable(seconds, interval)`. arm: changes to FROM_THE_ARM.
+        `timetable(seconds, interval)`. arm: changes to FROM_THE_ARM. pedal: [Press].
         """
         q, self.activation = ready
         super().__init__(body, q, interval=interval)
         self.kp, self.kd = body.gains()
         self.trunk = trunk
+        if pedal and not body.pedal:
+            raise ValueError("the piano has no pedal")
         # Places that share a finger, in the order of `places`.
         groups = {}
         for i, place in enumerate(body.places):
@@ -335,6 +469,9 @@ class Performer(Holder):
         self.shift, self.above, self.height, self.weight = (np.stack(part, 1) for part in zip(*plans))
         self.force = self.key_forces()
         self.path = self._path()
+        self.foot, self.foot_force = self.pedal_plan(pedal)
+        if self.foot is not None:
+            self._add_leg()
         m = body.model
         speed = np.zeros((len(self.path), m.nv))
         for i in range(1, len(self.path) - 1):
@@ -431,7 +568,58 @@ class Performer(Holder):
         for k, force in zip(self.first, self.force[i]):
             if force > 0:
                 total += force * b.tip_slopes(k, b.scratch)[2]
+        if self.foot is not None and self.foot_force[i] > 0:
+            total += np.mean([force * b.foot_slope(b.scratch, point, up)
+                              for force, point, up in b.sole_forces(b.scratch, self.foot_force[i])], 0)
         return total
+
+    def pedal_plan(self, presses):
+        """Minus the depth of the pedal's load point (above zero: see `tread`) and the force there, over time."""
+        pedal, t = self.body.pedal, self.times
+        if pedal is None:
+            return None, None
+        top, bottom = self.OVER_PEDAL, -pedal.p["travel"] - 0.0005
+        shares = np.linspace(0, 1, 1001)
+        # Share of the time for the whole way at which the dampers leave the strings.
+        leave = float(np.interp((top + pedal.p["lift_depth"]) / (top - bottom), smooth(shares), shares))
+        height, free = np.full(len(t), top), 0.0
+        for press in sorted(presses, key=lambda p: p.down):
+            if not (np.isfinite([press.down, press.up, press.move]).all() and press.move > 0):
+                raise ValueError("a press needs finite times and a positive move")
+            down, up = press.down - leave * press.move, press.up - (1 - leave) * press.move
+            if down < free - 1e-9 or up < down + press.move - 1e-9:
+                raise ValueError(f"no time for the foot to press at {press.down} s")
+            # The event at `up` must be simulated. The foot may still be on its way up when time ends.
+            if press.up > t[-2]:
+                raise ValueError(f"the simulation ends at {t[-2]:.2f} s, before the pedal comes up at {press.up} s")
+            height += (bottom - top) * (smooth((t - down) / press.move) - smooth((t - up) / press.move))
+            free = up + press.move
+        speed = -np.gradient(height, self.interval)
+        force = pedal.force(-height, speed, np.gradient(speed, self.interval))
+        force = np.where(height <= bottom + 1e-4, force + self.PRESS_PEDAL, force)
+        return height, np.where(height < 0, np.maximum(force, 0), 0)
+
+    def _add_leg(self):
+        """Put the right leg's part of the plan into the path."""
+        b, m = self.body, self.body.model
+        at = [m.joint(name).qposadr[0] for name in RIGHT_LEG]
+        # The settled foot is a little off; it goes to the right spot first.
+        b.look(self.q)
+        start, q = self.q[at].copy(), self.q.copy()
+        known = {}
+        legs = []
+        for height in self.foot:
+            if (key := round(float(height), 6)) not in known:
+                q = b.tread(q, height)
+                if q is None:
+                    raise OutOfReach(len(legs) / len(self.foot))
+                known[key] = q[at].copy()
+            legs.append(known[key])
+        fade = 1 - smooth(self.times / self.APPROACH)
+        legs = np.array(legs)
+        self.path[:, at] = legs + fade[:, None] * (start - legs[0])
+        for row in self.path:
+            b.expand(row)
 
     def key_forces(self):
         """N that each key pushes back with, a row per time: weight, friction, damping and inertia.

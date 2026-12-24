@@ -16,4 +16,4 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r requirements.txt
-      - run: python -B -m unittest -v test_piano_simulation test_keyboard test_body test_body_piano
+      - run: python -B -m unittest -v test_piano_simulation test_keyboard test_body test_body_piano test_pedal

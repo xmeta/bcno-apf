@@ -113,7 +113,7 @@ class SeatedBody:
             raise ValueError("only joints tied to joints are supported")
         tied = {int(m.jnt_dofadr[j]) for j in m.eq_obj1id}
         self.free = np.array([i for i in range(m.nv)
-                              if i not in tied and not m.joint(m.dof_jntid[i]).name.startswith("key")])
+                              if i not in tied and not m.joint(m.dof_jntid[i]).name.startswith(("key", "pedal"))])
         self.names = [m.joint(m.dof_jntid[i]).name for i in self.free]
         self.mass = float(m.body_subtreemass[0])
         if not as_shipped:
