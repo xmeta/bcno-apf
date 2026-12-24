@@ -777,6 +777,7 @@ fn check_score_with_budget(score: &TrainingScore, limit: usize) -> Result<(), St
 }
 
 /// Minimum number of observed labels to release, under unchanged hand constraints.
+#[cfg(test)]
 pub fn minimum_label_release(
     notes: &[Note],
     pins: &[Option<usize>],
@@ -897,10 +898,12 @@ fn minimum_label_release_impl(
     Ok((cost, path))
 }
 
+#[cfg(test)]
 pub fn train(scores: &[TrainingScore]) -> Result<TrainingOutcome, TrainingError> {
     train_with_budget(scores, DEFAULT_TRAINING_BUDGET)
 }
 
+#[cfg(test)]
 pub fn train_with_budget(
     scores: &[TrainingScore],
     transition_budget: usize,

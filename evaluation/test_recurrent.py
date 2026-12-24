@@ -17,6 +17,7 @@ from test_window import BLACK, annotate, features, step
 
 BIN = os.getenv("BCNO_BIN")
 HAS_TORCH = importlib.util.find_spec("torch") is not None
+HAS_NUMPY = importlib.util.find_spec("numpy") is not None
 
 
 def random_model(rng, members, hidden, layers, scale=1.):
@@ -364,7 +365,7 @@ class Recurrent(unittest.TestCase):
         self.assertAlmostEqual(loss(first, pair, triple, y, mask).item(),
                                total/(y >= 0).sum().item(), 9)
 
-    @unittest.skipUnless(HAS_TORCH, "requires numpy")
+    @unittest.skipUnless(HAS_NUMPY, "requires numpy")
     def test_key_positions_and_misses(self):
         import numpy as np
 
@@ -380,7 +381,7 @@ class Recurrent(unittest.TestCase):
         self.assertLess(found[0, 7], .001)
         self.assertGreater(found[1, 6], .015)
 
-    @unittest.skipUnless(HAS_TORCH, "requires numpy")
+    @unittest.skipUnless(HAS_NUMPY, "requires numpy")
     def test_unpickler_refuses_code(self):
         import io
         import pickle
