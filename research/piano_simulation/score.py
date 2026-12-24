@@ -31,32 +31,54 @@ def played_notes(events):
 
 
 def evaluate(notes, events, tolerance=Tolerance()):
-    """Match every wanted note to at most one played note of the same key.
+    """Match wanted notes to played notes and count what is right.
 
-    Matching goes through the wanted notes in time order and takes the nearest
-    unused onset inside the onset tolerance. A note is correct only if its onset,
-    release and speed are all inside their tolerances.
+    Within each key both lists stay in time order: the first of two wanted notes
+    never takes a later stroke than the second. Among all such matchings with every
+    onset inside its tolerance, take the one with the most matched notes, then the
+    most correct notes, then the smallest sum of onset errors. A note is correct if
+    its onset, release and speed are all inside their tolerances.
     """
     for note in notes:
         if not all(map(math.isfinite, (note.onset, note.release, note.speed))) \
                 or note.release <= note.onset or note.speed <= 0:
             raise ValueError("invalid note")
-    played = played_notes(events)
-    unused, rows = set(range(len(played))), []
-    for note in sorted(notes, key=lambda n: (n.onset, n.key)):
-        near = [(abs(played[i][1] - note.onset), i) for i in unused
-                if played[i][0] == note.key and abs(played[i][1] - note.onset) <= tolerance.onset]
-        if not near:
-            rows.append({"matched": False, "correct": False})
-            continue
-        i = min(near)[1]
-        unused.remove(i)
-        _, onset, release, speed = played[i]
-        row = {"matched": True, "onset_error": onset - note.onset,
-               "release_error": None if release is None else release - note.release,
-               "speed_error": speed / note.speed - 1}
-        row["correct"] = (row["release_error"] is not None and abs(row["release_error"]) <= tolerance.release
-                          and abs(row["speed_error"]) <= tolerance.speed)
-        rows.append(row)
+    wanted = sorted(notes, key=lambda n: (n.onset, n.key))
+    played = sorted(played_notes(events), key=lambda n: n[1])
+    rows = [{"matched": False, "correct": False} for _ in wanted]
+    extra = 0
+    for key in {n.key for n in wanted} | {n[0] for n in played}:
+        ours = [i for i, n in enumerate(wanted) if n.key == key]
+        theirs = [n for n in played if n[0] == key]
+        pairs = _best_pairs([wanted[i] for i in ours], theirs, tolerance)
+        extra += len(theirs) - len(pairs)
+        for i, j in pairs:
+            rows[ours[i]] = _compare(wanted[ours[i]], theirs[j], tolerance)
     return {"notes": rows, "wanted": len(rows), "missed": sum(not r["matched"] for r in rows),
-            "extra": len(unused), "correct": sum(r["correct"] for r in rows)}
+            "extra": extra, "correct": sum(r["correct"] for r in rows)}
+
+
+def _compare(note, played, tolerance):
+    _, onset, release, speed = played
+    row = {"matched": True, "onset_error": onset - note.onset,
+           "release_error": None if release is None else release - note.release,
+           "speed_error": speed / note.speed - 1}
+    row["correct"] = (row["release_error"] is not None and abs(row["release_error"]) <= tolerance.release
+                      and abs(row["speed_error"]) <= tolerance.speed)
+    return row
+
+
+def _best_pairs(wanted, played, tolerance):
+    """Order-preserving matching of one key's notes by dynamic programming."""
+    # best[i][j]: (matched, correct, -error) and the pairs for the first i and j notes.
+    best = [[((0, 0, 0.0), ())] * (len(played) + 1) for _ in range(len(wanted) + 1)]
+    for i, note in enumerate(wanted, 1):
+        for j, stroke in enumerate(played, 1):
+            choices = [best[i - 1][j], best[i][j - 1]]
+            if abs(stroke[1] - note.onset) <= tolerance.onset:
+                (matched, correct, error), pairs = best[i - 1][j - 1]
+                row = _compare(note, stroke, tolerance)
+                choices.append(((matched + 1, correct + row["correct"], error - abs(row["onset_error"])),
+                                pairs + ((i - 1, j - 1),)))
+            best[i][j] = max(choices, key=lambda choice: choice[0])
+    return best[-1][-1][1]

@@ -366,6 +366,13 @@ class PianoHand:
         return new
 
     def _change_inertia(self, i, coupled):
+        """Let go of the hammer or pick it up, at the end of the step of the crossing.
+
+        First-order approximation: the event's time and speed are interpolated to
+        the crossing, but inertia and speed change only here, up to one time step
+        later and with the speed of the end of the step. Only the key's own speed
+        jumps; a finger on the key feels it through the contact of the next step.
+        """
         dof, d = self.key_dofs[i], self.data
         old, new = self._armature[int(self.coupled[i])], self._armature[int(coupled)]
         speed = d.qvel[dof]

@@ -4,7 +4,11 @@ For #227. One right hand moved only by muscles strikes one piano key in MuJoCo. 
 
 **Not validated against people.** The checks below show that the equations are solved correctly and how much the result depends on uncertain numbers. They do not show that the model moves, tires or loads its joints like a pianist.
 
+This is the diagnostic pilot of #227: one hand on a fixed elbow. The final model of the issue also needs both arms, shoulders, trunk, pelvis, seat, feet and pedals, so conclusions about effort stop at the elbow here.
+
 ## Run
+
+Tested with Python 3.13 on Linux only. The peak memory in the report is left empty on Windows.
 
 ```sh
 python3 -m venv /tmp/piano && . /tmp/piano/bin/activate
@@ -55,6 +59,8 @@ Related work: [MUSIC](https://arxiv.org/abs/2604.23886) (2026) plays pieces with
 - Neighbouring fingers. A share (0.1, assumed) of the excitation of the long finger muscles also reaches the next finger.
 
 **Key.** A hinge with inertia, balance force, friction and damping. When the key passes 8 mm, the hammer flies off: the key loses the hammer's inertia and that kinetic energy leaves the system. When the key rises above 5 mm, the hammer is picked up again and the key can sound again. The hammer is not a body of its own, so check, repetition lever and string are not simulated. A note's speed is the key's speed at 8 mm.
+
+The two hammer events are a first-order approximation. Their time and speed are interpolated to the crossing, but the inertia changes at the end of that step, so up to 1 ms late; in the reference stroke the speed differs from the interpolated one by about 0.001 m/s. Letting go keeps the key's speed; picking up keeps its angular momentum and loses energy.
 
 **Left out.** Contact between fingers, shoulder and elbow movement, finger pulp beyond a soft contact, elastic tendons, the tissue that couples the last two finger joints, pain and fatigue.
 

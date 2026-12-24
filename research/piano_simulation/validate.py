@@ -7,13 +7,18 @@ import json
 import os
 from pathlib import Path
 import platform
-import resource
+import sys
 import time
 
 import mujoco
 import numpy as np
 from scipy.integrate import solve_ivp
 from scipy.optimize import linprog
+
+try:
+    import resource
+except ImportError:     # Windows
+    resource = None
 
 from control import Player, Stroke, moment_arms, muscle_lines
 from model import (FINGERS, PARAMETERS, POSTURE, ROBOPIANIST_KEY, TIP_BODIES, PianoHand,
@@ -203,6 +208,15 @@ def _tracked(overrides):
     return {"onsets": onsets(sim.events), **sim.diagnostics()}
 
 
+def peak_memory_MB():
+    """Peak resident memory of this process, or None where Python cannot tell."""
+    if resource is None:
+        return None
+    # Kilobytes on Linux, bytes on macOS.
+    unit = 1024 ** 2 if sys.platform == "darwin" else 1024
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / unit
+
+
 def main():
     began = time.perf_counter()
     sim = PianoHand(aim=(2,))
@@ -233,7 +247,7 @@ def main():
         "cpu": next((line.split(":")[1].strip() for line in open("/proc/cpuinfo") if "model name" in line), None)
         if os.path.exists("/proc/cpuinfo") else None,
         "wall_s": time.perf_counter() - began,
-        "peak_memory_MB": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
+        "peak_memory_MB": peak_memory_MB(),
     }
     REFERENCE.mkdir(exist_ok=True)
     (REFERENCE / "validation.json").write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")

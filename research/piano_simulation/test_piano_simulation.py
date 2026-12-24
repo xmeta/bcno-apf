@@ -1,3 +1,4 @@
+import itertools
 import json
 import math
 from pathlib import Path
@@ -8,7 +9,7 @@ import numpy as np
 
 from control import MuscleTracker, Player, Stroke, moment_arms, muscle_lines, share_load, smooth
 from model import DEFAULTS, PARAMETERS, POSTURE, ROBOPIANIST_KEY, Event, PianoHand, resolve
-from score import Note, evaluate
+from score import Note, Tolerance, evaluate
 import validate
 
 STROKE = json.loads((Path(__file__).parent / "reference" / "stroke.json").read_text(encoding="utf-8"))
@@ -198,6 +199,36 @@ class Running(unittest.TestCase):
         self.assertAlmostEqual(onset[0.001].time, onset[0.0005].time, delta=0.002)
         self.assertAlmostEqual(onset[0.001].velocity, onset[0.0005].velocity, delta=0.005)
 
+    def test_hammer_events_keep_speed_or_momentum(self):
+        """Let-off keeps the key's speed; re-arming keeps its angular momentum. A finger is on the key."""
+        gaps = {}
+        for dt in (0.0005, 0.001, 0.002):
+            sim, seen = PianoHand(timestep=dt, aim=(2,)), []
+            change = sim._change_inertia
+
+            def watched(i, coupled, sim=sim, change=change, seen=seen):
+                before, work = sim.data.qvel.copy(), sim.work["hammer"]
+                change(i, coupled)
+                seen.append((coupled, before, sim.data.qvel.copy(), sim.work["hammer"] - work, sim.data.ncon))
+            sim._change_inertia = watched
+            replay(sim)
+            self.assertEqual([s[0] for s in seen], [False, True])
+            self.assertGreater(seen[0][4], 0)
+            length, dof = sim.p["key_length"], sim.key_dofs[0]
+            whole, bare = sim.p["key_mass"] * length ** 2, sim.p["key_mass_after_letoff"] * length ** 2
+            for (coupled, before, after, work, _), event in zip(seen, (sim.events[0], sim.events[1])):
+                old, new = (bare, whole) if coupled else (whole, bare)
+                self.assertAlmostEqual(after[dof], before[dof] * (old / new if coupled else 1), places=12)
+                self.assertAlmostEqual(work, (new * after[dof] ** 2 - old * before[dof] ** 2) / 2, places=12)
+                self.assertLess(work, 0)        # neither event may add energy
+                np.testing.assert_array_equal(np.delete(after, dof), np.delete(before, dof))
+                # The switch happens up to one step late: its speed nears the event's speed.
+                gaps.setdefault(event.kind, []).append(abs(before[dof] * length - event.velocity))
+        for kind, (fine, middle, coarse) in gaps.items():
+            with self.subTest(kind):
+                self.assertLess(fine, 0.004)
+                self.assertLess(coarse, 0.02)
+
     def test_relaxed_muscles_do_not_add_energy(self):
         sim = PianoHand(aim=(2,))
         sim.reset(posture={"flexion_r": -0.3})
@@ -284,6 +315,40 @@ class Score(unittest.TestCase):
         self.assertEqual(counts(self.played(0.1, 0.4, speed=0.4)), (0, 0, 0))
         self.assertEqual(counts(self.played(0.1, 0.4)[:-1]), (1, 0, 0))     # second note never released
         self.assertEqual(counts([]), (0, 2, 0))
+
+    def test_repeated_notes_are_matched_in_order(self):
+        """Taking the nearest stroke first would leave the second note without one."""
+        wanted = [Note(0, 0.100, 0.115, 0.25), Note(0, 0.130, 0.145, 0.25)]
+        events = [e for t in (0.081, 0.111) for e in (Event("onset", t, 0, 0.25), Event("release", t + 0.015, 0, -0.1))]
+        found = evaluate(wanted, events)
+        self.assertEqual((found["correct"], found["missed"], found["extra"]), (2, 0, 0))
+        self.assertAlmostEqual(found["notes"][0]["onset_error"], -0.019)
+
+    def test_matching_against_all_matchings(self):
+        rng = np.random.default_rng(7)
+        tolerance = Tolerance()
+        for _ in range(300):
+            wanted = [Note(0, t, t + 0.05, 0.25) for t in np.sort(rng.uniform(0, 0.1, rng.integers(0, 5)))]
+            played = np.sort(rng.uniform(0, 0.1, rng.integers(0, 5)))
+            speeds = rng.choice([0.25, 0.5], len(played))
+            # One key cannot overlap itself, so each release comes right before the next onset.
+            ends = np.append(played[1:], 0.13)
+            events = [e for t, end, v in zip(played, ends, speeds)
+                      for e in (Event("onset", t, 0, v), Event("release", end, 0, -0.1))]
+            best = (0, 0, 0.0)
+            for size in range(min(len(wanted), len(played)) + 1):
+                for ours in itertools.combinations(range(len(wanted)), size):
+                    for theirs in itertools.combinations(range(len(played)), size):
+                        errors = [abs(played[j] - wanted[i].onset) for i, j in zip(ours, theirs)]
+                        if all(e <= tolerance.onset for e in errors):
+                            right = sum(speeds[j] == 0.25 and abs(ends[j] - wanted[i].release) <= tolerance.release
+                                        for i, j in zip(ours, theirs))
+                            best = max(best, (size, right, -sum(errors)))
+            found = evaluate(wanted, events)
+            self.assertEqual((found["wanted"] - found["missed"], found["correct"]), best[:2])
+            self.assertEqual(found["extra"], len(played) - best[0])
+            error = sum(abs(r["onset_error"]) for r in found["notes"] if r["matched"])
+            self.assertAlmostEqual(error, -best[2])
 
     def test_errors_and_bad_notes(self):
         row = evaluate(self.notes[:1], self.played(0.11, speed=0.3))["notes"][0]
