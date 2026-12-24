@@ -475,7 +475,7 @@ pub(super) fn run(
             .map_err(|e| format!("MIDI hand {hand}: no fingering (or beam exhausted): {e}"))?;
             (plan.path, plan.relaxed)
         };
-        report.add(hand, notes, &path, &relaxed);
+        report.add(hand, notes, &path, &relaxed, &[]);
         for ((e, _), f) in group.iter().zip(path) {
             rows.push(fingering_row(e, hand == 1, f));
         }
