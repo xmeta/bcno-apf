@@ -4,8 +4,10 @@ import math
 import os
 import random
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 from array import array
 from collections import Counter
@@ -214,6 +216,73 @@ class Window(unittest.TestCase):
                 done = subprocess.run([BIN, root/"in.xml", root/f"{i}.xml", "--history-model",
                                        root/"m"], capture_output=True)
                 self.assertEqual(done.returncode == 0, i == 6, i)
+
+    @unittest.skipUnless(HAS_TORCH, "requires torch")
+    def test_training_refuses_zero_updates(self):
+        import numpy as np
+        import window_model as w
+
+        def encoded(length):
+            return np.zeros((length, w.INPUTS), "f4"), np.zeros((length, 4), int)
+
+        def hands(length):
+            yield length, np.zeros(length, int)
+
+        with mock.patch.object(w, "hands", side_effect=hands), \
+                mock.patch.object(w, "encode", side_effect=encoded), \
+                mock.patch.object(w, "Model") as make_model:
+            for count in ([], [1], [1, 1, 1]):
+                with self.assertRaisesRegex(ValueError, "no trainable hand sequence"):
+                    w.train(count)
+            for epochs in (0, -1, False, 1.5):
+                with self.assertRaisesRegex(ValueError, "epochs must be a positive integer"):
+                    w.train([2], epochs=epochs)
+            make_model.assert_not_called()
+
+        # A singleton still contributes no optimization batch; mixed and
+        # trainable-only inputs must produce the same seeded trained model.
+        calls = []
+        step = w.torch.optim.AdamW.step
+
+        def counted_step(optimizer, *args, **kwargs):
+            calls.append(1)
+            return step(optimizer, *args, **kwargs)
+
+        with mock.patch.object(w, "hands", side_effect=hands), \
+                mock.patch.object(w, "encode", side_effect=encoded), \
+                mock.patch.object(w.torch.optim.AdamW, "step", counted_step):
+            mixed = w.dump(w.train([1, 3, 1], epochs=2))
+            self.assertEqual(len(calls), 2)
+            pure = w.dump(w.train([3], epochs=2))
+            self.assertEqual(len(calls), 4)
+            first = w.dump(w.train([3], epochs=1))
+            self.assertEqual(len(calls), 5)
+            self.assertEqual(mixed, pure)
+            self.assertNotEqual(first, pure)
+
+    @unittest.skipUnless(HAS_TORCH, "requires torch")
+    def test_training_cli_does_not_publish_failed_model(self):
+        import window_model as w
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            audit, output = root/"audit.json", root/"model"
+            audit.write_text("{}")
+            with mock.patch.object(sys, "argv", ["window_model.py", str(root), str(audit), str(output)]), \
+                    mock.patch.object(w, "check_audit"), mock.patch.object(w, "load", return_value=[]):
+                with self.assertRaisesRegex(ValueError, "no trainable hand sequence"):
+                    w.main()
+                self.assertFalse(output.exists())
+                with mock.patch.object(w, "train", return_value=object()), \
+                        mock.patch.object(w, "dump", return_value="test model\n"):
+                    w.main()
+                self.assertEqual(output.read_text(), "test model\n")
+                with mock.patch.object(w, "train") as train:
+                    with self.assertRaises(SystemExit) as failure:
+                        w.main()
+                    self.assertEqual(failure.exception.code, 2)
+                    train.assert_not_called()
+                self.assertEqual(output.read_text(), "test model\n")
 
     @unittest.skipUnless(HAS_TORCH, "requires torch")
     def test_training_code_matches_description(self):
