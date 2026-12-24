@@ -1,10 +1,48 @@
 # Third test: agreement with printed fingering
 
-Status: corpus, scoring rules and systems are fixed. **Nothing has been scored.**
+Status: scored once on 2026-12-24. The rules below were fixed before it and are unchanged.
 
 The first two tests ([final_test.md](final_test.md), [second_test.md](second_test.md)) used
 labels made automatically from motion, except for 1,800 labels that had been used before.
 This one uses fingering that people wrote into scores.
+
+## Result (2026-12-24)
+
+By the rule fixed beforehand, BEM-1 with the mixed networks is ahead of the other methods
+tested. Agreement with the printed finger on 13,754 labels in 123 scores, and in brackets
+the lead of the mixed networks in points with its 95% interval over 88 groups:
+
+| System | Labels weighted equally | Groups weighted equally |
+|---|---:|---:|
+| BEM-1 + mixed networks | 68.3% | 67.3% |
+| BEM-1 | 62.1% (+6.2; +4.2 to +7.7) | 63.4% (+3.9; +1.1 to +6.5) |
+| HMM order 2, same data | 58.1% (+10.1; +7.6 to +13.0) | 58.1% (+9.2; +6.7 to +11.5) |
+| Parncutt rules, uniform | 62.0% (+6.3; +4.8 to +8.1) | 60.8% (+6.5; +4.2 to +8.9) |
+| ArLSTM, published | 63.0% (+5.3; +3.7 to +6.9) | 61.9% (+5.3; +2.8 to +7.9) |
+| ArGNN, published | 63.2% (+5.1; +3.6 to +6.6) | 61.4% (+5.8; +3.7 to +8.0) |
+| ArLSTM, fine-tuned on same data | 55.6% (+12.7; +10.2 to +15.7) | 54.5% (+12.8; +10.1 to +15.5) |
+| ArGNN, fine-tuned on same data | 61.0% (+7.3; +5.6 to +9.0) | 60.7% (+6.6; +3.8 to +9.4) |
+| BEM-1 + recurrent | 67.4% (+0.9; +0.1 to +1.9) | 66.1% (+1.2; +0.2 to +2.2) |
+| BEM-1 + window network, same data | 66.2% (+2.1; +0.7 to +3.5) | 67.6% (-0.3; -2.1 to +1.4) |
+
+The last two rows are our own earlier networks, which the rule leaves out.
+
+- **The new network is not clearly better than all our earlier ones.** It leads the recurrent
+  networks by about one point. With groups weighted equally the much smaller window network
+  agrees as often (67.6% against 67.3%, zero inside the interval).
+- Fine-tuning ArLSTM and ArGNN on our motion-derived labels made them worse here than as
+  published. The published versions are the stronger rivals.
+- Agreement is lower than in the second test for most systems. The labels differ in kind, so the numbers
+  cannot be compared: editors mark some notes only, and other fingers may be as good.
+- One score, Liszt's Gnomenreigen, has 16% of the labels. The second column does not depend
+  on it to that degree.
+- This is agreement on public scores that lean towards short, easy pieces, and not a result
+  on PIG, the usual benchmark. It shows the best of the methods tested here, not of all.
+
+It ran once, from commit `f6ffaeb`, started 07:01 UTC and finished on that start. No passage
+failed for any system. Before it, the files matched the committed hashes and the ledger did
+not exist. Counts per score are in [third_test_aggregate.json](third_test_aggregate.json).
+The scores are now used, and cannot serve as a final test again.
 
 ## What is measured
 

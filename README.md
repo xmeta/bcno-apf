@@ -262,7 +262,7 @@ cargo run --release -- train-context model.bem2 piece1.musicxml --next piece2.mu
 
     python evaluation/window_model.py PIANOVAM_ROOT split-audit.json model.window
 
-曲全体を読む再帰型ニューラルネットも使えます。比べた方式の中では一致率が最も高い方式です。学習データの準備を含む手順は[評価記録](evaluation/history.md)にあります。
+曲全体を読む再帰型ニューラルネットも使えます。学習データの準備を含む手順は[評価記録](evaluation/history.md)にあります。
 
     python evaluation/recurrent_model.py PIANOVAM FOR_ELISE works.json model.recurrent
     bcno-apf input.musicxml output.musicxml --history-model model.recurrent
@@ -273,6 +273,21 @@ cargo run --release -- train-context model.bem2 piece1.musicxml --next piece2.mu
     python evaluation/encoder_study.py fit PIANOVAM LABELS works.json mixed.network --encoder mixed --across --width 128 --epochs 10 --rate 1e-3 --warm 200
     python evaluation/encoder_study.py join model.networks lstm.network mixed.network
     bcno-apf input.musicxml output.musicxml --history-model model.networks
+
+公開楽譜（PDMX）に人が書き込んだ指番号との一致率を、曲、手順、モデルを先に固定して1回だけ調べた結果は次のとおりです（123曲、13,754個）。
+
+| 方式 | 一致率 | 曲集を等しく重み付け |
+|---|---:|---:|
+| BEM-1＋再帰型とTransformerの平均 | 68.3% | 67.3% |
+| BEM-1＋再帰型 | 67.4% | 66.1% |
+| BEM-1＋小さなネット（前後4音） | 66.2% | 67.6% |
+| ArGNN（公開版） | 63.2% | 61.4% |
+| ArLSTM（公開版） | 63.0% | 61.9% |
+| BEM-1 | 62.1% | 63.4% |
+| Parncuttの規則 | 62.0% | 60.8% |
+| HMM（2次） | 58.1% | 58.1% |
+
+平均モデルは、BEM-1と他の方式のすべてに対して、差の95%区間が0を上回りました。曲集を等しく重み付けすると、自作の小さなネットとの差は確かめられません。短くやさしい曲が多く、楽譜にない指でも正しい場合があります。PIGでの結果ではありません。詳細は[印刷された指番号でのテストの記録](evaluation/third_test.md)を参照してください。
 
 第2回最終テストの一致率は次のとおりです（演奏どおりの打鍵時刻）。採点前に規則を固定し、1回だけ採点しましたが、入力の期待値ハッシュと対象の完全な一覧を事前に固定していなかったため、確証的な検定ではなく事後の記述的な結果として扱います。
 
