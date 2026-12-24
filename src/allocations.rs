@@ -1,6 +1,8 @@
-//! Counts the bytes that a test holds, per thread, since tests run side by side.
+//! Counts the bytes that a test holds: per thread, since tests run side by side,
+//! and in the whole process, for a test that has a process of its own.
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::sync::atomic::{AtomicIsize, Ordering::SeqCst};
 
 struct Counting;
 
@@ -12,7 +14,12 @@ thread_local! {
     static HELD: Cell<(isize, isize)> = const { Cell::new((0, 0)) };
 }
 
+static ALL: AtomicIsize = AtomicIsize::new(0);
+static MOST: AtomicIsize = AtomicIsize::new(0);
+
 fn count(change: isize) {
+    let now = ALL.fetch_add(change, SeqCst) + change;
+    MOST.fetch_max(now, SeqCst);
     // Threads may free memory after their counters are gone.
     let _ = HELD.try_with(|held| {
         let (now, most) = held.get();
@@ -40,4 +47,13 @@ pub fn peak(run: impl FnOnce()) -> usize {
     run();
     let (_, most) = HELD.get();
     (most - before) as usize
+}
+
+/// Most bytes all threads hold together while `run` works, beyond those before.
+/// Only means something if no other test runs in the process.
+pub fn peak_of_all(run: impl FnOnce()) -> usize {
+    let before = ALL.load(SeqCst);
+    MOST.store(before, SeqCst);
+    run();
+    (MOST.load(SeqCst) - before) as usize
 }

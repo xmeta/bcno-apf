@@ -783,6 +783,17 @@ mod tests {
         crate::allocations::peak(run)
     }
 
+    /// Notes that hold all pitches of the piano within one window.
+    fn spread(size: i32) -> Vec<Note> {
+        (0..size)
+            .map(|t| Note {
+                p: 16 + t * 37 % 93,
+                on: t * 90,
+                off: t * 90 + 400,
+            })
+            .collect()
+    }
+
     #[test]
     fn memory_in_use_stays_within_the_count() {
         let clock = Clock {
@@ -801,14 +812,7 @@ mod tests {
             let network = Network::decode(&mut lines.iter().map(String::as_str)).unwrap();
             // Around the sizes of a window, its stride and a block of gates.
             for size in [1, 31, 32, 33, 127, 128, 129, 255, 256, 257, 3000] {
-                // All pitches of the piano within one window.
-                let notes: Vec<Note> = (0..size)
-                    .map(|t| Note {
-                        p: 16 + t * 37 % 93,
-                        on: t * 90,
-                        off: t * 90 + 400,
-                    })
-                    .collect();
+                let notes = spread(size);
                 let pins = vec![None; notes.len()];
                 let used = peak(|| {
                     // One thread, so that all is allocated on this one.
@@ -832,6 +836,62 @@ mod tests {
                     "{kind}: {used} of {counted}"
                 );
             }
+        }
+    }
+
+    /// Runs the next test in a process of its own, so that the bytes of all
+    /// threads can be added up without those of other tests.
+    #[test]
+    fn memory_of_all_threads_stays_within_the_count() {
+        let name = "bem::networks::tests::memory_of_all_threads_alone";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--ignored", "--nocapture"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && text.contains("1 passed"),
+            "{text}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    #[ignore = "run by memory_of_all_threads_stays_within_the_count"]
+    fn memory_of_all_threads_alone() {
+        use crate::allocations::peak_of_all;
+        let clock = Clock {
+            divisions: 480,
+            ..Clock::default()
+        };
+        let read = |kind: &str, width, heads| {
+            let lines = sized_lines(kind, width, heads);
+            Network::decode(&mut lines.iter().map(String::as_str)).unwrap()
+        };
+        let pair = Networks(vec![read("lstm", 128, 1), read("mixed", 128, 8)]);
+        // The last size keeps all threads that are counted busy.
+        for size in [64, 129, 257, 1024, 5000] {
+            let notes = spread(size);
+            let pins = vec![None; notes.len()];
+            for (i, network) in pair.0.iter().enumerate() {
+                let (counted, _) = network.needs(notes.len()).unwrap();
+                let run = || network.marginals(&notes, &notes, &pins, &clock, MAX_THREADS);
+                let used = peak_of_all(|| {
+                    costs(&run().unwrap()).unwrap();
+                });
+                println!("network {i}, {size} notes: {used} of {counted} bytes");
+                assert!(used <= counted);
+            }
+            // As the program runs them: together, on the threads there are.
+            assert!(pair.fit_together(notes.len()));
+            let mean = notes.len() * size_of::<[f64; 5]>();
+            let each = pair.0.iter().map(|n| n.needs(notes.len()).unwrap().0);
+            let counted = mean + each.sum::<usize>();
+            let used = peak_of_all(|| {
+                pair.source(&notes, &notes, &pins, &clock).unwrap();
+            });
+            println!("both, {size} notes: {used} of {counted} bytes");
+            assert!(used <= counted);
         }
     }
 
