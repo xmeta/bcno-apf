@@ -145,6 +145,44 @@ def reference_frontier(layer, refs, previous, soft, hard):
                      for q, ref in enumerate(refs)]
 
 
+def free_switch_oracle(notes, refs, last, overlaps, rule, max_states, stats):
+    """Unrestricted reference switches: retain only the best cost per held state.
+
+    With zero switch costs, min over previous and next references commutes
+    with min over held states. The per-note mismatch is zero exactly when
+    some reference has that press finger. The existing result is a cost,
+    not a reference path. Every reference slot remains logically reachable at
+    each held state, so count those slots for the existing budget/peak
+    contract without storing them.
+    """
+    count = len(refs)
+    layer = {(): 0}
+    for t, (_, _, x, i) in enumerate(notes):
+        available = {ref[i] for ref in refs}
+        nxt = {}
+        for held, cost in layer.items():
+            assigned = dict(held)
+            for f in range(1, 6):
+                if any(conflict(x, f, notes[j][2], assigned[j], rule)
+                       for j in overlaps[t]):
+                    continue
+                state = tuple((j, g) for j, g in held + ((t, f),)
+                              if last[j] > t)
+                value = cost + (f not in available)
+                if value < nxt.get(state, float("inf")):
+                    nxt[state] = value
+                    if len(nxt) * count > max_states:
+                        if stats is not None:
+                            stats["peak_states"] = max_states + 1
+                        raise ResourceLimit('frontier state limit')
+        if stats is not None:
+            stats['peak_states'] = max(stats['peak_states'], len(nxt) * count)
+        if not nxt:
+            return None
+        layer = nxt
+    return min(layer.values())
+
+
 def press_oracle(notes, labels, rule, soft, hard, *, max_states=100000, stats=None):
     """Exact product DP in evaluator order, including out-of-order attacks."""
     notes = sorted(notes, key=lambda note: note[3])
@@ -167,6 +205,8 @@ def press_oracle(notes, labels, rule, soft, hard, *, max_states=100000, stats=No
         first = min(i for _, _, _, i in notes)
         last_index = max(i for _, _, _, i in notes)
         fast_switches = all(-len(ref) <= first and last_index < len(ref) for ref in refs)
+    if fast_switches and soft == hard == 0 and refs and type(max_states) is int:
+        return free_switch_oracle(notes, refs, last, overlaps, rule, max_states, stats)
     for t, (_, _, x, i) in enumerate(notes):
         nxt = {}
         if fast_switches:
