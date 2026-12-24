@@ -58,6 +58,20 @@ pub enum ContextError {
     },
 }
 
+impl ContextError {
+    /// Onset tick of the attack where inference stopped, if any.
+    pub fn tick(&self) -> Option<i32> {
+        match self {
+            Self::Infeasible { tick, .. }
+            | Self::TransitionLimit { tick }
+            | Self::StateLimit { tick }
+            | Self::TraceLimit { tick }
+            | Self::BeamExhausted { tick, .. } => Some(*tick),
+            Self::InvalidInput | Self::NumericalError => None,
+        }
+    }
+}
+
 impl std::fmt::Display for ContextError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
