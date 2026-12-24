@@ -2,3 +2,4 @@ mujoco==4.2.0
 myo-sim==0.3.0
 numpy==2.5.5
 scipy==1.18.1
+cma==4.6.0
