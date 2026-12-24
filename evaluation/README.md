@@ -379,6 +379,7 @@ Context training accepts `train-context OUTPUT.model --budget TRANSITIONS --scor
 Use `--iterations COUNT` before score inputs to set the positive optimization iteration cap (default 30), independently of `--budget`. Both options may appear in either order. CONTEXT reports iteration_limit; reaching it does not imply convergence.
 
 External systems and the penalized fallback: see [external.md](external.md).
+Label-keeping data augmentation on synthetic scores: see [augment.md](augment.md).
 
 ### PianoVAM human fixed-hand evaluation
 The evaluator uses all 11 human-annotated recordings with human hand assignment at labelled notes and automatic hand elsewhere. Unknown-hand boundaries are conservative; no finger labels are passed to inference. This is an oracle-assisted fixed-hand diagnostic, not joint hand inference. All-label accuracy counts excluded and failed labels as incorrect. The human subset is not a tuning set or a claim of official test-only performance. Model hashes alone cannot prove training provenance: before reporting held-out results, reconcile model hashes, training diagnostics/data_id, frozen score lists and source/export manifests against the composition-excluded training split. The report explicitly marks training provenance unverified. Keep detailed reports outside Git; publish only permitted aggregate evidence.

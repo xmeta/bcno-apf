@@ -1,0 +1,575 @@
+{
+ "protocol": "synthetic-augmentation-v1",
+ "python": "3.13.18",
+ "binary_sha256": "f28e9f74b7d6204a023fc382dff3f6e6542a74126b49d738d622c414c33312e6",
+ "invariance": [
+  {
+   "teacher": "bem",
+   "transform": "shift -12",
+   "pieces": 78,
+   "notes": 7544,
+   "changed": 0,
+   "pieces_changed": 0,
+   "failed": 0,
+   "labels_feasible": 78,
+   "outside": 22
+  },
+  {
+   "teacher": "bem",
+   "transform": "shift +12",
+   "pieces": 99,
+   "notes": 9574,
+   "changed": 0,
+   "pieces_changed": 0,
+   "failed": 0,
+   "labels_feasible": 99,
+   "outside": 1
+  },
+  {
+   "teacher": "bem",
+   "transform": "shift -6",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 4221,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "bem",
+   "transform": "shift -5",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 1472,
+   "pieces_changed": 99,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "bem",
+   "transform": "shift -4",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 3822,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "bem",
+   "transform": "shift -3",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 3138,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "bem",
+   "transform": "shift -2",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 2617,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "bem",
+   "transform": "shift -1",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 4058,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "bem",
+   "transform": "shift +1",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 4253,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "bem",
+   "transform": "shift +2",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 2437,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "bem",
+   "transform": "shift +3",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 3252,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "bem",
+   "transform": "shift +4",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 3794,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "bem",
+   "transform": "shift +5",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 1358,
+   "pieces_changed": 99,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "bem",
+   "transform": "shift +6",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 4221,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "bem",
+   "transform": "tempo x0.5",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 631,
+   "pieces_changed": 96,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "bem",
+   "transform": "tempo x0.8",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 201,
+   "pieces_changed": 65,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "bem",
+   "transform": "tempo x1.25",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 196,
+   "pieces_changed": 53,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "bem",
+   "transform": "tempo x2",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 231,
+   "pieces_changed": 59,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "bem",
+   "transform": "jitter 10 ms",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 17,
+   "pieces_changed": 11,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "bem",
+   "transform": "jitter 30 ms",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 108,
+   "pieces_changed": 38,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "shift -12",
+   "pieces": 78,
+   "notes": 7544,
+   "changed": 0,
+   "pieces_changed": 0,
+   "failed": 0,
+   "labels_feasible": 78,
+   "outside": 22
+  },
+  {
+   "teacher": "classic",
+   "transform": "shift +12",
+   "pieces": 99,
+   "notes": 9574,
+   "changed": 0,
+   "pieces_changed": 0,
+   "failed": 0,
+   "labels_feasible": 99,
+   "outside": 1
+  },
+  {
+   "teacher": "classic",
+   "transform": "shift -6",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 3191,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "shift -5",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 1255,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "shift -4",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 2882,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "shift -3",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 2592,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "shift -2",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 2174,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "shift -1",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 3095,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "shift +1",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 3097,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "shift +2",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 2108,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "shift +3",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 2624,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "shift +4",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 2860,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "shift +5",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 1285,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "shift +6",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 3191,
+   "pieces_changed": 100,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "tempo x0.5",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 0,
+   "pieces_changed": 0,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "tempo x0.8",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 0,
+   "pieces_changed": 0,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "tempo x1.25",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 0,
+   "pieces_changed": 0,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "tempo x2",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 0,
+   "pieces_changed": 0,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "jitter 10 ms",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 0,
+   "pieces_changed": 0,
+   "failed": 0,
+   "labels_feasible": 100
+  },
+  {
+   "teacher": "classic",
+   "transform": "jitter 30 ms",
+   "pieces": 100,
+   "notes": 9670,
+   "changed": 0,
+   "pieces_changed": 0,
+   "failed": 0,
+   "labels_feasible": 100
+  }
+ ],
+ "history": [
+  {
+   "seed": 0,
+   "train_pieces": 60,
+   "test_pieces": 60,
+   "test_notes": 5796,
+   "models": {
+    "none": {
+     "sha256": "6f8b40b7b8bb7e9e6de10519bc144298c55c26c767dd0c1f655ad1331a1e52dc",
+     "scores": 60
+    },
+    "octave": {
+     "sha256": "7ee0c9829ea368bec8e6ec79cdd6fe39371160768ead2b961104b3c1dd50978e",
+     "scores": 173
+    },
+    "transpose": {
+     "sha256": "6d0be302659679ca6aca9e15bbf28e75c2f3172e04e8cc3e9056632cc5f37896",
+     "scores": 720
+    },
+    "transpose-colour": {
+     "sha256": "f1c6424efcfe68850476a2b05bebef7887528031b5ee88112c362e3f05efd811",
+     "scores": 1782
+    },
+    "transpose-relabel": {
+     "sha256": "e742625cfc7b854899a56b86d5bfd95da05a76d9122e86d801afb20dee2b26f0",
+     "scores": 720
+    }
+   },
+   "agreement": {
+    "bem": 0.7753623188405797,
+    "none": 0.693064182194617,
+    "octave": 0.695479641131815,
+    "transpose": 0.7210144927536232,
+    "transpose-colour": 0.6497584541062802,
+    "transpose-relabel": 0.783471359558316
+   },
+   "versus_none": {
+    "octave": {
+     "low": -0.00638591646530894,
+     "high": 0.01086769018457823
+    },
+    "transpose": {
+     "low": 0.009316770186335404,
+     "high": 0.04598691009300723
+    },
+    "transpose-colour": {
+     "low": -0.07310344827586207,
+     "high": -0.01449525452976704
+    },
+    "transpose-relabel": {
+     "low": 0.07128099173553719,
+     "high": 0.10940465918895599
+    }
+   }
+  },
+  {
+   "seed": 1,
+   "train_pieces": 60,
+   "test_pieces": 60,
+   "test_notes": 5789,
+   "models": {
+    "none": {
+     "sha256": "b07eef4a7b73221200664a4ee9a5836f8bd186376a79455fda8755ed9a315de7",
+     "scores": 60
+    },
+    "octave": {
+     "sha256": "9f6ed9f5f059ff8bc948eb7fa51f48ef9247cbbaf61f7beeef754e87a802b829",
+     "scores": 169
+    },
+    "transpose": {
+     "sha256": "c3cf7773872211de567d40d4dc454dec39c38401570d7b7561fb1c274aaa836a",
+     "scores": 716
+    },
+    "transpose-colour": {
+     "sha256": "09edb48779cc593a2e2c50714cb00102da79b26aa55a5ee15c51585791feed3c",
+     "scores": 1795
+    },
+    "transpose-relabel": {
+     "sha256": "a6f8b56b1693b578a6d82d1faf1b2c12fffe528ed7b8b0a002d78d73ba170333",
+     "scores": 716
+    }
+   },
+   "agreement": {
+    "bem": 0.758680255657281,
+    "none": 0.6614268440145102,
+    "octave": 0.6655726377612714,
+    "transpose": 0.6833650025911211,
+    "transpose-colour": 0.6463983416825013,
+    "transpose-relabel": 0.7654171704957679
+   },
+   "versus_none": {
+    "octave": {
+     "low": -0.002764817694833247,
+     "high": 0.01157167530224525
+    },
+    "transpose": {
+     "low": 0.0070885200553250345,
+     "high": 0.036256906077348064
+    },
+    "transpose-colour": {
+     "low": -0.03802281368821293,
+     "high": 0.00829445308449974
+    },
+    "transpose-relabel": {
+     "low": 0.08353469105971695,
+     "high": 0.1245890292438138
+    }
+   }
+  },
+  {
+   "seed": 2,
+   "train_pieces": 60,
+   "test_pieces": 60,
+   "test_notes": 5797,
+   "models": {
+    "none": {
+     "sha256": "bcb87df316fe7eb8fcfe725ab2d721cf2d6cd1b32f450bc8cf933cd110264190",
+     "scores": 60
+    },
+    "octave": {
+     "sha256": "088cda394ae86a7c610c4b87471a3bd789860aaf870f396478d8476eb797667c",
+     "scores": 168
+    },
+    "transpose": {
+     "sha256": "4e5b1432d3b8065223c2c7debfaaaf5b506535f4c69e2a3795982fdf4fe63c4e",
+     "scores": 718
+    },
+    "transpose-colour": {
+     "sha256": "d745a12318e1e9a44d6af0a7d168c99b124f542b3b633a9bb96b3b6fbb71d908",
+     "scores": 1806
+    },
+    "transpose-relabel": {
+     "sha256": "540fe831b5358d35e3d3ab768643bde33af0fa196f893b9f0f6a37e96a516cc4",
+     "scores": 718
+    }
+   },
+   "agreement": {
+    "bem": 0.7614283249956875,
+    "none": 0.6793168880455408,
+    "octave": 0.6886320510608935,
+    "transpose": 0.7058823529411765,
+    "transpose-colour": 0.6605140589960324,
+    "transpose-relabel": 0.7804036570639986
+   },
+   "versus_none": {
+    "octave": {
+     "low": -0.0005167958656330749,
+     "high": 0.01915774939592682
+    },
+    "transpose": {
+     "low": 0.01294665976178146,
+     "high": 0.040580210671731995
+    },
+    "transpose-colour": {
+     "low": -0.03864067621183371,
+     "high": 0.0008614748449345279
+    },
+    "transpose-relabel": {
+     "low": 0.082369193576239,
+     "high": 0.11926130479806697
+    }
+   }
+  }
+ ]
+}
