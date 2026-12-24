@@ -1395,6 +1395,79 @@ fn simultaneous_same_key_normalization() {
 // Starts the XML comment that lists broken limits inside a MusicXML output.
 const RELAXATION_MARK: &str = "bcno-apf-relaxation-v1";
 
+// Stream the existing noncryptographic file identifier. These are the bytes
+// reread at report time, not a snapshot guarantee for concurrent modification.
+fn report_fingerprint(mut reader: impl std::io::Read) -> Result<String> {
+    let mut buffer = [0u8; 64 * 1024];
+    let mut hash = 0xcbf29ce484222325u64;
+    loop {
+        let n = match reader.read(&mut buffer) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        if n == 0 {
+            break;
+        }
+        for &b in &buffer[..n] {
+            hash = (hash ^ u64::from(b)).wrapping_mul(0x100000001b3);
+        }
+    }
+    Ok(format!("fnv1a64:{hash:016x}"))
+}
+fn report_file_fingerprint(path: &str) -> Result<String> {
+    report_fingerprint(fs::File::open(path).map_err(|e| e.to_string())?)
+}
+
+#[cfg(test)]
+mod relaxation_fingerprint_tests {
+    use super::*;
+    use std::io::{self, Cursor, Read};
+
+    struct Chunked {
+        inner: Cursor<Vec<u8>>,
+        interrupt: bool,
+        error_after_first: bool,
+        read_once: bool,
+    }
+    impl Read for Chunked {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            if self.interrupt {
+                self.interrupt = false;
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            if self.error_after_first && self.read_once {
+                return Err(io::Error::other("synthetic read error"));
+            }
+            self.read_once = true;
+            let n = out.len().min(71);
+            self.inner.read(&mut out[..n])
+        }
+    }
+    #[test]
+    fn report_fingerprint_matches_old_fold_and_propagates_read_errors() {
+        assert_eq!(report_fingerprint(Cursor::new(b"hello")).unwrap(),
+                   "fnv1a64:a430d84680aabd0b");
+        for len in [0, 1, 65535, 65536, 65537, 131089] {
+            let bytes: Vec<u8> = (0..len).map(|x| (x % 251) as u8).collect();
+            let hash = bytes.iter().fold(0xcbf29ce484222325u64, |h, &b| {
+                (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+            });
+            let expected = format!("fnv1a64:{hash:016x}");
+            assert_eq!(report_fingerprint(Cursor::new(&bytes)).unwrap(), expected);
+            assert_eq!(report_fingerprint(Chunked {
+                inner: Cursor::new(bytes), interrupt: true,
+                error_after_first: false, read_once: false,
+            }).unwrap(), expected);
+        }
+        let result = report_fingerprint(Chunked {
+            inner: Cursor::new(vec![42; 100]), interrupt: false,
+            error_after_first: true, read_once: false,
+        });
+        assert_eq!(result.unwrap_err(), "synthetic read error");
+    }
+}
+
 /// Every place where the output breaks the hand limits, in written pitches.
 #[derive(Default)]
 struct RelaxationReport {
@@ -1470,18 +1543,10 @@ impl RelaxationReport {
     }
 
     fn try_write(&self, file: &str, input: &str, output: &str) -> Result<()> {
-        // FNV-1a 64 identifies the files; it does not protect against tampering.
-        let hash = |path: &str| -> Result<String> {
-            let bytes = fs::read(path).map_err(|e| e.to_string())?;
-            let hash = bytes.iter().fold(0xcbf29ce484222325u64, |h, &b| {
-                (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
-            });
-            Ok(format!("fnv1a64:{hash:016x}"))
-        };
         let json = format!(
             "{{\"schema\":\"relaxation-report-v1\",\"input\":\"{}\",\"output\":\"{}\",{}}}\n",
-            hash(input)?,
-            hash(output)?,
+            report_file_fingerprint(input)?,
+            report_file_fingerprint(output)?,
             self.fields()
         );
         write_new_atomic(file, json.as_bytes())
