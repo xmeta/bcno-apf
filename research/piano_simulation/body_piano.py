@@ -43,7 +43,9 @@ class BodyPiano(SeatedBody, KeyMechanics):
 
     def __init__(self, places=(Place("r", 3, 79), Place("l", 3, 50)), overrides=None, *,
                  key_height=0.73, key_front=-0.374, keyboard=None, **body):
-        """key_height: resting top of the white keys. key_front: y of their edges nearest the player."""
+        """key_height: floor to the resting top of the white keys (73 cm, set by the project owner).
+        key_front: y of their edges nearest the player.
+        """
         if any(p.side not in ("r", "l") or p.finger not in (2, 3, 4, 5) for p in places):
             raise ValueError("a place needs side r or l and a finger from 2 to 5")
         self.keyboard = keyboard or KeyboardGeometry()

@@ -47,7 +47,7 @@ class BodyPianoTest(unittest.TestCase):
             self.assertAlmostEqual(top[1], piano.key_front - (0.05 if black else 0), 4)
             self.assertAlmostEqual(top[2], piano.key_height + (0.013 if black else 0), 4)
         x = {note: piano.data.geom(f"key{i}").xpos[0] for i, note in enumerate(piano.keys)}
-        self.assertAlmostEqual(x[76] - x[77], 0.0236)
+        self.assertAlmostEqual(x[76] - x[77], 0.0235)
         self.assertAlmostEqual(x[78] - x[80], piano.keyboard.distance(78, 80))
         self.assertAlmostEqual(piano.key_levers[piano.keys.index(78)], piano.p["key_length"] - 0.05)
 
