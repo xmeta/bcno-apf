@@ -7,7 +7,7 @@ bcno-apf compare-timeline input.mid input.mxl --split-midi 60
 bcno-apf compare-timeline input.mid input.musicxml --left
 ```
 
-Use the same explicit hand rule for both formats. The diagnostic does not infer a human hand assignment or generate an output score. It does not use a learned assignment, a BPM override, or repair options.
+The XML input must be one score-partwise part and use supported staff numbers (1 or 2 for an explicit split; `--left` is the existing single-staff rule and does not override staff 2). A supplied split chooses the hand by pitch, not the original staff, in both formats. Use the same explicit hand rule for both formats. The diagnostic does not infer a human hand assignment or generate an output score. It does not use a learned assignment, a BPM override, or repair options.
 
 - **ALIGNED:** identical integer PPQN/divisions; complete effective native tempo change-point map equal (native binary64 BPM bits, implicit 120 BPM normalized at tick 0); and identical sorted one-to-one physical attack tuples, by true pitch, onset/end ticks and fixed hand. Only aggregate JSON status, PPQN, tempo entry count, attack count and left/right counts are printed.
 - **MISMATCH:** comparable PPQN but unequal native clock or physical attack tuples; diagnostic exits with failure and an aggregate category, not individual notes.

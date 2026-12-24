@@ -196,6 +196,37 @@ class RepresentationCLI(unittest.TestCase):
             tempo_free = re.sub(r"<direction>.*?</direction>", "", SCORE)
             check(poly, tempo_free, status="MISMATCH: fixed-hand physical attack tuples")
 
+            # The existing --left XML rule rejects staff 2. A supplied split
+            # assigns by pitch independently of either original staff.
+            check(SMF, SCORE, opts=("--left",),
+                  status="INCOMPARABLE: native MusicXML parser rejected input")
+            swapped = SCORE.replace("<staff>1</staff>", "<staff>2</staff>", 1)
+            check(SMF, swapped)
+
+            # Prepend only a delta-zero metadata/control event to the existing
+            # first (tempo) track; note-track bytes and delta times remain intact.
+            def with_first_track_metadata(event):
+                self.assertEqual(SMF[14:18], b"MTrk")
+                length = struct.unpack(">I", SMF[18:22])[0]
+                raw = SMF[:18] + struct.pack(">I", length + len(event)) + event + SMF[22:]
+                self.assertEqual(raw[22+len(event):], SMF[22:])
+                return raw
+            check(with_first_track_metadata(b"\x00\xff\x51\x03\x09\x27\xc0"),
+                  SCORE, status="INCOMPARABLE: conflicting MIDI tempos")
+            check(with_first_track_metadata(b"\x00\xb0\x40\x7f"), SCORE,
+                  status="INCOMPARABLE: MIDI pedal controller")
+
+            # Reuse the existing Rust simultaneous_same_key_normalization
+            # technical fixture verbatim; remove its finger metadata only.
+            overlap_source = "<score-partwise><part><measure><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><notations><technical><fingering>2</fingering></technical></notations></note><backup><duration>2</duration></backup><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure></part></score-partwise>"
+            overlap = overlap_source.replace(
+                "<notations><technical><fingering>2</fingering></technical></notations>", "")
+            check(SMF, overlap, status="INCOMPARABLE: overlapping copies of one physical key")
+            cross_staff = overlap.replace("</attributes>", "<staves>2</staves></attributes>", 1)
+            last = cross_staff.rfind("</note>")
+            cross_staff = cross_staff[:last] + "<staff>2</staff>" + cross_staff[last:]
+            check(SMF, cross_staff, status="INCOMPARABLE: overlapping copies of one physical key")
+
             # Archive the same preexisting synthetic SCORE bytes, unmodified.
             smf.write_bytes(SMF)
             mxl = root / "fixture.mxl"
