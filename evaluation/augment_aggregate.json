@@ -1,7 +1,7 @@
 {
- "protocol": "synthetic-augmentation-v1",
+ "protocol": "synthetic-augmentation-v2",
  "python": "3.13.18",
- "binary_sha256": "f28e9f74b7d6204a023fc382dff3f6e6542a74126b49d738d622c414c33312e6",
+ "binary_sha256": "85e9a7764d3c230f863db18d07d97724dda31abd8969e249fb780688df94548a",
  "invariance": [
   {
    "teacher": "bem",
@@ -12,7 +12,8 @@
    "pieces_changed": 0,
    "failed": 0,
    "labels_feasible": 78,
-   "outside": 22
+   "relaxed": 0,
+   "skipped": 22
   },
   {
    "teacher": "bem",
@@ -23,7 +24,8 @@
    "pieces_changed": 0,
    "failed": 0,
    "labels_feasible": 99,
-   "outside": 1
+   "relaxed": 0,
+   "skipped": 1
   },
   {
    "teacher": "bem",
@@ -33,7 +35,8 @@
    "changed": 4221,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "bem",
@@ -43,7 +46,8 @@
    "changed": 1472,
    "pieces_changed": 99,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "bem",
@@ -53,7 +57,8 @@
    "changed": 3822,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "bem",
@@ -63,7 +68,8 @@
    "changed": 3138,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "bem",
@@ -73,7 +79,8 @@
    "changed": 2617,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "bem",
@@ -83,7 +90,8 @@
    "changed": 4058,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "bem",
@@ -93,7 +101,8 @@
    "changed": 4253,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "bem",
@@ -103,7 +112,8 @@
    "changed": 2437,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "bem",
@@ -113,7 +123,8 @@
    "changed": 3252,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "bem",
@@ -123,7 +134,8 @@
    "changed": 3794,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "bem",
@@ -133,7 +145,8 @@
    "changed": 1358,
    "pieces_changed": 99,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "bem",
@@ -143,7 +156,8 @@
    "changed": 4221,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "bem",
@@ -153,7 +167,8 @@
    "changed": 631,
    "pieces_changed": 96,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "bem",
@@ -163,7 +178,8 @@
    "changed": 201,
    "pieces_changed": 65,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "bem",
@@ -173,7 +189,8 @@
    "changed": 196,
    "pieces_changed": 53,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "bem",
@@ -183,7 +200,8 @@
    "changed": 231,
    "pieces_changed": 59,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "bem",
@@ -193,7 +211,8 @@
    "changed": 17,
    "pieces_changed": 11,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "bem",
@@ -203,7 +222,8 @@
    "changed": 108,
    "pieces_changed": 38,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -214,7 +234,8 @@
    "pieces_changed": 0,
    "failed": 0,
    "labels_feasible": 78,
-   "outside": 22
+   "relaxed": 0,
+   "skipped": 22
   },
   {
    "teacher": "classic",
@@ -225,7 +246,8 @@
    "pieces_changed": 0,
    "failed": 0,
    "labels_feasible": 99,
-   "outside": 1
+   "relaxed": 0,
+   "skipped": 1
   },
   {
    "teacher": "classic",
@@ -235,7 +257,8 @@
    "changed": 3191,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -245,7 +268,8 @@
    "changed": 1255,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -255,7 +279,8 @@
    "changed": 2882,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -265,7 +290,8 @@
    "changed": 2592,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -275,7 +301,8 @@
    "changed": 2174,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -285,7 +312,8 @@
    "changed": 3095,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -295,7 +323,8 @@
    "changed": 3097,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -305,7 +334,8 @@
    "changed": 2108,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -315,7 +345,8 @@
    "changed": 2624,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -325,7 +356,8 @@
    "changed": 2860,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -335,7 +367,8 @@
    "changed": 1285,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -345,7 +378,8 @@
    "changed": 3191,
    "pieces_changed": 100,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -355,7 +389,8 @@
    "changed": 0,
    "pieces_changed": 0,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -365,7 +400,8 @@
    "changed": 0,
    "pieces_changed": 0,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -375,7 +411,8 @@
    "changed": 0,
    "pieces_changed": 0,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -385,7 +422,8 @@
    "changed": 0,
    "pieces_changed": 0,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -395,7 +433,8 @@
    "changed": 0,
    "pieces_changed": 0,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   },
   {
    "teacher": "classic",
@@ -405,7 +444,8 @@
    "changed": 0,
    "pieces_changed": 0,
    "failed": 0,
-   "labels_feasible": 100
+   "labels_feasible": 100,
+   "relaxed": 0
   }
  ],
  "history": [
@@ -461,6 +501,44 @@
      "low": 0.07128099173553719,
      "high": 0.10940465918895599
     }
+   },
+   "relaxed_or_failed": {
+    "bem": 0,
+    "none": 0,
+    "octave": 0,
+    "transpose": 0,
+    "transpose-colour": 0,
+    "transpose-relabel": 0
+   },
+   "within_limits": {
+    "pieces": 60,
+    "notes": 5796,
+    "agreement": {
+     "bem": 0.7753623188405797,
+     "none": 0.693064182194617,
+     "octave": 0.695479641131815,
+     "transpose": 0.7210144927536232,
+     "transpose-colour": 0.6497584541062802,
+     "transpose-relabel": 0.783471359558316
+    },
+    "versus_none": {
+     "octave": {
+      "low": -0.00638591646530894,
+      "high": 0.01086769018457823
+     },
+     "transpose": {
+      "low": 0.009316770186335404,
+      "high": 0.04598691009300723
+     },
+     "transpose-colour": {
+      "low": -0.07310344827586207,
+      "high": -0.01449525452976704
+     },
+     "transpose-relabel": {
+      "low": 0.07128099173553719,
+      "high": 0.10940465918895599
+     }
+    }
    }
   },
   {
@@ -515,6 +593,44 @@
      "low": 0.08353469105971695,
      "high": 0.1245890292438138
     }
+   },
+   "relaxed_or_failed": {
+    "bem": 0,
+    "none": 0,
+    "octave": 0,
+    "transpose": 0,
+    "transpose-colour": 0,
+    "transpose-relabel": 0
+   },
+   "within_limits": {
+    "pieces": 60,
+    "notes": 5789,
+    "agreement": {
+     "bem": 0.758680255657281,
+     "none": 0.6614268440145102,
+     "octave": 0.6655726377612714,
+     "transpose": 0.6833650025911211,
+     "transpose-colour": 0.6463983416825013,
+     "transpose-relabel": 0.7654171704957679
+    },
+    "versus_none": {
+     "octave": {
+      "low": -0.002764817694833247,
+      "high": 0.01157167530224525
+     },
+     "transpose": {
+      "low": 0.0070885200553250345,
+      "high": 0.036256906077348064
+     },
+     "transpose-colour": {
+      "low": -0.03802281368821293,
+      "high": 0.00829445308449974
+     },
+     "transpose-relabel": {
+      "low": 0.08353469105971695,
+      "high": 0.1245890292438138
+     }
+    }
    }
   },
   {
@@ -568,6 +684,44 @@
     "transpose-relabel": {
      "low": 0.082369193576239,
      "high": 0.11926130479806697
+    }
+   },
+   "relaxed_or_failed": {
+    "bem": 0,
+    "none": 0,
+    "octave": 0,
+    "transpose": 0,
+    "transpose-colour": 0,
+    "transpose-relabel": 0
+   },
+   "within_limits": {
+    "pieces": 60,
+    "notes": 5797,
+    "agreement": {
+     "bem": 0.7614283249956875,
+     "none": 0.6793168880455408,
+     "octave": 0.6886320510608935,
+     "transpose": 0.7058823529411765,
+     "transpose-colour": 0.6605140589960324,
+     "transpose-relabel": 0.7804036570639986
+    },
+    "versus_none": {
+     "octave": {
+      "low": -0.0005167958656330749,
+      "high": 0.01915774939592682
+     },
+     "transpose": {
+      "low": 0.01294665976178146,
+      "high": 0.040580210671731995
+     },
+     "transpose-colour": {
+      "low": -0.03864067621183371,
+      "high": 0.0008614748449345279
+     },
+     "transpose-relabel": {
+      "low": 0.082369193576239,
+      "high": 0.11926130479806697
+     }
     }
    }
   }

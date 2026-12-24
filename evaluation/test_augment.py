@@ -59,9 +59,20 @@ class Transforms(unittest.TestCase):
             moved = tempo(self.rows, factor)
             self.assertEqual(groups(moved), groups(self.rows))
             self.assertEqual(held(moved), held(self.rows))
+            self.assertEqual(augment.structure(moved), augment.structure(self.rows))
             self.assertEqual([r[2:] for r in moved], [r[2:] for r in self.rows])
         with self.assertRaises(ValueError):
             tempo([(0, 1, 60, 0, 1)], .4)
+
+    def test_tempo_refuses_rounding_that_changes_structure(self):
+        # Halving rounds both onsets to 0: two attacks would become one chord.
+        with self.assertRaisesRegex(ValueError, "struck or held"):
+            tempo([(0, 4, 60, 0, 1), (1, 5, 62, 0, 2)], .5)
+        # Here the first note would end exactly at the second attack, no longer held over it.
+        with self.assertRaisesRegex(ValueError, "struck or held"):
+            tempo([(0, 5, 60, 0, 1), (4, 8, 62, 0, 2)], .25)
+        self.assertEqual(tempo([(0, 4, 60, 0, 1), (2, 6, 62, 0, 2)], .5),
+                         [(0, 2, 60, 0, 1), (1, 3, 62, 0, 2)])
 
     def test_jitter_keeps_order_chords_and_holds(self):
         for seed in range(20):
@@ -91,20 +102,29 @@ class WithBinary(unittest.TestCase):
     def test_octave_keeps_both_teachers(self):
         rows = piece(random.Random(1), 0, notes=24)
         for options in (("--strict",), ("--classic",)):
-            found = augment.solve(self.binary, rows, *options)
+            found, relaxed = augment.solve(self.binary, rows, *options)
             self.assertIsNotNone(found)
+            self.assertFalse(relaxed)
             self.assertTrue(augment.feasible(self.binary, found))
-            again = augment.solve(self.binary, shift(found, 12), *options)
+            again, _ = augment.solve(self.binary, shift(found, 12), *options)
             self.assertEqual([r[4] for r in again], [r[4] for r in found])
 
     def test_history_model_from_augmented_scores(self):
-        rows = augment.solve(self.binary, piece(random.Random(2), 0, notes=24), "--classic")
+        rows, _ = augment.solve(self.binary, piece(random.Random(2), 0, notes=24), "--classic")
         scores = augment.augmented([rows], "transpose", self.binary)
         self.assertEqual(len(scores), 12)
         with tempfile.TemporaryDirectory() as tmp:
             digest = augment.history_model(self.binary, scores, Path(tmp)/"m")
             self.assertEqual(len(digest), 64)
-            self.assertIsNotNone(augment.solve(self.binary, rows, "--history-model", Path(tmp)/"m"))
+            self.assertIsNotNone(augment.solve(self.binary, rows, "--history-model", Path(tmp)/"m")[0])
+
+    def test_relaxed_solve_is_reported(self):
+        # C4 and E5 under one hand's 1 and 5 exceed BEM-1's span; only a relaxed solve fingers it.
+        rows = [(0, 500000, 60, 0, 1), (0, 500000, 76, 0, 1)]
+        found, relaxed = augment.solve(self.binary, rows)
+        self.assertIsNotNone(found)
+        self.assertTrue(relaxed)
+        self.assertEqual(augment.solve(self.binary, rows, "--strict"), (None, False))
 
 
 if __name__ == "__main__":

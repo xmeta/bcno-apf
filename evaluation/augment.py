@@ -29,7 +29,7 @@ from predict import score, validated_fingers
 NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 MAJOR = (0, 2, 4, 5, 7, 9, 11)
 BLACK = {1, 3, 6, 8, 10}
-PROTOCOL = "synthetic-augmentation-v1"
+PROTOCOL = "synthetic-augmentation-v2"
 
 
 def black(pitch):
@@ -86,13 +86,30 @@ def colour_runs(rows, semitones, minimum=8):
     return runs
 
 
+def structure(rows):
+    """Per row, its onset group's rank and the ranks of the onsets it is held over.
+
+    Two scores with the same structure strike the same notes together, in the same
+    order, and hold each note over the same attacks.
+    """
+    starts = sorted({r[0] for r in rows})
+    rank = {t: i for i, t in enumerate(starts)}
+    return [(rank[a], tuple(i for i, t in enumerate(starts) if a < t < b)) for a, b, *_ in rows]
+
+
 def tempo(rows, factor):
-    """Scale all times by factor (above 1 is slower). Equal times stay equal."""
+    """Scale all times by factor (above 1 is slower).
+
+    Rounding to microseconds can merge attacks or change which attacks a note is
+    held over; such a result is refused rather than returned.
+    """
     if not factor > 0:
         raise ValueError("tempo factor must be positive")
     scaled = [(round(a*factor), round(b*factor), p, h, f) for a, b, p, h, f in check(rows)]
     if any(a >= b for a, b, *_ in scaled):
         raise ValueError("tempo leaves a note without duration")
+    if structure(scaled) != structure(rows):
+        raise ValueError("tempo rounding changes which notes are struck or held together")
     return scaled
 
 
@@ -124,6 +141,8 @@ def jitter(rows, rng, width):
         if after:
             end = min(end, after[0])
         result.append((new[a], end, p, h, f))
+    if structure(result) != structure(rows):
+        raise AssertionError("jitter changed the score's structure")
     return result
 
 
@@ -178,17 +197,22 @@ def piece(rng, tonic, notes=48):
 
 
 def solve(binary, rows, *options):
-    """Fingers from the CLI, or None if it fails. Relaxed solves are accepted."""
+    """(fingered rows, relaxed) from the CLI, or (None, False) if it fails.
+
+    relaxed is True when the CLI broke a hand limit to find a fingering, which it
+    records in a comment at the top of its output.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         src, out = Path(tmp)/"in.xml", Path(tmp)/"out.xml"
         data = to_xml(rows, False)
         src.write_bytes(data)
         done = subprocess.run([binary, src, out, *options], capture_output=True)
         if done.returncode:
-            return None
+            return None, False
+        relaxed = b"<!--bcno-apf-relaxation" in out.read_bytes()
         with out.open("rb") as stream:
             fingers = validated_fingers(data, stream, allow_relaxation=True)
-    return [(a, b, p, h, int(f)) for (a, b, p, h, _), f in zip(rows, fingers)]
+    return [(a, b, p, h, int(f)) for (a, b, p, h, _), f in zip(rows, fingers)], relaxed
 
 
 def feasible(binary, rows):
@@ -218,17 +242,18 @@ def invariance(binary, pieces=100, seed=0):
     for _ in range(pieces):
         rows = piece(rng, rng.randrange(12))
         for teacher, options in TEACHERS.items():
-            original = solve(binary, rows, *options)
-            if original is None:
+            original, relaxed = solve(binary, rows, *options)
+            if original is None or relaxed:
                 continue
             for key, transform in TRANSFORMS.items():
                 total = totals[teacher, key]
                 try:
                     moved = transform(original, random.Random(rng.random()))
                 except ValueError:
-                    total["outside"] = total.get("outside", 0) + 1
+                    total["skipped"] = total.get("skipped", 0) + 1
                     continue
-                again = solve(binary, moved, *options)
+                again, relaxed = solve(binary, moved, *options)
+                total["relaxed"] = total.get("relaxed", 0) + relaxed
                 total["pieces"] += 1
                 total["labels_feasible"] += feasible(binary, moved)
                 if again is None:
@@ -271,7 +296,7 @@ def augmented(train, kind, binary):
                     continue
                 moved = shift(rows, k)
                 if kind == "transpose-relabel":
-                    moved = solve(binary, moved, "--classic")
+                    moved, _ = solve(binary, moved, "--classic")
                     if moved is None:
                         continue
             else:
@@ -295,10 +320,10 @@ def history_study(binary, seeds=3, train_count=60, test_count=60):
     runs = []
     for seed in range(seeds):
         rng = random.Random(1000 + seed)
-        label = lambda rows: solve(binary, rows, "--classic")
+        label = lambda rows: solve(binary, rows, "--classic")[0]
         train = [r for r in (label(piece(rng, 0)) for _ in range(train_count)) if r]
         test = [r for r in (label(piece(rng, rng.randrange(1, 12))) for _ in range(test_count)) if r]
-        scores = {}
+        scores, relaxations = {}, {}
         with tempfile.TemporaryDirectory() as tmp:
             models = {}
             for kind in CONDITIONS:
@@ -308,19 +333,31 @@ def history_study(binary, seeds=3, train_count=60, test_count=60):
                                     scores=len(scores_of), path=path)
             for kind in ("bem", *CONDITIONS):
                 options = () if kind == "bem" else ("--history-model", models[kind]["path"])
-                correct = []
+                correct, loose = [], []
                 for rows in test:
-                    found = solve(binary, rows, *options)
+                    found, relaxed = solve(binary, rows, *options)
                     correct.append(0 if found is None else
                                    sum(a[4] == b[4] for a, b in zip(rows, found)))
+                    loose.append(found is None or relaxed)
                 scores[kind] = correct
+                relaxations[kind] = loose
         labels = [len(r) for r in test]
+        # Pieces that every system fingered within the hand limits.
+        kept = [i for i in range(len(test)) if not any(v[i] for v in relaxations.values())]
+        within = {k: [v[i] for i in kept] for k, v in scores.items()}
+        kept_labels = [labels[i] for i in kept]
         result = dict(seed=seed, train_pieces=len(train), test_pieces=len(test),
                       test_notes=sum(labels), models={k: {"sha256": v["sha256"], "scores": v["scores"]}
                                                       for k, v in models.items()},
                       agreement={k: sum(v)/sum(labels) for k, v in scores.items()},
                       versus_none={k: dict(zip(("low", "high"), bootstrap(scores[k], scores["none"], labels)))
-                                   for k in CONDITIONS[1:]})
+                                   for k in CONDITIONS[1:]},
+                      relaxed_or_failed={k: sum(v) for k, v in relaxations.items()},
+                      within_limits=dict(
+                          pieces=len(kept), notes=sum(kept_labels),
+                          agreement={k: sum(v)/sum(kept_labels) for k, v in within.items()},
+                          versus_none={k: dict(zip(("low", "high"), bootstrap(within[k], within["none"], kept_labels)))
+                                       for k in CONDITIONS[1:]}))
         runs.append(result)
     return runs
 
