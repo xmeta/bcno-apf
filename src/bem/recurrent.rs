@@ -689,6 +689,67 @@ mod tests {
         assert!(far > 0);
     }
 
+    /// Costs are whole numbers, so probabilities that differ in their last digits
+    /// can lie on both sides of a boundary. That changes a cost by one unit, and
+    /// which of two almost equal paths is found, but never by more than this.
+    #[test]
+    fn small_differences_cost_at_most_one_unit() {
+        use super::super::{history::Potentials, solve_learned};
+        let mut seed = 21u32;
+        let mut draw = |n: u32| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) % n
+        };
+        let (mut crossed, mut moved) = (0, 0);
+        for case in 0..300 {
+            let size = 12;
+            let notes: Vec<Note> = (0..size)
+                .map(|t| Note {
+                    p: 60 + draw(9) as i32,
+                    on: t * 400,
+                    off: t * 400 + 300,
+                })
+                .collect();
+            // Probabilities at the boundaries, a little below and a little above.
+            // Few different ones, so that paths tie.
+            let middle: Vec<[f64; 5]> = (0..size)
+                .map(|_| std::array::from_fn(|_| (f64::from(200 + draw(3)) + 0.5) / DOUBT))
+                .collect();
+            let mut near = || -> Vec<[f64; 5]> {
+                let mut sign = || if draw(2) == 0 { -1e-7 } else { 1e-7 };
+                middle.iter().map(|row| row.map(|p| p + sign())).collect()
+            };
+            let both = [near(), near()].map(|p| Potentials {
+                notes: &notes,
+                source: costs(&p).unwrap(),
+            });
+            let clock = Clock::default();
+            let solve = |pins: &[Option<usize>], costs| {
+                solve_learned(&notes, pins, &clock, None, [0; 9], false, costs).unwrap()
+            };
+            for t in 0..size as usize {
+                for f in 0..5 {
+                    let apart = (both[0].pair(t, 0, f) - both[1].pair(t, 0, f)).abs();
+                    assert!(apart <= 1, "case {case}, note {t}");
+                    crossed += apart;
+                }
+            }
+            let free = vec![None; notes.len()];
+            let paths = [solve(&free, &both[0]), solve(&free, &both[1])];
+            moved += usize::from(paths[0].path != paths[1].path);
+            // The other path, at the costs of the first.
+            let pins: Vec<_> = paths[1].path.iter().map(|&f| Some(f)).collect();
+            let other = solve(&pins, &both[0]).total_cost;
+            let best = paths[0].total_cost;
+            assert!(
+                (best..=best + 2 * i64::from(size)).contains(&other),
+                "case {case}"
+            );
+        }
+        // Both happen here, so the same fingers are not certain for every score.
+        assert!(crossed > 0 && moved > 0);
+    }
+
     #[test]
     fn usual_model_fits_the_longest_hand() {
         let model = sized(2, 128, 2);

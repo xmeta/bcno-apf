@@ -783,6 +783,33 @@ mod tests {
         crate::allocations::peak(run)
     }
 
+    #[test]
+    fn instructions_hardly_change_the_result() {
+        let clock = Clock {
+            divisions: 480,
+            ..Clock::default()
+        };
+        let notes = spread(300);
+        let pins = vec![None; notes.len()];
+        for (kind, width, heads) in [("lstm", 128, 1), ("mixed", 128, 8), ("mixed", 12, 3)] {
+            let lines = sized_lines(kind, width, heads);
+            let network = Network::decode(&mut lines.iter().map(String::as_str)).unwrap();
+            let (mut first, mut fusing) = (None, None);
+            super::super::kernel::levels::each(|name, fused| {
+                // One thread: others would not use the instructions under test.
+                let found = network.marginals(&notes, &notes, &pins, &clock, 1).unwrap();
+                let first = first.get_or_insert_with(|| found.clone());
+                let pairs = found.as_flattened().iter().zip(first.as_flattened());
+                let most = pairs.fold(0f64, |m, (a, b)| m.max((a - b).abs()));
+                assert!(most < 1e-4, "{kind} {width}, {name}: {most}");
+                if fused {
+                    let fusing = fusing.get_or_insert_with(|| found.clone());
+                    assert_eq!(&found, fusing, "{kind} {width}, {name}");
+                }
+            });
+        }
+    }
+
     /// Notes that hold all pitches of the piano within one window.
     fn spread(size: i32) -> Vec<Note> {
         (0..size)

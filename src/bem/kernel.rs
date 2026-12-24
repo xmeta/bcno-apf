@@ -6,8 +6,13 @@
 //! the compiler does not reliably find the fast order by itself.
 //! No function of the system's mathematics library is called, and products are
 //! rounded only after they are added, on every processor that can do so (x86-64
-//! since 2013, and 64-bit ARM). So all of these give the same bits. On older
-//! processors the last bits differ.
+//! since 2013, and 64-bit ARM). So all of these are meant to give the same bits.
+//! On older processors the last bits differ.
+//!
+//! The results are close to those of the system's library and of sums in order,
+//! not equal: `exp` is a polynomial and stops at `e^-87` and `e^88`, the error
+//! function behind GELU is an approximation, and sums over a row are taken in 16
+//! parts. A finger can therefore change where two choices cost almost the same.
 
 /// Outputs of a dense layer that are summed together. The sums of a few rows of
 /// this length fit in the registers.
@@ -123,6 +128,76 @@ const FEW: usize = if cfg!(target_arch = "aarch64") { 3 } else { 1 };
 /// Whether single products are fused by the plain functions.
 const FUSED: bool = cfg!(target_arch = "aarch64");
 
+/// Instructions beyond those that every processor has, from none to most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Level {
+    Plain,
+    #[cfg(target_arch = "x86_64")]
+    Avx2,
+    #[cfg(target_arch = "x86_64")]
+    Avx512,
+}
+
+/// The most that this processor has.
+fn detected() -> Level {
+    #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("fma") {
+        if is_x86_feature_detected!("avx512f")
+            && is_x86_feature_detected!("avx512vl")
+            && is_x86_feature_detected!("avx512bw")
+            && is_x86_feature_detected!("avx512dq")
+        {
+            return Level::Avx512;
+        }
+        if is_x86_feature_detected!("avx2") {
+            return Level::Avx2;
+        }
+    }
+    Level::Plain
+}
+
+/// The instructions to use: in tests, `levels::each` can ask for fewer.
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+fn level() -> Level {
+    #[cfg(test)]
+    return levels::capped(detected());
+    #[cfg(not(test))]
+    detected()
+}
+
+/// Runs tests with each set of instructions that this processor has.
+#[cfg(test)]
+pub(super) mod levels {
+    use super::{detected, Level, FUSED};
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Holds for this thread alone, not for those that it starts.
+        static MOST: Cell<Option<Level>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn capped(found: Level) -> Level {
+        MOST.get().map_or(found, |most| most.min(found))
+    }
+
+    /// Call `run` with the name of each set, and whether it fuses products with
+    /// sums. The first is the plain one.
+    pub(in super::super) fn each(mut run: impl FnMut(&str, bool)) {
+        let all = [
+            (Level::Plain, FUSED),
+            #[cfg(target_arch = "x86_64")]
+            (Level::Avx2, true),
+            #[cfg(target_arch = "x86_64")]
+            (Level::Avx512, true),
+        ];
+        for (level, fused) in all.into_iter().filter(|(l, _)| *l <= detected()) {
+            MOST.set(Some(level));
+            run(&format!("{level:?}"), fused);
+        }
+        MOST.set(None);
+    }
+}
+
 /// Call the first function with AVX-512, the second with AVX2, else the third.
 macro_rules! widest {
     ($(<$n:ident>)? $avx512:path, $avx2:path, $plain:path; $($arg:ident: $ty:ty),*) => {{
@@ -136,19 +211,12 @@ macro_rules! widest {
             fn avx2$(<const $n: usize>)?($($arg: $ty),*) {
                 $avx2($($arg),*)
             }
-            let fused = is_x86_feature_detected!("fma");
-            if fused
-                && is_x86_feature_detected!("avx512f")
-                && is_x86_feature_detected!("avx512vl")
-                && is_x86_feature_detected!("avx512bw")
-                && is_x86_feature_detected!("avx512dq")
-            {
-                // SAFETY: the processor has the features, as just checked.
-                return unsafe { avx512$(::<$n>)?($($arg),*) };
-            }
-            if fused && is_x86_feature_detected!("avx2") {
+            match level() {
+                // SAFETY: `level` only names instructions the processor has.
+                Level::Avx512 => return unsafe { avx512$(::<$n>)?($($arg),*) },
                 // SAFETY: as above.
-                return unsafe { avx2$(::<$n>)?($($arg),*) };
+                Level::Avx2 => return unsafe { avx2$(::<$n>)?($($arg),*) },
+                Level::Plain => {}
             }
         }
         $plain($($arg),*)
@@ -639,11 +707,12 @@ mod tests {
         v.iter().map(|x| x.to_bits()).collect()
     }
 
-    /// Products by the plain loops, one input at a time.
-    fn slow(weights: &[f32], x: &[f32], out: &mut [f32]) {
+    /// Products by the plain loops, one input at a time, with the rounding of the
+    /// instructions under test.
+    fn slow(weights: &[f32], x: &[f32], out: &mut [f32], fused: bool) {
         for (x, row) in x.iter().zip(weights.chunks_exact(out.len())) {
             for (o, w) in out.iter_mut().zip(row) {
-                *o = x.mul_add(*w, *o);
+                *o = if fused { x.mul_add(*w, *o) } else { *o + x * w };
             }
         }
     }
@@ -657,26 +726,21 @@ mod tests {
                     |len: usize| -> Vec<f32> { (0..len).map(|_| draw(&mut seed)).collect() };
                 let (weights, x) = (some(rows * columns), some(count * (rows + 2)));
                 let start = some(count * (columns + 3));
-                let mut expected = start.clone();
-                for (x, out) in x.chunks(rows + 2).zip(expected.chunks_mut(columns + 3)) {
-                    slow(&weights, &x[..rows], &mut out[..columns]);
-                }
                 let blocks = Blocks::<N>::new(&weights, columns);
-                let x = Rows {
-                    all: &x,
-                    stride: rows + 2,
-                };
-                // The widest instructions of this processor, and the plain ones.
-                for run in [multiply::<N>] {
+                levels::each(|name, fused| {
+                    let mut expected = start.clone();
+                    for (x, out) in x.chunks(rows + 2).zip(expected.chunks_mut(columns + 3)) {
+                        slow(&weights, &x[..rows], &mut out[..columns], fused);
+                    }
                     let mut found = start.clone();
-                    run(&blocks, x, &mut found, columns + 3, count);
-                    assert_eq!(bits(&found), bits(&expected), "{rows} x {columns}");
-                }
+                    let x = super::rows(&x, rows + 2);
+                    multiply(&blocks, x, &mut found, columns + 3, count);
+                    assert_eq!(bits(&found), bits(&expected), "{name}, {rows} x {columns}");
+                });
             }
         }
     }
 
-    // The instructions chosen at run time fuse on every machine this is tested on.
     #[test]
     fn products_keep_every_bit() {
         check_products::<16>();
@@ -722,28 +786,92 @@ mod tests {
         }
     }
 
-    /// One pass through every function, by the instructions chosen at run time.
-    /// The plain versions are the same code, called without `widest!`.
+    /// Every function that is compiled several times, on the same numbers.
+    fn all_functions(x: &[f32]) -> Vec<f32> {
+        let width = 35;
+        let mut all = Vec::new();
+        let mut gelu = x.to_vec();
+        gelu_all(&mut gelu);
+        all.extend(gelu);
+        let mut swish = x.to_vec();
+        swish_all(&mut swish);
+        all.extend(swish);
+        let mut open = vec![0.; 4 * width];
+        gated(&x[..8 * width], &mut open, width);
+        all.extend(open);
+        let mut normal = vec![0.; 4 * width];
+        normalize(
+            &x[..4 * width],
+            &mut normal,
+            &x[..width],
+            &x[width..2 * width],
+        );
+        all.extend(normal);
+        let (mut weights, mut totals) = (x[..4 * width].to_vec(), [0.; 4]);
+        weigh(&mut weights, &mut totals);
+        all.extend(weights);
+        all.extend(totals);
+        let mut related = x[..width].to_vec();
+        let offs: Vec<i32> = (0..width as i32).collect();
+        let others = [&x[width..2 * width], &x[2 * width..3 * width]];
+        add_relations(&mut related, others, &offs, 17, [0.3, -0.2]);
+        all.extend(related);
+        all
+    }
+
+    /// As `all_functions`, those that add products.
+    fn all_products(x: &[f32]) -> Vec<f32> {
+        let mut sum = x[..35].to_vec();
+        add_weighted(&mut sum, &x[35..140], &x[140..245]);
+        for backward in [false, true] {
+            let hidden = 5;
+            let from_state = Blocks::new(&x[..4 * hidden * hidden], 4 * hidden);
+            let mut gates = x[100..100 + 7 * 4 * hidden].to_vec();
+            let (mut state, mut cell) = (vec![0.; hidden], vec![0.; hidden]);
+            let mut out = vec![0.; 7 * hidden];
+            recur(
+                &from_state,
+                &mut gates,
+                &mut state,
+                &mut cell,
+                &mut out,
+                backward,
+            );
+            sum.extend(out);
+        }
+        sum
+    }
+
     #[test]
-    fn functions_give_the_same_bits_in_vectors() {
+    fn functions_give_the_same_bits_with_all_instructions() {
         let mut seed = 7;
         let x: Vec<f32> = (0..300).map(|_| draw(&mut seed).clamp(-9., 9.)).collect();
-        let mut found = x.clone();
-        gelu_all(&mut found);
-        assert_eq!(
-            bits(&found),
-            bits(&x.iter().map(|&v| gelu(v)).collect::<Vec<_>>())
-        );
-        let mut found = x.clone();
-        swish_all(&mut found);
-        let expected: Vec<_> = x.iter().map(|&v| v * sigmoid(v)).collect();
-        assert_eq!(bits(&found), bits(&expected));
-        let mut found = vec![0.; 150];
-        gated(&x, &mut found, 50);
-        let expected: Vec<_> = (0..150)
-            .map(|i| x[i / 50 * 100 + i % 50] * sigmoid(x[i / 50 * 100 + 50 + i % 50]))
-            .collect();
-        assert_eq!(bits(&found), bits(&expected));
+        let expected: Vec<f32> = x.iter().map(|&v| gelu(v)).collect();
+        let (mut first, mut fusing): (Option<Vec<f32>>, Option<Vec<f32>>) = (None, None);
+        levels::each(|name, fused| {
+            let found = all_functions(&x);
+            assert_eq!(bits(&found[..300]), bits(&expected), "{name}");
+            let first = first.get_or_insert_with(|| found.clone());
+            assert_eq!(bits(&found), bits(first), "{name}");
+            let found = all_products(&x);
+            if fused {
+                let fusing = fusing.get_or_insert_with(|| found.clone());
+                assert_eq!(bits(&found), bits(fusing), "{name}");
+            }
+        });
+    }
+
+    #[test]
+    fn exp_stops_at_its_bounds() {
+        for (x, bound) in [(-87.5, -87.), (-1e30, -87.), (88.5, 88.), (1e30, 88.)] {
+            assert_eq!(exp(x), exp(bound), "{x}");
+        }
+        assert!(exp(-87.) > 0. && exp(88.).is_finite());
+        // So the least likely of the notes keeps a weight, far below the rest.
+        let (mut x, mut total) = ([0., -500.], [0.]);
+        weigh(&mut x, &mut total);
+        assert_eq!((x[0], total[0]), (1., 1.));
+        assert!(x[1] > 0. && x[1] < 1e-37);
     }
 
     #[test]

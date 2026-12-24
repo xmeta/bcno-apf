@@ -437,12 +437,29 @@ CPU time and memory of `speed.py` (20 runs, 4 CPUs, every pair of outputs byte-i
 | 3,000 notes, single line | none | 18.8 ms | 19.6 ms | 11.6 / 11.8 MiB |
 | 3,000 notes, single line | pair | 1,333.8 ms | 339.9 ms | 22.9 / 41.9 MiB |
 
-**The fingerings are the same, but the networks' numbers are not the same to the bit**, so
-this was checked and is not guaranteed. On 238 recordings of PianoVAM and FürElise with both
-hands (281 scores, 770,371 notes) every output file was byte-identical to the baseline's. On a
-sixth of the scores (139,556 notes), builds held to AVX2 and to SSE2 also changed no finger.
-No label was read. With NEON, under emulation (qemu), the 24 shortest scores (6,112 notes)
-had the same output files; its speed was not measured.
+**No finger changed on the recordings below. That is a measurement, not a guarantee for every
+score**, because the networks' numbers are not the same to the bit:
+
+- `exp` is a polynomial instead of the system's, and stops at `e^-87` and `e^88`. GELU keeps
+  its approximate formula and takes this `exp`.
+- Sums over a row are taken in 16 parts, so in another order.
+- Products are rounded once with their sum where the processor can (AVX2, AVX-512, NEON), and
+  twice where it cannot (SSE2).
+- The probabilities of the fingers come from scaled products instead of sums of logarithms.
+
+On 238 recordings of PianoVAM and FürElise with both hands (281 scores, 770,371 notes) every
+output file was byte-identical to the baseline's. The probabilities of the fingers differed by
+at most 7.9e-7. The search takes them as costs in whole thousandths, and 91 of 3,851,855 costs
+fell on the other side of a boundary, each by one unit. None of these changed a finger here,
+but where two fingerings cost almost the same, one could. A test holds probabilities at such
+boundaries: a cost moves by at most one unit, the other fingering found costs at most two units
+per note more, and some fingerings do change.
+
+On a sixth of the scores (139,556 notes), builds held to AVX2 and to SSE2 also changed no
+finger. No label was read. With NEON, under emulation (qemu), the 24 shortest scores (6,112
+notes) had the same output files; its speed was not measured. Unit tests run each set of
+instructions that the processor has, against sums with that set's rounding. They also pass on
+an emulated processor without AVX and FMA (qemu, Nehalem).
 
 Before a hand is computed, the bytes of all buffers are counted, with those of a fixed size and
 those that threads hold at the same time. A test compares the count with the bytes in use,
