@@ -2,13 +2,81 @@ import hashlib
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
-from compare import compare
+from compare import compare, load_manifest
 from test_pig import write
 
 
 class Comparison(unittest.TestCase):
+    def test_ambiguous_manifest_fields_are_rejected_before_split_or_references(self):
+        # Opaque metadata bytes; never parse or produce any musical material.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manifest = root/"split.json"
+            paths = [root/"a", root/"b"]
+            payloads = [b"opaque-a", b"opaque-b"]
+            for path, data in zip(paths, payloads):
+                path.write_bytes(data)
+            pieces = [dict(id=name, split=split, references=[
+                dict(file=path.name, sha256=hashlib.sha256(data).hexdigest())])
+                for name, split, path, data in zip(("A", "B"), ("train", "validation"),
+                                                  paths, payloads)]
+            ordinary = json.dumps(dict(version=1, dataset="abstract", pieces=pieces))
+            # This stand-in returns distinct symbolic rows of the parser
+            # contract; they are not notes from any score.
+            def opaque_parse(data, path):
+                return [(0, 0, 1, data, 0)], []
+            with patch("compare.parse", side_effect=opaque_parse) as parse:
+                manifest.write_text(ordinary)
+                digests = {}
+                dataset, manifest_sha, train, validation = load_manifest(
+                    manifest, development=True, reference_digests=digests)
+                self.assertEqual((dataset, manifest_sha), ("abstract",
+                    hashlib.sha256(ordinary.encode()).hexdigest()))
+                self.assertEqual(train, {"A": [paths[0]]})
+                self.assertEqual(validation, {"B": [paths[1]]})
+                self.assertEqual(digests, {path: hashlib.sha256(data).hexdigest()
+                                          for path, data in zip(paths, payloads)})
+                self.assertEqual(parse.call_count, 2)
+                parse.reset_mock()
+
+                # A real plain test split is still a hard error.
+                manifest.write_text(ordinary.replace('"split": "train"', '"split": "test"'))
+                with self.assertRaisesRegex(ValueError, "development manifest must exclude test"):
+                    load_manifest(manifest, development=True)
+                parse.assert_not_called()
+
+                # This used to pass the development gate as train (last wins).
+                # Reject all nesting levels before any reference reads.
+                first_hash = hashlib.sha256(payloads[0]).hexdigest()
+                ambiguous = [
+                    ordinary.replace('"split": "train"', '"split": "test", "split": "train"'),
+                    ordinary.replace('"version": 1', '"version": 0, "version": 1'),
+                    ordinary.replace('"id": "A"', '"id": "other", "id": "A"'),
+                    ordinary.replace('"file": "a"', '"file": "other", "file": "a"'),
+                    ordinary.replace(f'"sha256": "{first_hash}"',
+                                     f'"sha256": "{"0"*64}", "sha256": "{first_hash}"'),
+                ]
+                real_read = Path.read_bytes
+                def manifest_only(path):
+                    self.assertEqual(path, manifest)
+                    return real_read(path)
+                for raw in ambiguous:
+                    with self.subTest(raw=raw):
+                        manifest.write_text(raw)
+                        with patch.object(Path, "read_bytes", autospec=True,
+                                          side_effect=manifest_only):
+                            with self.assertRaisesRegex(ValueError, "duplicate manifest JSON field"):
+                                load_manifest(manifest, development=True)
+                parse.assert_not_called()
+
+                manifest.write_text(ordinary.replace(first_hash, "0"*64))
+                with self.assertRaisesRegex(ValueError, "changed or duplicated reference"):
+                    load_manifest(manifest, development=True)
+                parse.assert_not_called()
+
     def test_paired_and_frozen(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

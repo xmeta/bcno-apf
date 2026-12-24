@@ -27,9 +27,19 @@ def relative_alias_groups(groups):
     return [[{"id": p, "split": s} for p, s in group] for group in sorted(pairs)]
 
 
+def unique_manifest_object(pairs):
+    """Refuse ambiguous JSON objects, including nested split and hash fields."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate manifest JSON field")
+        result[key] = value
+    return result
+
+
 def load_manifest(manifest, *, development=False, alias_report=None, reference_digests=None):
     raw = manifest.read_bytes()
-    data = json.loads(raw)
+    data = json.loads(raw, object_pairs_hook=unique_manifest_object)
     if data["version"] != 1 or not data["dataset"]:
         raise ValueError("unknown manifest")
     if development and any(p["split"] not in ("train", "validation") for p in data["pieces"]):
