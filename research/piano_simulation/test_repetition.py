@@ -2,8 +2,9 @@ import unittest
 
 import numpy as np
 
+from choice import FINGERS, NAMES, NOTES, Player, read, shortest
 from keys import Event
-from repetition import SCORED, WARMUP, Condition, build, check_by_replay, decode, judge, onset_tolerance, parameters, rollout, sturdy
+from repetition import SCORED, WARMUP, Condition, build, check_by_replay, decode, judge, onset_tolerance, parameters, rollout, sturdy, until_next
 
 
 class RepetitionTest(unittest.TestCase):
@@ -43,6 +44,24 @@ class RepetitionTest(unittest.TestCase):
         self.assertFalse(soft["task"]["feasible"])
         self.assertIsNone(sturdy(condition, [{**soft, "x": x}]))
         self.assertIsNone(sturdy(condition, []))
+
+    def test_search_can_pick_any_pattern(self):
+        x = np.zeros(len(NAMES) + NOTES * len(FINGERS))
+        for pattern, name in (((3, 3, 3, 3), (3,)), ((2, 3, 2, 3), (2, 3)), ((3, 2, 2, 5), (3, 2, 2, 5))):
+            scores = [[float(f == wanted) for f in FINGERS] for wanted in pattern]
+            x[len(NAMES):] = np.ravel(scores)
+            self.assertEqual(read(x)[0], name)
+        self.assertEqual(shortest((2, 3, 3, 2)), (2, 3, 3, 2))
+        self.assertEqual([until_next((3, 2, 2, 5), i) for i in range(4)], [4, 1, 3, 4])
+        self.assertEqual(until_next((3,), 5), 1)
+
+    def test_picked_pattern_plays_like_a_named_one(self):
+        x = np.zeros(len(NAMES) + NOTES * len(FINGERS))
+        x[len(NAMES) + 1::len(FINGERS)] = 1                     # the middle finger, four times
+        picked = Player(0.3).play(x)
+        condition = Condition((3,), 0.3, 0.25)
+        named = rollout(build(condition), condition, np.zeros(len(parameters(condition))))
+        self.assertEqual(picked["cost"], named["cost"])
 
     def test_changes(self):
         with self.assertRaises(ValueError):
