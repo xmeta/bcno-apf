@@ -25,7 +25,7 @@ def plain(name):
 class Place:
     """A key and the finger that plays it."""
     side: str            # "r" or "l"
-    finger: int          # 2 to 5
+    finger: int          # 1 (thumb) to 5
     note: int            # MIDI number of the key
 
 
@@ -40,14 +40,15 @@ class BodyPiano(SeatedBody, KeyMechanics):
     NEAR = 4
     CLEAR = 0.025                                # m, idle fingertips above the playing ones
     INTO_WHITE, INTO_BLACK = 0.030, 0.020        # m from a key's front edge to where a tip goes down
+    INTO_WITH_THUMB = {1: 0.020, 2: 0.035, 3: 0.040, 4: 0.037, 5: 0.030}   # white keys, hand whose thumb plays
 
     def __init__(self, places=(Place("r", 3, 79), Place("l", 3, 50)), overrides=None, *,
                  key_height=0.73, key_front=-0.374, keyboard=None, **body):
         """key_height: floor to the resting top of the white keys (73 cm, set by the project owner).
         key_front: y of their edges nearest the player.
         """
-        if any(p.side not in ("r", "l") or p.finger not in (2, 3, 4, 5) for p in places):
-            raise ValueError("a place needs side r or l and a finger from 2 to 5")
+        if any(p.side not in ("r", "l") or p.finger not in (1, 2, 3, 4, 5) for p in places):
+            raise ValueError("a place needs side r or l and a finger from 1 to 5")
         self.keyboard = keyboard or KeyboardGeometry()
         self.places, self.p, keys = tuple(places), resolve(overrides), set()
         for side in {p.side for p in places}:
@@ -59,8 +60,10 @@ class BodyPiano(SeatedBody, KeyMechanics):
         self.keys = tuple(sorted(keys))
         self.key_height, self.key_front = key_height, key_front
         super().__init__(**body)
-        self.timestep = self.model.opt.timestep
+        self.timestep, self.scratch = self.model.opt.timestep, mujoco.MjData(self.model)
         self._bind_keys()
+        # Free coordinates with a range, as positions in `free`.
+        self.limited = np.flatnonzero(self.model.jnt_limited[self.model.dof_jntid[self.free]])
         self.work = {"hammer": 0.0}
         self._reset_keys()
 
@@ -85,8 +88,13 @@ class BodyPiano(SeatedBody, KeyMechanics):
 
     def spot(self, i):
         """Where the finger of place i touches its resting key."""
-        note, black = self.places[i].note, self.keyboard.is_black(self.places[i].note)
-        into = self.keyboard.front(note) + (self.INTO_BLACK if black else self.INTO_WHITE)
+        place = self.places[i]
+        note, into = place.note, self.INTO_BLACK
+        if not self.keyboard.is_black(note):
+            # The thumb is short: where it plays, the longer fingers reach further into the keys.
+            thumb = any(p.side == place.side and p.finger == 1 for p in self.places)
+            into = self.INTO_WITH_THUMB[place.finger] if thumb else self.INTO_WHITE
+        into += self.keyboard.front(note)
         return np.array([self.key_x(note), self.key_front - into, self.key_height + self.keyboard.height(note, into)])
 
     def start(self, q, activation):
@@ -99,19 +107,118 @@ class BodyPiano(SeatedBody, KeyMechanics):
         mujoco.mj_forward(self.model, d)
 
     def ready(self, reach=0.46, height=None, **posture):
-        """Sit with the tips over the keys and settle. Returns joint positions and activations.
+        """Sit with every playing finger over its first key and settle.
 
-        Both hands are as far from the middle as the first place, which suits a middle finger there.
-        Thumbs and fingers that play nothing are held CLEAR above the others, or they would press keys too.
+        Returns joint positions and activations. Thumbs and fingers that play nothing are held
+        CLEAR above the others, or they would press keys too.
         """
         above = Performer.LIFT if height is None else height
-        posture.setdefault("spread", abs(self.spot(0)[0]))
+        first = self.first_places()
+        # Where the middle finger would be if each finger had a white key of its own.
+        middle = [abs(self.spot(i)[0]) - (self.places[i].finger - 3) * self.keyboard.pitch for i in first]
+        posture.setdefault("spread", float(np.mean(middle)))
         q, miss = self.sit(key=self.key_height + above, reach=reach, **posture)
         if miss > 0.005:
             raise ValueError(f"the posture misses its contacts by {1000 * miss:.0f} mm")
-        q = self._raise_idle(q, self.key_height + above)
+        goal = np.array([self.spot(i) for i in first]) + [0, 0, above]
+        if len(first) > len({self.places[i].side for i in first}) or any(self.places[i].finger != 3 for i in first):
+            q = self.reach(q, first, goal, self.give(TO_THE_KEYS), level=True)
+            if q is None:
+                raise ValueError("the fingers do not reach their first keys together")
+        q = self._raise_idle(q, goal[:, 2].max())
         self.start(q, self.balance(q)["activation"])
         return Holder(self, q).settle()
+
+    def first_places(self):
+        """The first place of each playing finger."""
+        found = {}
+        for i, place in enumerate(self.places):
+            found.setdefault((place.side, place.finger), i)
+        return list(found.values())
+
+    def give(self, movers):
+        """How far each free coordinate gives way when the playing fingers move; see FROM_THE_FINGER."""
+        fingers = {(p.side, p.finger) for p in self.places}
+        return np.array([self._give(n, movers, fingers) for n in self.names])
+
+    @staticmethod
+    def _give(joint, movers, fingers):
+        name, side = plain(joint), joint[-1]
+        if name.startswith(HAND_JOINTS + WRIST_JOINTS + ARM_JOINTS) and side not in "rl":
+            side = "r"                               # a few right-hand joints have no suffix
+        playing = [f for s, f in fingers if s == side]
+        if name.startswith(("mcp", "pm")):
+            start = "mcp" if name.startswith("mcp") else "pm"
+            if int(name.removeprefix(start)[0]) not in playing:
+                return 0.0
+            # Fingers of one hand must spread to meet their keys; a lone finger is carried there.
+            name = start if "abduction" not in name else "spread" if len(playing) > 1 else ""
+        elif name.startswith(("cmc", "mp_", "ip_")):
+            return movers.get("thumb", 0.0) if 1 in playing else 0.0
+        elif name in WRIST_JOINTS + ARM_JOINTS and not playing:
+            return 0.0
+        return movers.get(name, 0.0)
+
+    def reach(self, q, places, goal, give, level=False, vertical=None, tolerance=1e-8, axes=slice(None)):
+        """The nearest posture to q with the tips of `places` at `goal`, or None.
+
+        level: the hands keep the tilt they have in q, or the one in `vertical`: for each side,
+        the direction of gravity as the hand sees it. axes: which of x, y, z must match.
+        """
+        m, d, q = self.model, self.scratch, q.copy()
+        low, high, limited = self.joint_ranges(q)
+        turn, arm = np.zeros((3, m.nv)), 0.1         # 0.1 m times rad: how much a tilt counts
+        if level and vertical is None:
+            self.look(q)
+            vertical = self.hand_verticals(places)
+        for _ in range(60):
+            self.look(q)
+            G = self.tangent(q)
+            miss = [(goal[k] - self.tip(i, d))[axes] for k, i in enumerate(places)]
+            J = [self.tip_slopes(i, d)[axes] @ G for i in places]
+            for side, down in (vertical or {}).items():
+                hand = m.body(f"lunate_{side}").id
+                mujoco.mj_jacBody(m, d, None, turn, hand)
+                J.append(arm * (turn @ G)[:2])
+                miss.append(arm * np.cross(d.xmat[hand].reshape(3, 3) @ down, [0, 0, 1.0])[:2])
+            J, miss = np.vstack(J), np.concatenate(miss)
+            if np.abs(miss).max() < tolerance:
+                return q
+            # Joints that would leave their range stay at its end, and the others do the rest.
+            now, free = q[limited], give.copy()
+            for _ in range(5):
+                change = free * (J.T @ np.linalg.solve(J * free @ J.T + 1e-9 * np.eye(len(J)), miss))
+                change = np.clip(change, -0.1, 0.1)
+                turned = change[self.limited]
+                kept = np.clip(turned, low - now, high - now)
+                out = np.abs(kept - turned) > 1e-9
+                if not out.any():
+                    break
+                free[self.limited[out]] = 0
+            change[self.limited] = kept
+            full = np.zeros(m.nv)
+            full[self.free] = change
+            mujoco.mj_integratePos(m, q, full, 1.0)
+            self.expand(q)
+        return None
+
+    def joint_ranges(self, q):
+        """(lowest, highest, addresses in q) of the `limited` free coordinates; a joint that is beyond
+        its range in q may stay there but go no further."""
+        m, joints = self.model, self.model.dof_jntid[np.asarray(self.free)[self.limited]]
+        at = m.jnt_qposadr[joints]
+        return np.minimum(m.jnt_range[joints, 0], q[at]), np.maximum(m.jnt_range[joints, 1], q[at]), at
+
+    def hand_verticals(self, places):
+        """The vertical as each playing hand sees it in the posture last looked at."""
+        return {side: self.scratch.body(f"lunate_{side}").xmat.reshape(3, 3).T[:, 2].copy()
+                for side in {self.places[i].side for i in places}}
+
+    def look(self, q):
+        """Put `scratch` into posture q."""
+        self.scratch.qpos[:] = q
+        mujoco.mj_kinematics(self.model, self.scratch)
+        mujoco.mj_comPos(self.model, self.scratch)
 
     def gains(self):
         """How hard each free coordinate is pulled to its plan (1/s², 1/s): hands most, trunk and legs least."""
@@ -152,23 +259,34 @@ class BodyPiano(SeatedBody, KeyMechanics):
         return self.tip_of(self.places[i].side, self.places[i].finger, data)
 
     def tip_of(self, side, finger, data=None):
-        name = {1: "distal_thumb_coll_2", 5: "5distph_coll_2"}.get(finger, f"distph{finger}_coll_2")
-        return self.lowest(f"{name}_{side}", data)
+        return self.lowest(self._tip_shape(side, finger), data)
+
+    @staticmethod
+    def _tip_shape(side, finger):
+        return {1: "distal_thumb_coll_2", 5: "5distph_coll_2"}.get(finger, f"distph{finger}_coll_2") + f"_{side}"
 
     def tip_slopes(self, i, data):
         """d(tip of place i)/d(all joint speeds), 3 rows."""
-        place, J = self.places[i], np.zeros((3, self.model.nv))
-        mujoco.mj_jac(self.model, data, J, None, self.tip(i, data),
-                      self.model.body(f"distph{place.finger}_{place.side}").id)
+        return self.slopes_of(self.places[i].side, self.places[i].finger, data)
+
+    def slopes_of(self, side, finger, data):
+        J = np.zeros((3, self.model.nv))
+        mujoco.mj_jac(self.model, data, J, None, self.tip_of(side, finger, data),
+                      self.model.geom(self._tip_shape(side, finger)).bodyid[0])
         return J
 
 
 # How far each joint gives way when a fingertip has to move. Everything else stays.
-FROM_THE_FINGER = {"mcp": 1.0, "pm": 1.0, "flexion": 0.2, "elbow_flexion": 0.1,
-                   "elv_angle": 0.05, "shoulder_elv": 0.05, "shoulder_rot": 0.05}
+# The arm hardly follows a stroke: it would carry the other fingers along, which then have to work
+# against it.
+FROM_THE_FINGER = {"mcp": 1.0, "pm": 0.3, "spread": 0.3, "thumb": 1.0, "flexion": 0.02, "elbow_flexion": 0.01,
+                   "elv_angle": 0.005, "shoulder_elv": 0.005, "shoulder_rot": 0.005}
 # For wide movements the arm does the work and the hand keeps its slope.
 FROM_THE_ARM = {"flexion": 0.3, "deviation": 0.3, "pro_sup": 0.5,
-                "elbow_flexion": 1.0, "elv_angle": 1.0, "shoulder_elv": 1.0, "shoulder_rot": 1.0}
+                "elbow_flexion": 1.0, "elv_angle": 1.0, "shoulder_elv": 1.0, "shoulder_rot": 1.0,
+                "mcp": 0.3, "pm": 0.3, "spread": 0.3, "thumb": 0.3}
+# Before playing: spread the hand over its keys.
+TO_THE_KEYS = {**FROM_THE_ARM, "mcp": 1.0, "pm": 1.0, "spread": 1.0, "thumb": 1.0}
 TRUNK = ("flex_extension", "lat_bending", "axial_rotation")
 
 
@@ -188,6 +306,7 @@ class Performer(Holder):
     """
 
     LIFT = 0.008         # tip above the resting key between strokes
+    TIPS = 0.3           # kg^0.5, how much fingertip accelerations count, see Holder.excitation
     PRESS = 2.0          # N, planned push on the key bed
     OFF = 0.012          # m, how far from the middle of the touching area a finger may start
     APPROACH = 0.15      # s, time to get there
@@ -204,17 +323,17 @@ class Performer(Holder):
         self.kp, self.kd = body.gains()
         self.trunk = trunk
         # Places that share a finger, in the order of `places`.
-        self.fingers = {}
+        groups = {}
         for i, place in enumerate(body.places):
-            self.fingers.setdefault((place.side, place.finger), []).append(i)
-        self.first = [group[0] for group in self.fingers.values()]
-        self.stroke, self.travel = (np.array([self._give(n, movers, self.fingers) for n in body.names])
-                                    for movers in (FROM_THE_FINGER, {**FROM_THE_ARM, **(arm or {})}))
+            groups.setdefault((place.side, place.finger), []).append(i)
+        self.first = body.first_places()
+        self.stroke, self.travel = body.give(FROM_THE_FINGER), body.give({**FROM_THE_ARM, **(arm or {})})
         self.times = self.timetable(seconds, interval)
         if set(strokes) - set(range(len(body.places))):
             raise ValueError("strokes for a place that does not exist")
-        plans = [self.plan({i: strokes.get(i, []) for i in group}, self.times) for group in self.fingers.values()]
-        self.shift, self.above, self.height = (np.stack(part, 1) for part in zip(*plans))
+        plans = [self.plan({i: strokes.get(i, []) for i in group}, self.times) for group in groups.values()]
+        self.shift, self.above, self.height, self.weight = (np.stack(part, 1) for part in zip(*plans))
+        self.force = self.key_forces()
         self.path = self._path()
         m = body.model
         speed = np.zeros((len(self.path), m.nv))
@@ -231,37 +350,27 @@ class Performer(Holder):
     def timetable(seconds, interval=0.002):
         return np.arange(whole(seconds, interval, "seconds") + 2) * interval
 
-    @staticmethod
-    def _give(joint, movers, fingers):
-        name, side = plain(joint), joint[-1]
-        if name.startswith(HAND_JOINTS + WRIST_JOINTS + ARM_JOINTS) and side not in "rl":
-            side = "r"                               # a few right-hand joints have no suffix
-        if name.startswith(("mcp", "pm")):
-            finger = int(name.removeprefix("mcp").removeprefix("pm")[0])
-            if (side, finger) not in fingers or "abduction" in name:
-                return 0.0
-            name = "mcp" if name.startswith("mcp") else "pm"
-        elif name in WRIST_JOINTS + ARM_JOINTS and side not in [s for s, _ in fingers]:
-            return 0.0
-        return movers.get(name, 0.0)
-
     def plan(self, strokes, times):
-        """One tip over time: shift from its first key (x, y, z), height while travelling, and
-        height with the strokes.
+        """One tip over time: shift from its first key (x, y, z), height while travelling, height
+        with the strokes, and the force (N) that carries the key it plays or played last.
 
         Heights are above the resting top of the key, so negative while the key is down.
         """
         p, home = self.body.p, self.body.spot(min(strokes))
         shift, above = np.zeros((len(times), 3)), np.full(len(times), self.LIFT)
         dip = np.zeros(len(times))
+        weight = np.full(len(times), self.body.balance_force(self.body.places[min(strokes)].note))
         bed = p["key_travel"] + 0.0005
         here, left, rested = np.zeros(3), 0.0, 0.0   # where the tip is, since when it may leave, when it is up
         for s, place in sorted(((s, i) for i, group in strokes.items() for s in group), key=lambda r: r[0].onset):
             if not (np.isfinite([s.onset, s.speed, s.hold, s.up]).all() and s.speed > 0 and s.up > 0 and s.hold >= 0):
                 raise ValueError("a stroke needs a positive speed and up, and a hold of at least 0")
-            way = self.LIFT + p["letoff_depth"]
+            # The finger first comes down on the key, then takes it along: with the hammer on it
+            # a key is heavier than a finger, and one that is hit in flight stops the finger.
+            way = p["letoff_depth"]
             half = 1.875 * way / s.speed             # let-off is passed at the peak speed
-            begin, there = s.onset - half, self.body.spot(place) - home
+            touch, there = s.onset - half, self.body.spot(place) - home
+            begin = touch - 1.875 * self.LIFT / s.speed
             if begin < rested - 1e-9:
                 raise ValueError(f"the stroke at {s.onset} s would begin before the finger is up again")
             if (there != here).any():
@@ -269,11 +378,13 @@ class Performer(Holder):
                 shift = np.where((times > left)[:, None], here + (there - here) * smooth(share)[:, None], shift)
                 rise = min(self.ARCH, self.ARCH * abs(there[0] - here[0]) / 0.3)
                 above = above + rise * 64 * (np.clip(share, 0, 1) * (1 - np.clip(share, 0, 1))) ** 3
-            down = np.maximum(-bed - self.LIFT, -2 * way * smooth((times - begin) / (2 * half)))
+            down = -self.LIFT * smooth((times - begin) / (touch - begin)) - 2 * way * smooth((times - touch) / (2 * half))
+            down = np.maximum(-bed - self.LIFT, down)
             up = -(bed + self.LIFT) * (1 - smooth((times - s.onset - s.hold) / s.up))
             dip = np.where(times > s.onset + s.hold, up, np.where(times > begin, down, dip))
+            weight[times > begin] = self.body.balance_force(self.body.places[place].note)
             here, left, rested = there, s.onset + s.hold + s.up / 2, s.onset + s.hold + s.up
-        return shift, above, above + dip
+        return shift, above, above + dip, weight
 
     def _path(self):
         """Joint positions that put every tip where it is planned.
@@ -283,9 +394,9 @@ class Performer(Holder):
         b, m, q = self.body, self.body.model, self.q.copy()
         bends = [m.joint(name).qposadr[0] for name in TRUNK]
         rest, path = q[bends].copy(), []
-        self._look(q)
+        b.look(q)
         spots = np.array([b.spot(i) for i in self.first])
-        away = np.array([b.tip(i, self.scratch) for i in self.first]) - spots
+        away = np.array([b.tip(i, b.scratch) for i in self.first]) - spots
         for i, (aside, along, _) in zip(self.first, away):
             if abs(aside) > b.keyboard.black_width / 2 or abs(along) > self.OFF:
                 raise ValueError(f"at the start, the finger of place {i} is not over its key")
@@ -293,10 +404,7 @@ class Performer(Holder):
         away[:, 2] -= self.LIFT
         fade = 1 - smooth(self.times / self.APPROACH)
         travels = self.trunk is not None or np.ptp(self.shift) > 0
-        hands = [m.body(f"lunate_{b.places[i].side}").id for i in self.first]
-        slope = [self.scratch.xmat[h].reshape(3, 3).T[:, 2] for h in hands]     # the vertical, seen by the hand
-        if not travels:
-            hands = slope = ()
+        vertical = b.hand_verticals(self.first) if travels else None
         for row in range(len(self.times)):
             under = spots + self.shift[row] + fade[row] * away
             goal = under + np.outer(self.above[row], [0, 0, 1])
@@ -304,51 +412,41 @@ class Performer(Holder):
                 q[bends] = rest + self.trunk[row]
                 b.expand(q)
             if travels or fade[row] > 0:
-                q = self._reach(q, goal, self.travel, hands, slope)
+                q = b.reach(q, self.first, goal, self.travel, vertical=vertical)
             goal = under + np.outer(self.height[row], [0, 0, 1])
-            path.append(None if q is None else self._reach(q, goal, self.stroke))
+            path.append(None if q is None else b.reach(q, self.first, goal, self.stroke, axes=slice(2, 3)))
             if path[-1] is None:
                 raise OutOfReach(row / len(self.times))
         return np.array(path)
 
-    def _look(self, q):
-        self.scratch.qpos[:] = q
-        mujoco.mj_kinematics(self.body.model, self.scratch)
-        mujoco.mj_comPos(self.body.model, self.scratch)
-
-    def _reach(self, q, goal, give, hands=(), slope=(), tolerance=1e-5):
-        """The nearest posture to q with the tips at `goal` and, if given, the hands level; or None."""
-        b, m, d, q = self.body, self.body.model, self.scratch, q.copy()
-        turn, arm = np.zeros((3, m.nv)), 0.1         # 0.1 m times rad: how much a tilt counts
-        for _ in range(40):
-            self._look(q)
-            G = b.tangent(q)
-            miss = [goal[k] - b.tip(i, d) for k, i in enumerate(self.first)]
-            J = [b.tip_slopes(i, d) @ G for i in self.first]
-            for hand, vertical in zip(hands, slope):
-                mujoco.mj_jacBody(m, d, None, turn, hand)
-                J.append(arm * (turn @ G)[:2])
-                miss.append(arm * np.cross(d.xmat[hand].reshape(3, 3) @ vertical, [0, 0, 1.0])[:2])
-            J, miss = np.vstack(J), np.concatenate(miss)
-            if np.abs(miss).max() < tolerance:
-                return q
-            change = give * (J.T @ np.linalg.solve(J * give @ J.T + 1e-9 * np.eye(len(J)), miss))
-            full = np.zeros(m.nv)
-            full[b.free] = np.clip(change, -0.1, 0.1)
-            mujoco.mj_integratePos(m, q, full, 1.0)
-            b.expand(q)
-        return None
+    def points(self, data):
+        """The fingertips of the playing hands: they matter more than any single joint."""
+        b = self.body
+        G, sides = b.tangent(data.qpos), {b.places[i].side for i in self.first}
+        return self.TIPS * np.vstack([b.slopes_of(side, f, data) @ G for side in sorted(sides) for f in (1, 2, 3, 4, 5)])
 
     def push(self, i):
         """Torques from the keys that are expected at row i of the plan."""
         b, total = self.body, np.zeros(self.body.model.nv)
-        for k, height in zip(self.first, self.height[i]):
-            if height < 0:
-                force = b.balance_force(b.places[k].note) + b.p["key_friction"]
-                if height < -b.p["key_travel"] + 1e-4:
-                    force = self.PRESS
-                total += force * b.tip_slopes(k, self.scratch)[2]
+        for k, force in zip(self.first, self.force[i]):
+            if force > 0:
+                total += force * b.tip_slopes(k, b.scratch)[2]
         return total
+
+    def key_forces(self):
+        """N that each key pushes back with, a row per time: weight, friction, damping and inertia.
+
+        An approximate guess for the controller, not the key's dynamics: it follows the plan, not the
+        key, and smears the loss of the hammer at the let-off over neighbouring rows.
+        """
+        p = self.body.p
+        speed = -np.gradient(self.height, self.interval, axis=0)
+        gain = np.gradient(speed, self.interval, axis=0)
+        mass = np.where(-self.height < p["letoff_depth"], p["key_mass"], p["key_mass_after_letoff"])
+        rise = p["balance_rise"] * np.clip(-self.height / p["key_travel"], 0, 1)
+        force = self.weight + rise + p["key_friction"] * np.sign(speed) + p["key_damping"] * speed + mass * gain
+        force = np.where(self.height < -p["key_travel"] + 1e-4, self.PRESS, force)
+        return np.where(self.height < 0, np.maximum(force, 0), 0)
 
     def play(self):
         """Run the plan from rest. Returns a row per interval: time, key depths, sum of squared activations."""
@@ -356,7 +454,7 @@ class Performer(Holder):
         b.start(self.q, self.activation)
         self.excitations = []
         for i in range(1, len(self.times) - 1):
-            self._look(b.data.qpos)
+            b.look(b.data.qpos)
             u = self.excitation(self.path[i], self.speed[i], self.acceleration[i], self.push(i))[0]
             self.excitations.append(u)
             for _ in range(self.steps):

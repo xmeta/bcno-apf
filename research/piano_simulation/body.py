@@ -6,7 +6,7 @@ import warnings
 
 import mujoco
 import numpy as np
-from scipy.linalg import cho_factor, cho_solve
+from scipy.linalg import cho_factor, cho_solve, solve_triangular
 from scipy.optimize import least_squares
 
 THIGH = 0.065      # radius of the upper thigh on the bench (0.08 in MyoSim, below the pelvis shape)
@@ -400,7 +400,12 @@ class Holder:
         A = G.T @ np.column_stack([R.T * gain, columns * SUPPORT])
         M = np.zeros((m.nv, m.nv))
         mujoco.mj_fullM(m, data, M)
-        return A, need, 1 / np.sqrt(np.diag(G.T @ M @ G))
+        self.mass = G.T @ M @ G
+        return A, need, 1 / np.sqrt(np.diag(self.mass))
+
+    def points(self, data):
+        """Rows d(motion)/d(free speeds), in m or weighted m, that must be right first. None here."""
+        return np.zeros((0, len(self.body.free)))
 
     def excitation(self, target=None, speed=0.0, acceleration=0.0, push=0.0):
         """416 excitations for the next interval, and the activations they aim at.
@@ -410,7 +415,7 @@ class Holder:
         """
         m, d, s = self.body.model, self.body.data, self.scratch
         s.qpos[:], s.qvel[:], s.ctrl[:] = d.qpos, d.qvel, 0
-        A, need, weight = self.equations(s, self.q if target is None else target, speed, acceleration, push)
+        A, need, _ = self.equations(s, self.q if target is None else target, speed, acceleration, push)
         # Muscles rise and fall at a limited rate, so plan only with what the next interval can reach.
         act, slow, prm = d.act, 0.5 + 1.5 * np.clip(d.act, 0, 1), m.actuator_dynprm
         rise = np.minimum(1, self.interval / (prm[:, 0] * slow))
@@ -418,7 +423,13 @@ class Holder:
         top = self.body.bounds(A[:, m.nu:], SUPPORT)
         bottom = np.zeros_like(top)
         top[:m.nu], bottom[:m.nu] = act + (1 - act) * rise, act * (1 - fall)
-        x, self.start = share(A * weight[:, None], need * weight, self.effort, self.start, top, bottom)
+        # What is missing counts by the acceleration it causes (Gauss: r' M^-1 r), and the
+        # accelerations of the points in `points` count once more.
+        rows = solve_triangular(np.linalg.cholesky(self.mass), np.eye(len(need)), lower=True)
+        points = self.points(s)
+        if len(points):
+            rows = np.vstack([rows, np.linalg.solve(self.mass, points.T).T])
+        x, self.start = share(rows @ A, rows @ need, self.effort, self.start, top, bottom)
         self.unmet = max(self.unmet, float(np.abs(A @ x - need)[6:].max()))
         goal = x[:m.nu]
         return np.clip(act + (goal - act) / np.where(goal > act, rise, fall), 0, 1), goal
