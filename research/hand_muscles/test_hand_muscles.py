@@ -143,8 +143,8 @@ class ReadingTests(unittest.TestCase):
         activity[:, 1] = 0.3 * np.cos(4 * np.pi * time)        # twice per cycle only
         activity[:, 2] = 0.3 * np.cos(2 * np.pi * (time - 0.25))
         row = {"activity": activity, "period": 300.0, "cycles": 5, "stroke_shares": np.array([0, 0.5]), "speed": 20.0}
-        takes = {(p, n): {"trill_3_5": dict(row, speed=20.0 + n)} for p in (1, 2) for n in range(1, 21)}
-        ranges = {p: np.array([0, 1, 1, 1, 1, 1.0]) for p in (1, 2)}
+        takes = {(p, n): {"trill_3_5": dict(row, speed=20.0 + n)} for p in range(1, 5) for n in range(1, 21)}
+        ranges = {p: np.array([0, 1, 1, 1, 1, 1.0]) for p in range(1, 5)}
         report = pianokpm.summarise(takes, ranges)["trill_3_5"]
         json.dumps(report, allow_nan=False)
         muscles = report["styles"]["dynamics"]["muscles"]
@@ -157,12 +157,34 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(muscles["1DI"]["peak_share_of_cycle"], 0.25)
         self.assertEqual(report["with_key_speed"]["1DI"]["swing_ratio"]["median"], 1)
 
+    def test_ratio_needs_a_clear_soft_swing(self):
+        wave = np.cos(2 * np.pi * np.arange(BINS) / BINS)
+        for soft, expected in ((0.0, None), (1e-17, None), (0.02, None), (0.1, 3.0)):
+            takes = {(1, n): {"trill_3_5": {
+                "activity": np.outer(0.5 + (soft if n <= 10 else 0.3) * wave, np.ones(6)), "period": 300.0, "cycles": 5,
+                "stroke_shares": np.array([0, 0.5]), "speed": 20.0 + n}} for n in range(1, 21)}
+            report = pianokpm.summarise(takes, {1: np.ones(6)})
+            with self.subTest(soft):
+                self.assertEqual(report["trill_3_5"]["with_key_speed"]["1DI"]["swing_ratio"]["median"], expected)
+
+    def test_cancelling_peak_times_have_no_common_time(self):
+        time = np.arange(BINS) / BINS
+        for shifts, expected in (((0, 0.5, 0, 0.5), None), ((0, 0.25, 0.5, 0.75), None), ((0.2, 0.2, 0.3, 0.3), 0.25)):
+            takes = {(p, n): {"trill_3_5": {
+                "activity": np.outer(np.cos(2 * np.pi * (time - shift)), np.ones(6)), "period": 300.0, "cycles": 5,
+                "stroke_shares": np.array([0, 0.5]), "speed": 20.0}} for p, shift in enumerate(shifts, 1) for n in range(1, 21)}
+            report = pianokpm.summarise(takes, {p: np.ones(6) for p in range(1, 5)})
+            muscle = report["trill_3_5"]["styles"]["dynamics"]["muscles"]["1DI"]
+            with self.subTest(shifts):
+                self.assertEqual(muscle["peak_share_of_cycle"], expected)
+                self.assertEqual(muscle["pianists_with_clear_swing"], 4)
+
     def test_take_and_summary_from_made_up_recordings(self):
         rng = np.random.default_rng(1)
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             with zipfile.ZipFile(folder / "emg_data.zip", "w") as emg, zipfile.ZipFile(folder / "keystroke_data.zip", "w") as keys:
-                for pianist in (1, 2):
+                for pianist in (1, 2, 3, 4):
                     for number in range(1, 21):
                         depth = np.zeros((2600, 88))
                         depth[:, 52 - 21] = pressed(2600, np.arange(200, 2300, 300), descent=60 - 2 * number)
@@ -171,12 +193,12 @@ class ReadingTests(unittest.TestCase):
                         muscle[:, 3] += number / 100 * np.cos(2 * np.pi * (np.arange(2600) - 230) / 300)
                         emg.writestr(f"emg_data/t7_p{pianist}_{number}.pkl", pickle.dumps(muscle))
                         keys.writestr(f"keystroke_data/t7_p{pianist}_{number}.pkl", pickle.dumps(depth * 2 - 1))
-            found = [pianokpm.take((folder, 7, p, n)) for p in (1, 2) for n in range(1, 21)]
-        report = pianokpm.summarise({(p, n): r for p, n, r, _ in found}, {1: np.ones(6), 2: np.ones(6)})
+            found = [pianokpm.take((folder, 7, p, n)) for p in range(1, 5) for n in range(1, 21)]
+        report = pianokpm.summarise({(p, n): r for p, n, r, _ in found}, {p: np.ones(6) for p in range(1, 5)})
         json.dumps(report, allow_nan=False)
         trill = report["trill_3_5"]
         muscle = trill["styles"]["dynamics"]["muscles"]["2DI"]
-        self.assertEqual(muscle["swing"]["pianists"], 2)
+        self.assertEqual(muscle["swing"]["pianists"], 4)
         self.assertAlmostEqual(muscle["swing"]["median"], 0.21, places=2)
         self.assertAlmostEqual(muscle["peak_share_of_cycle"], 0.1, places=2)
         self.assertGreater(trill["with_key_speed"]["2DI"]["swing"]["median"], 0.99)

@@ -30,7 +30,7 @@ STYLES = {"dynamics": range(1, 21), "legato": range(21, 31), "staccato": range(3
 
 
 LEAST_RANGE = 0.02      # of the -1..1 scale: a muscle that varies less counts as not recorded
-LEAST_SWING = 0.05      # of the muscle's range: with less, the time of the peak is noise
+LEAST_SWING = 0.05      # of the muscle's range: with less, the peak time and a ratio to it are noise
 LARGEST = 20_000_000    # bytes of one unpacked file; the real ones have at most 9 million
 
 
@@ -116,7 +116,8 @@ def summarise(takes, ranges):
                 turn = np.mean(clear / abs(clear)) if len(clear) else math.nan
                 muscles[muscle] = {
                     "swing": spread(2 * abs(one)),
-                    "peak_share_of_cycle": rounded(np.angle(turn) / (2 * np.pi) % 1),
+                    # Rayleigh's test at about 5%: with less agreement, the common time means nothing.
+                    "peak_share_of_cycle": rounded(np.angle(turn) / (2 * np.pi) % 1) if len(clear) * abs(turn) ** 2 >= 3 else None,
                     "agreement": rounded(abs(turn)),
                     "pianists_with_clear_swing": len(clear),
                 }
@@ -143,7 +144,7 @@ def summarise(takes, ranges):
                 soft, loud = (abs(fundamental(np.mean([r[i]["activity"] for i in o], axis=0))[m]) for o in (order[:third], order[-third:]))
                 louder[muscle]["level"].append(rank_correlation(speed, [x["activity"][:, m].mean() for x in r]))
                 louder[muscle]["swing"].append(rank_correlation(speed, swing))
-                clear = 2 * max(soft, loud) >= LEAST_SWING * ranges[p][m] and soft > 0
+                clear = 2 * soft >= LEAST_SWING * ranges[p][m]
                 louder[muscle]["swing_ratio"].append(loud / soft if clear else math.nan)
         report[label] = {"styles": styles, "with_key_speed": {
             muscle: {k: spread(v) for k, v in d.items()} for muscle, d in louder.items()}}
