@@ -1,16 +1,17 @@
 # Experiments on efficient movement (#228)
 
-Two pilots with the models described in [README.md](README.md). They ask what this model finds cheap. They do not show what people do or why, and no plan here is claimed to be the best possible one.
+Pilots with the models described in [README.md](README.md). They ask what this model finds cheap. They do not show what people do or why, and no plan here is claimed to be the best possible one.
 
 ```sh
 python study.py grid runs/grid.jsonl            # 90 searches, about 1.5 h on 4 cores
 python study.py ablations runs/ablations.jsonl  # 40 searches, about 40 min
+python choice.py runs/choice.jsonl              # 12 searches, about 1 h
 python leap.py runs/leap.jsonl                  # 48 searches, about 45 min
-python report.py runs                           # tables below, and reference/repetition.json and leap.json
+python report.py runs                           # tables below, and repetition.json, choice.json and leap.json in reference/
 python leap_angles.py runs/leap.jsonl
 ```
 
-Interrupted searches go on where they stopped. Every result carries a hash of the code, the parameters and the budget it was made with, and a file with another hash is refused. The stored repetition results carry the hash of the code they were run with, `47e7be8f3cb7`. Since then `repetition.py` changed in names and comments only. Every seed's best plan is in `reference/`.
+Interrupted searches go on where they stopped. Every result carries a hash of the code, the parameters and the budget it was made with, and a file with another hash is refused. The stored repetition results carry the hash of the code they were run with, `47e7be8f3cb7` for the named patterns and `e3faa8294310` for the free choice. Since then `repetition.py` changed in names and comments only, and `choice.py` in how it reads and stamps its file. Every seed's best plan is in `reference/`.
 
 ## Leaps with and without the trunk
 
@@ -109,4 +110,29 @@ One seed at 0.15 m/s:
 
 "Damped" joints are not locked: a strong damper (100 N m s/rad) resists them. In the best plans the forearm then turned at most 0.1° instead of up to 0.6°, and the wrist bent at most 0.9° instead of up to 2.3°. Neither moves much to begin with. "Enslaving" is the share of a finger's command that reaches its neighbours. The middle finger alone stayed cheapest under every change. The last two rows were searched for other costs, and by those costs it wins as well. Without the coupling between fingers alternation may get a little cheaper, but far from cheap enough. If the hammer never leaves the key, which makes the key heavy on its way up, alternation was not found at all.
 
-**Not done yet:** methods that are not told which finger to use (refining the best plans freely, reinforcement learning), tempos and speeds that were not searched, other hand sizes, and chords. So whether changing fingers *emerges* is still open. What is shown is that it does not pay here when it is offered.
+## Searches that pick the finger of every note
+
+`choice.py` leaves the pattern open. Each of four notes in a row has one score per finger, and the finger with the highest score plays it, so a search may settle on one finger, on changing fingers or on any mixture. The start is random, and neither the cost nor the start prefers changing. Of the 256 possible patterns only 4 use one finger. Each search plays 960 plans at 0.25 m/s, five times the budget of one named pattern.
+
+| IOI (ms) | Seed | Kept | Activation | Middle finger alone | Playable, one finger | Playable, changing | Best pattern fixed after |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 100 | 0 | – | – | 231 | 0 of 2 | 0 of 958 | 64 |
+| 100 | 1 | – | – | 231 | 0 of 1 | 0 of 959 | 192 |
+| 100 | 2 | – | – | 231 | 0 of 0 | 0 of 960 | 16 |
+| 150 | 0 | 3 | 308 | 196 | 2 of 2 | 186 of 958 | 352 |
+| 150 | 1 | 3 | 186 | 196 | 575 of 779 | 0 of 181 | 64 |
+| 150 | 2 | – | – | 196 | 0 of 0 | 3 of 960 | 832 |
+| 200 | 0 | 4-3 | 329 | 153 | 3 of 16 | 279 of 944 | 80 |
+| 200 | 1 | 3-2 | 210 | 153 | 0 of 2 | 238 of 958 | 48 |
+| 200 | 2 | 4-2-4-4 | 354 | 153 | 0 of 1 | 286 of 959 | 48 |
+| 300 | 0 | 4-4-3-3 | 423 | 153 | 64 of 89 | 420 of 871 | 704 |
+| 300 | 1 | 3 | 168 | 153 | 347 of 463 | 142 of 497 | 464 |
+| 300 | 2 | 4-4-2-4 | 340 | 153 | 0 of 0 | 363 of 960 | 656 |
+
+Activation is per note (s x 1000). "Middle finger alone" is the better of its two searches above. "Playable" plans play at 1 ms, the kept one also at half the step. The last column counts the plans after which the pattern of the best plan no longer changed.
+
+- **Changing fingers did appear, but not because it is cheap.** Of the 12 searches, 8 kept a playable plan: 5 change fingers and 3 use the middle finger alone. Every plan that changes fingers needs more activation than the middle finger alone, 1.4 to 2.8 times as much.
+- **The start decides much.** Nearly every random start changes fingers, since 252 of 256 patterns do. Four of the 8 searches had settled within 80 plans and only tuned that pattern afterwards. The two cheapest results use the middle finger alone, but most searches hardly tried it. So the pattern a search ends with says more about the search than about the hand.
+- **At 100 ms no search found a playable plan**, although the middle finger alone can play it. There the searches never got near it: at most two of 960 plans used one finger.
+
+**Not done yet:** methods without strokes given in advance (one reinforcement learning run of 600,000 steps played one of six notes and was not followed up), tempos and speeds that were not searched, other hand sizes, and chords. Whether changing fingers would *emerge* from a method that reliably finds the cheapest movement is still open. Here it appears by chance, does not pay, and at 50 and 75 ms, where people may need it most, the model cannot play at all.

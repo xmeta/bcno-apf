@@ -19,6 +19,7 @@ import cma                                                             # noqa: E
 import numpy as np                                                     # noqa: E402
 
 from repetition import PER_FINGER, SHARED, Condition, build, decode, rollout, sturdy     # noqa: E402
+from runs import finished, revision                                    # noqa: E402
 
 FINGERS = (2, 3, 4, 5)
 NOTES = 4
@@ -26,6 +27,8 @@ NAMES = list(SHARED) + [f"{p}_{f}" for f in FINGERS for p in PER_FINGER]
 BUDGET, POPULATION = 960, 16        # five times the 192 plans that each named pattern got
 INTERVALS, SEEDS = (0.1, 0.15, 0.2, 0.3), (0, 1, 2)
 SPEED = 0.25
+REVISION = revision("model.py", "keys.py", "keyboard.py", "keyboard.json", "parameters.json", "control.py", "repetition.py",
+                    "choice.py", budget=BUDGET)
 
 
 def shortest(fingers):
@@ -95,12 +98,12 @@ def search(ioi, seed, budget=BUDGET):
 
 def main(path):
     path = Path(path)
-    done = {(r["ioi"], r["seed"]) for r in map(json.loads, path.read_text().splitlines())} if path.exists() else set()
+    done = {(r["ioi"], r["seed"]) for r in finished(path, REVISION)}
     jobs = [(ioi, seed) for seed in SEEDS for ioi in INTERVALS if (ioi, seed) not in done]
     with ProcessPoolExecutor(int(os.environ.get("WORKERS", os.cpu_count()))) as pool, path.open("a") as out:
         for future in as_completed([pool.submit(search, *job) for job in jobs]):
             r = future.result()
-            out.write(json.dumps(r) + "\n")
+            out.write(json.dumps({"revision": REVISION, **r}) + "\n")
             out.flush()
             kept = r["sturdy"] and r["sturdy"]["coarse"]
             print(r["ioi"], "seed", r["seed"], kept and (kept["fingers"], round(kept["effort"]["activation"], 3)),
