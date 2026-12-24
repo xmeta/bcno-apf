@@ -57,6 +57,16 @@ impl Repairs {
 }
 
 fn parse(bytes: &[u8], repair: bool) -> Result<(Vec<Event>, bem::Clock, Repairs)> {
+    parse_with_tempos(bytes, repair, None)
+}
+
+// Optional metadata observer uses the same validated native event loop. It
+// stores only effective raw tempo values, not reconstructed BPM or lost data.
+fn parse_with_tempos(
+    bytes: &[u8],
+    repair: bool,
+    mut effective_tempos: Option<&mut BTreeMap<i32, u32>>,
+) -> Result<(Vec<Event>, bem::Clock, Repairs)> {
     let smf = Smf::parse(bytes).map_err(|e| e.to_string())?;
     if smf.header.format == Format::Sequential {
         return Err("MIDI type 2 unsupported".into());
@@ -98,6 +108,9 @@ fn parse(bytes: &[u8], repair: bool) -> Result<(Vec<Event>, bem::Clock, Repairs)
                             return Err("conflicting MIDI tempos".into());
                         }
                         repairs.tempo_overrides += 1;
+                    }
+                    if let Some(tempos) = effective_tempos.as_deref_mut() {
+                        tempos.insert(tick, t.as_int());
                     }
                 }
                 TrackEventKind::Midi { channel, message } => {
@@ -530,7 +543,22 @@ fn absolute_timeline_is_not_clamped() {
     assert_eq!(actual, vec![0., 0.5, 0.5, 1.5, 99.5]);
 }
 
-pub(super) fn export_timeline(input: &str, output: &str, repair: bool) -> Result<()> {
+// Same-tick duplicates have already been resolved by the existing parser.
+// Include the implicit SMF default only if no explicit tempo exists at tick 0.
+fn tempo_map_field(tempos: &BTreeMap<i32, u32>) -> String {
+    let mut rows = Vec::new();
+    if !tempos.contains_key(&0) {
+        rows.push(r#"{"tick":0,"microseconds_per_quarter":500000,"explicit":false}"#.to_string());
+    }
+    rows.extend(tempos.iter().map(|(tick, tempo)| format!(
+        r#"{{"tick":{tick},"microseconds_per_quarter":{tempo},"explicit":true}}"#
+    )));
+    format!(r#""tempo_map":[{}],"#, rows.join(","))
+}
+
+pub(super) fn export_timeline(
+    input: &str, output: &str, repair: bool, include_tempo_map: bool,
+) -> Result<()> {
     use std::io::Read;
     let mut bytes = Vec::new();
     fs::File::open(input)
@@ -541,7 +569,10 @@ pub(super) fn export_timeline(input: &str, output: &str, repair: bool) -> Result
     if bytes.len() > 16 * 1024 * 1024 {
         return Err("MIDI input exceeds 16 MiB".into());
     }
-    let (events, clock, repairs) = parse(&bytes, repair)?;
+    let mut effective_tempos = BTreeMap::new();
+    let (events, clock, repairs) = parse_with_tempos(
+        &bytes, repair, include_tempo_map.then_some(&mut effective_tempos),
+    )?;
     let mut ticks: Vec<_> = events
         .iter()
         .flat_map(|e| [e.note.on, e.note.off])
@@ -556,13 +587,14 @@ pub(super) fn export_timeline(input: &str, output: &str, repair: bool) -> Result
         e.track, e.channel, e.velocity
     )).collect();
     let json = format!(
-        r#"{{"version":1,"ppqn":{},{}"notes":[{}]}}"#,
+        r#"{{"version":1,"ppqn":{},{}{}"notes":[{}]}}"#,
         clock.divisions,
         if repair {
             format!(r#""midi_repairs":{},"#, repairs.json())
         } else {
             String::new()
         },
+        if include_tempo_map { tempo_map_field(&effective_tempos) } else { String::new() },
         rows.join(",")
     );
     super::write_new_atomic(output, json.as_bytes())
@@ -630,6 +662,105 @@ mod repair_tests {
     const OFF62: &[u8] = b"\x80\x3e\x00";
     const T120: &[u8] = b"\xff\x51\x03\x07\xa1\x20";
     const T100: &[u8] = b"\xff\x51\x03\x09\x27\xc0";
+
+    // Keep the preexisting valid one-event technical fixture's note track
+    // exactly (ON60 at 0, OFF60 at 480). Only prepend tempo metadata tracks.
+    fn tempo_fixture(tempo_tracks: &[&[(u32, &[u8])]]) -> Vec<u8> {
+        let existing = [(0, ON60), (480, OFF60)];
+        let mut tracks = tempo_tracks.to_vec();
+        tracks.push(&existing);
+        smf(1, &tracks)
+    }
+
+    #[test]
+    fn raw_effective_tempos_distinguish_equal_endpoint_seconds() {
+        // Both use the same preexisting technical note track; only the tempo metadata differs.
+        const T80: &[u8] = b"\xff\x51\x03\x0b\x71\xb0"; // 750000 us
+        const T96: &[u8] = b"\xff\x51\x03\x09\x89\x68"; // 625000 us
+        let a = tempo_fixture(&[&[(0, T120), (240, T80), (240, T100)]]);
+        let b = tempo_fixture(&[&[(0, T96), (480, T100)]]);
+        let mut ma = BTreeMap::new();
+        let mut mb = BTreeMap::new();
+        let (na, ca, _) = parse_with_tempos(&a, false, Some(&mut ma)).unwrap();
+        let (nb, cb, _) = parse_with_tempos(&b, false, Some(&mut mb)).unwrap();
+        assert_eq!(na.len(), 1);
+        assert_eq!(nb.len(), 1);
+        assert_eq!((na[0].note.on, na[0].note.off, na[0].note.p), (0, 480, 60));
+        assert_eq!((nb[0].note.on, nb[0].note.off, nb[0].note.p), (0, 480, 60));
+        let left = timeline_seconds(&ca, &[0, 480]);
+        let right = timeline_seconds(&cb, &[0, 480]);
+        assert!((left[1] - right[1]).abs() < 1e-12);
+        assert!((left[1] - 0.625).abs() < 1e-12);
+        assert_eq!(ma, BTreeMap::from([(0, 500000), (240, 750000), (480, 600000)]));
+        assert_eq!(mb, BTreeMap::from([(0, 625000), (480, 600000)]));
+        assert_ne!(tempo_map_field(&ma), tempo_map_field(&mb));
+        assert_eq!(
+            tempo_map_field(&ma),
+            r#""tempo_map":[{"tick":0,"microseconds_per_quarter":500000,"explicit":true},{"tick":240,"microseconds_per_quarter":750000,"explicit":true},{"tick":480,"microseconds_per_quarter":600000,"explicit":true}],"#
+        );
+    }
+
+    #[test]
+    fn tempo_map_default_duplicate_conflict_and_raw_extremes() {
+        // Tempo inputs differ only in metadata on the unchanged fixture.
+        const MIN: &[u8] = b"\xff\x51\x03\x00\x00\x01";
+        const MAX: &[u8] = b"\xff\x51\x03\xff\xff\xff";
+        let bytes = tempo_fixture(&[&[(123, MIN), (1, MAX)]]);
+        let mut tempos = BTreeMap::new();
+        let (_, _, _) = parse_with_tempos(&bytes, false, Some(&mut tempos)).unwrap();
+        assert_eq!(tempos, BTreeMap::from([(123, 1), (124, 16777215)]));
+        assert_eq!(tempo_map_field(&tempos), r#""tempo_map":[{"tick":0,"microseconds_per_quarter":500000,"explicit":false},{"tick":123,"microseconds_per_quarter":1,"explicit":true},{"tick":124,"microseconds_per_quarter":16777215,"explicit":true}],"#);
+        assert_eq!(tempo_map_field(&BTreeMap::new()), r#""tempo_map":[{"tick":0,"microseconds_per_quarter":500000,"explicit":false}],"#);
+
+        tempos.clear();
+        let equal = tempo_fixture(&[&[(0, T120)], &[(0, T120)]]);
+        let (_, _, repairs) = parse_with_tempos(&equal, false, Some(&mut tempos)).unwrap();
+        assert_eq!(repairs.tempo_overrides, 0);
+        assert_eq!(tempos, BTreeMap::from([(0,500000)]));
+        tempos.clear();
+        let clash = tempo_fixture(&[&[(0, T120)], &[(0, T100)]]);
+        assert_eq!(parse_with_tempos(&clash, false, Some(&mut tempos)).err().as_deref(), Some("conflicting MIDI tempos"));
+        tempos.clear();
+        let (_, _, repairs) = parse_with_tempos(&clash, true, Some(&mut tempos)).unwrap();
+        assert_eq!(repairs.tempo_overrides, 1);
+        assert_eq!(tempos, BTreeMap::from([(0,600000)]));
+        const ZERO: &[u8] = b"\xff\x51\x03\x00\x00\x00";
+        let zero = tempo_fixture(&[&[(0, ZERO)]]);
+        for repair in [false, true] {
+            tempos.clear();
+            assert_eq!(parse_with_tempos(&zero, repair, Some(&mut tempos)).err().as_deref(), Some("zero MIDI tempo"));
+        }
+    }
+
+    #[test]
+    fn timeline_tempo_map_is_opt_in_not_new_default() {
+        let root = std::env::temp_dir().join(format!("bcno-tempo-meta-{}-{}",
+            std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let input = root.join("metadata.mid");
+        let old = root.join("old.json");
+        let new = root.join("new.json");
+        // Retain the original "no MIDI notes" refusal for metadata-only
+        // input, no matter whether the optional report is requested.
+        fs::write(&input, smf(0, &[&[(123, T100)]])).unwrap();
+        for include in [false, true] {
+            assert_eq!(export_timeline(input.to_str().unwrap(), old.to_str().unwrap(), false, include).err().as_deref(), Some("no MIDI notes"));
+            assert!(!old.exists());
+        }
+        // Reuse the unchanged one-event technical fixture, adding tempo metadata only.
+        fs::write(&input, tempo_fixture(&[&[(123, T100)]])).unwrap();
+        export_timeline(input.to_str().unwrap(), old.to_str().unwrap(), false, false).unwrap();
+        export_timeline(input.to_str().unwrap(), new.to_str().unwrap(), false, true).unwrap();
+        let baseline = r#"{"version":1,"ppqn":480,"notes":[{"pitch":60,"onset_tick":0,"end_tick":480,"onset_seconds":0,"end_seconds":0.574375,"track":1,"channel":0,"velocity":64}]}"#;
+        assert_eq!(fs::read_to_string(&old).unwrap(), baseline);
+        let field = r#""tempo_map":[{"tick":0,"microseconds_per_quarter":500000,"explicit":false},{"tick":123,"microseconds_per_quarter":600000,"explicit":true}],"#;
+        let expected = baseline.replacen(r#""notes":"#, &format!(r#"{field}"notes":"#), 1);
+        assert_eq!(fs::read_to_string(&new).unwrap(), expected);
+        assert!(export_timeline(input.to_str().unwrap(), new.to_str().unwrap(), false, true).is_err());
+        assert_eq!(fs::read_to_string(&new).unwrap(), expected);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     fn notes(bytes: &[u8]) -> (Vec<(i32, i32, i32)>, Repairs) {
         let (events, _, repairs) = parse(bytes, true).unwrap();

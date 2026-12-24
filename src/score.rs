@@ -13,7 +13,7 @@ bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} --context-model FILE [--left
   --context-model は BEM-2 文脈依存モデル（MusicXML/MXL/MIDI の固定手のみ）。
 bcno-apf INPUT.{mid,midi} OUTPUT.json (--left | --split-midi N | --hand-model FILE) [--beam N] [--bpm N] [--weights FILE] [--context-model FILE] [--strict | --relaxation-report FILE.json] [--history-model FILE] [--repair-midi]
   MIDI 入力は実験的。指番号を JSON で出力する。
-bcno-apf midi-timeline INPUT.mid OUTPUT.json [--repair-midi]
+bcno-apf midi-timeline INPUT.mid OUTPUT.json [--repair-midi] [--tempo-map]
   --repair-midi は同じ鍵の重なりや閉じていない音などを直し、直した件数を JSON の midi_repairs に書く。
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts | --repair-score] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000]
 bcno-apf INPUT.{mid,midi} OUTPUT.json --auto-hands [--repair-midi] [--release-on-block] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000]
@@ -56,11 +56,19 @@ pub fn run() -> Result<()> {
         _ => return Err(HELP.into()),
     }
     if args[0] == "midi-timeline" {
-        let repair = args.len() == 4 && args[3] == "--repair-midi";
-        if !(args.len() == 3 || repair) || args[1..3].iter().any(|a| a.starts_with("--")) {
-            return Err("midi-timeline INPUT.mid OUTPUT.json [--repair-midi]".into());
+        const USAGE: &str = "midi-timeline INPUT.mid OUTPUT.json [--repair-midi] [--tempo-map]";
+        if args.len() < 3 || args[1..3].iter().any(|a| a.starts_with("--")) {
+            return Err(USAGE.into());
         }
-        return midi::export_timeline(&args[1], &args[2], repair);
+        let (mut repair, mut tempo_map) = (false, false);
+        for option in &args[3..] {
+            match option.as_str() {
+                "--repair-midi" if !repair => repair = true,
+                "--tempo-map" if !tempo_map => tempo_map = true,
+                _ => return Err(USAGE.into()),
+            }
+        }
+        return midi::export_timeline(&args[1], &args[2], repair, tempo_map);
     }
     if args[0] == "train-crf" {
         return train_crf(&args[1..]);

@@ -105,3 +105,41 @@ fn repair_midi_requires_midi_input() {
     assert!(String::from_utf8_lossy(&result.stderr)
         .contains("midi-timeline INPUT.mid OUTPUT.json [--repair-midi]"));
 }
+
+
+#[test]
+fn timeline_tempo_map_flag_preserves_existing_repair_output() {
+    let root = temp_root("tempo-map");
+    let input = root.join("restrike.mid");
+    // Reuse the unchanged preexisting technical fixture.
+    fs::write(&input, RESTRIKE).unwrap();
+    let run = |path: &std::path::Path, opts: &[&std::ffi::OsStr]| {
+        let mut args = vec!["midi-timeline".as_ref(), input.as_os_str(), path.as_os_str()];
+        args.extend_from_slice(opts);
+        bcno(&args)
+    };
+    let legacy = root.join("legacy.json");
+    let one = root.join("one.json");
+    let two = root.join("two.json");
+    assert!(run(&legacy, &["--repair-midi".as_ref()]).status.success());
+    assert!(run(&one, &["--repair-midi".as_ref(), "--tempo-map".as_ref()]).status.success());
+    assert!(run(&two, &["--tempo-map".as_ref(), "--repair-midi".as_ref()]).status.success());
+    let base = fs::read_to_string(&legacy).unwrap();
+    let with = fs::read_to_string(&one).unwrap();
+    assert_eq!(with, fs::read_to_string(&two).unwrap());
+    let field = r#""tempo_map":[{"tick":0,"microseconds_per_quarter":500000,"explicit":false}],"#;
+    assert!(with.contains(field));
+    assert!(!base.contains("tempo_map"));
+    assert_eq!(with.replace(field, ""), base);
+    for (i, opts) in [
+        vec!["--tempo-map".as_ref()],
+        vec!["--tempo-map".as_ref(), "--tempo-map".as_ref()],
+        vec!["--tempo-map".as_ref(), "--unknown".as_ref()],
+        vec!["--repair-midi".as_ref(), "--repair-midi".as_ref(), "--tempo-map".as_ref()],
+    ].iter().enumerate() {
+        let failed = root.join(format!("failed-{i}.json"));
+        assert!(!run(&failed, opts).status.success());
+        assert!(!failed.exists());
+    }
+    fs::remove_dir_all(root).unwrap();
+}
