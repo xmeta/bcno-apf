@@ -4,13 +4,14 @@ The same functions serve recordings of pianists and a simulated hand, so both si
 measured alike. Signals are sampled at 1 kHz; key depth is 0 at rest and 1 fully down.
 """
 from dataclasses import dataclass
+from itertools import pairwise
 
 import numpy as np
-from scipy.signal import butter, sosfilt
+from scipy.signal import butter, sosfilt, sosfreqz
 
 RATE = 1000.0          # Hz
 BINS = 60              # points per cycle
-STRUCK, RAISED = 0.5, 0.25   # a stroke passes STRUCK downwards after the key was above RAISED
+STRUCK, RAISED = 0.5, 0.25   # a stroke reaches STRUCK after the depth was at most RAISED
 
 
 @dataclass(frozen=True)
@@ -31,41 +32,52 @@ def envelope(activation):
     return sosfilt(sections, values - values[0], axis=0) + values[0]
 
 
-def crossing(depth, level, before):
-    """Last time (ms) up to sample `before` at which the depth rises through the level."""
-    i = before
-    while i > 0 and depth[i - 1] >= level:
-        i -= 1
-    if i == 0:
-        return None
+def smoothing_delay(period):
+    """Delay (ms) that envelope() gives a signal repeating once per period (ms). It depends on the period."""
+    sections = butter(5, 12, fs=RATE, output="sos")
+    frequencies = np.linspace(0, RATE / period, 200)
+    _, response = sosfreqz(sections, frequencies, fs=RATE)
+    return float(-np.unwrap(np.angle(response))[-1] / (2 * np.pi) * period)
+
+
+def rise(depth, level, i):
+    """Time (ms) at which the depth reaches the level between samples i - 1 and i."""
     return i - 1 + (level - depth[i - 1]) / (depth[i] - depth[i - 1])
 
 
 def strokes(depth, finger):
-    """Strokes on one key. A bounce that stays below RAISED does not count again."""
-    found, ready = [], depth[0] <= RAISED
-    for i in range(1, len(depth)):
-        if depth[i] <= RAISED:
-            ready = True
-        elif ready and depth[i] >= STRUCK:
-            ready = False
-            last = i
-            while last < len(depth) - 1 and depth[last] < 0.75 and depth[last + 1] > depth[last]:
-                last += 1
-            start = crossing(depth, 0.25, i)
-            end = crossing(depth, 0.75, last) if depth[last] >= 0.75 else None
-            speed = 500.0 / (end - start) if start is not None and end is not None else np.nan
-            found.append(Stroke(crossing(depth, STRUCK, i), finger, speed))
-    return found
+    """Strokes on one key. A bounce that stays above RAISED does not count again."""
+    found, i, n = [], 0, len(depth)
+    while True:
+        while i < n and depth[i] > RAISED:      # wait until the key is up
+            i += 1
+        while i < n and depth[i] < STRUCK:
+            i += 1
+        if i == n:
+            return found
+        time, first = rise(depth, STRUCK, i), i
+        start = first
+        while depth[start - 1] > 0.25:
+            start -= 1
+        # Up to the release the descent may pause or waver before three quarters are reached.
+        while i < n and RAISED < depth[i] < 0.75:
+            i += 1
+        reached = i < n and depth[i] >= 0.75
+        speed = 500.0 / (rise(depth, 0.75, i) - rise(depth, 0.25, start)) if reached else np.nan
+        found.append(Stroke(time, finger, speed))
 
 
 def cycles(played, pattern):
-    """Runs of strokes that follow the pattern of fingers, each ending on the next first stroke."""
+    """Runs of strokes that follow the pattern of fingers, each ending on the next first stroke.
+
+    Two strokes at the same time have no order, so a run cannot contain them.
+    """
     whole, fingers = [], [s.finger for s in played]
     wanted, i = list(pattern) + [pattern[0]], 0
     while i + len(pattern) < len(fingers):
-        if fingers[i:i + len(wanted)] == wanted:
-            whole.append(played[i:i + len(wanted)])
+        run = played[i:i + len(wanted)]
+        if fingers[i:i + len(wanted)] == wanted and all(a.time < b.time for a, b in pairwise(run)):
+            whole.append(run)
             i += len(pattern)
         else:
             i += 1
@@ -86,6 +98,13 @@ def measure(activity, depths, pattern):
 
     activity: one column per muscle; depths: key depth over time of each finger's key.
     """
+    activity = np.asarray(activity, float)
+    if set(depths) != set(pattern):
+        raise ValueError("expected one key depth for each finger of the pattern")
+    if any(np.shape(depth) != (len(activity),) for depth in depths.values()):
+        raise ValueError("activity and key depths must have the same length")
+    if not all(np.isfinite(values).all() for values in (activity, *depths.values())):
+        raise ValueError("expected finite numbers")
     played = sorted((s for finger, depth in depths.items() for s in strokes(depth, finger)), key=lambda s: s.time)
     whole = cycles(played, pattern)
     if len(whole) < 2:

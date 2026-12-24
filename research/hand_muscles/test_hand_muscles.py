@@ -6,11 +6,12 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
 import pianokpm
-from cycles import envelope, fundamental, measure, strokes
+from cycles import BINS, envelope, fundamental, measure, smoothing_delay, strokes
 
 
 def pressed(length, times, descent=40, hold=60):
@@ -34,6 +35,16 @@ class StrokeTests(unittest.TestCase):
         self.assertEqual(len(strokes(depth, 3)), 1)
         depth[180:200] = 0.2
         self.assertEqual(len(strokes(depth, 3)), 2)
+
+    def test_descent_that_pauses_or_wavers_keeps_its_speed(self):
+        for pause in ([0.6] * 5, [0.62, 0.6, 0.58, 0.61, 0.63]):
+            depth = np.concatenate([np.zeros(10), np.linspace(0, 0.6, 13), pause, np.linspace(0.65, 1, 8), np.ones(20), np.zeros(10)])
+            found = strokes(depth, 3)
+            self.assertEqual(len(found), 1)
+            self.assertAlmostEqual(found[0].speed, 500 / (30 - 15), delta=0.5)
+        # Released before three quarters, then struck fully: two strokes, only the second has a speed.
+        two = strokes(np.concatenate([[0, 0.3, 0.6, 0.3, 0.1], np.linspace(0.2, 1, 9)]), 3)
+        self.assertEqual([np.isfinite(s.speed) for s in two], [False, True])
 
     def test_key_down_at_the_start_and_shallow_press(self):
         self.assertEqual(strokes(np.ones(50), 3), [])
@@ -65,6 +76,25 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(measure(np.zeros((2600, 1)), depths, (3, 5))["cycles"], 5)
         self.assertIsNone(measure(np.zeros((2600, 1)), {3: self.depths[3], 5: np.zeros(2600)}, (3, 5)))
 
+    def test_simultaneous_strokes_and_bad_input(self):
+        same = {3: self.depths[3], 5: self.depths[3]}
+        self.assertIsNone(measure(np.zeros((2600, 1)), same, (3, 5)))
+        with self.assertRaisesRegex(ValueError, "same length"):
+            measure(np.zeros((2500, 1)), self.depths, (3, 5))
+        with self.assertRaisesRegex(ValueError, "each finger"):
+            measure(np.zeros((2600, 1)), {3: self.depths[3]}, (3, 5))
+        with self.assertRaisesRegex(ValueError, "finite"):
+            measure(np.full((2600, 1), np.nan), self.depths, (3, 5))
+
+    def test_smoothing_delay_depends_on_the_period(self):
+        for period in (1300, 330, 120):
+            time = np.arange(20 * period)
+            wave = np.cos(2 * np.pi * time / period)
+            tail = envelope(wave)[10 * period:]
+            angle = np.angle(np.mean(tail * np.exp(2j * np.pi * time[10 * period:] / period)))
+            self.assertAlmostEqual(angle / (2 * np.pi) * period, smoothing_delay(period), delta=0.2)
+        self.assertGreater(smoothing_delay(120), smoothing_delay(1300) + 1)
+
     def test_envelope_delays_slow_signals_and_keeps_their_level(self):
         time = np.arange(6000)
         wave = 0.5 + 0.1 * np.cos(2 * np.pi * 2 * time / 1000)
@@ -81,6 +111,51 @@ class ReadingTests(unittest.TestCase):
                 return os.getcwd, ()
         with self.assertRaises(pickle.UnpicklingError):
             pianokpm.ArraysOnly(io.BytesIO(pickle.dumps(Bad()))).load()
+
+    def test_unexpected_contents_are_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "a.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                for name, value in {"list": [1.0], "shape": np.zeros((5, 3)), "integers": np.zeros((5, 6), int),
+                                    "objects": np.full((5, 6), None), "gap": np.full((5, 6), np.nan),
+                                    "good": np.zeros((5, 6))}.items():
+                    archive.writestr(name, pickle.dumps(value))
+            with zipfile.ZipFile(path) as archive:
+                for name in ("list", "shape", "integers", "objects", "gap"):
+                    with self.subTest(name), self.assertRaises((ValueError, pickle.UnpicklingError)):
+                        pianokpm.read(archive, name, 6)
+                self.assertEqual(pianokpm.read(archive, "good", 6).shape, (5, 6))
+                with mock.patch.object(pianokpm, "LARGEST", 10), self.assertRaisesRegex(ValueError, "larger"):
+                    pianokpm.read(archive, "good", 6)
+
+    def test_rank_correlation_with_ties(self):
+        self.assertTrue(np.isnan(pianokpm.rank_correlation([1, 1, 1], [1, 1, 1])))
+        self.assertTrue(np.isnan(pianokpm.rank_correlation([1, 2, 3], [4, 4, 4])))
+        a, b = np.array([1, 1, 2, 3, 3, 4]), np.array([2, 5, 5, 1, 7, 7])
+        ranks = np.array([1.5, 1.5, 3, 4.5, 4.5, 6]), np.array([2, 3.5, 3.5, 1, 5.5, 5.5])
+        expected = np.corrcoef(*ranks)[0, 1]
+        for order in np.random.default_rng(0).permuted(np.tile(np.arange(6), (20, 1)), axis=1):
+            self.assertAlmostEqual(pianokpm.rank_correlation(a[order], b[order]), expected)
+
+    def test_flat_muscle_and_absent_rhythm_have_no_peak_time(self):
+        time = np.arange(BINS) / BINS
+        activity = np.zeros((BINS, 6))
+        activity[:, 1] = 0.3 * np.cos(4 * np.pi * time)        # twice per cycle only
+        activity[:, 2] = 0.3 * np.cos(2 * np.pi * (time - 0.25))
+        row = {"activity": activity, "period": 300.0, "cycles": 5, "stroke_shares": np.array([0, 0.5]), "speed": 20.0}
+        takes = {(p, n): {"trill_3_5": dict(row, speed=20.0 + n)} for p in (1, 2) for n in range(1, 21)}
+        ranges = {p: np.array([0, 1, 1, 1, 1, 1.0]) for p in (1, 2)}
+        report = pianokpm.summarise(takes, ranges)["trill_3_5"]
+        json.dumps(report, allow_nan=False)
+        muscles = report["styles"]["dynamics"]["muscles"]
+        self.assertEqual(muscles["ADM"]["swing"], {"median": None, "quartiles": [None, None], "pianists": 0})
+        for name in ("ADM", "APB", "2DI"):
+            self.assertEqual(muscles[name]["pianists_with_clear_swing"], 0)
+            self.assertIsNone(muscles[name]["peak_share_of_cycle"])
+            self.assertIsNone(muscles[name]["agreement"])
+            self.assertIsNone(report["with_key_speed"][name]["swing_ratio"]["median"])
+        self.assertEqual(muscles["1DI"]["peak_share_of_cycle"], 0.25)
+        self.assertEqual(report["with_key_speed"]["1DI"]["swing_ratio"]["median"], 1)
 
     def test_take_and_summary_from_made_up_recordings(self):
         rng = np.random.default_rng(1)
