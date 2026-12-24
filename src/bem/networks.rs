@@ -154,13 +154,24 @@ fn apart(clock: &Clock, from: i32, to: i32) -> i64 {
 
 impl Block {
     fn decode<'a>(lines: &mut impl Iterator<Item = Line<'a>>, width: usize) -> Option<Self> {
+        Self::decode_radius(lines, width, REACH)
+    }
+
+    fn decode_radius<'a>(
+        lines: &mut impl Iterator<Item = Line<'a>>,
+        width: usize,
+        radius: usize,
+    ) -> Option<Self> {
+        if !matches!(radius, 2 | 4) || !(1..=512).contains(&width) {
+            return None;
+        }
         Some(Self {
             attend_norm: Norm::decode(lines, width)?,
             ask: Dense::decode(lines, width, 3 * width)?,
             answer: Dense::decode(lines, width, width)?,
             along_norm: Norm::decode(lines, width)?,
             gate: Dense::decode(lines, width, 2 * width)?,
-            kernel: row(lines, KERNEL * width)?,
+            kernel: row(lines, (2 * radius + 1) * width)?,
             kernel_bias: row(lines, width)?,
             kernel_norm: Norm::decode(lines, width)?,
             along: Dense::decode(lines, width, width)?,
@@ -173,7 +184,8 @@ impl Block {
     /// Change the notes in `keep`; the others are only read, and hold no
     /// meaning afterwards.
     fn run(&self, x: &mut [f32], bias: &[f32], size: Shape, keep: Range<usize>, room: &mut Room) {
-        let reach = keep.start.saturating_sub(REACH)..(keep.end + REACH).min(size.notes);
+        let radius = (self.kernel.len() / size.width - 1) / 2;
+        let reach = keep.start.saturating_sub(radius)..(keep.end + radius).min(size.notes);
         self.attend(x, bias, size, reach.clone(), room);
         self.convolve(x, size.width, reach, keep.clone(), room);
         self.mix(&mut x[keep.start * size.width..keep.end * size.width], room);
@@ -253,9 +265,7 @@ impl Block {
             sum.copy_from_slice(&self.kernel_bias);
             // Places of the kernel before the first note are left out here, and
             // those after the last by `add_weighted`.
-            let skipped = (reach.start + REACH).saturating_sub(t);
-            let notes = &open[(t + skipped - REACH - reach.start) * width..];
-            add_weighted(sum, &self.kernel[skipped * width..], notes);
+            depthwise_row(sum, &self.kernel, open, t - reach.start);
         }
         let normal = &mut rest[..keep.len() * width];
         self.kernel_norm.apply(sums, normal);
@@ -307,6 +317,42 @@ fn take(v: &mut Vec<f32>, len: usize) -> &mut [f32] {
 
 fn add(x: &mut [f32], more: &[f32]) {
     x.iter_mut().zip(more).for_each(|(x, m)| *x += m);
+}
+
+/// Add a zero-padded depthwise cross-correlation at one row.
+fn depthwise_row(sum: &mut [f32], kernel: &[f32], x: &[f32], t: usize) {
+    let width = sum.len();
+    let radius = (kernel.len() / width - 1) / 2;
+    let skipped = radius.saturating_sub(t);
+    let start = (t + skipped - radius) * width;
+    add_weighted(sum, &kernel[skipped * width..], &x[start..]);
+}
+
+#[cfg(test)]
+#[test]
+fn variable_depthwise_matches_scalar() {
+    for n in [1, 2, 7, 256] {
+        for radius in [2, 4] {
+            let width = 3;
+            let x: Vec<f32> = (0..n * width).map(|i| (i % 17) as f32 - 8.).collect();
+            let k: Vec<f32> = (0..(2 * radius + 1) * width)
+                .map(|i| (i % 7) as f32 - 3.)
+                .collect();
+            for t in 0..n {
+                let mut found = [1.; 3];
+                depthwise_row(&mut found, &k, &x, t);
+                let mut expected = [1.; 3];
+                for j in 0..2 * radius + 1 {
+                    if let Some(i) = (t + j).checked_sub(radius).filter(|i| *i < n) {
+                        for c in 0..width {
+                            expected[c] += k[j * width + c] * x[i * width + c];
+                        }
+                    }
+                }
+                assert_eq!(found, expected);
+            }
+        }
+    }
 }
 
 impl Mixed {
@@ -981,6 +1027,137 @@ mod tests {
     }
 
     #[test]
+    fn event_v1_payload_contract() {
+        let all = lines("mixed");
+        let width = 12;
+        let mut payload = all[1..51].to_vec();
+        payload[38] = vec!["0"; 5 * width].join(" ");
+        let zero = |n| vec!["0"; n].join(" ");
+        payload.extend([zero(width), zero(1), zero(2 * width * width), zero(width)]);
+        payload.extend_from_slice(&all[51..55]);
+        let mut it = payload.iter().map(|l| Line::Text(l));
+        let event = EventV1::decode(&mut it, width, 3, INPUTS + OTHERS).unwrap();
+        assert!(it.next().is_none());
+        assert!(event.encode(&[], &[], &[0.1], &[]).is_none());
+        assert!(event
+            .encode(&vec![f32::NAN; INPUTS + OTHERS], &[0.], &[0.1], &[60])
+            .is_none());
+        assert!(event.encode(&[], &[], &[], &[]).unwrap().is_empty());
+
+        assert_eq!(
+            event
+                .encode(&vec![0.; INPUTS + OTHERS], &[0.], &[0.1], &[60])
+                .unwrap()
+                .len(),
+            width
+        );
+        assert!(EventV1::decode(
+            &mut payload.iter().map(|l| Line::Text(l)),
+            width,
+            5,
+            INPUTS + OTHERS
+        )
+        .is_none());
+        assert!(EventV1::decode(
+            &mut payload[..payload.len() - 1].iter().map(|l| Line::Text(l)),
+            width,
+            3,
+            INPUTS + OTHERS
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn event_block_decode_radius_contract() {
+        let all = lines("mixed");
+        let width = 12;
+        // Header, projection (2), relation tables (4), then the block.
+        let mut block = all[7..29].to_vec();
+        assert!(Block::decode_radius(&mut block.iter().map(|l| Line::Text(l)), width, 4).is_some());
+        assert!(Block::decode_radius(&mut block.iter().map(|l| Line::Text(l)), width, 2).is_none());
+        block[10] = vec!["0"; 5 * width].join(" ");
+        assert!(Block::decode_radius(&mut block.iter().map(|l| Line::Text(l)), width, 2).is_some());
+        assert!(Block::decode_radius(&mut block.iter().map(|l| Line::Text(l)), width, 4).is_none());
+        assert!(Block::decode_radius(&mut block.iter().map(|l| Line::Text(l)), width, 0).is_none());
+    }
+
+    #[test]
+    fn event_encoder_composition_smoke() {
+        let lines = lines("mixed");
+        let network = Network::decode(&mut lines.iter().map(|l| Line::Text(l))).unwrap();
+        let Body::Mixed(mut model) = network.body else {
+            unreachable!()
+        };
+        let width = model.width;
+        let local = model.blocks[0].clone();
+        model.blocks[0].kernel.truncate(5 * width);
+        let zeros = |n: usize| vec!["0"; n].join(" ");
+        let dense = |i, o| {
+            let w = zeros(i * o);
+            let b = zeros(o);
+            let mut lines = [w.as_str(), b.as_str()].into_iter().map(Line::Text);
+            Dense::decode(&mut lines, i, o).unwrap()
+        };
+        let pool = dense(width, 1);
+        let fusion = dense(2 * width, width);
+        let x = vec![0.1; 7 * (INPUTS + OTHERS)];
+        let on = [0., 0., 0.1, 0.2, 0.2, 0.2, 0.3];
+        let off = on.map(|v| v + 0.2);
+        let pitch = [60, 64, 65, 60, 64, 67, 72];
+        let found = event_encode(
+            &model,
+            &local,
+            &pool,
+            &fusion,
+            &x,
+            INPUTS + OTHERS,
+            &on,
+            &off,
+            &pitch,
+        )
+        .unwrap();
+        assert_eq!(found.len(), 7 * width);
+        assert!(found.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn event_relations_match_integer_reference() {
+        let lines = lines("mixed");
+        let network = Network::decode(&mut lines.iter().map(|l| Line::Text(l))).unwrap();
+        let Body::Mixed(model) = &network.body else {
+            unreachable!()
+        };
+        let notes = vec![
+            Note {
+                p: 60,
+                on: 0,
+                off: 500,
+            },
+            Note {
+                p: 65,
+                on: 100,
+                off: 300,
+            },
+            Note {
+                p: 72,
+                on: 900,
+                off: 1000,
+            },
+        ];
+        let ms = vec![0, 100, 900];
+        let events: Vec<_> = notes
+            .iter()
+            .map(|n| (n.on as f32 / 1000., n.off as f32 / 1000., n.p))
+            .collect();
+        let mut expected = vec![0.; model.heads * 9];
+        model.relations(&notes, &ms, &mut expected);
+        let found = event_relations(model, &events);
+        for (a, b) in found.iter().zip(expected) {
+            assert!((a - b).abs() < 1e-5, "{a} {b}");
+        }
+    }
+
+    #[test]
     fn relations_match_their_tables() {
         let lines = lines("mixed");
         let network = Network::decode(&mut lines.iter().map(|l| Line::Text(l))).unwrap();
@@ -1104,4 +1281,320 @@ mod tests {
         assert!((next[4] - (0.93f32.ln() + 1.5)).abs() < 1e-6);
         assert_eq!(&x[3 * BESIDE..], &[0.; BESIDE]);
     }
+}
+/// Version-one event encoder payload, initially used by parity tests.
+#[cfg(test)]
+struct EventV1 {
+    model: Mixed,
+    local: Block,
+    pool: Dense,
+    fusion: Dense,
+    inputs: usize,
+}
+
+#[cfg(test)]
+impl EventV1 {
+    fn decode<'a>(
+        lines: &mut impl Iterator<Item = Line<'a>>,
+        width: usize,
+        heads: usize,
+        inputs: usize,
+    ) -> Option<Self> {
+        if !(1..=512).contains(&width)
+            || !(1..=16).contains(&heads)
+            || width % heads != 0
+            || !matches!(inputs, INPUTS) && inputs != INPUTS + OTHERS
+        {
+            return None;
+        }
+        let inner = Dense::decode(lines, inputs, width)?;
+        let mut table = |cases| {
+            let values = row(lines, cases * heads)?;
+            Some(
+                (0..heads)
+                    .flat_map(|h| values[h..].iter().step_by(heads))
+                    .copied()
+                    .collect(),
+            )
+        };
+        let place = table(PLACES)?;
+        let interval = table(INTERVALS)?;
+        let gap = table(GAPS)?;
+        let held = table(HELD)?;
+        let local = Block::decode_radius(lines, width, 4)?;
+        let coarse = Block::decode_radius(lines, width, 2)?;
+        let pool = Dense::decode(lines, width, 1)?;
+        let fusion = Dense::decode(lines, 2 * width, width)?;
+        let norm = Norm::decode(lines, width)?;
+        let output = Dense::decode(lines, width, OUTPUTS)?;
+        Some(Self {
+            model: Mixed {
+                width,
+                heads,
+                inner,
+                place,
+                interval,
+                gap,
+                held,
+                blocks: vec![coarse],
+                norm,
+                output,
+            },
+            local,
+            pool,
+            fusion,
+            inputs,
+        })
+    }
+
+    fn encode(&self, x: &[f32], on: &[f32], off: &[f32], pitch: &[i32]) -> Option<Vec<f32>> {
+        event_encode(
+            &self.model,
+            &self.local,
+            &self.pool,
+            &self.fusion,
+            x,
+            self.inputs,
+            on,
+            off,
+            pitch,
+        )
+    }
+}
+
+/// Compose the event encoder using existing block kernels, for parity testing.
+#[cfg(test)]
+fn event_encode(
+    model: &Mixed,
+    local: &Block,
+    pool: &Dense,
+    fusion: &Dense,
+    x: &[f32],
+    inputs: usize,
+    on: &[f32],
+    off: &[f32],
+    pitch: &[i32],
+) -> Option<Vec<f32>> {
+    let n = on.len();
+    let width = model.width;
+    if n > WINDOW
+        || inputs == 0
+        || x.len() != n.checked_mul(inputs)?
+        || off.len() != n
+        || pitch.len() != n
+        || x.iter().any(|v| !v.is_finite())
+        || on.iter().chain(off).any(|v| !v.is_finite())
+        || on.windows(2).any(|v| v[0] > v[1])
+        || on.iter().zip(off).any(|(a, b)| a > b)
+        || pitch.iter().any(|p| !(0..=127).contains(p))
+    {
+        return None;
+    }
+    if n == 0 {
+        return Some(Vec::new());
+    }
+    let mut room = Room::default();
+    let mut h = vec![0.; n * width];
+    model.inner.apply(rows(x, inputs), &mut h);
+    h.iter_mut().for_each(|v| *v = v.max(0.));
+    local.convolve(&mut h, width, 0..n, 0..n, &mut room);
+    local.mix(&mut h, &mut room);
+    let mut weights = vec![0.; n];
+    pool.apply(rows(&h, width), &mut weights);
+    weights
+        .iter_mut()
+        .for_each(|v| *v = 1. / (1. + (-*v).exp()));
+    let (mut z, ids, events) = event_pool(&h, width, on, off, pitch, &weights)?;
+    let m = events.len();
+    let bias = event_relations(model, &events);
+    let block = model.blocks.first()?;
+    let size = Shape {
+        notes: m,
+        width,
+        heads: model.heads,
+    };
+    block.attend(&mut z, &bias, size, 0..m, &mut room);
+    block.convolve(&mut z, width, 0..m, 0..m, &mut room);
+    block.mix(&mut z, &mut room);
+    event_fuse(&h, &z, &ids, width, fusion, &model.norm)
+}
+
+/// Reference event relation biases, using the prototype's float32 time units.
+#[cfg(test)]
+fn event_relations(model: &Mixed, events: &[(f32, f32, i32)]) -> Vec<f32> {
+    let n = events.len();
+    let mut bias = Vec::with_capacity(model.heads * n * n);
+    for h in 0..model.heads {
+        for (i, &(on, off, pitch)) in events.iter().enumerate() {
+            for (j, &(other_on, other_off, other_pitch)) in events.iter().enumerate() {
+                let delta = other_on - on;
+                let bucket = GAPS_MS.partition_point(|&edge| (edge as f32 / 1000.) < delta.abs());
+                let gap = (GAPS_MS.len() as i32
+                    + if delta < 0. {
+                        -(bucket as i32)
+                    } else {
+                        bucket as i32
+                    }) as usize;
+                let place = ((j as i32 - i as i32).clamp(-(NEAR as i32), NEAR as i32) + NEAR as i32)
+                    as usize;
+                let interval = ((other_pitch - pitch).clamp(-WIDEST, WIDEST) + WIDEST) as usize;
+                let held = 2 * usize::from(other_off > on) + usize::from(off > other_on);
+                bias.push(
+                    model.place[h * PLACES + place]
+                        + model.interval[h * INTERVALS + interval]
+                        + model.gap[h * GAPS + gap]
+                        + model.held[h * HELD + held],
+                );
+            }
+        }
+    }
+    bias
+}
+
+/// Reference gated fusion of local note and gathered event features.
+#[cfg(test)]
+fn event_fuse(
+    local: &[f32],
+    coarse: &[f32],
+    ids: &[usize],
+    width: usize,
+    gate: &Dense,
+    norm: &Norm,
+) -> Option<Vec<f32>> {
+    if width == 0
+        || width > 512
+        || ids.len() > WINDOW
+        || local.len() != ids.len().checked_mul(width)?
+        || coarse.len() % width != 0
+        || coarse.len() / width > WINDOW
+        || ids.iter().any(|&i| i >= coarse.len() / width)
+    {
+        return None;
+    }
+    let mut joined = Vec::with_capacity(2 * local.len());
+    for (h, &i) in local.chunks_exact(width).zip(ids) {
+        joined.extend_from_slice(h);
+        joined.extend_from_slice(&coarse[i * width..(i + 1) * width]);
+    }
+    let mut gates = vec![0.; local.len()];
+    gate.apply(rows(&joined, 2 * width), &mut gates);
+    for (i, (g, h)) in gates.iter_mut().zip(local).enumerate() {
+        *g = *h + coarse[ids[i / width] * width + i % width] / (1. + (-*g).exp());
+    }
+    let mut out = vec![0.; local.len()];
+    norm.apply(&gates, &mut out);
+    out.iter().all(|v| v.is_finite()).then_some(out)
+}
+
+/// Reference event pooling for the event encoder (issue #259).
+/// Inputs are one unpadded window, in onset order.
+#[cfg(test)]
+fn event_pool(
+    x: &[f32],
+    width: usize,
+    on: &[f32],
+    off: &[f32],
+    pitch: &[i32],
+    weights: &[f32],
+) -> Option<(Vec<f32>, Vec<usize>, Vec<(f32, f32, i32)>)> {
+    let n = on.len();
+    if width == 0
+        || width > 512
+        || n > WINDOW
+        || x.len() != n.checked_mul(width)?
+        || off.len() != n
+        || pitch.len() != n
+        || weights.len() != n
+        || x.iter().any(|v| !v.is_finite())
+        || on
+            .iter()
+            .zip(off)
+            .any(|(a, b)| !a.is_finite() || !b.is_finite() || b < a)
+        || on.windows(2).any(|v| v[0] > v[1])
+        || pitch.iter().any(|p| !(0..=127).contains(p))
+        || weights.iter().any(|w| !w.is_finite() || *w < 0. || *w > 1.)
+    {
+        return None;
+    }
+    let mut pooled = Vec::new();
+    let mut ids = Vec::with_capacity(n);
+    let mut events = Vec::new();
+    let mut i = 0;
+    while i < n {
+        let end = i + on[i..].partition_point(|v| *v == on[i]);
+        let den: f32 = weights[i..end].iter().sum();
+        if den <= 0. {
+            return None;
+        }
+        let mut z = vec![0.; width];
+        for t in i..end {
+            for (a, b) in z.iter_mut().zip(&x[t * width..(t + 1) * width]) {
+                *a += weights[t] * b;
+            }
+            ids.push(events.len());
+        }
+        z.iter_mut().for_each(|v| *v /= den.max(1e-8));
+        if z.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+        pooled.extend(z);
+        events.push((
+            on[i],
+            off[i..end]
+                .iter()
+                .copied()
+                .fold(f32::NEG_INFINITY, f32::max),
+            pitch[i..end].iter().sum::<i32>() / (end - i) as i32,
+        ));
+        i = end;
+    }
+    Some((pooled, ids, events))
+}
+
+#[cfg(test)]
+mod event_pool_tests {
+    use super::event_pool;
+    include!("event_pool_fixture.rs");
+    #[test]
+    fn weighted_chords_and_singletons() {
+        let (z, ids, events) = event_pool(
+            &[2., 4., 6., 8., 10., 12.],
+            2,
+            &[0., 0., 1.],
+            &[1., 2., 3.],
+            &[60, 65, 72],
+            &[0.25, 0.75, 0.5],
+        )
+        .unwrap();
+        assert_eq!(z, vec![5., 7., 10., 12.]);
+        assert_eq!(ids, vec![0, 0, 1]);
+        assert_eq!(events, vec![(0., 2., 62), (1., 3., 72)]);
+    }
+    #[test]
+    fn rejects_invalid_windows() {
+        assert!(event_pool(&[1.], 1, &[0.], &[1.], &[60], &[0.]).is_none());
+        assert!(event_pool(&[f32::NAN], 1, &[0.], &[1.], &[60], &[1.]).is_none());
+        assert!(event_pool(&[1., 2.], 1, &[1., 0.], &[2., 1.], &[60, 61], &[1., 1.]).is_none());
+        assert!(event_pool(&[], 1, &[], &[], &[], &[]).unwrap().0.is_empty());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn event_fusion_matches_reference() {
+    let gate = Dense::decode(
+        &mut ["0 0 0 0 0 0 0 0", "0 0"].into_iter().map(Line::Text),
+        4,
+        2,
+    )
+    .unwrap();
+    let norm = Norm {
+        scale: vec![1., 1.],
+        shift: vec![0., 0.],
+    };
+    let found = event_fuse(&[1., 3., 4., 2.], &[2., 4.], &[0, 0], 2, &gate, &norm).unwrap();
+    for (a, b) in found.iter().zip([-0.9999978, 0.9999978, 0.99998, -0.99998]) {
+        assert!((a - b).abs() < 1e-5, "{a} {b}");
+    }
+    assert!(event_fuse(&[1., 2.], &[2., 4.], &[1], 2, &gate, &norm).is_none());
 }
