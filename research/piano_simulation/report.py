@@ -1,4 +1,4 @@
-"""Summarise the searches of study.py, free.py and leap.py: python report.py RUN_DIR
+"""Summarise the searches of study.py and leap.py: python report.py RUN_DIR
 
 Writes reference/repetition.json and reference/leap.json (summaries) and prints Markdown tables.
 """
@@ -112,6 +112,15 @@ def leaps(results):
     return sorted(rows, key=lambda r: (r["note"], r["seconds"], order[r["way"]], r["seed"]))
 
 
+def ablation_table(rows, names):
+    patterns = sorted({tuple(r["fingers"]) for r in rows}, key=lambda f: (len(f), f))
+    print("| Change | " + " | ".join(label(p) for p in patterns) + " |\n| --- |" + " ---: |" * len(patterns))
+    for name in names:
+        cells = {tuple(r["fingers"]): cell(r) for r in rows if r["name"] == name}
+        print(f"| {name} | " + " | ".join(cells.get(p, "") for p in patterns) + " |")
+    print()
+
+
 def clean(row):
     """Whether the controller, playing the plan, struck the two keys once each and no other. None: not played."""
     played = row.get("played")
@@ -145,17 +154,14 @@ def leap_table(rows):
 
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
-    grid, ablations, free = load(folder / "grid.jsonl"), load(folder / "ablations.jsonl"), load(folder / "free.jsonl")
-    summary = {"grid": summarise(grid), "ablations": summarise(ablations), "free": free}
+    grid, ablations = load(folder / "grid.jsonl"), load(folder / "ablations.jsonl")
+    summary = {"grid": summarise(grid), "ablations": summarise(ablations)}
     (REFERENCE / "repetition.json").write_text(json.dumps(summary, separators=(",", ":")) + "\n", encoding="utf-8")
     for speed in sorted({r["speed"] for r in summary["grid"]}):
         for measure, scale in (("activation", 1000), ("positive_work", 1000), ("peak_finger_tension", 1), ("fatigued_share_60s", 1000)):
             print(f"speed {speed}, {measure} x{scale}")
             table(summary["grid"], speed, measure, scale)
-    names = list(dict.fromkeys(r["name"] for r in ablations))
-    for name in names:
-        rows = {label(r["fingers"]): r for r in summary["ablations"] if r["name"] == name}
-        print(name, {k: (cell(r), cell(r, "positive_work"), cell(r, "peak_finger_tension", 1)) for k, r in rows.items()})
+    ablation_table(summary["ablations"], list(dict.fromkeys(r["name"] for r in ablations)))
     fragile = [(r["ioi"], r["speed"], label(r["fingers"]), s["seed"]) for r in summary["grid"] for s in r["seeds"] if s["one_step_only"]]
     print(len(fragile), "searches found only plans that fail with half the time step:", fragile)
     jumps = leaps(load(folder / "leap.jsonl"))

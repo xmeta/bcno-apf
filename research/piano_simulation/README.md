@@ -17,6 +17,7 @@ python -m unittest test_piano_simulation test_keyboard    # about 10 s
 python validate.py                           # about 30 s on 4 cores, writes reference/validation.json
 python make_reference.py                     # writes reference/stroke.json
 python -m unittest test_body test_body_piano test_pedal  # about 2 min
+python -m unittest test_repetition test_leap  # about 1 min
 python validate_body.py                      # about 10 s, writes reference/body.json
 ```
 
@@ -41,7 +42,6 @@ sim.state(); sim.contacts(); sim.diagnostics(); sim.provenance()
 | `body_piano.py` | The whole body plays keys with both hands |
 | `validate_body.py` | Balance, segment masses and holding still in numbers |
 | `repetition.py`, `study.py` | Repeated notes: one plan, one search, all searches (#228) |
-| `free.py` | Repeated notes without naming a finger: refinement and reinforcement learning (#228) |
 | `leap.py`, `leap_angles.py` | Leaps with a fixed and with a moving trunk, and their joint angles by the definitions of #165 (#228) |
 | `report.py` | Tables of the searches |
 | [`EXPERIMENTS.md`](EXPERIMENTS.md) | What the searches found |
