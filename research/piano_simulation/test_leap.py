@@ -3,6 +3,7 @@ import unittest
 import numpy as np
 
 from leap import START, Leap
+from leap_angles import angles, markers
 
 
 class LeapTest(unittest.TestCase):
@@ -25,6 +26,18 @@ class LeapTest(unittest.TestCase):
         self.assertIsNone(far["effort"])
         self.assertTrue(0 < far["reached"] < 1)
         self.assertTrue(leap.judge(np.append(np.zeros(5), [0, 0.1, 0.1, 0]))["feasible"])
+
+    def test_marker_angles_have_the_recorded_signs(self):
+        body = Leap(START + 12, 0.9).body
+        for joint, angle, sign in (("flex_extension", "trunk_flexion", -1), ("lat_bending", "trunk_lean_right", 1),
+                                   ("axial_rotation", "trunk_turn_left", 1)):
+            q, bent = body.model.qpos0, body.model.qpos0.copy()
+            bent[body.model.joint(joint).qposadr[0]] = 0.1
+            body.expand(bent)
+            found = angles(markers(body, [q, bent]))
+            change = {name: found[name][1] - found[name][0] for name in ("trunk_flexion", "trunk_lean_right", "trunk_turn_left")}
+            self.assertGreater(sign * change.pop(angle), 5)
+            self.assertLess(max(map(abs, change.values())), 0.5)
 
 
 if __name__ == "__main__":

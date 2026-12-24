@@ -42,7 +42,7 @@ sim.state(); sim.contacts(); sim.diagnostics(); sim.provenance()
 | `validate_body.py` | Balance, segment masses and holding still in numbers |
 | `repetition.py`, `study.py` | Repeated notes: one plan, one search, all searches (#228) |
 | `free.py` | Repeated notes without naming a finger: refinement and reinforcement learning (#228) |
-| `leap.py` | Leaps with a fixed and with a moving trunk (#228) |
+| `leap.py`, `leap_angles.py` | Leaps with a fixed and with a moving trunk, and their joint angles by the definitions of #165 (#228) |
 | `report.py` | Tables of the searches |
 | [`EXPERIMENTS.md`](EXPERIMENTS.md) | What the searches found |
 

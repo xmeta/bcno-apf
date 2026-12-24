@@ -31,4 +31,14 @@ Two seeds each; one number where they agree. "Lacks" is the largest joint torque
 - **Free support hides most of the effort.** Clamping the trunk leaves out about two thirds of it, even in the leap that needs no trunk movement.
 - **Crossing two octaves down in 0.6 s was not solved**, and even in 0.9 s the controller touched neighbouring keys when the trunk moved.
 
-Limits: the bench does not move and the pelvis cannot be planned, only one finger plays, the other arm hangs at its keys, the search has nine numbers and the shape of the path is fixed, so a pianist's leap may be cheaper. Key speeds were not equal: the second note came out at 0.05 to 0.23 m/s where 0.25 was wanted. Trunk angles were not compared with people.
+**Trunk angles next to a pianist's.** `leap_angles.py` puts virtual markers on the body and measures the plans with the same function as recorded markers ([upper_body_motion](../upper_body_motion/README.md)). Degrees moved during a leap by the mobile trunk, and the width from the 5th to the 95th percentile of eight performances by one pianist:
+
+| | One octave | Two octaves up, highest key | Two octaves down, 0.9 s | Pianist |
+| --- | ---: | ---: | ---: | ---: |
+| Forward and backward | 1 to 6 | 2 to 12 | 0 to 2 | 15 to 37 |
+| Sideways | 0 to 3 | 8 to 20 | 2 | 11 to 25 |
+| Turn against the pelvis | 1 to 5 | 2 to 7 | 3 to 5 | 5 to 11 |
+
+So the leaps stay within the size of movement seen in one pianist, and lean to the side the hand goes to. This is a check of plausibility, not a validation: a pianist's whole piece is set beside a single leap, the pieces were different, and expressive movement is in one and not in the other. The markers were not used to tune anything.
+
+Limits: the bench does not move and the pelvis cannot be planned, only one finger plays, the other arm hangs at its keys, the search has nine numbers and the shape of the path is fixed, so a pianist's leap may be cheaper. Key speeds were not equal: the second note came out at 0.05 to 0.23 m/s where 0.25 was wanted.
