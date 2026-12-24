@@ -21,13 +21,16 @@ class Stroke:
     speed: float   # full depths per second, mean from a quarter to three quarters of the depth
 
 
-def envelope(activation):
-    """Smooth a simulated activation as PianoKPM's recordings were smoothed.
+def envelope(excitation):
+    """Smooth a simulated excitation as PianoKPM's recordings were smoothed.
+
+    Surface EMG is closest to the excitation that drives a muscle. The activation follows it with a
+    lag of its own, so it would peak too late here.
 
     The paper names a fifth-order 12 Hz low-pass. The roll-off of the published signals fits one
     forward pass, which delays slow signals by about 43 ms; so the same pass is applied here.
     """
-    values = np.asarray(activation, float)
+    values = np.asarray(excitation, float)
     sections = butter(5, 12, fs=RATE, output="sos")
     return sosfilt(sections, values - values[0], axis=0) + values[0]
 
