@@ -58,8 +58,16 @@ def diagnose(notes, path, rule):
 def solve(notes, votes, rule):
     # State retains only held notes. Each layer is ordered by prefix rank.
     layer = [((), 0, -1)]
-    trace = []
+    from array import array
+    # Parent indices are bounded by Python's maximum sequence length;
+    # signed 64-bit storage is sufficient on supported 32/64-bit runtimes.
+    # On a wider runtime keep arbitrary-precision parent indices.
+    trace = array('q') if sys.maxsize <= (1 << 63) - 1 else []
+    fingers = bytearray()
+    # All winning children of a layer share its original note index.
+    indices = []
     for t, (on, off, x, i) in enumerate(notes):
+        indices.append(i)
         next_on = notes[t+1][0] if t+1 < len(notes) else float("inf")
         best = {}
         for rank, (held, total, parent) in enumerate(layer):
@@ -75,12 +83,13 @@ def solve(notes, votes, rule):
         layer = []
         for state, (cost, _, f, parent) in sorted(best.items(), key=lambda kv: kv[1][1:3]):
             layer.append((state, cost, len(trace)))
-            trace.append((parent, i, f))
+            trace.append(parent)
+            fingers.append(f)
     _, cost, node = layer[0]
     path = {}
     while node != -1:
-        node, i, f = trace[node]
-        path[i] = f
+        node, f = trace[node], fingers[node]
+        path[indices.pop()] = f
     if diagnose(notes, path, rule) or sum(votes[i][f] for i, f in path.items()) != -cost:
         raise RuntimeError("oracle replay failed")
     return -cost, path
