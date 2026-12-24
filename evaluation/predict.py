@@ -44,13 +44,68 @@ def score(keys):
     return ET.tostring(root, encoding="utf-8")
 
 
+def same_score(expected, actual):
+    """Compare the generated score's element structure, ignoring formatting."""
+    pending = [(expected, actual)]
+    while pending:
+        first, second = pending.pop()
+        if (first.tag != second.tag or first.attrib != second.attrib
+                or (first.text or "").strip() != (second.text or "").strip()
+                or (first.tail or "").strip() != (second.tail or "").strip()
+                or len(first) != len(second)):
+            return False
+        pending.extend(zip(first, second))
+    return True
+
+
+def validated_fingers(expected, stream, *, allow_relaxation=False):
+    """Verify a generated score; relaxed callers must check their report separately."""
+    try:
+        parser = ET.iterparse(stream, events=("comment",))
+        for _, node in parser:
+            if (not allow_relaxation
+                    and (node.text or "").lstrip().startswith("bcno-apf-relaxation")):
+                raise ValueError("unexpected relaxation in fixed-hand prediction")
+        actual = parser.root
+    except ET.ParseError as exc:
+        raise ValueError(f"invalid prediction XML: {exc}") from exc
+    original = ET.fromstring(expected)
+    notes = actual.findall(".//note")
+    if len(notes) != len(original.findall(".//note")):
+        raise ValueError("unexpected note count")
+    fingers = []
+    for i, note in enumerate(notes):
+        annotations = note.findall("notations")
+        technical = annotations[0].findall("technical") if len(annotations) == 1 else []
+        marks = technical[0].findall("fingering") if len(technical) == 1 else []
+        if (note.get("id") != f"n{i}" or len(marks) != 1
+                or (marks[0].text or "").strip() not in {"1", "2", "3", "4", "5"}
+                or len(annotations[0]) != 1 or len(technical[0]) != 1 or len(marks[0])
+                or (annotations[0].text or "").strip() or (technical[0].text or "").strip()
+                or any(n.attrib or (n.tail or "").strip()
+                       for n in (annotations[0], technical[0], marks[0]))):
+            raise ValueError(f"invalid output at note {i}")
+        fingers.append(marks[0].text.strip())
+        note.remove(annotations[0])
+    if not same_score(original, actual):
+        raise ValueError("prediction XML changed generated score structure")
+    return fingers
+
+
+def output_fingers(expected, output):
+    """Accept only fingering annotations on a strict generated score."""
+    with output.open("rb") as stream:
+        return validated_fingers(expected, stream)
+
+
 def predict(source, dest, binary, classic=False, weights=None, context_model=None):
     if sum((classic, weights is not None, context_model is not None)) > 1:
         raise ValueError("classic, weights and context model are mutually exclusive")
     keys, _ = read(source)
     with tempfile.TemporaryDirectory() as tmp:
         src, out = Path(tmp)/"input.xml", Path(tmp)/"output.xml"
-        src.write_bytes(score(keys))
+        expected = score(keys)
+        src.write_bytes(expected)
         cmd = [binary, src, out]
         # Keep hard-limit failures visible, as the recorded protocols expect.
         cmd.append("--classic" if classic else "--strict")
@@ -59,20 +114,11 @@ def predict(source, dest, binary, classic=False, weights=None, context_model=Non
         if context_model is not None:
             cmd.extend(["--context-model", context_model])
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
-        try:
-            notes = ET.parse(out).findall(".//note")
-        except ET.ParseError as exc:
-            raise ValueError(f"invalid prediction XML: {exc}") from exc
-    if len(notes) != len(keys):
-        raise ValueError("unexpected note count")
+        fingers = output_fingers(expected, out)
     rows = []
-    for i, (key, note) in enumerate(zip(keys, notes)):
+    for key, finger in zip(keys, fingers):
         ident, on, off, pitch, hand = key
-        marks = note.findall("notations/technical/fingering")
-        if (note.get("id") != f"n{i}" or len(marks) != 1
-                or marks[0].text not in {"1", "2", "3", "4", "5"}):
-            raise ValueError(f"invalid output at note {i}")
-        label = ("-" if hand == "1" else "") + marks[0].text
+        label = ("-" if hand == "1" else "") + finger
         rows.append(f"{ident}\t{on}\t{off}\t{pitch}\t80\t64\t{hand}\t{label}\n")
     with dest.open("x", encoding="utf8") as stream:
         stream.writelines(rows)

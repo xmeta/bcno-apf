@@ -6,6 +6,7 @@ code, weights or corpus data is stored in this repository.
 """
 import argparse
 import hashlib
+import io
 import json
 import multiprocessing
 import numbers
@@ -15,14 +16,13 @@ import subprocess
 import sys
 import tempfile
 import time
-import xml.etree.ElementTree as ET
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
 from pianovam import REVISION, align, labelled_segments, read, verify_upstream
 from pianovam_human import PITCHES, windows
-from predict import score
+from predict import score, validated_fingers
 
 CHORD_SECONDS = 0.03
 TICKS_PER_QUARTER = 500000  # fixed by predict.score
@@ -115,7 +115,7 @@ def name(midi):
 
 
 def without_fingering(root):
-    """All score content except fingering marks, for an exact comparison."""
+    """Legacy flattened comparison; BCNO evaluation uses validated_fingers."""
     for note in root.findall(".//note"):
         for notations in note.findall("notations"):
             note.remove(notations)
@@ -214,19 +214,16 @@ def bcno(binary, *options):
                 for i, (on, off, m, h) in enumerate(notes)]
         with tempfile.TemporaryDirectory() as tmp:
             src, dst = Path(tmp)/"in.xml", Path(tmp)/"out.xml"
-            src.write_bytes(score(keys))
+            expected = score(keys)
+            src.write_bytes(expected)
             subprocess.run([str(binary), str(src), str(dst), *map(str, options)],
                            check=True, capture_output=True, timeout=60)
-            text = dst.read_text(encoding="utf-8")
-            before, after = ET.parse(src).getroot(), ET.parse(dst).getroot()
-        found = [[m.text for m in n.findall("notations/technical/fingering")]
-                 for n in after.findall(".//note")]
-        # Same ids, pitches, durations, positions and staves in the same order.
-        if without_fingering(before) != without_fingering(after):
-            raise ValueError("score content changed")
-        if any(len(m) != 1 or m[0] not in ("1", "2", "3", "4", "5") for m in found):
-            raise ValueError("invalid prediction")
-        marks = [m[0] for m in found]
+            raw = dst.read_bytes()
+            text = raw.decode("utf-8")
+            # Keep one output snapshot for structure and independent relaxation
+            # verification; never trust a re-read of the solver's input file.
+            relaxed = not any(str(option) in ("--strict", "--classic") for option in options)
+            marks = validated_fingers(expected, io.BytesIO(raw), allow_relaxation=relaxed)
         origin = min(Decimal(str(k[1])) for k in keys)
         sent = [(*(int((Decimal(str(t)) - origin)*1000000) for t in k[1:3]), n[2], n[3])
                 for k, n in zip(keys, notes)]

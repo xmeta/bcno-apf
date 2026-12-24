@@ -2,19 +2,21 @@ use super::Note;
 use crate::bem;
 use roxmltree::{Document, Node};
 use std::{cmp::Reverse, collections::HashMap, fs, io::Write};
+mod learned_repair;
 mod midi;
 mod mxl;
 
 type Result<T> = std::result::Result<T, String>;
-const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps] [--strict | --relaxation-report FILE.json] [--history-model FILE]
+const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts | --hand-model FILE] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps] [--strict | --relaxation-report FILE.json] [--history-model FILE]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} --context-model FILE [--left | --split-midi N | --two-parts] [--beam N] [--bpm N]
-  --context-model は BEM-2 文脈依存モデル（MusicXML/MXL の固定手のみ）。
-bcno-apf INPUT.{mid,midi} OUTPUT.json (--left | --split-midi N) [--beam N] [--bpm N] [--weights FILE] [--strict | --relaxation-report FILE.json] [--history-model FILE] [--repair-midi]
+  --context-model は BEM-2 文脈依存モデル（MusicXML/MXL/MIDI の固定手のみ）。
+bcno-apf INPUT.{mid,midi} OUTPUT.json (--left | --split-midi N | --hand-model FILE) [--beam N] [--bpm N] [--weights FILE] [--context-model FILE] [--strict | --relaxation-report FILE.json] [--history-model FILE] [--repair-midi]
   MIDI 入力は実験的。指番号を JSON で出力する。
 bcno-apf midi-timeline INPUT.mid OUTPUT.json [--repair-midi]
   --repair-midi は同じ鍵の重なりや閉じていない音などを直し、直した件数を JSON の midi_repairs に書く。
-bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE]
+bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts | --repair-score] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000]
+bcno-apf INPUT.{mid,midi} OUTPUT.json --auto-hands [--repair-midi] [--release-on-block] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000]
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
 bcno-apf train-context OUTPUT.model [--budget TRANSITIONS] [--iterations COUNT] REF.xml [REF2.xml ...] [--next REF.xml ...]
@@ -26,6 +28,8 @@ bcno-apf train-history MODEL SCORE1.xml [SCORE2.xml ...] | --score-list FILE
   指の移り方の統計を学習し、--history-model で BEM-1 に加える。
   前後の音も見るモデルは evaluation/window_model.py、曲の流れ全体を見るモデルは
   evaluation/recurrent_model.py で学習する。
+  --hand-model FILE は左右の手を学習モデルで割り当てる。evaluation/hand_model.py で学習する。
+  --repair-learned-hands TRANSITIONS は --hand-model と --strict でのみ、beam なしの厳密手修復を試す (1..100000000 DP trials)。
   文脈依存CRF学習（train-context）。単一REFは未指定指を自由ラベル、複数REFは同曲の完全な代替。
   第1譜表は右手、第2譜表は左手。--left は左手単独譜用。
   手の制約を満たす運指がない場合は制約を緩めて出力。--strict でエラーにする。
@@ -169,8 +173,56 @@ pub fn run() -> Result<()> {
             "--history-model" => {
                 model.history = Some(load_history(opts.next().ok_or(HELP)?)?);
             }
+            "--repair-learned-hands" => {
+                if model.learned_repair_budget.is_some() {
+                    return Err("duplicate --repair-learned-hands".into());
+                }
+                model.learned_repair_budget = Some(learned_repair::budget(opts.next().ok_or(HELP)?)?);
+            }
+            "--hand-model" => {
+                if model.hands.is_some() {
+                    return Err("duplicate --hand-model".into());
+                }
+                model.hands = Some(load_hands(opts.next().ok_or(HELP)?)?);
+            }
             "--two-parts" => model.two_parts = true,
             "--repair-staff-overlaps" => model.repair_staff_overlaps = true,
+            "--repair-score" => model.repair_score = true,
+            "--repeat-hand-weight" => {
+                if model.repeat_weight.is_some() {
+                    return Err("duplicate --repeat-hand-weight".into());
+                }
+                model.repeat_weight = Some(
+                    opts.next()
+                        .and_then(|s| s.parse().ok())
+                        .filter(|v| (0..=1000).contains(v))
+                        .ok_or("--repeat-hand-weight requires integer 0..1000")?,
+                );
+            }
+            "--candidate-details" => model.candidate_details = true,
+            "--finger-bem-scale" => {
+                if model.finger_scale.is_some() {
+                    return Err("duplicate --finger-bem-scale".into());
+                }
+                model.finger_scale = Some(
+                    opts.next()
+                        .and_then(|s| s.parse().ok())
+                        .filter(|v| (0..=10).contains(v))
+                        .ok_or("--finger-bem-scale requires integer 0..10")?,
+                );
+            }
+            "--hand-candidates" => {
+                if model.hand_candidates.is_some() {
+                    return Err("duplicate --hand-candidates".into());
+                }
+                model.hand_candidates = Some(
+                    opts.next()
+                        .and_then(|s| s.parse().ok())
+                        .filter(|k| (1..=bem::joint::MAX_CANDIDATES).contains(k))
+                        .ok_or("--hand-candidates requires integer 1..8")?,
+                );
+            }
+            "--release-on-block" => model.release_on_block = true,
             "--repair-midi" => model.repair_midi = true,
             "--split-midi" => {
                 model.split = Some(
@@ -203,11 +255,22 @@ pub fn run() -> Result<()> {
                 .into(),
         );
     }
-    if model.history.is_some() && (model.classic || model.context_model.is_some() || auto_hands) {
-        return Err(
-            "--history-model cannot be combined with --classic, --context-model or --auto-hands"
-                .into(),
-        );
+    if model.history.is_some() && (model.classic || model.context_model.is_some()) {
+        return Err("--history-model cannot be combined with --classic or --context-model".into());
+    }
+    if model.learned_repair_budget.is_some() {
+        learned_repair::mode(model.hands.is_some(), !model.relaxed, width)?;
+    }
+    if model.hands.is_some()
+        && (left
+            || model.split.is_some()
+            || model.two_parts
+            || model.repair_staff_overlaps
+            || model.classic
+            || model.context_model.is_some()
+            || auto_hands)
+    {
+        return Err("--hand-model cannot be combined with --left, --split-midi, --two-parts, --repair-staff-overlaps, --classic, --context-model or --auto-hands".into());
     }
     if left && model.split.is_some() {
         return Err("--left and --split-midi are mutually exclusive".into());
@@ -224,6 +287,26 @@ pub fn run() -> Result<()> {
             || midi::is_midi(&args[0]))
     {
         return Err("--repair-staff-overlaps requires staff-based MusicXML/MXL without --left, --split-midi, --two-parts, --auto-hands or --classic".into());
+    }
+    if model.repair_score && (!auto_hands || midi::is_midi(&args[0]) || model.two_parts) {
+        return Err("--repair-score requires single-part MusicXML/MXL --auto-hands".into());
+    }
+    if model.repeat_weight.is_some() && model.hand_candidates.is_none() {
+        return Err("--repeat-hand-weight requires --hand-candidates".into());
+    }
+    if model.candidate_details
+        && (model.hand_candidates.is_none() || !args[1].to_ascii_lowercase().ends_with(".json"))
+    {
+        return Err("--candidate-details requires --hand-candidates and JSON output".into());
+    }
+    if model.finger_scale.is_some() && (!auto_hands || model.history.is_none()) {
+        return Err("--finger-bem-scale requires --auto-hands and --history-model".into());
+    }
+    if model.hand_candidates.is_some() && (!auto_hands || model.history.is_none()) {
+        return Err("--hand-candidates requires --auto-hands and --history-model".into());
+    }
+    if model.release_on_block && (!auto_hands || !midi::is_midi(&args[0]) || adaptive) {
+        return Err("--release-on-block requires MIDI --auto-hands without --adaptive-beam".into());
     }
     if model.repair_midi && !midi::is_midi(&args[0]) {
         return Err("--repair-midi requires MIDI input".into());
@@ -247,13 +330,26 @@ pub fn run() -> Result<()> {
         if auto_hands {
             return Err("--context-model does not support --auto-hands".into());
         }
-        if midi::is_midi(&args[0]) {
-            return Err("--context-model supports MusicXML/MXL input only".into());
+        if model.repair_midi {
+            return Err("--context-model does not support --repair-midi".into());
         }
     }
     if auto_hands {
-        if left || model.split.is_some() || model.classic || midi::is_midi(&args[0]) {
-            return Err("--auto-hands requires MusicXML/MXL input, without --left, --split-midi or --classic".into());
+        if left || model.split.is_some() || model.classic {
+            return Err(
+                "--auto-hands cannot be combined with --left, --split-midi or --classic".into(),
+            );
+        }
+        if midi::is_midi(&args[0]) {
+            return midi::joint(
+                &args[0],
+                &args[1],
+                model,
+                width.unwrap_or(16),
+                reattack,
+                cross_weight.unwrap_or(0),
+                adaptive,
+            );
         }
         let input = mxl::read(&args[0])?;
         if !args[1].to_ascii_lowercase().ends_with(".json") {
@@ -292,9 +388,16 @@ pub fn run() -> Result<()> {
     let input = mxl::read(&args[0])?;
     let mut report = RelaxationReport::default();
     let (output, count) = generate(&input, left, width, model, &mut report)?;
-    mxl::write(&args[1], &output)?;
+    if report.learned_repair.is_some() {
+        mxl::write_atomic(&args[1], &output)?;
+    } else {
+        mxl::write(&args[1], &output)?;
+    }
     if let Some(file) = report_file {
         report.write(file, &args[0], &args[1])?;
+    }
+    if let Some(diagnostic) = report.learned_repair {
+        eprintln!("{}", diagnostic.line());
     }
     println!("指番号を{count}個追加しました → {}", args[1]);
     Ok(())
@@ -360,9 +463,10 @@ fn read_part<'a, 'b>(
     clock: &mut bem::Clock,
     split: Option<i32>,
     mut boundaries: Option<&mut Vec<i32>>,
+    mut repairs: Option<&mut ScoreRepairs>,
 ) -> Result<[Vec<Event<'a, 'b>>; 2]> {
     let mut hands: [Vec<Event>; 2] = [vec![], vec![]];
-    let mut ties = HashMap::<(usize, i32), usize>::new();
+    let mut ties = HashMap::<(usize, i32), (usize, Node)>::new();
     let mut end: i32 = 0;
     let mut divisions = None;
     for measure in part.children().filter(|m| m.has_tag_name("measure")) {
@@ -489,12 +593,30 @@ fn read_part<'a, 'b>(
                 })
             };
             let events = &mut hands[hand];
-            let id = if tie("stop") {
-                let id = ties.remove(&(hand, p)).ok_or("タイの開始音がありません")?;
-                let e = &mut events[id];
-                if e.note.off != on || (fixed.is_some() && e.fixed.is_some() && fixed != e.fixed) {
+            let mut continuation = None;
+            if tie("stop") {
+                let (id, source) = ties.remove(&(hand, p)).ok_or("タイの開始音がありません")?;
+                let e = &events[id];
+                if let Some(report) = repairs.as_deref_mut().filter(|_| e.note.off < on) {
+                    report.gaps.push((e.note.off, on));
+                    for (node, kind) in [(source, "start"), (n, "stop")] {
+                        for mark in node.descendants().filter(|m| {
+                            (m.has_tag_name("tie") || m.has_tag_name("tied"))
+                                && m.attribute("type") == Some(kind)
+                        }) {
+                            report.remove.push(mark.range());
+                        }
+                    }
+                } else if e.note.off != on
+                    || (fixed.is_some() && e.fixed.is_some() && fixed != e.fixed)
+                {
                     return Err("タイの時刻または指番号が一致しません".into());
+                } else {
+                    continuation = Some(id);
                 }
+            }
+            let id = if let Some(id) = continuation {
+                let e = &mut events[id];
                 e.note.off = off;
                 e.fixed = e.fixed.or(fixed);
                 id
@@ -508,7 +630,7 @@ fn read_part<'a, 'b>(
                 });
                 events.len() - 1
             };
-            if tie("start") && ties.insert((hand, p), id).is_some() {
+            if tie("start") && ties.insert((hand, p), (id, n)).is_some() {
                 return Err("タイが重複しています".into());
             }
         }
@@ -523,13 +645,15 @@ fn read_part<'a, 'b>(
 }
 
 // Prefer adding fingering to an existing MusicXML <technical> / <notations>
-fn fingering_edit(
-    note: Node<'_, '_>,
-    input: &str,
-    finger: usize,
-) -> Result<(usize, usize, String)> {
-    let fingering = format!("<fingering>{finger}</fingering>");
-    technical_edit(note, input, &fingering)
+/// Records the hand of a note where the staff does not show it.
+fn hand_mark(hand: usize) -> String {
+    let name = ["right", "left"][hand];
+    format!("<other-technical>bcno-apf:hand={name}</other-technical>")
+}
+
+fn is_hand_mark(node: Node<'_, '_>) -> bool {
+    node.has_tag_name("other-technical")
+        && node.text().is_some_and(|t| t.starts_with("bcno-apf:hand="))
 }
 
 // Rewrite the <staff> element of a note so the output reflects the hand that
@@ -606,6 +730,23 @@ fn extract<'a, 'b>(
     clock: &mut bem::Clock,
     split: Option<i32>,
 ) -> Result<[Vec<Event<'a, 'b>>; 2]> {
+    extract_score(doc, left, clock, split, None)
+}
+
+#[derive(Default)]
+struct ScoreRepairs {
+    gaps: Vec<(i32, i32)>,
+    remove: Vec<std::ops::Range<usize>>,
+    rolls: Vec<i32>,
+}
+
+fn extract_score<'a, 'b>(
+    doc: &'a Document<'b>,
+    left: bool,
+    clock: &mut bem::Clock,
+    split: Option<i32>,
+    repairs: Option<&mut ScoreRepairs>,
+) -> Result<[Vec<Event<'a, 'b>>; 2]> {
     if doc
         .descendants()
         .any(|n| n.is_element() && n.tag_name().namespace().is_some())
@@ -621,7 +762,7 @@ fn extract<'a, 'b>(
     if parts.next().is_some() {
         return Err("ピアノ1パートのみを指定してください".into());
     }
-    let mut hands = read_part(part, left, clock, split, None)?;
+    let mut hands = read_part(part, left, clock, split, None, repairs)?;
     if hands.iter().all(Vec::is_empty) {
         return Err("音符がありません".into());
     }
@@ -665,7 +806,7 @@ fn extract_two<'a, 'b>(
             ..Default::default()
         };
         let mut boundaries = Vec::new();
-        let mut hands = read_part(part, i == 1, &mut local, None, Some(&mut boundaries))?;
+        let mut hands = read_part(part, i == 1, &mut local, None, Some(&mut boundaries), None)?;
         if let Some(expected) = &expected_boundaries {
             if expected != &boundaries {
                 return Err("two-part measure boundaries must match".into());
@@ -769,10 +910,20 @@ struct Model {
     repair_staff_overlaps: bool,
     // Fall back to penalized fingerings where the hard limits allow none.
     relaxed: bool,
+    // Learned hand of each note, instead of the staff or a fixed key.
+    hands: Option<bem::hands::Hands>,
+    // Explicit opt-in; never use a hidden fallback in the ordinary inference path.
+    learned_repair_budget: Option<u64>,
     // Learned finger-history costs added to BEM-1.
     history: Option<&'static bem::history::Learned>,
     // Opt-in: normalize common malformed MIDI (#181). Default rejects it.
     repair_midi: bool,
+    release_on_block: bool,
+    hand_candidates: Option<usize>,
+    candidate_details: bool,
+    repeat_weight: Option<i64>,
+    repair_score: bool,
+    finger_scale: Option<i64>,
 }
 // A fixed staff split can put two voices of one staff in the same hand. If
 // their intervals overlap beyond the playable span, move the later voice to
@@ -897,6 +1048,91 @@ fn repair_fixed_staff_overlaps(hands: &mut [Vec<Event<'_, '_>>; 2]) -> usize {
         return 0;
     }
     repair_hand(0, hands) + repair_hand(1, hands)
+}
+
+/// Whether the learned model gives each note to the left hand. Notes of one key
+/// struck at once are one attack and stay together.
+fn learned_hands(
+    notes: &[Note],
+    model: &bem::hands::Hands,
+    clock: &bem::Clock,
+) -> Result<Vec<bool>> {
+    let mut order: Vec<_> = (0..notes.len()).collect();
+    order.sort_by_key(|&i| (notes[i].on, notes[i].p));
+    let mut attacks: Vec<Note> = Vec::new();
+    let mut place = vec![0; notes.len()];
+    for i in order {
+        let n = notes[i];
+        match attacks.last_mut().filter(|a| (a.on, a.p) == (n.on, n.p)) {
+            Some(a) => a.off = a.off.max(n.off),
+            None => attacks.push(n),
+        }
+        place[i] = attacks.len() - 1;
+    }
+    let left = model.assign(&attacks, clock)?;
+    Ok(place.into_iter().map(|j| left[j]).collect())
+}
+
+/// Replace the hands read from the staves by those of the learned model.
+fn reassign(
+    hands: &mut [Vec<Event<'_, '_>>; 2],
+    model: &bem::hands::Hands,
+    clock: &bem::Clock,
+) -> Result<()> {
+    let mut events: Vec<_> = std::mem::take(&mut hands[0]);
+    events.extend(std::mem::take(&mut hands[1]).into_iter().map(|mut e| {
+        e.note.p = 124 - e.note.p;
+        e
+    }));
+    let notes: Vec<_> = events.iter().map(|e| e.note).collect();
+    for (mut event, left) in events.into_iter().zip(learned_hands(&notes, model, clock)?) {
+        if left {
+            event.note.p = 124 - event.note.p;
+        }
+        hands[usize::from(left)].push(event);
+    }
+    for events in hands {
+        events.sort_by_key(|e| (e.note.on, e.note.p));
+    }
+    Ok(())
+}
+
+// Derive source IDs before hand reassignment; a staff is not a hand lock.
+// Preserve alias identity and digit pins for the existing edit/scatter path.
+fn reassign_with_repair(
+    hands: &mut [Vec<Event<'_, '_>>; 2],
+    model: &bem::hands::Hands,
+    history: Option<&bem::history::Learned>,
+    clock: &bem::Clock,
+    weights: bem::Features,
+    transitions: u64,
+) -> Result<([Vec<usize>; 2], learned_repair::Diagnostic)> {
+    let mut events = std::mem::take(&mut hands[0]);
+    events.extend(std::mem::take(&mut hands[1]).into_iter().map(|mut e| {
+        e.note.p = 124 - e.note.p;
+        e
+    }));
+    let inputs = events.iter().map(|e| learned_repair::Input {
+        note: e.note, pin: e.fixed,
+    }).collect::<Vec<_>>();
+    let (choices, diagnostic) = learned_repair::solve(
+        &inputs, model, history, clock, weights, transitions,
+    )?;
+    if choices.len() != events.len() { return Err("hand repair event count mismatch".into()); }
+    let mut groups = [Vec::new(), Vec::new()];
+    for (mut event, choice) in events.into_iter().zip(choices) {
+        if choice.left { event.note.p = 124 - event.note.p; }
+        groups[usize::from(choice.left)].push((event, choice.finger));
+    }
+    let mut fingers = [Vec::new(), Vec::new()];
+    for (hand, group) in groups.iter_mut().enumerate() {
+        group.sort_by_key(|(e, _)| (e.note.on, e.note.p));
+        for (event, finger) in group.drain(..) {
+            hands[hand].push(event);
+            fingers[hand].push(finger);
+        }
+    }
+    Ok((fingers, diagnostic))
 }
 
 // Collapse only simultaneous attacks on the same key within one assigned hand.
@@ -1082,6 +1318,7 @@ struct RelaxationReport {
     divisions: i32,
     released: Vec<String>,
     stretched: Vec<String>,
+    learned_repair: Option<learned_repair::Diagnostic>,
 }
 impl RelaxationReport {
     fn add(&mut self, hand: usize, notes: &[Note], path: &[usize], relaxed: &[bem::Relaxed]) {
@@ -1206,11 +1443,33 @@ fn generate(
     // MusicXML without an explicit divisions element defaults to 1 quarter note/unit.
     clock.divisions = clock.divisions.max(1);
     report.divisions = clock.divisions;
+    if model.learned_repair_budget.is_some() {
+        learned_repair::mode(model.hands.is_some(), !model.relaxed, width)?;
+    }
+    let mut repaired_fingers = None;
+    if let Some(learned) = &model.hands {
+        if doc.descendants().any(is_hand_mark) {
+            return Err("existing BCNO hand metadata: use original score".into());
+        }
+        if let Some(budget) = model.learned_repair_budget {
+            let (fingers, diagnostic) = reassign_with_repair(
+                &mut hands, learned, model.history, &clock,
+                model.weights.unwrap_or(bem::DEFAULT), budget,
+            )?;
+            repaired_fingers = Some(fingers);
+            report.learned_repair = Some(diagnostic);
+        } else {
+            reassign(&mut hands, learned, &clock)?;
+        }
+    }
     let mut edits = Vec::new();
     let mut fingering_count = 0usize;
+    let parts = [normalize_attacks(&hands[0])?, normalize_attacks(&hands[1])?];
     for (hand, events) in hands.iter().enumerate() {
-        let (notes, fixed, mapping) = normalize_attacks(events)?;
-        let path = if model.classic {
+        let (notes, fixed, mapping) = &parts[hand];
+        let path = if let Some(fingers) = &repaired_fingers {
+            Some(learned_repair::normalized_path(notes.len(), mapping, &fingers[hand])?)
+        } else if model.classic {
             super::search(&notes, width, Some(&fixed))
                 .filter(|s| super::check(&notes, &s.path, true) == Some(s.cost))
                 .map(|s| s.path)
@@ -1234,7 +1493,7 @@ fn generate(
                 width,
                 model.weights.unwrap_or(bem::DEFAULT),
                 model.relaxed,
-                model.history,
+                model.history.map(|h| (h, &parts[1 - hand].0[..])),
             )
             .map(|s| {
                 report.add(hand, &notes, &s.path, &s.relaxed);
@@ -1253,8 +1512,12 @@ fn generate(
                 ["右手", "左手"][hand]
             )
         })?;
+        let mark = match model.hands {
+            Some(_) => hand_mark(hand),
+            None => String::new(),
+        };
         for (e, index) in events.iter().zip(mapping) {
-            let f = path[index];
+            let f = path[*index];
             if let Some(pin) = e.fixed {
                 if pin != f {
                     return Err("指定された指番号と一致しません".into());
@@ -1266,10 +1529,14 @@ fn generate(
                     if e.moved {
                         edits.push(staff_edit(e.xml, input, hand + 1)?);
                     }
+                    if !mark.is_empty() {
+                        edits.push(technical_edit(e.xml, input, &mark)?);
+                    }
                     continue;
                 }
             }
-            edits.push(fingering_edit(e.xml, input, f + 1)?);
+            let fingering = format!("<fingering>{}</fingering>{mark}", f + 1);
+            edits.push(technical_edit(e.xml, input, &fingering)?);
             fingering_count += 1;
             if e.moved {
                 edits.push(staff_edit(e.xml, input, hand + 1)?);
@@ -1365,6 +1632,11 @@ fn load_history(file: &str) -> Result<&'static bem::history::Learned> {
         .ok_or_else(|| format!("{file}: invalid history model"))?;
     // One model per process, kept until exit.
     Ok(Box::leak(Box::new(model)))
+}
+
+fn load_hands(file: &str) -> Result<bem::hands::Hands> {
+    let text = read_model(file, bem::history::MAX_BYTES)?;
+    bem::hands::Hands::decode(&text).ok_or_else(|| format!("{file}: invalid hand model"))
 }
 
 // Bounds training time; memory is bounded by the largest single score.
@@ -1812,6 +2084,79 @@ mod tests {
             .collect()
     }
     #[test]
+    fn learned_repair_keeps_existing_score_and_marks_for_strict_baseline() {
+        // This is the exact existing tie/second-voice fixture. Its ordinary
+        // all-right strict assignment is feasible (unlike SCORE).
+        let xml = tied_voice_fixture();
+        let hm = || learned_repair::test_model();
+        // Preserve the original negative observation: this existing fixture
+        // cannot be solved with the ordinary all-right strict assignment.
+        assert!(generate_quiet(SCORE, false, None, Model {
+            hands: Some(hm()), relaxed: false, ..Default::default()
+        }).is_err());
+        assert!(generate_quiet(SCORE, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(1), relaxed: false,
+            ..Default::default()
+        }).is_err());
+        let original = generate_quiet(&xml, false, None, Model {
+            hands: Some(hm()), relaxed: false, ..Default::default()
+        }).unwrap();
+        let mut report = RelaxationReport::default();
+        let repaired = generate(&xml, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(1_000_000), relaxed: false,
+            ..Default::default()
+        }, &mut report).unwrap();
+        assert_eq!(original, repaired);
+        assert!(report.learned_repair.unwrap().line().contains(r#""status":"preserved""#));
+        assert!(report.is_empty());
+        assert!(generate_quiet(&xml, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(1), relaxed: false,
+            ..Default::default()
+        }).is_err());
+        assert!(generate_quiet(&repaired.0, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(1_000_000), relaxed: false,
+            ..Default::default()
+        }).is_err(), "existing learned hand markers must not be silently reused");
+    }
+    #[test]
+    fn learned_repair_changes_only_metadata_on_existing_tie_fixture() {
+        // Reuse the existing fixture unchanged except fixed fingering metadata:
+        // the held first attack and later attack are pinned to the same finger.
+        let metadata = "<notations><technical><fingering>1</fingering></technical></notations>";
+        let mut xml = tied_voice_fixture();
+        let start = xml.find(r#"<tie type="start"/>"#).unwrap() + r#"<tie type="start"/>"#.len();
+        xml.insert_str(start, metadata);
+        let end = xml.rfind("</note>").unwrap();
+        xml.insert_str(end, metadata);
+        let hm = || learned_repair::test_model();
+        assert!(generate_quiet(&xml, false, None, Model {
+            hands: Some(hm()), relaxed: false, ..Default::default()
+        }).is_err());
+        let mut report = RelaxationReport::default();
+        let (out, count) = generate(&xml, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(1_000_000), relaxed: false,
+            ..Default::default()
+        }, &mut report).unwrap();
+        assert_eq!(count, 0); // both original finger pins are retained
+        assert!(report.learned_repair.unwrap().line().contains(r#""status":"repaired_optimal""#));
+        assert!(report.is_empty());
+        assert_eq!(marks(&out), "11");
+        assert_eq!(out.matches("bcno-apf:hand=left").count(), 1);
+        assert_eq!(out.matches("bcno-apf:hand=right").count(), 1);
+        // Only hand markers may differ because both fingers were already set.
+        assert_eq!(out.replace(&hand_mark(0), "").replace(&hand_mark(1), ""), xml);
+        let exact = report.learned_repair.unwrap().used_transitions();
+        let exact_result = generate_quiet(&xml, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(exact), relaxed: false,
+            ..Default::default()
+        }).unwrap();
+        assert_eq!(exact_result, (out, count));
+        assert!(generate_quiet(&xml, false, None, Model {
+            hands: Some(hm()), learned_repair_budget: Some(exact - 1), relaxed: false,
+            ..Default::default()
+        }).is_err());
+    }
+    #[test]
     fn scale_and_chord() {
         let (xml, count) = annotate(SCORE, false, None).unwrap();
         assert_eq!(count, 11);
@@ -1856,15 +2201,18 @@ mod tests {
         assert_eq!(marks(&out), "54");
         assert!(out.contains("</notations><lyric>"));
     }
-    #[test]
-    fn tie_across_bar_and_second_voice() {
-        let xml = simple(
+    fn tied_voice_fixture() -> String {
+        simple(
             &(note("C", r#"<tie type="start"/>"#)
                 + "</measure><measure>"
                 + &note("C", r#"<tie type="stop"/>"#)
                 + "<backup><duration>1</duration></backup>"
                 + &note("E", "")),
-        );
+        )
+    }
+    #[test]
+    fn tie_across_bar_and_second_voice() {
+        let xml = tied_voice_fixture();
         let (out, count) = annotate(&xml, false, None).unwrap();
         assert_eq!(count, 2);
         assert_eq!(marks(&out), "13");
@@ -2131,6 +2479,55 @@ fn joint_normalization_contract() {
 fn joint_json(input: &str, model: Model, width: usize, reattack: bool) -> Result<String> {
     joint_output(input, model, width, reattack, false, 0, false)
 }
+// A notated roll is one MusicXML chord. Only its physical realization is
+// staggered. Scope the mark to its chord, not other voices at the same tick.
+fn roll_chords(
+    nodes: &[Node],
+    notes: &mut [Note],
+    divisions: i32,
+    report: &mut ScoreRepairs,
+) -> Result<()> {
+    let mut ids: Vec<_> = (0..nodes.len()).collect();
+    ids.sort_by_key(|&i| nodes[i].range().start);
+    let mut start = 0;
+    while start < ids.len() {
+        let mut end = start + 1;
+        while end < ids.len()
+            && child(nodes[ids[end]], "chord").is_some()
+            && notes[ids[start]].on == notes[ids[end]].on
+        {
+            end += 1;
+        }
+        let group = &mut ids[start..end];
+        if group.len() > 1 {
+            if let Some(mark) = group
+                .iter()
+                .flat_map(|&i| nodes[i].descendants())
+                .find(|m| m.has_tag_name("arpeggiate"))
+            {
+                group.sort_by_key(|&i| notes[i].p);
+                if mark.attribute("direction") == Some("down") {
+                    group.reverse();
+                }
+                let on = notes[group[0]].on;
+                let step = (divisions / 24).max(1);
+                for (pos, &i) in group.iter().enumerate() {
+                    notes[i].on = on
+                        .checked_add(step.checked_mul(pos as i32).ok_or("arpeggio overflow")?)
+                        .filter(|t| *t < notes[i].off)
+                        .ok_or("arpeggio longer than note")?;
+                    if pos + 1 < group.len() {
+                        notes[i].off = notes[i].off.min(notes[i].on.saturating_add(step));
+                    }
+                }
+                report.rolls.push(on);
+            }
+        }
+        start = end;
+    }
+    Ok(())
+}
+
 fn joint_output(
     input: &str,
     model: Model,
@@ -2145,10 +2542,17 @@ fn joint_output(
         override_bpm: model.bpm,
         ..Default::default()
     };
+    let mut repairs = ScoreRepairs::default();
     let hands = if model.two_parts {
         extract_two(&doc, &mut clock)?
     } else {
-        extract(&doc, false, &mut clock, None)?
+        extract_score(
+            &doc,
+            false,
+            &mut clock,
+            None,
+            model.repair_score.then_some(&mut repairs),
+        )?
     };
     let mut notes = vec![];
     let mut pins = vec![];
@@ -2166,50 +2570,66 @@ fn joint_output(
             nodes.push(e.xml);
         }
     }
-    let (physical, fixed, map) = normalize_joint(&notes, &pins, reattack)?;
-    bem::joint::preflight_attacks(
-        &physical,
-        &fixed,
-        &clock,
-        model.weights.unwrap_or(bem::DEFAULT),
-    )
-    .map_err(|e| format!("joint preflight: {e:?}"))?;
-    let widths = if adaptive {
-        vec![16, 32, 64, 128]
-    } else {
-        vec![width]
-    };
-    let mut attempts = vec![];
-    let mut result = None;
-    for w in widths {
-        attempts.push(w);
-        match bem::joint::joint_beam_cross(
-            &physical,
-            &fixed,
-            &clock,
-            model.weights.unwrap_or(bem::DEFAULT),
-            w,
-            if adaptive { 5_000_000 } else { 20_000_000 },
-            cross_weight,
-        ) {
-            Ok((cost, path)) => {
-                result = Some((cost, path, w));
-                break;
-            }
-            Err(bem::joint::Failure::BeamExhausted { .. }) if adaptive && w < 128 => continue,
-            Err(e) => return Err(format!("joint search: {e:?}; attempted beams {attempts:?}")),
-        }
+    let mut played = None;
+    if model.repair_score {
+        let mut adjusted = notes.clone();
+        roll_chords(&nodes, &mut adjusted, clock.divisions, &mut repairs)?;
+        played = Some(adjusted);
     }
-    let (cost, path, width) = result.ok_or("joint search exhausted")?;
+    let JointPlan {
+        physical,
+        map,
+        path,
+        mut fields,
+        details,
+    } = solve_joint(
+        played.as_deref().unwrap_or(&notes),
+        &pins,
+        &clock,
+        &model,
+        width,
+        reattack,
+        cross_weight,
+        adaptive,
+    )?;
+    let counts = format!(
+        r#""split_ties":{},"rolled_chords":{}"#,
+        repairs.gaps.len(),
+        repairs.rolls.len()
+    );
+    if model.repair_score {
+        let gaps = repairs
+            .gaps
+            .iter()
+            .map(|&(off, on)| format!("[{off},{on}]"))
+            .collect::<Vec<_>>()
+            .join(",");
+        fields.push_str(&format!(
+            r#","score_repairs":{{{counts},"tie_gaps":[{gaps}],"roll_ticks":{:?}}}"#,
+            repairs.rolls
+        ));
+        eprintln!("score repairs: {counts}");
+    }
     if xml_output {
         let mut edits = vec![];
+        if !repairs.remove.is_empty() || !repairs.rolls.is_empty() {
+            let pos = doc.root_element().range().start;
+            edits.push((
+                pos,
+                pos,
+                format!("<!-- bcno-apf-score-repairs {counts} -->"),
+            ));
+            edits.extend(
+                repairs
+                    .remove
+                    .into_iter()
+                    .map(|r| (r.start, r.end, String::new())),
+            );
+        }
         for (i, &j) in map.iter().enumerate() {
             let (h, f) = path[j];
             let node = nodes[i];
-            if node.descendants().any(|v| {
-                v.has_tag_name("other-technical")
-                    && v.text().is_some_and(|t| t.starts_with("bcno-apf:hand="))
-            }) {
+            if node.descendants().any(is_hand_mark) {
                 return Err("existing BCNO hand metadata: use original score".into());
             }
             let has_finger = node.descendants().any(|v| {
@@ -2221,10 +2641,7 @@ fn joint_output(
             } else {
                 format!("<fingering>{}</fingering>", f + 1)
             };
-            let content = format!(
-                "{finger}<other-technical>bcno-apf:hand={}</other-technical>",
-                ["right", "left"][h]
-            );
+            let content = finger + &hand_mark(h);
             edits.push(technical_edit(node, input, &content)?);
         }
         edits.sort_unstable_by_key(|e| e.0);
@@ -2246,19 +2663,208 @@ fn joint_output(
     for (i, &j) in map.iter().enumerate() {
         let (h, f) = path[j];
         let n = notes[i];
-        rows.push((offsets[i],format!(r#"{{"xml_byte_offset":{},"pitch":{},"onset_tick":{},"end_tick":{},"physical_end_tick":{},"hand":"{}","finger":{}}}"#,offsets[i],n.p,n.on,n.off,physical[j].off,["right","left"][h],f+1)));
+        let mut extra = candidate_field(&details, j);
+        if model.repair_score {
+            extra.push_str(&format!(r#","physical_onset_tick":{}"#, physical[j].on));
+        }
+        rows.push((offsets[i],format!(r#"{{"xml_byte_offset":{},"pitch":{},"onset_tick":{},"end_tick":{},"physical_end_tick":{},"hand":"{}","finger":{}{}}}"#,offsets[i],n.p,n.on,n.off,physical[j].off,["right","left"][h],f+1,extra)));
     }
     rows.sort_by_key(|r| r.0);
-    Ok(format!(
-        r#"{{"schema":"joint-attack-v1","status":"feasible","beam":{},"attempted_beams":{:?},"reattack":{},"cost":{},"cross_weight":{},"base_bem_cost":{},"divisions":{},"default_bpm":120,"override_bpm":{},"tempo_changes":[{}],"weights":{:?},"physical_attacks":{},"inverted_key_pairs":{},"notes":[{}]}}"#,
+    let rows = rows.into_iter().map(|r| r.1).collect::<Vec<_>>().join(",");
+    Ok(format!(r#"{{{fields},"notes":[{rows}]}}"#))
+}
+
+struct JointPlan {
+    physical: Vec<Note>,
+    map: Vec<usize>,
+    path: Vec<(usize, usize)>,
+    fields: String,
+    details: CandidateDetails,
+}
+
+#[derive(Default)]
+struct CandidateDetails {
+    primary: Vec<Vec<i8>>,
+    alternatives: Vec<Vec<i8>>,
+}
+
+fn candidate_field(details: &CandidateDetails, j: usize) -> String {
+    if details.primary.is_empty() {
+        return String::new();
+    }
+    let fingers: Vec<_> = details.primary.iter().map(|path| path[j]).collect();
+    let mut fields = format!(r#","candidate_fingers":{fingers:?}"#);
+    if !details.alternatives.is_empty() {
+        let alt: Vec<_> = details.alternatives.iter().map(|path| path[j]).collect();
+        fields.push_str(&format!(r#","alternative_fingers":{alt:?}"#));
+    }
+    fields
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_joint(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &bem::Clock,
+    model: &Model,
+    width: usize,
+    reattack: bool,
+    cross_weight: i64,
+    adaptive: bool,
+) -> Result<JointPlan> {
+    let (mut physical, fixed, map) = normalize_joint(notes, pins, reattack)?;
+    bem::joint::preflight_attacks(
+        &physical,
+        &fixed,
+        clock,
+        model.weights.unwrap_or(bem::DEFAULT),
+    )
+    .map_err(|e| format!("joint preflight: {e:?}"))?;
+    let mut releases = Vec::new();
+    let widths = if model.release_on_block {
+        vec![width, width]
+    } else if adaptive {
+        vec![16, 32, 64, 128]
+    } else {
+        vec![width]
+    };
+    let mut attempts = vec![];
+    let mut result = None;
+    for w in widths {
+        attempts.push(w);
+        match bem::joint::joint_candidates(
+            &physical,
+            &fixed,
+            clock,
+            model.weights.unwrap_or(bem::DEFAULT),
+            w,
+            if adaptive {
+                5_000_000
+            } else if model.release_on_block {
+                10_000_000
+            } else {
+                20_000_000
+            },
+            cross_weight,
+            model.hand_candidates.unwrap_or(1),
+        ) {
+            Ok(paths) => {
+                result = Some((paths, w));
+                break;
+            }
+            Err(e @ bem::joint::Failure::BeamExhausted { tick, .. })
+                if model.release_on_block && attempts.len() == 1 =>
+            {
+                // Only retry a blocked attack, never a resource or validation failure.
+                for n in &mut physical {
+                    if n.on < tick && tick < n.off {
+                        releases.push(format!(r#"{{"pitch":{},"onset_tick":{},"previous_end_tick":{},"release_tick":{tick}}}"#,n.p,n.on,n.off));
+                        n.off = tick;
+                    }
+                }
+                if releases.is_empty() {
+                    return Err(format!("joint search: {e:?}; attempted beams {attempts:?}"));
+                }
+            }
+            Err(bem::joint::Failure::BeamExhausted { .. }) if adaptive && w < 128 => continue,
+            Err(e) => return Err(format!("joint search: {e:?}; attempted beams {attempts:?}")),
+        }
+    }
+    let (paths, width) = result.ok_or("joint search exhausted")?;
+    let mut fields = String::new();
+    let mut scores = Vec::new();
+    let mut details = CandidateDetails::default();
+    let mut switches = Vec::new();
+    let mut best = None;
+    for (rank, (seed_cost, mut path)) in paths.into_iter().enumerate() {
+        let inversions =
+            bem::joint::inverted_pairs(&physical, &path).ok_or("invalid joint diagnostic")?;
+        let penalty = cross_weight * inversions as i64;
+        let (base, total) = if let Some(learned) = model.history {
+            let alternative = if model.candidate_details
+                && matches!(learned, bem::history::Learned::Recurrent(_))
+            {
+                details.alternatives.push(vec![0; path.len()]);
+                details.alternatives.last_mut().map(Vec::as_mut_slice)
+            } else {
+                None
+            };
+            bem::joint::refinger(
+                &physical,
+                &fixed,
+                &mut path,
+                clock,
+                model.weights.unwrap_or(bem::DEFAULT),
+                learned,
+                model.finger_scale.unwrap_or(bem::history::WEIGHT_FACTOR),
+                alternative,
+            )?
+        } else {
+            (seed_cost - penalty, 0)
+        };
+        if model.candidate_details {
+            details.primary.push(
+                path.iter()
+                    .map(|&(h, f)| (f as i8 + 1) * if h == 0 { 1 } else { -1 })
+                    .collect(),
+            );
+        }
+        // The per-hand learned solve includes scaled BEM but no inter-hand penalty.
+        // normalize_joint orders physical attacks by key, then onset.
+        let mut repeat_cost = 0;
+        if let Some(weight) = model.repeat_weight {
+            let count = physical
+                .windows(2)
+                .enumerate()
+                .filter(|(i, w)| {
+                    w[0].p == w[1].p
+                        && i64::from(w[1].on - w[0].off) <= 4 * i64::from(clock.divisions)
+                        && path[*i].0 != path[*i + 1].0
+                })
+                .count();
+            switches.push(count);
+            repeat_cost = weight * count as i64;
+        }
+        let score = total + penalty * bem::history::WEIGHT_FACTOR + repeat_cost;
+        if scores.iter().all(|&previous| score < previous) {
+            best = Some((path, seed_cost, base, total, rank, inversions, penalty));
+        }
+        scores.push(score);
+    }
+    let (path, seed_cost, base, total, rank, inversions, penalty) =
+        best.ok_or("empty joint beam")?;
+    if model.history.is_some() {
+        fields = format!(r#""assignment_cost":{seed_cost},"refingering_cost":{total},"#);
+    }
+    if let Some(weight) = model.repeat_weight {
+        fields.push_str(&format!(
+            r#""repeat_hand_weight":{weight},"repeat_hand_switches":{switches:?},"#
+        ));
+    }
+    if let Some(scale) = model.finger_scale {
+        fields.push_str(&format!(r#""finger_bem_scale":{scale},"#));
+    }
+    if let Some(limit) = model.hand_candidates {
+        fields.push_str(&format!(r#""hand_candidate_limit":{limit},"hand_candidate_scores":{scores:?},"selected_hand_candidate":{},"#,rank+1));
+    }
+    if model.release_on_block {
+        if !releases.is_empty() {
+            eprintln!(
+                "注意: 自動割り当ての再試行で{}音を早めに離しました",
+                releases.len()
+            );
+        }
+        fields.push_str(&format!(r#""early_releases":[{}],"#, releases.join(",")));
+    }
+    let cost = base + penalty;
+    fields.push_str(&format!(
+        r#""schema":"joint-attack-v1","status":"feasible","beam":{},"attempted_beams":{:?},"reattack":{},"cost":{},"cross_weight":{},"base_bem_cost":{},"divisions":{},"default_bpm":120,"override_bpm":{},"tempo_changes":[{}],"weights":{:?},"physical_attacks":{},"inverted_key_pairs":{}"#,
         width,
         attempts,
         reattack,
         cost,
         cross_weight,
-        cost - cross_weight
-            * bem::joint::inverted_pairs(&physical, &path).ok_or("invalid joint diagnostic")?
-                as i64,
+        base,
         clock.divisions,
         clock
             .override_bpm
@@ -2271,10 +2877,71 @@ fn joint_output(
             .join(","),
         model.weights.unwrap_or(bem::DEFAULT),
         physical.len(),
-        bem::joint::inverted_pairs(&physical, &path).ok_or("invalid joint diagnostic")?,
-        rows.into_iter().map(|r| r.1).collect::<Vec<_>>().join(",")
-    ))
+        inversions,
+    ));
+    Ok(JointPlan {
+        physical,
+        map,
+        path,
+        fields,
+        details,
+    })
 }
+#[test]
+fn repair_gapped_tie_only_when_requested() {
+    let xml = r#"<score-partwise><part><measure><attributes><divisions>4</divisions></attributes>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><tie type="start"/><notations><tied type="start"/></notations></note>
+    <forward><duration>2</duration></forward>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><tie type="stop"/><notations><tied type="stop"/></notations></note>
+    </measure></part></score-partwise>"#;
+    let repair = || Model {
+        repair_score: true,
+        ..Default::default()
+    };
+    assert!(joint_json(xml, Model::default(), 16, false).is_err());
+    let json = joint_json(xml, repair(), 16, false).unwrap();
+    assert!(json.contains(r#""tie_gaps":[[4,6]]"#));
+    let out = joint_output(xml, repair(), 16, false, true, 0, false).unwrap();
+    assert!(!out.contains("<tie"));
+    assert_eq!(out.matches("<fingering>").count(), 2);
+    let contiguous = xml.replace("<forward><duration>2</duration></forward>", "");
+    let out = joint_output(&contiguous, repair(), 16, false, true, 0, false).unwrap();
+    assert_eq!(out.matches("<tie").count(), 4);
+    assert_eq!(out.matches("<fingering>").count(), 1);
+}
+
+#[test]
+fn repair_only_marked_arpeggios() {
+    let xml = r#"<score-partwise><part><measure><attributes><divisions>24</divisions></attributes>
+    <note><pitch><step>C</step><octave>2</octave></pitch><duration>24</duration><notations><arpeggiate direction="down"/></notations></note>
+    <note><chord/><pitch><step>C</step><octave>4</octave></pitch><duration>24</duration></note>
+    <note><chord/><pitch><step>C</step><octave>6</octave></pitch><duration>24</duration></note>
+    </measure></part></score-partwise>"#;
+    let repair = || Model {
+        repair_score: true,
+        ..Default::default()
+    };
+    assert!(joint_json(xml, Model::default(), 16, false).is_err());
+    assert!(joint_json(
+        &xml.replace(r#"<arpeggiate direction="down"/>"#, ""),
+        repair(),
+        16,
+        false
+    )
+    .is_err());
+    let out = joint_json(xml, repair(), 16, false).unwrap();
+    assert!(out.contains(r#""roll_ticks":[0]"#));
+    let times = out
+        .split(r#""physical_onset_tick":"#)
+        .skip(1)
+        .map(|s| s.as_bytes()[0])
+        .collect::<Vec<_>>();
+    assert_eq!(times, b"210");
+    let marked = joint_output(xml, repair(), 16, false, true, 0, false).unwrap();
+    assert_eq!(marked.matches("<duration>24</duration>").count(), 3);
+    assert!(marked.contains("arpeggiate"));
+}
+
 #[test]
 fn joint_json_wide_chord() {
     let xml = r#"<score-partwise><part><measure><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>1</octave></pitch><duration>4</duration></note><note><chord/><pitch><step>D</step><octave>5</octave></pitch><duration>4</duration></note></measure></part></score-partwise>"#;

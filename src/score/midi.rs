@@ -225,23 +225,7 @@ fn parse(bytes: &[u8], repair: bool) -> Result<(Vec<Event>, bem::Clock, Repairs)
     Ok((events, clock, repairs))
 }
 
-pub(super) fn run(
-    input: &str,
-    output: &str,
-    left: bool,
-    width: Option<usize>,
-    model: Model,
-    report_file: Option<&String>,
-) -> Result<()> {
-    if !output.to_ascii_lowercase().ends_with(".json") {
-        return Err("MIDI output must be JSON".into());
-    }
-    if !left && model.split.is_none() {
-        return Err("MIDI requires --left or --split-midi N".into());
-    }
-    if model.classic {
-        return Err("MIDI supports BEM only".into());
-    }
+fn read_events(input: &str, model: &Model) -> Result<(Vec<Event>, bem::Clock, Repairs)> {
     use std::io::Read;
     let mut bytes = vec![];
     fs::File::open(input)
@@ -254,16 +238,158 @@ pub(super) fn run(
     }
     let (events, mut clock, repairs) = parse(&bytes, model.repair_midi)?;
     clock.override_bpm = model.bpm;
+    Ok((events, clock, repairs))
+}
+
+pub(super) fn joint(
+    input: &str,
+    output: &str,
+    model: Model,
+    width: usize,
+    reattack: bool,
+    cross_weight: i64,
+    adaptive: bool,
+) -> Result<()> {
+    if !output.to_ascii_lowercase().ends_with(".json") {
+        return Err("MIDI output must be JSON".into());
+    }
+    let (events, clock, repairs) = read_events(input, &model)?;
+    let notes: Vec<_> = events.iter().map(|e| e.note).collect();
+    let JointPlan {
+        physical,
+        map,
+        path,
+        fields,
+        details,
+    } = solve_joint(
+        &notes,
+        &vec![None; notes.len()],
+        &clock,
+        &model,
+        width,
+        reattack,
+        cross_weight,
+        adaptive,
+    )?;
+    let rows = events.iter().zip(map).map(|(e,j)| {
+        let (h,f)=path[j];
+        format!(r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"physical_end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}{}}}"#,
+            e.note.p,e.note.on,e.note.off,physical[j].off,e.track,e.channel,e.velocity,["right","left"][h],f+1,candidate_field(&details,j))
+    }).collect::<Vec<_>>().join(",");
+    let repair = if model.repair_midi {
+        format!(r#""midi_repairs":{},"#, repairs.json())
+    } else {
+        String::new()
+    };
+    let json = format!(
+        r#"{{{fields},"ppqn":{},{repair}"notes":[{rows}]}}"#,
+        clock.divisions
+    );
+    write_new_atomic(output, json.as_bytes())
+}
+
+// Keep one shared MIDI output representation for old and opt-in inference.
+fn fingering_row(e: &Event, left: bool, finger: usize) -> (i32, i32, usize, u8, String) {
+    (e.note.on,e.note.p,e.track,e.channel,format!(
+        r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}}}"#,
+        e.note.p,e.note.on,e.note.off,e.track,e.channel,e.velocity,if left{"left"}else{"right"},finger+1))
+}
+
+pub(super) fn run(
+    input: &str,
+    output: &str,
+    left: bool,
+    width: Option<usize>,
+    model: Model,
+    report_file: Option<&String>,
+) -> Result<()> {
+    if !output.to_ascii_lowercase().ends_with(".json") {
+        return Err("MIDI output must be JSON".into());
+    }
+    if !left && model.split.is_none() && model.hands.is_none() {
+        return Err(
+            "MIDI requires --left, --split-midi N, --hand-model FILE or --auto-hands".into(),
+        );
+    }
+    if model.classic {
+        return Err("MIDI supports BEM only".into());
+    }
+    let (events, clock, repairs) = read_events(input, &model)?;
+    if model.context_model.is_some() {
+        // Contextual MIDI inference uses the same tempo range as MusicXML.
+        if clock
+            .changes
+            .values()
+            .any(|bpm| !(1.0..=1000.0).contains(bpm))
+        {
+            return Err("context MIDI tempo outside 1..1000 BPM".into());
+        }
+        // Strict SMF pairing is per track/channel. Reject overlapping copies
+        // of the same physical key across them instead of silently collapsing
+        // or shortening events before contextual inference.
+        let mut ends = BTreeMap::new();
+        for e in &events {
+            if ends
+                .insert(e.note.p, e.note.off)
+                .is_some_and(|end| end > e.note.on)
+            {
+                return Err("context MIDI overlapping copies of the same key".into());
+            }
+        }
+    }
+    if let Some(budget) = model.learned_repair_budget {
+        super::learned_repair::mode(model.hands.is_some(), !model.relaxed, width)?;
+        if report_file.is_some() {
+            return Err("learned-hand repair does not support a relaxation report".into());
+        }
+        let learned = model.hands.as_ref().ok_or("missing hand model")?;
+        let inputs = events.iter().map(|e| super::learned_repair::Input {
+            note: e.note, pin: None,
+        }).collect::<Vec<_>>();
+        super::learned_repair::validate_midi(&inputs)?;
+        let (choices, diagnostic) = super::learned_repair::solve(
+            &inputs, learned, model.history, &clock,
+            model.weights.unwrap_or(bem::DEFAULT), budget,
+        )?;
+        if choices.len() != events.len() {
+            return Err("hand repair event count mismatch".into());
+        }
+        let mut rows = events.iter().zip(choices).map(|(e, choice)|
+            fingering_row(e, choice.left, choice.finger)).collect::<Vec<_>>();
+        rows.sort();
+        let text = format!(
+            r#"{{"ppqn":{},{}"notes":[{}]}}"#,
+            clock.divisions,
+            if model.repair_midi {
+                format!(r#""midi_repairs":{},"#, repairs.json())
+            } else {
+                String::new()
+            },
+            rows.into_iter().map(|r| r.4).collect::<Vec<_>>().join(",")
+        ) + "\n";
+        super::write_new_atomic(output, text.as_bytes())?;
+        eprintln!("{}", diagnostic.line());
+        return Ok(());
+    }
     let mut report = super::RelaxationReport {
         divisions: clock.divisions,
         ..Default::default()
     };
+    let played: Vec<_> = events.iter().map(|e| e.note).collect();
+    let lefts = match &model.hands {
+        Some(learned) => super::learned_hands(&played, learned, &clock)?,
+        None => played
+            .iter()
+            .map(|n| left || model.split.is_some_and(|s| n.p < s))
+            .collect(),
+    };
     let mut rows = vec![];
-    for hand in 0..2 {
+    let groups = [0, 1].map(|hand| {
         let mut group: Vec<_> = events
             .iter()
-            .filter(|e| usize::from(left || model.split.is_some_and(|s| e.note.p < s)) == hand)
-            .map(|e| {
+            .zip(&lefts)
+            .filter(|(_, &l)| usize::from(l) == hand)
+            .map(|(e, _)| {
                 let mut n = e.note;
                 if hand == 1 {
                     n.p = 124 - n.p;
@@ -272,25 +398,35 @@ pub(super) fn run(
             })
             .collect();
         group.sort_by_key(|(_, n)| (n.on, n.p));
+        group
+    });
+    let parts = [0, 1].map(|hand| groups[hand].iter().map(|(_, n)| *n).collect::<Vec<_>>());
+    for (hand, group) in groups.iter().enumerate() {
         if group.is_empty() {
             continue;
         }
-        let notes: Vec<_> = group.iter().map(|(_, n)| *n).collect();
-        let plan = bem::solve_history(
-            &notes,
-            &vec![None; notes.len()],
-            &clock,
-            width,
-            model.weights.unwrap_or(bem::DEFAULT),
-            model.relaxed,
-            model.history,
-        )
-        .map_err(|e| format!("MIDI hand {hand}: no fingering (or beam exhausted): {e}"))?;
-        report.add(hand, &notes, &plan.path, &plan.relaxed);
-        for ((e, _), f) in group.iter().zip(plan.path) {
-            rows.push((e.note.on,e.note.p,e.track,e.channel,format!(
-                r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}}}"#,
-                e.note.p,e.note.on,e.note.off,e.track,e.channel,e.velocity,if hand==0{"right"}else{"left"},f+1)));
+        let notes = &parts[hand];
+        let pins = vec![None; notes.len()];
+        let (path, relaxed) = if let Some(weights) = model.context_model {
+            bem::context::solve_with(notes, &pins, &clock, width, weights, model.relaxed)
+                .map(|p| (p.path, p.relaxed))
+                .map_err(|e| format!("MIDI hand {hand}: BEM-2: {e}"))?
+        } else {
+            let plan = bem::solve_history(
+                notes,
+                &pins,
+                &clock,
+                width,
+                model.weights.unwrap_or(bem::DEFAULT),
+                model.relaxed,
+                model.history.map(|h| (h, &parts[1 - hand][..])),
+            )
+            .map_err(|e| format!("MIDI hand {hand}: no fingering (or beam exhausted): {e}"))?;
+            (plan.path, plan.relaxed)
+        };
+        report.add(hand, notes, &path, &relaxed);
+        for ((e, _), f) in group.iter().zip(path) {
+            rows.push(fingering_row(e, hand == 1, f));
         }
     }
     rows.sort();
@@ -318,9 +454,40 @@ pub(super) fn run(
     Ok(())
 }
 
+#[cfg(test)]
+const SINGLE_EVENT_FIXTURE: &[u8] = b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00\x0c\x00\x90\x3c\x40\x60\x90\x3c\x00\x00\xff\x2f\x00";
+
+#[test]
+fn learned_repair_preserves_midi_json_and_refuses_failed_output() {
+    // Reuse the existing opaque single-event SMF parser test fixture bytes.
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = std::env::temp_dir().join(format!("bcno-hand-repair-{}-{stamp}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let input = root.join("input.mid");
+    fs::write(&input, SINGLE_EVENT_FIXTURE).unwrap();
+    let old = root.join("old.json");
+    let new = root.join("new.json");
+    let failed = root.join("failed.json");
+    let run_test = |path: &std::path::Path, repair| run(
+        input.to_str().unwrap(), path.to_str().unwrap(), false, None,
+        Model { hands: Some(super::learned_repair::test_model()),
+                learned_repair_budget: repair, relaxed: false, ..Default::default() },
+        None
+    );
+    run_test(&old, None).unwrap();
+    run_test(&new, Some(1000)).unwrap();
+    let expected = fs::read(&old).unwrap();
+    assert_eq!(fs::read(&new).unwrap(), expected);
+    assert!(run_test(&failed, Some(1)).is_err());
+    assert!(!failed.exists());
+    assert!(run_test(&new, Some(1000)).is_err());
+    assert_eq!(fs::read(&new).unwrap(), expected);
+    fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn parse_velocity_zero() {
-    let bytes=b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00\x0c\x00\x90\x3c\x40\x60\x90\x3c\x00\x00\xff\x2f\x00";
+    let bytes=SINGLE_EVENT_FIXTURE;
     let (events, clock, _) = parse(bytes, false).unwrap();
     assert_eq!(clock.divisions, 96);
     assert_eq!(events.len(), 1);

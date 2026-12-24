@@ -348,7 +348,9 @@ fn event_dp_bounds(
         lower,
         None,
         0,
+        1,
     )
+    .map(|mut paths| paths.remove(0))
 }
 
 // Internal bounded DP map; equality still compares the complete state.
@@ -384,6 +386,70 @@ impl std::hash::Hasher for StateHasher {
         self.write_u64(v as u64);
     }
 }
+pub(crate) type Candidate = (i64, Vec<(usize, usize)>);
+
+// A state determines the cost of the next BEM transition, but not the
+// hand-conditioned model score. Keep the cheapest witness for each distinct
+// hand history, without spending beam slots on identical physical states.
+#[derive(Clone, Copy)]
+struct Prefix {
+    cost: i64,
+    trace: usize,
+    history: usize,
+}
+
+struct Extension {
+    cost: i64,
+    parent: usize,
+    key: (usize, usize),
+    assignment: [u8; 10],
+}
+
+fn extend_prefixes(
+    dest: &mut Vec<Extension>,
+    prior: &[Prefix],
+    delta: i64,
+    mask: usize,
+    assignment: [u8; 10],
+    limit: usize,
+) {
+    for prefix in prior {
+        let cost = prefix.cost + delta;
+        // Both lists are ordered. Earlier witnesses win equal-cost ties.
+        if dest.len() == limit && cost >= dest[limit - 1].cost {
+            break;
+        }
+        let key = (prefix.history, mask);
+        if let Some(i) = dest.iter().position(|e| e.key == key) {
+            if dest[i].cost <= cost {
+                continue;
+            }
+            dest.remove(i);
+        }
+        if dest.len() == limit {
+            dest.pop();
+        }
+        let at = dest.partition_point(|e| e.cost <= cost);
+        dest.insert(
+            at,
+            Extension {
+                cost,
+                parent: prefix.trace,
+                key,
+                assignment,
+            },
+        );
+    }
+}
+
+const TRACE_LIMIT: usize = 1_000_000;
+
+// Budget for the worst case where every onset fills the entire physical
+// beam. Even 4096 separate onsets at width 128 fit with one prefix per state.
+fn prefix_capacity(limit: usize, width: usize, onsets: usize) -> usize {
+    limit.min(TRACE_LIMIT / (width * onsets).max(1)).max(1)
+}
+
 fn search_with_incumbent(
     notes: &[Note],
     pins: &[Option<usize>],
@@ -394,15 +460,22 @@ fn search_with_incumbent(
     lower: bool,
     beam: Option<usize>,
     cross_weight: i64,
-) -> Result<(i64, Vec<(usize, usize)>), Failure> {
+    limit: usize,
+) -> Result<Vec<Candidate>, Failure> {
     if cross_weight != 0 && upper.is_some() {
         return Err(Failure::Invalid);
     }
     if let Some((0, path)) = upper {
-        return Ok((0, path.clone()));
+        return Ok(vec![(0, path.clone())]);
     }
     let mut order: Vec<_> = (0..notes.len()).collect();
     order.sort_by_key(|&i| (notes[i].on, notes[i].p, i));
+    let capacity = if limit > 1 {
+        let onsets = order.chunk_by(|&i, &j| notes[i].on == notes[j].on).count();
+        prefix_capacity(limit, beam.ok_or(Failure::Invalid)?, onsets)
+    } else {
+        1
+    };
     let mut suffix = vec![0i64; order.len() + 1];
     if lower {
         let mut end = order.len();
@@ -418,6 +491,11 @@ fn search_with_incumbent(
     // Stable traversal retains the first equal-cost predecessor.
     // Tie order is deterministic, not the old global lexicographic path order.
     let mut layer = vec![(JointState::default(), 0i64, usize::MAX)];
+    let mut histories = vec![vec![Prefix {
+        cost: 0,
+        trace: usize::MAX,
+        history: 0,
+    }]];
     let mut trace: Vec<(usize, usize, [u8; 10])> = Vec::new();
     let mut remaining = budget;
     let mut start = 0;
@@ -430,6 +508,7 @@ fn search_with_incumbent(
         }
         let next = order.get(end).map_or(i32::MAX, |&i| notes[i].on);
         let mut dest = Vec::<(JointState, i64, usize, [u8; 10])>::new();
+        let mut extensions: Vec<Vec<Extension>> = Vec::new();
         let mut index =
             HashMap::<JointState, usize, std::hash::BuildHasherDefault<StateHasher>>::default();
         for mask in 0..(1usize << ids.len()) {
@@ -458,7 +537,7 @@ fn search_with_incumbent(
                     choices(&g.iter().map(|(i, _)| pins[*i]).collect::<Vec<_>>())
                 }
             });
-            for (old, score, parent) in &layer {
+            for (source, (old, score, parent)) in layer.iter().enumerate() {
                 let mut cached = [vec![None; cs[0].len()], vec![None; cs[1].len()]];
                 let cross = if cross_weight != 0 {
                     cross_weight * new_inversions(old, &ns)
@@ -524,10 +603,11 @@ fn search_with_incumbent(
                                     (h * 5 + f) as u8;
                             }
                         }
-                        if let Some(&k) = index.get(&state) {
+                        let k = if let Some(&k) = index.get(&state) {
                             if value < dest[k].1 {
                                 dest[k] = (state, value, *parent, candidate);
                             }
+                            k
                         } else {
                             if dest.len() >= 10_000 {
                                 return Err(if beam.is_some() {
@@ -538,6 +618,20 @@ fn search_with_incumbent(
                             }
                             index.insert(state, dest.len());
                             dest.push((state, value, *parent, candidate));
+                            if limit > 1 {
+                                extensions.push(Vec::new());
+                            }
+                            dest.len() - 1
+                        };
+                        if limit > 1 {
+                            extend_prefixes(
+                                &mut extensions[k],
+                                &histories[source],
+                                value - score,
+                                mask,
+                                candidate,
+                                capacity,
+                            );
                         }
                     }
                 }
@@ -562,11 +656,22 @@ fn search_with_incumbent(
                 ranked.truncate(width);
             }
             ranked.sort_unstable_by_key(key);
+            if limit > 1 {
+                extensions = ranked
+                    .iter()
+                    .map(|&i| std::mem::take(&mut extensions[i]))
+                    .collect();
+            }
             dest = ranked.into_iter().map(|i| dest[i]).collect();
         }
         layer.clear();
-        for (state, value, parent, assignment) in dest {
-            if trace.len() >= 1_000_000 {
+        histories.clear();
+        // Intern exact (prior history, current hand mask) pairs once per
+        // retained layer. Finger variants share an id even across states.
+        let mut ids = HashMap::new();
+        for (k, (state, value, parent, assignment)) in dest.into_iter().enumerate() {
+            let added = if limit == 1 { 1 } else { extensions[k].len() };
+            if trace.len() + added > TRACE_LIMIT {
                 return Err(if beam.is_some() {
                     Failure::TraceLimit { tick: on }
                 } else {
@@ -574,25 +679,62 @@ fn search_with_incumbent(
                 });
             }
             layer.push((state, value, trace.len()));
-            trace.push((parent, start, assignment));
+            if limit == 1 {
+                trace.push((parent, start, assignment));
+            } else {
+                let mut group = Vec::with_capacity(extensions[k].len());
+                for e in &extensions[k] {
+                    let next_id = ids.len();
+                    let history = *ids.entry(e.key).or_insert(next_id);
+                    group.push(Prefix {
+                        cost: e.cost,
+                        trace: trace.len(),
+                        history,
+                    });
+                    trace.push((e.parent, start, e.assignment));
+                }
+                histories.push(group);
+            }
         }
         start = end;
     }
-    let (_, total, mut id) = layer
-        .into_iter()
-        .min_by_key(|v| v.1)
-        .ok_or(Failure::Infeasible)?;
-    let mut path = vec![(0, 0); notes.len()];
-    let mut end = order.len();
-    while id != usize::MAX {
-        let (parent, start, assignment) = trace[id];
-        for (&i, &f) in order[start..end].iter().zip(&assignment) {
-            path[i] = (usize::from(f / 5), usize::from(f % 5));
-        }
-        end = start;
-        id = parent;
+    // Beam layers are already in stable cost order. Exact callers request one path.
+    if beam.is_none() {
+        let best = layer
+            .into_iter()
+            .min_by_key(|v| v.1)
+            .ok_or(Failure::Infeasible)?;
+        layer = vec![best];
     }
-    Ok((total, path))
+    let finalists = if limit > 1 {
+        let mut all: Vec<_> = histories.into_iter().flatten().collect();
+        all.sort_by_key(|p| p.cost);
+        let mut seen = std::collections::HashSet::new();
+        all.into_iter()
+            .filter(|p| seen.insert(p.history))
+            .map(|p| (p.cost, p.trace))
+            .collect::<Vec<_>>()
+    } else {
+        layer.into_iter().map(|(_, cost, id)| (cost, id)).collect()
+    };
+    let mut paths: Vec<Candidate> = Vec::new();
+    for (total, mut id) in finalists.into_iter().take(limit) {
+        let mut path = vec![(0, 0); notes.len()];
+        let mut end = order.len();
+        while id != usize::MAX {
+            let (parent, start, assignment) = trace[id];
+            for (&i, &f) in order[start..end].iter().zip(&assignment) {
+                path[i] = (usize::from(f / 5), usize::from(f % 5));
+            }
+            end = start;
+            id = parent;
+        }
+        paths.push((total, path));
+    }
+    if paths.is_empty() {
+        return Err(Failure::Infeasible);
+    }
+    Ok(paths)
 }
 
 #[test]
@@ -642,6 +784,86 @@ fn event_dp_matches_oracle() {
     assert_ne!(path[0].0, path[1].0);
 }
 
+fn hand_notes(notes: &[Note], path: &[(usize, usize)], hand: usize) -> Vec<(usize, Note)> {
+    let mut group: Vec<_> = notes
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(i, _)| path[*i].0 == hand)
+        .map(|(i, mut n)| {
+            if hand == 1 {
+                n.p = 124 - n.p;
+            }
+            (i, n)
+        })
+        .collect();
+    group.sort_by_key(|(i, n)| (n.on, n.p, *i));
+    group
+}
+
+// A bidirectional network needs a complete, ordered sequence for each hand.
+// Keep the beam's hand decisions and solve each finger sequence under hard constraints.
+pub(crate) fn refinger(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    path: &mut [(usize, usize)],
+    clock: &Clock,
+    weights: Features,
+    learned: &history::Learned,
+    scale: i64,
+    mut alternative: Option<&mut [i8]>,
+) -> Result<(i64, i64), String> {
+    let mut total = 0;
+    for hand in 0..2 {
+        let group = hand_notes(notes, path, hand);
+        if group.is_empty() {
+            continue;
+        }
+        let ns: Vec<_> = group.iter().map(|(_, n)| *n).collect();
+        let ps: Vec<_> = group.iter().map(|(i, _)| pins[*i]).collect();
+        let other: Vec<_> = hand_notes(notes, path, 1 - hand)
+            .iter()
+            .map(|(_, n)| *n)
+            .collect();
+        let mut costs = learned.potentials(&ns, &other, &ps, clock)?;
+        let decode = |potentials: &history::Potentials| {
+            solve_learned(
+                &ns,
+                &ps,
+                clock,
+                None,
+                weights.map(|w| w * scale),
+                false,
+                potentials,
+            )
+            .map_err(|e| format!("joint history hand {hand}: {e}"))
+        };
+        let plan = decode(&costs)?;
+        // Diagnostic counterfactual only. Reuse the recurrent marginals,
+        // charging 0.25 expected matches per repeated primary decision.
+        if let Some(alt) = alternative.as_deref_mut() {
+            let history::Source::Network { pair, .. } = &mut costs.source else {
+                return Err("expected recurrent potentials".into());
+            };
+            for (row, &f) in pair.iter_mut().zip(&plan.path) {
+                for g in 0..5 {
+                    row[5 * g + f] += 250;
+                }
+            }
+            let other = decode(&costs)?;
+            for ((i, _), f) in group.iter().zip(other.path) {
+                alt[*i] = (f as i8 + 1) * if hand == 0 { 1 } else { -1 };
+            }
+        }
+        total += plan.total_cost;
+        for ((i, _), f) in group.into_iter().zip(plan.path) {
+            path[i].1 = f;
+        }
+    }
+    let base = replay_joint(notes, pins, path, clock, weights).ok_or("invalid history path")?;
+    Ok((base, total))
+}
+
 // Replay each hand independently, without joint-state merging or traceback.
 fn replay_joint(
     notes: &[Note],
@@ -658,19 +880,7 @@ fn replay_joint(
     }
     let mut total = 0;
     for hand in 0..2 {
-        let mut group: Vec<_> = notes
-            .iter()
-            .copied()
-            .enumerate()
-            .filter(|(i, _)| path[*i].0 == hand)
-            .map(|(i, mut n)| {
-                if hand == 1 {
-                    n.p = 124 - n.p;
-                }
-                (i, n)
-            })
-            .collect();
-        group.sort_by_key(|(i, n)| (n.on, n.p, *i));
+        let group = hand_notes(notes, path, hand);
         let ns: Vec<_> = group.iter().map(|(_, n)| *n).collect();
         let ps: Vec<_> = group.iter().map(|(i, _)| pins[*i]).collect();
         let fs: Vec<_> = group.iter().map(|(i, _)| path[*i].1).collect();
@@ -1189,7 +1399,10 @@ fn physical_anytime(
         false,
         None,
         0,
-    ) {
+        1,
+    )
+    .map(|mut paths| paths.remove(0))
+    {
         Ok((c, path)) => Ok(JointOutcome::Exact(c, path)),
         Err(Failure::Budget) => upper
             .map(|(c, path)| JointOutcome::FeasibleBudget(c, path))
@@ -1475,7 +1688,23 @@ pub(crate) fn joint_beam_cross(
     budget: usize,
     cross_weight: i64,
 ) -> Result<(i64, Vec<(usize, usize)>), Failure> {
-    if !(0..=1000).contains(&cross_weight) {
+    joint_candidates(notes, pins, clock, weights, width, budget, cross_weight, 1)
+        .map(|mut paths| paths.remove(0))
+}
+
+pub(crate) const MAX_CANDIDATES: usize = 8;
+
+pub(crate) fn joint_candidates(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+    width: usize,
+    budget: usize,
+    cross_weight: i64,
+    limit: usize,
+) -> Result<Vec<Candidate>, Failure> {
+    if !(1..=MAX_CANDIDATES).contains(&limit) || !(0..=1000).contains(&cross_weight) {
         return Err(Failure::Invalid);
     }
     validate_joint_input(notes, pins, clock, weights)?;
@@ -1483,7 +1712,7 @@ pub(crate) fn joint_beam_cross(
         return Err(Failure::Budget);
     }
     validate_shared_keys(notes)?;
-    let (c, path) = search_with_incumbent(
+    let paths = search_with_incumbent(
         notes,
         pins,
         clock,
@@ -1493,16 +1722,65 @@ pub(crate) fn joint_beam_cross(
         false,
         Some(width),
         cross_weight,
+        limit,
     )?;
-    if replay_joint(notes, pins, &path, clock, weights)
-        .zip(inverted_pairs(notes, &path))
-        .map(|(base, n)| base + cross_weight * n as i64)
-        != Some(c)
-    {
-        return Err(Failure::Invalid);
+    for (c, path) in &paths {
+        if replay_joint(notes, pins, path, clock, weights)
+            .zip(inverted_pairs(notes, path))
+            .map(|(base, n)| base + cross_weight * n as i64)
+            != Some(*c)
+        {
+            return Err(Failure::Invalid);
+        }
     }
-    Ok((c, path))
+    Ok(paths)
 }
+#[test]
+fn distinct_histories_survive_state_merges() {
+    // A final two-hand chord erases differences in both hands' previous
+    // positions. With pinned fingers there are only two final states.
+    let notes =
+        [(60, 0), (62, 1), (61, 2), (36, 3), (84, 3)].map(|(p, on)| Note { p, on, off: on + 1 });
+    let pins = [Some(0); 5];
+    let clock = Clock::default();
+    let run = |k| joint_candidates(&notes, &pins, &clock, DEFAULT, 128, 100_000, 20, k).unwrap();
+    let paths = run(8);
+    assert_eq!(paths.len(), 8);
+    assert_eq!(paths, run(8));
+    assert_eq!(paths[..1], run(1));
+    // Enumerate every hand sequence, including crossing costs. All states
+    // fit the beam here, so the best eight costs must match exactly.
+    let mut expected = Vec::new();
+    for mask in 0..32 {
+        let path: Vec<_> = (0..5).map(|i| ((mask >> i) & 1usize, 0usize)).collect();
+        if let Some(c) = replay_joint(&notes, &pins, &path, &clock, DEFAULT) {
+            expected.push(c + 20 * inverted_pairs(&notes, &path).unwrap() as i64);
+        }
+    }
+    expected.sort();
+    assert_eq!(paths.iter().map(|p| p.0).collect::<Vec<_>>(), expected[..8]);
+    let hands: std::collections::HashSet<Vec<_>> = paths
+        .iter()
+        .map(|(_, path)| path.iter().map(|p| p.0).collect())
+        .collect();
+    assert_eq!(hands.len(), 8);
+    assert!(matches!(
+        joint_candidates(&notes, &pins, &clock, DEFAULT, 128, 1, 20, 8),
+        Err(Failure::TransitionLimit { tick: 0 })
+    ));
+}
+
+#[test]
+fn prefix_budget_preserves_the_full_physical_beam() {
+    assert_eq!(prefix_capacity(8, 64, 1000), 8);
+    assert_eq!(prefix_capacity(8, 128, 4096), 1);
+    for onsets in [1, 975, 1954, 4096] {
+        for width in 1..=128 {
+            assert!(prefix_capacity(8, width, onsets) * width * onsets <= TRACE_LIMIT);
+        }
+    }
+}
+
 #[test]
 fn joint_beam_long_replay() {
     let clock = Clock {

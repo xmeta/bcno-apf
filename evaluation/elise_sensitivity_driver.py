@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import os
+import math
 import zipfile
 import tempfile
 from pathlib import Path
@@ -53,15 +54,43 @@ def publish(path, result):
         tmp.unlink()
 
 
+def validate_archive(source):
+    # Trusted research inputs only; reject oversized declared arrays before NumPy allocation.
+    specs = {"tips": ("int16", (2, 5, 3)), "dips": ("int16", (2, 5, 3)),
+             "valid": ("bool", (2,)), "keys": ("uint8", (11,)),
+             "midi": ("uint8", ()), "out_of_range": ("int64", None),
+             "frames": ("int64", None)}
+    with zipfile.ZipFile(source) as archive:
+        entries = archive.infolist()
+        if len(entries) > 7 or sum(e.file_size for e in entries) > MAX_EXPANDED:
+            raise ValueError("expanded input size limit exceeded")
+        names = [e.filename for e in entries]
+        if len(set(names)) != len(names) or set(names) != {n+".npy" for n in specs}:
+            raise ValueError("unexpected archive members")
+        for entry in entries:
+            name = entry.filename[:-4]
+            dtype_name, tail = specs[name]
+            with archive.open(entry) as f:
+                version = np.lib.format.read_magic(f)
+                if version != (1, 0):
+                    raise ValueError("unsupported NPY version")
+                shape, _, dtype = np.lib.format.read_array_header_1_0(f)
+                if dtype != np.dtype(dtype_name) or any(n < 0 for n in shape):
+                    raise ValueError("invalid array dtype or shape")
+                if tail is not None and (len(shape) != len(tail)+1 or shape[1:] != tail or (name != "midi" and shape[0] > MAX_FRAMES)):
+                    raise ValueError("invalid array dimensions")
+                if name == "frames" and shape != () or name == "out_of_range" and shape != (2,):
+                    raise ValueError("invalid metadata array dimensions")
+                if math.prod(shape)*dtype.itemsize != entry.file_size-f.tell():
+                    raise ValueError("array payload size mismatch")
+
+
 def piece(task):
     root, number, bounds, expected = task
     source = root/f"{number}.npz"
     if digest(source, MAX_FILE) != expected:
         raise ValueError("input changed before processing")
-    with zipfile.ZipFile(source) as archive:
-        entries = archive.infolist()
-        if len(entries) > 7 or sum(e.file_size for e in entries) > MAX_EXPANDED:
-            raise ValueError("expanded input size limit exceeded")
+    validate_archive(source)
     tips, valid, down = elise_labels.load(source)
     if max(len(tips), len(down)) > MAX_FRAMES:
         raise ValueError("frame limit exceeded")

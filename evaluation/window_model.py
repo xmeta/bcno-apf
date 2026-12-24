@@ -127,13 +127,17 @@ def batches(data, rng):
 
 def train(segments, seed=0, epochs=EPOCHS):
     """Fit on labelled segments, as from pianovam.labelled_segments."""
+    if type(epochs) is not int or epochs <= 0:
+        raise ValueError("epochs must be a positive integer")
     torch.manual_seed(seed)
     torch.set_num_threads(1)
     rng = random.Random(seed)
     data = [(*encode(notes), y) for s in segments for notes, y in hands(s)]
+    if not any(len(y) > 1 for _, _, y in data):
+        raise ValueError("no trainable hand sequence (need at least two notes)")
     model = Model()
     optimizer = torch.optim.AdamW(model.parameters(), lr=RATE, weight_decay=.01)
-    steps, total = 0, epochs*len(list(batches(data, random.Random(seed))))
+    steps, total = 0, epochs*sum(1 for _ in batches(data, random.Random(seed)))
     for _ in range(epochs):
         for x, index, y, mask in batches(data, rng):
             for group in optimizer.param_groups:
@@ -164,12 +168,15 @@ def main():
     p.add_argument("output", type=Path)
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
+    if args.output.exists() or not args.output.parent.is_dir():
+        p.error("output exists or its directory does not")
     audit = json.loads(args.audit.read_text(encoding="utf-8"))
     check_audit(args.root, audit)
     segments = [s for _, notes, auto, _ in load(args.root, audit, "train")
                 for s in labelled_segments(align(notes, auto))]
+    model = dump(train(segments, args.seed))
     with args.output.open("x", encoding="utf-8") as f:
-        f.write(dump(train(segments, args.seed)))
+        f.write(model)
 
 
 if __name__ == "__main__":

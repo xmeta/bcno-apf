@@ -1,0 +1,207 @@
+"""ASCII-only protocol and paired evidence publication regressions."""
+import csv
+import hashlib
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+import paired
+
+
+class ProtocolTests(unittest.TestCase):
+    def call(self, code, timeout=3.0, peak=None):
+        real_popen = subprocess.Popen
+        processes = []
+        def launch(*args, **kwargs):
+            p = real_popen(*args, **kwargs)
+            processes.append(p)
+            return p
+        def read_peak(pid):
+            return 1234 if peak is None else peak(pid)
+        with patch.object(paired.sp, "Popen", side_effect=launch):
+            try:
+                return paired.protocol([sys.executable, "-u", "-c", code], 2,
+                                       timeout, read_peak)
+            finally:
+                self.assertEqual(len(processes), 1)
+                p = processes[0]
+                self.assertIsNotNone(p.poll(), "driver leaked after return/failure")
+                self.assertTrue(p.stdin.closed)
+                self.assertTrue(p.stdout.closed)
+
+    def test_success_preserves_path_bytes_and_peak(self):
+        code = "import sys; print('11 7', flush=True); sys.stdin.readline(); print('[1, 3]')"
+        us, peak, cost, raw = self.call(code)
+        self.assertEqual((us, peak, cost), (11, 1234, 7))
+        self.assertIn(raw, [b"[1, 3]\n", b"[1, 3]\r\n"])
+
+    def test_silent_header_timeout_kills_child(self):
+        start = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            self.call("import time; time.sleep(10)", timeout=0.3)
+        self.assertLess(time.monotonic() - start, 8.0)
+
+    def test_late_exit_shares_deadline_and_kills_child(self):
+        calls = []
+        code = ("import time,sys; print('1 2',flush=True); "
+                "sys.stdin.readline(); print('[1, 3]',flush=True); time.sleep(10)")
+        def sample(pid):
+            calls.append(pid)
+            return 12
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.call(code, timeout=1.5, peak=sample)
+        self.assertEqual(len(calls), 1)
+
+    def test_bad_protocol_and_nonzero_exit(self):
+        tail = "import sys; print('1 2',flush=True); sys.stdin.readline(); "
+        for code in [
+            "print('bad header')",
+            "print('-1 4')",
+            tail + "print('[1, 3]'); sys.exit(7)",
+            tail + "print('[1]')",
+            tail + "print('[1, 5]')",
+            tail + "print('[True, 1]')",
+            tail + "print('not a path')",
+        ]:
+            with self.subTest(code=code), self.assertRaises(RuntimeError):
+                self.call(code)
+
+    def test_peak_exception_kills_waiting_child(self):
+        code = "import sys; print('1 2',flush=True); sys.stdin.readline()"
+        def fail(pid):
+            raise ValueError("unavailable peak")
+        with self.assertRaisesRegex(ValueError, "unavailable peak"):
+            self.call(code, peak=fail)
+
+    def test_invalid_timeout_does_not_start_process(self):
+        with patch.object(paired.sp, "Popen") as popen:
+            for value in (0, -1, float("inf"), float("nan")):
+                with self.assertRaises(ValueError):
+                    paired.protocol(["unused"], 0, value, lambda pid: 1)
+            popen.assert_not_called()
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_success_exact_order_and_schema(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "results.csv"
+            path.write_bytes(b"old complete evidence")
+            calls = []
+            def sampler(exe, model, kind, n, timeout):
+                calls.append((exe, model, kind, n, timeout))
+                return 1, 2, 3, b"opaque path"
+            paired.write_results([("a", "left"), ("b", "right")], path, 3, sampler)
+            with path.open(newline="") as file:
+                rows = list(csv.reader(file))
+            self.assertEqual(rows[0], paired.FIELDS)
+            self.assertEqual(len(rows), 241)
+            expected = []
+            for model in ("bem", "classic"):
+                for kind in range(6):
+                    for n in (1000, 10000):
+                        for trial in range(5):
+                            for sha in (("a", "b") if trial % 2 == 0 else ("b", "a")):
+                                expected.append([sha, model, str(kind), str(n), str(trial),
+                                                 "1", "2", "3", hashlib.sha256(b"opaque path").hexdigest()])
+            self.assertEqual(rows[1:], expected)
+            self.assertEqual(len(calls), 240)
+            self.assertTrue(all(call[-1] == 3 for call in calls))
+            self.assertEqual(list(Path(tmp).iterdir()), [path])
+
+    def test_fail_before_publish_preserves_previous_file(self):
+        for reason in ("mismatch_cost", "mismatch_path", "timeout", "replace_failure"):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "results.csv"
+                before = b"previous-complete-evidence\n"
+                output.write_bytes(before)
+                calls = []
+                def sampler(exe, *args):
+                    calls.append(exe)
+                    if len(calls) == 2:
+                        if reason == "mismatch_cost":
+                            return 1, 2, 4, b"path"
+                        if reason == "mismatch_path":
+                            return 1, 2, 3, b"other path"
+                        if reason == "timeout":
+                            raise TimeoutError("mock")
+                    return 1, 2, 3, b"path"
+                if reason == "replace_failure":
+                    with patch.object(paired.os, "replace", side_effect=OSError("locked")):
+                        with self.assertRaises(OSError):
+                            paired.write_results([("a", 1), ("b", 2)], output, 1, sampler)
+                else:
+                    with self.assertRaises((RuntimeError, TimeoutError)):
+                        paired.write_results([("a", 1), ("b", 2)], output, 1, sampler)
+                self.assertEqual(output.read_bytes(), before)
+                self.assertEqual(list(Path(tmp).iterdir()), [output])
+
+    def test_failed_new_report_and_invalid_build_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "new.csv"
+            with self.assertRaises(ValueError):
+                paired.write_results([("a", 1)], path, 1)
+            def fail(*args):
+                raise RuntimeError("driver")
+            with self.assertRaises(RuntimeError):
+                paired.write_results([("a", 1), ("b", 2)], path, 1, fail)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_revision_build_inputs_and_commit_env(self):
+        sha = "b" * 40
+        tracked = {
+            "Cargo.toml": b"manifest",
+            "Cargo.lock": b"lock",
+            "build.rs": b"build metadata",
+            "rust-toolchain.toml": b"toolchain",
+            ".cargo/config.toml": b"config",
+            "src/main.rs": b"fn main() { }",
+            "src/module.rs": b"source",
+            "README.md": b"not a build input",
+        }
+        requested = []
+        def git(args, **kwargs):
+            if args[1] == "ls-tree":
+                return "\n".join(tracked) + "\n"
+            rev, name = args[-1].split(":", 1)
+            self.assertEqual(rev, sha)
+            requested.append(name)
+            return tracked[name]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "build"
+            with patch.object(paired.sp, "check_output", side_effect=git), \
+                 patch.object(paired.sp, "run") as cargo:
+                exe = paired.build(root, sha, "fn main() {}")
+            self.assertEqual(set(requested), set(tracked) - {"README.md"})
+            self.assertEqual((root / "build.rs").read_bytes(), tracked["build.rs"])
+            self.assertEqual((root / ".cargo/config.toml").read_bytes(), tracked[".cargo/config.toml"])
+            self.assertEqual((root / "src/main.rs").read_text(), "fn cli() { }fn main() {}")
+            self.assertEqual(exe, root / "target/release/bcno-apf.exe")
+            self.assertEqual(cargo.call_args.kwargs["env"]["BCNO_GIT_COMMIT"], sha)
+            self.assertEqual(cargo.call_args.kwargs["cwd"], root)
+            self.assertTrue(cargo.call_args.kwargs["check"])
+            self.assertIn("--offline", cargo.call_args.args[0])
+
+    def test_equal_revision_distinct_builds_and_single_driver_snapshot(self):
+        built = []
+        def build(root, sha, driver):
+            built.append((root, sha, driver))
+            return root / "exe"
+        with patch.object(sys, "argv", ["paired.py", "HEAD", "HEAD"]), \
+             patch.object(paired.sp, "check_output", return_value="a" * 40 + "\n"), \
+             patch.object(paired.Path, "read_text", return_value="one fixed driver") as read, \
+             patch.object(paired, "build", side_effect=build), \
+             patch.object(paired, "write_results") as write:
+            paired.main()
+        self.assertEqual(len(built), 2)
+        self.assertNotEqual(built[0][0], built[1][0])
+        self.assertEqual(built[0][1:], built[1][1:])
+        read.assert_called_once()
+        self.assertEqual(write.call_args.args[0][0][0], write.call_args.args[0][1][0])
+
+
+if __name__ == "__main__":
+    unittest.main()

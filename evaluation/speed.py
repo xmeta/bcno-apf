@@ -1,9 +1,10 @@
 """Compare CPU time, peak memory and output of two BCNO-APF binaries.
 
 Scores are synthetic and seeded. Runs alternate between the binaries, and every
-output pair must be byte-identical. Linux only (os.wait4 and /proc).
+output of every CPU and separate memory repetition must be byte-identical for\nits condition. Linux only (os.wait4 and /proc); sampled VmHWM is a lower\nbound, and CPU time is not wall time. Samples are in per-binary trial order,\np95 uses the nearest rank, and the maximum sampled peak is retained.
 """
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -72,24 +73,45 @@ def peak_kib(command):
 
 
 def compare(binaries, source, options, runs, directory, memory_runs=5):
-    """Median CPU ms and sampled peak resident KiB for each binary."""
+    """Compare every output and keep chronological CPU and sampled RSS data."""
     if runs < 1 or memory_runs < 1:
         raise ValueError("runs must be positive")
-    times = [[], []]
-    for run in range(runs):
-        outputs = [directory/"0.xml", directory/"1.xml"]
-        for i in (0, 1) if run % 2 else (1, 0):
-            times[i].append(cpu_ms([binaries[i], source, outputs[i], *options]))
-        if outputs[0].read_bytes() != outputs[1].read_bytes():
-            raise ValueError("outputs differ")
-        for path in outputs:
-            path.unlink()
-    peaks = [[], []]
-    for _ in range(memory_runs):
-        for i in (0, 1):
-            peaks[i].append(peak_kib([binaries[i], source, directory/"0.xml", *options]))
-            (directory/"0.xml").unlink()
-    return [dict(cpu_ms=statistics.median(t), sampled_peak_kib=max(p)) for t, p in zip(times, peaks)]
+    source_bytes = source.read_bytes()
+    expected = None
+    outputs = [directory/"0.xml", directory/"1.xml"]
+
+    def measure_pairs(measure, count):
+        nonlocal expected
+        samples = [[], []]
+        for run in range(count):
+            pair = [None, None]
+            if any(path.exists() for path in outputs):
+                raise ValueError("stale benchmark output")
+            for i in (0, 1) if run % 2 else (1, 0):
+                if source.read_bytes() != source_bytes:
+                    raise ValueError("benchmark input changed")
+                if outputs[i].exists():
+                    raise ValueError("stale benchmark output")
+                samples[i].append(measure([binaries[i], source, outputs[i], *options]))
+                if source.read_bytes() != source_bytes:
+                    raise ValueError("benchmark input changed")
+                pair[i] = outputs[i].read_bytes()
+            if pair[0] != pair[1] or (expected is not None and pair[0] != expected):
+                raise ValueError("outputs differ")
+            expected = pair[0]
+            for path in outputs:
+                path.unlink()
+        return samples
+
+    times = measure_pairs(cpu_ms, runs)
+    peaks = measure_pairs(peak_kib, memory_runs)
+    return [dict(cpu_ms=statistics.median(t),
+                 cpu_p95_ms=sorted(t)[(95 * len(t) + 99) // 100 - 1],
+                 cpu_samples_ms=t,
+                 sampled_peak_kib=max(p), sampled_peak_samples_kib=p,
+                 input_sha256=hashlib.sha256(source_bytes).hexdigest(),
+                 output_sha256=hashlib.sha256(expected).hexdigest())
+            for t, p in zip(times, peaks)]
 
 
 def cpu_model():
@@ -104,6 +126,7 @@ def main():
     p.add_argument("output", type=Path)
     p.add_argument("--history-model", type=Path)
     p.add_argument("--runs", type=int, default=40)
+    p.add_argument("--memory-runs", type=int, default=5)
     args = p.parse_args()
     binaries = [args.baseline.resolve(), args.candidate.resolve()]
     options = {"none": []}
@@ -118,12 +141,15 @@ def main():
             source.write_bytes(score([(str(i), on, off, name(m), "0")
                                       for i, (on, off, m) in enumerate(notes)]))
             for model, extra in options.items():
-                before, after = compare(binaries, source, extra, args.runs, Path(tmp))
+                before, after = compare(binaries, source, extra, args.runs, Path(tmp), memory_runs=args.memory_runs)
                 rows.append(dict(score=label, notes=len(notes), model=model,
                                  baseline=before, candidate=after))
     if [digest(p) for p in inputs] != before_run:
         raise ValueError("a binary or the model changed during the run")
-    result = dict(protocol="bcno-speed-v2", runs=args.runs, outputs_identical=True,
+    result = dict(protocol="bcno-speed-v3", runs=args.runs, memory_runs=args.memory_runs,
+                  outputs_identical=True, output_scope="all CPU and memory trials per condition",
+                  timing="child CPU user+system; nearest-rank p95; not wall/cold time",
+                  memory="separate sampled VmHWM; lower bound on process peak RSS",
                   baseline_sha256=before_run[0], candidate_sha256=before_run[1],
                   model_sha256=before_run[2] if args.history_model else None,
                   environment=dict(system=platform.platform(), python=platform.python_version(),

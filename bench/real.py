@@ -18,7 +18,6 @@ import threading
 import time
 from pathlib import Path
 
-import psutil
 
 PIECES = [
     ("bach_prelude", "bach_prelude.xml", "staff"),
@@ -182,6 +181,9 @@ def read_line(stream, deadline, label):
 
 
 def sample(exe, data_path, model, timeout):
+    # Resource measurement needs psutil; harness-only tests need no extras.
+    import psutil
+
     deadline = time.monotonic() + timeout
     p = sp.Popen(
         [str(exe), "run", str(data_path), model],
@@ -397,6 +399,18 @@ def summarize(rows):
         )
 
 
+def snapshot_input(source, destination):
+    """Hash the exact streamed bytes supplied to the separate prepare process."""
+    digest = hashlib.sha256()
+    size = 0
+    with source.open("rb") as original, destination.open("xb") as snapshot:
+        for chunk in iter(lambda: original.read(1 << 20), b""):
+            snapshot.write(chunk)
+            digest.update(chunk)
+            size += len(chunk)
+    return digest.hexdigest(), size
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--examples", required=True, type=Path)
@@ -419,26 +433,25 @@ def main():
         exe, label = build(tmp, args.revision)
         print(f"binary_commit={label}", file=sys.stderr)
         rows = []
+        snapshots = tmp / "inputs"
+        snapshots.mkdir()
         for piece, name, mode in PIECES:
             input_path = args.examples / name
-            digest = hashlib.sha256()
-            input_bytes = 0
-            with input_path.open("rb") as stream:
-                for chunk in iter(lambda: stream.read(1 << 20), b""):
-                    digest.update(chunk)
-                    input_bytes += len(chunk)
+            snapshot = snapshots / name
+            digest, input_bytes = snapshot_input(input_path, snapshot)
             base = {
                 "revision": label,
                 "piece": piece,
                 "input_file": name,
-                "input_sha256": digest.hexdigest(),
+                "input_sha256": digest,
                 "input_bytes": input_bytes,
                 **metadata,
             }
             data = tmp / f"{piece}.bin"
             n_right, n_left = prepare(
-                exe, input_path, data, mode, timeout=args.timeout
+                exe, snapshot, data, mode, timeout=args.timeout
             )
+            snapshot.unlink()  # only the compact prepared data is needed after this
             base.update({"mode": mode, "notes": n_right + n_left})
             preflight = {
                 model: sample(exe, data, model, args.timeout) for model in MODELS
