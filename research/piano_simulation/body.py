@@ -11,7 +11,8 @@ from scipy.optimize import least_squares
 
 THIGH = 0.065      # radius of the upper thigh on the bench (0.08 in MyoSim, below the pelvis shape)
 SINK = 0.001       # how far the planned posture presses into bench and floor
-SUPPORT = 400.0    # N, largest force along one edge of a contact's friction cone
+SUPPORT = 400.0    # N along one edge of a friction cone that costs as much as a fully active muscle
+STRONGEST = 4000.0  # N, upper bound along one edge
 SIDES = ("r", "l")
 # Percent of body mass, men, de Leva 1996, table 4 (link in README).
 MASS = {"head": 6.94, "trunk": 43.46, "arm": 2.71, "forearm": 1.62, "hand": 0.61,
@@ -23,8 +24,10 @@ SEGMENTS = {"neck": "head", "humerus": "arm", "ulna": "forearm", "lunate": "hand
 OVERSTRETCHED = ("rect_abd_r", "rect_abd_l", "EO1_r", "EO1_l")
 
 
-def share(A, b, effort=1e-3, start=None, tolerance=1e-8):
-    """x in [0, 1] minimising |A x - b|^2 + effort |x|^2, and the multipliers to start the next call.
+def share(A, b, effort=1e-3, start=None, top=1.0, tolerance=1e-8):
+    """x in [0, top] minimising |A x - b|^2 + effort |x|^2, and the multipliers to start the next call.
+
+    A x = b is therefore met only nearly: what is left shrinks with `effort`.
 
     Newton's method on the dual, which has one unknown per equation (77) instead of one per
     muscle and support ray (496).  The dual is convex and piecewise quadratic: the slope along
@@ -36,15 +39,15 @@ def share(A, b, effort=1e-3, start=None, tolerance=1e-8):
     def newton(y, effort, rounds):
         for _ in range(rounds):
             z = -(A.T @ y) / effort
-            slope = y + b - A @ np.clip(z, 0, 1)
+            slope = y + b - A @ np.clip(z, 0, top)
             if np.abs(slope).max() <= limit:
                 return y, True
-            F = A[:, (z > 0) & (z < 1)]
+            F = A[:, (z > 0) & (z < top)]
             step = -cho_solve(cho_factor(eye + F @ F.T / effort), slope)
             dz, by, bb = -(A.T @ step) / effort, step @ (y + b), step @ step
 
             def along(size):
-                return by + size * bb + effort * (dz @ np.clip(z + size * dz, 0, 1))
+                return by + size * bb + effort * (dz @ np.clip(z + size * dz, 0, top))
 
             low, high = 0.0, 1.0
             while along(high) < 0 and high < 1e6:
@@ -58,7 +61,7 @@ def share(A, b, effort=1e-3, start=None, tolerance=1e-8):
     if start is not None:
         y, done = newton(start, effort, 40)
         if done:
-            return np.clip(-(A.T @ y) / effort, 0, 1), y
+            return np.clip(-(A.T @ y) / effort, 0, top), y
     # From scratch: make effort dear first, then cheaper in steps.
     y, scale = np.zeros(len(b)), 1e6
     while scale >= 1:
@@ -68,7 +71,15 @@ def share(A, b, effort=1e-3, start=None, tolerance=1e-8):
         y, scale = y / 10, scale / 10
     if not done:
         raise ArithmeticError("load sharing did not converge")
-    return np.clip(-(A.T @ y) / effort, 0, 1), y
+    return np.clip(-(A.T @ y) / effort, 0, top), y
+
+
+def whole(duration, unit, name):
+    """How many units fit in a duration; refuses anything but a whole positive number."""
+    count = duration / unit if np.isfinite(duration) else 0
+    if count < 0.5 or abs(count - round(count)) > 1e-6:
+        raise ValueError(f"{name} must be a positive whole multiple of {unit} s")
+    return round(count)
 
 
 class SeatedBody:
@@ -146,6 +157,21 @@ class SeatedBody:
             x = self.ties(q)
             q[tied] = m.qpos0[tied] + sum(m.eq_data[:, k] * x ** k for k in range(5))
         return q
+
+    def drift(self, q, speed):
+        """Acceleration of the tied joints when the free ones keep their speed.
+
+        All accelerations are tangent(q) @ (free accelerations) + drift(q, speed).
+        """
+        m = self.model
+        tied, leader = m.jnt_dofadr[m.eq_obj1id], m.jnt_dofadr[m.eq_obj2id]
+        x, follows = self.ties(q), m.eq_obj2id >= 0
+        slope = sum(k * m.eq_data[:, k] * x ** (k - 1) for k in range(1, 5)) * follows
+        bend = sum(k * (k - 1) * m.eq_data[:, k] * x ** (k - 2) for k in range(2, 5)) * follows
+        result = np.zeros(m.nv)
+        for _ in range(3):
+            result[tied] = slope * result[leader] + bend * speed[leader] ** 2
+        return result
 
     def tangent(self, q):
         """How all joint speeds follow from the free ones."""
@@ -288,12 +314,21 @@ class SeatedBody:
         mujoco.mju_sparse2dense(R, data.actuator_moment, data.moment_rownnz, data.moment_rowadr, data.moment_colind)
         return slack, data.actuator_force - slack, R
 
-    def balance(self, q, friction=0.6, press=None):
-        """Least-effort muscle activations and support forces that hold posture `q`.
+    def bounds(self, columns, support):
+        """Upper bounds of the unknowns: full activation, and STRONGEST for each support edge."""
+        return np.concatenate([np.ones(self.model.nu), np.full(columns.shape[1], STRONGEST / support)])
 
-        Minimises the sum of squared activations subject to the static equations in the
-        independent coordinates.  `press` is {body: (point, force on the hand)} from the keys.
-        Returns a dict; `residual` is what is left unbalanced (N, N m).
+    def balance(self, q, friction=0.6, press=None, effort=1e-3, support=SUPPORT):
+        """Muscle activations a and support forces f that hold posture `q` still.
+
+        Minimises |unbalanced|^2 + effort * (sum a^2 + sum (f / support)^2), where unbalanced
+        lists the static equations of the free coordinates in N and N m and f runs over the edges
+        of the friction cones. So balance is met nearly, not exactly, and spreading the load over
+        the supports is part of the cost: muscle activity is the least only given that choice.
+        A larger `support` makes support forces cheaper; validate_body.py varies both numbers.
+
+        `press` is {body: (point, force on the hand)} from the keys. `residual_N` and
+        `residual_Nm` are what stays unbalanced on the pelvis and on all rotations.
         """
         m, d = self.model, self.data
         d.qpos[:], d.qvel[:], d.ctrl[:] = q, 0, 0
@@ -306,19 +341,19 @@ class SeatedBody:
             need = need - J.T @ np.asarray(force, float)
         columns, owner = self.support_columns(d, friction)
         rows = self.supports()
-        # Support unknowns are in units of SUPPORT newtons, so that [0, 1] bounds them too.
-        A = G.T @ np.column_stack([R.T * gain, columns * SUPPORT])
+        A = G.T @ np.column_stack([R.T * gain, columns * support])
         b = G.T @ need
-        x, _ = share(A, b)
+        x, _ = share(A, b, effort, top=self.bounds(columns, support))
         force = np.zeros((len(rows), 3))
-        for (k, ray), value in zip(owner, x[m.nu:] * SUPPORT):
+        for (k, ray), value in zip(owner, x[m.nu:] * support):
             force[k] += ray * value
         d.act[:] = x[:m.nu]
         mujoco.mj_forward(m, d)
         return {
             "activation": x[:m.nu],
             "support": [(name, point, f) for (name, _, point, _), f in zip(rows, force)],
-            "residual": A @ x - b,
+            "residual_N": (A @ x - b)[:3],
+            "residual_Nm": (A @ x - b)[3:],
             "com": d.subtree_com[0].copy(),
         }
 
@@ -326,12 +361,14 @@ class SeatedBody:
 class Holder:
     """Keeps the body near a posture with muscle excitations only (no hidden joint torques).
 
-    Every `interval` it asks for joint accelerations that pull back to the posture, and shares
-    them among muscles and support forces by least effort.  The supports are only planned:
+    Every `interval` it asks for joint accelerations that pull back to the posture. It finds
+    activations and support forces with the same soft trade-off as `SeatedBody.balance`, each
+    equation weighed by the inertia of its coordinate. The support forces are only planned:
     in the simulation they come from contact.
     """
 
     def __init__(self, body, q, interval=0.005, stiffness=100.0, damping=20.0, effort=1e-3, friction=0.4):
+        self.steps = whole(interval, body.model.opt.timestep, "interval")
         self.body, self.q, self.interval = body, q.copy(), interval
         self.kp, self.kd, self.effort, self.friction = stiffness, damping, effort, friction
         self.scratch = mujoco.MjData(body.model)
@@ -351,14 +388,15 @@ class Holder:
         mujoco.mj_differentiatePos(m, off, 1.0, s.qpos, self.q if target is None else target)
         wanted = self.kp * off - self.kd * s.qvel
         full = np.zeros(m.nv)
-        mujoco.mj_mulM(m, s, full, G @ wanted[b.free])
+        mujoco.mj_mulM(m, s, full, G @ wanted[b.free] + b.drift(s.qpos, s.qvel))
         need = G.T @ (full + s.qfrc_bias - s.qfrc_passive - R.T @ slack)
         columns, _ = b.support_columns(s, self.friction)
         A = G.T @ np.column_stack([R.T * gain, columns * SUPPORT])
         M = np.zeros((m.nv, m.nv))
         mujoco.mj_fullM(m, s, M)
         weight = 1 / np.sqrt(np.diag(G.T @ M @ G))
-        x, self.start = share(A * weight[:, None], need * weight, self.effort, self.start)
+        x, self.start = share(A * weight[:, None], need * weight, self.effort, self.start,
+                              b.bounds(columns, SUPPORT))
         self.unmet = max(self.unmet, float(np.abs(A @ x - need)[6:].max()))
         goal = x[:m.nu]
         slow = 0.5 + 1.5 * np.clip(d.act, 0, 1)
@@ -367,13 +405,14 @@ class Holder:
         return np.clip(d.act + (goal - d.act) * constant / self.interval, 0, 1), goal
 
     def hold(self, seconds, record=0.05):
-        """Run from the current state of `body.data`; return rows of what happened."""
+        """Run from the current state of `body.data`; return a row every `record` s."""
+        every = whole(record, self.interval, "record")
+        rounds = whole(seconds, self.interval, "seconds")
         b = self.body
         m, d, rows = b.model, b.data, []
-        steps, every = round(self.interval / m.opt.timestep), round(record / self.interval)
-        for i in range(1, round(seconds / self.interval) + 1):
+        for i in range(1, rounds + 1):
             d.ctrl[:] = self.excitation()[0]
-            for _ in range(steps):
+            for _ in range(self.steps):
                 mujoco.mj_step(m, d)
             if i % every == 0:
                 off = np.zeros(m.nv)

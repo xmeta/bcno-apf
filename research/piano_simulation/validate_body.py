@@ -27,7 +27,8 @@ def summary(body, miss, result):
         "feet_share_percent": round(float(100 * support["foot"][2] / total[2]), 1),
         "balance_offset_mm": np.round(1e3 * (np.array([-pressure[1], pressure[0]]) / total[2]
                                              - result["com"][:2]), 3).tolist(),
-        "unbalanced_Nm": float(f"{np.abs(result['residual']).max():.2g}"),
+        "unbalanced_N": float(f"{np.abs(result['residual_N']).max():.2g}"),
+        "unbalanced_Nm": float(f"{np.abs(result['residual_Nm']).max():.2g}"),
         "sum_squared_activation": round(float((result["activation"] ** 2).sum()), 2),
         "back_activation_mean": round(float(back.mean()), 3),
         "back_activation_max": round(float(back.max()), 3),
@@ -48,6 +49,13 @@ def main():
     q, miss = body.sit()
     tips = {f"distph3_{s}": (d.geom(f"distph3_coll_2_{s}").xpos.copy(), np.array([0, 0, 5.0])) for s in "rl"}
     report["balance"]["adjusted, 5 N on each middle finger"] = summary(body, miss, body.balance(q, press=tips))
+    # How much the answer depends on the two numbers of the cost.
+    report["cost_choice"] = {}
+    for effort in (1e-2, 1e-3, 1e-4):
+        for support in (100.0, 400.0, 1600.0):
+            full = summary(body, miss, body.balance(q, effort=effort, support=support))
+            report["cost_choice"][f"effort {effort:g}, support {support:g} N"] = {k: full[k] for k in (
+                "feet_share_percent", "unbalanced_N", "unbalanced_Nm", "sum_squared_activation", "back_activation_mean")}
     body.balance(q)
     report["hold"] = [
         {k: np.round(v, 4).tolist() for k, v in row.items()} for row in Holder(body, q).hold(2.0, record=0.25)]

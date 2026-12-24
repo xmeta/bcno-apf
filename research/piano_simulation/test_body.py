@@ -43,6 +43,29 @@ class BodyTest(unittest.TestCase):
         mujoco.mj_integratePos(m, moved, speed, step)
         self.assertLess(np.abs(moved - body.expand(moved.copy())).max() / step, 1e-5)
 
+    def test_acceleration_of_tied_joints(self):
+        """With steady free speeds, tied speeds change by `drift`; against finite differences."""
+        body, m = self.body, self.body.model
+        rng, step = np.random.default_rng(3), 1e-5
+        free = rng.normal(size=len(body.free))
+        speeds = []
+        for sign in (1, -1):
+            q = self.q.copy()
+            mujoco.mj_integratePos(m, q, body.tangent(self.q) @ free, sign * step)
+            speeds.append(body.tangent(body.expand(q)) @ free)
+        drift = body.drift(self.q, body.tangent(self.q) @ free)
+        self.assertGreater(np.abs(drift).max(), 0.01)
+        self.assertLess(np.abs((speeds[0] - speeds[1]) / (2 * step) - drift).max(), 1e-5)
+
+    def test_durations(self):
+        for interval in (0, -0.005, 0.0004, 0.0015, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                Holder(self.body, self.q, interval=interval)
+        holder = Holder(self.body, self.q)
+        for seconds, record in ((0, 0.05), (0.01, 0.002), (0.01, 0.0125), (0.012, 0.005), (0.01, float("nan"))):
+            with self.assertRaises(ValueError):
+                holder.hold(seconds, record)
+
     def test_moment_arms_are_slopes_of_muscle_length(self):
         body, m, d = self.body, self.body.model, mujoco.MjData(self.body.model)
         rng, step = np.random.default_rng(2), 1e-6
@@ -68,7 +91,8 @@ class BodyTest(unittest.TestCase):
             result = body.balance(self.q, press=tips)
             force = np.array([f for _, _, f in result["support"]])
             point = np.array([p for _, p, _ in result["support"]])
-            self.assertLess(np.abs(result["residual"]).max(), 0.01)
+            self.assertLess(np.abs(result["residual_N"]).max(), 0.01)
+            self.assertLess(np.abs(result["residual_Nm"]).max(), 0.01)
             # Independent of the joint equations: Newton's laws for the whole body.
             np.testing.assert_allclose(force.sum(0), [0, 0, body.mass * 9.81 - 2 * press], atol=0.02)
             torque = np.cross(point - result["com"], force).sum(0)

@@ -13,6 +13,7 @@
     0.0,
     -0.0
    ],
+   "unbalanced_N": 5.8e-07,
    "unbalanced_Nm": 0.0027,
    "sum_squared_activation": 1.06,
    "back_activation_mean": 0.058,
@@ -31,6 +32,7 @@
     -0.0,
     -0.0
    ],
+   "unbalanced_N": 2.4e-07,
    "unbalanced_Nm": 0.0027,
    "sum_squared_activation": 8.5,
    "back_activation_mean": 0.185,
@@ -49,6 +51,7 @@
     -0.0,
     -0.0
    ],
+   "unbalanced_N": 6.1e-07,
    "unbalanced_Nm": 0.0024,
    "sum_squared_activation": 19.75,
    "back_activation_mean": 0.304,
@@ -67,6 +70,7 @@
     -0.0,
     -0.0
    ],
+   "unbalanced_N": 2.4e-07,
    "unbalanced_Nm": 0.0024,
    "sum_squared_activation": 27.02,
    "back_activation_mean": 0.349,
@@ -85,6 +89,7 @@
     0.001,
     3.775
    ],
+   "unbalanced_N": 6.5e-07,
    "unbalanced_Nm": 0.0026,
    "sum_squared_activation": 1.09,
    "back_activation_mean": 0.036,
@@ -114,34 +119,99 @@
    "foot": 2.86
   }
  },
+ "cost_choice": {
+  "effort 0.01, support 100 N": {
+   "feet_share_percent": 25.2,
+   "unbalanced_N": 3.5e-05,
+   "unbalanced_Nm": 0.0028,
+   "sum_squared_activation": 1.16,
+   "back_activation_mean": 0.058
+  },
+  "effort 0.01, support 400 N": {
+   "feet_share_percent": 24.3,
+   "unbalanced_N": 5.8e-06,
+   "unbalanced_Nm": 0.0028,
+   "sum_squared_activation": 1.06,
+   "back_activation_mean": 0.058
+  },
+  "effort 0.01, support 1600 N": {
+   "feet_share_percent": 24.7,
+   "unbalanced_N": 3.8e-06,
+   "unbalanced_Nm": 0.0028,
+   "sum_squared_activation": 1.02,
+   "back_activation_mean": 0.058
+  },
+  "effort 0.001, support 100 N": {
+   "feet_share_percent": 25.2,
+   "unbalanced_N": 3.5e-06,
+   "unbalanced_Nm": 0.0027,
+   "sum_squared_activation": 1.17,
+   "back_activation_mean": 0.058
+  },
+  "effort 0.001, support 400 N": {
+   "feet_share_percent": 24.3,
+   "unbalanced_N": 5.8e-07,
+   "unbalanced_Nm": 0.0027,
+   "sum_squared_activation": 1.06,
+   "back_activation_mean": 0.058
+  },
+  "effort 0.001, support 1600 N": {
+   "feet_share_percent": 24.7,
+   "unbalanced_N": 3.8e-07,
+   "unbalanced_Nm": 0.0027,
+   "sum_squared_activation": 1.02,
+   "back_activation_mean": 0.058
+  },
+  "effort 0.0001, support 100 N": {
+   "feet_share_percent": 25.2,
+   "unbalanced_N": 3.5e-07,
+   "unbalanced_Nm": 0.0027,
+   "sum_squared_activation": 1.17,
+   "back_activation_mean": 0.058
+  },
+  "effort 0.0001, support 400 N": {
+   "feet_share_percent": 24.3,
+   "unbalanced_N": 5.8e-08,
+   "unbalanced_Nm": 0.0027,
+   "sum_squared_activation": 1.07,
+   "back_activation_mean": 0.058
+  },
+  "effort 0.0001, support 1600 N": {
+   "feet_share_percent": 24.7,
+   "unbalanced_N": 3.8e-08,
+   "unbalanced_Nm": 0.0027,
+   "sum_squared_activation": 1.03,
+   "back_activation_mean": 0.058
+  }
+ },
  "hold": [
   {
    "time": 0.25,
    "seat": [
-    0.0553,
-    -37.1969,
-    704.1895
+    0.0552,
+    -37.1962,
+    704.1907
    ],
    "feet": [
     -0.047,
-    27.0583,
-    125.7043
+    27.0579,
+    125.7032
    ],
    "com_shift": 0.0083,
-   "largest_turn": 0.1338,
+   "largest_turn": 0.1339,
    "effort": 1.3462
   },
   {
    "time": 0.5,
    "seat": [
     0.0453,
-    -34.5991,
-    692.69
+    -34.5986,
+    692.6912
    ],
    "feet": [
     -0.0443,
-    35.2109,
-    134.287
+    35.2104,
+    134.2858
    ],
    "com_shift": 0.0061,
    "largest_turn": 0.0845,
@@ -151,13 +221,13 @@
    "time": 0.75,
    "seat": [
     0.0425,
-    -33.5538,
-    687.9448
+    -33.5534,
+    687.9458
    ],
    "feet": [
     -0.0423,
-    34.1691,
-    138.6989
+    34.1688,
+    138.6979
    ],
    "com_shift": 0.0044,
    "largest_turn": 0.0707,
@@ -167,13 +237,13 @@
    "time": 1.0,
    "seat": [
     0.041,
-    -32.0939,
-    684.8462
+    -32.0936,
+    684.8469
    ],
    "feet": [
     -0.0413,
-    32.5555,
-    141.794
+    32.5552,
+    141.7932
    ],
    "com_shift": 0.0032,
    "largest_turn": 0.0691,
@@ -183,13 +253,13 @@
    "time": 1.25,
    "seat": [
     0.0397,
-    -30.2661,
-    683.119
+    -30.2659,
+    683.1196
    ],
    "feet": [
     -0.0399,
-    30.6103,
-    143.5225
+    30.6101,
+    143.522
    ],
    "com_shift": 0.0026,
    "largest_turn": 0.0806,
@@ -199,13 +269,13 @@
    "time": 1.5,
    "seat": [
     0.0381,
-    -28.2271,
-    682.3174
+    -28.2269,
+    682.3178
    ],
    "feet": [
     -0.0383,
-    28.4827,
-    144.322
+    28.4825,
+    144.3216
    ],
    "com_shift": 0.0024,
    "largest_turn": 0.0922,
@@ -215,13 +285,13 @@
    "time": 1.75,
    "seat": [
     0.0364,
-    -26.0882,
-    682.1267
+    -26.0881,
+    682.127
    ],
    "feet": [
     -0.0365,
-    26.2779,
-    144.51
+    26.2778,
+    144.5098
    ],
    "com_shift": 0.0025,
    "largest_turn": 0.104,
@@ -231,13 +301,13 @@
    "time": 2.0,
    "seat": [
     0.0346,
-    -23.9275,
-    682.3252
+    -23.9274,
+    682.3254
    ],
    "feet": [
     -0.0347,
-    24.069,
-    144.3093
+    24.0689,
+    144.3091
    ],
    "com_shift": 0.0028,
    "largest_turn": 0.1156,

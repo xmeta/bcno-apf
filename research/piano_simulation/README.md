@@ -112,9 +112,11 @@ The unexplained energy halves with the time step, as expected of a first-order m
 from body import Holder, SeatedBody
 body = SeatedBody(bench=0.46)
 q, miss = body.sit(key=0.73, lean=0.0)     # posture with the fingertips at key height
-result = body.balance(q)                   # least-effort activations and support forces
+result = body.balance(q)                   # activations and support forces
 rows = Holder(body, q).hold(2.0)           # simulate; muscles alone keep the posture
 ```
+
+**How the load is shared.** `balance` minimises `|unbalanced|² + 0.001 (Σa² + Σ(f / 400 N)²)`, with activations `a` and forces `f` along the four edges of each contact's friction cone. So balance holds nearly, not exactly, and the support forces have a price of their own. The result is not the smallest possible muscle effort. The controller uses the same trade-off, with each equation weighed by inertia.
 
 **What moves.** Lumbar spine, shoulders, elbows, forearms, wrists, fingers, hips, knees and feet. The five lumbar joints share the bending in fixed proportions. Collarbone and shoulder blade follow the upper arm, so a free shrug is impossible. Chest, neck and head are one rigid piece.
 
@@ -131,13 +133,15 @@ The upper thigh's contact shape is also 1.5 cm slimmer, because it hung below th
 | Mean / largest back muscle activation | 0.06 / 0.21 | 0.30 / 1.00 |
 | Weight carried by the feet | 24% | 21% |
 
-As shipped, sitting needs the back at full strength, which cannot be right, so any effort result for the trunk would have been about this flaw. A textbook page gives about 25% of the weight on the feet for relaxed upright sitting ([Cornell notes](https://ergo.human.cornell.edu/DEA3250Flipbook/DEA3250notes/sitting.html)). Our 24% agrees, but the split is chosen by least effort and depends on the posture. Treat it as plausible, not as validation.
+As shipped, sitting needs the back at full strength, which cannot be right, so any effort result for the trunk would have been about this flaw. A textbook page gives about 25% of the weight on the feet for relaxed upright sitting ([Cornell notes](https://ergo.human.cornell.edu/DEA3250Flipbook/DEA3250notes/sitting.html)). Our 24% agrees, but the split follows from the cost above and from the posture. Treat it as plausible, not as validation.
 
 | Check | Result |
 | --- | --- |
 | Support forces against body weight | 826.64 N both |
 | Offset between the point of support and the centre of mass | below 0.001 mm |
-| Largest unbalanced joint torque | 0.003 N m |
+| Largest unbalanced force / joint torque | below 0.000001 N / 0.003 N m, in the thumb |
+| Weight of the balance term changed 10 times up and down, price of support 4 times | feet 24 to 25%, sum of squares 1.02 to 1.17, back mean 0.058 |
+| Acceleration of the tied joints, including the part from their curvature | equals finite differences |
 | 5 N upward on each middle finger | bench and floor carry 10 N less |
 | Holding still for 2 s by muscles only | seat 682 N + feet 144 N; centre of mass within 1 cm |
 
