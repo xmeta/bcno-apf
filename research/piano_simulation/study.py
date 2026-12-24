@@ -18,7 +18,7 @@ from repetition import Condition, run_search
 from runs import finished, revision
 
 BUDGET = 192
-REVISION = revision("model.py", "keys.py", "keyboard.py", "keyboard.json", "parameters.json", "control.py", "repetition.py",
+REVISION = revision("model.py", "keys.py", "keyboard.py", "keyboard.json", "parameters.json", "control.py", "repetition.py", "study.py",
                     budget=BUDGET)
 PATTERNS = ((2,), (3,), (2, 3), (2, 3, 4), (2, 3, 4, 5))
 INTERVALS = (0.05, 0.075, 0.1, 0.15, 0.2, 0.3, 0.5)

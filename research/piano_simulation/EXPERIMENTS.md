@@ -12,7 +12,7 @@ python report.py runs                           # tables below, and repetition.j
 python leap_angles.py runs/leap.jsonl
 ```
 
-Interrupted searches go on where they stopped. Every result carries a hash of the code, the parameters and the budget it was made with, and a file with another hash is refused. The stored repetition results carry the hash of the code they were run with, `47e7be8f3cb7` for the named patterns and `e3faa8294310` for the free choice. Since then `repetition.py` changed in names and comments only, and `choice.py` in how it reads and stamps its file. Every seed's best plan is in `reference/`.
+Interrupted searches go on where they stopped. Every result carries a hash of the code, the parameters, the package versions and the budget it was made with, and a file with another hash is refused. The stored repetition results carry the hash of the code they were run with, `da33a8ede404` for the named patterns and `3975e3b51f92` for the free choice. Since then `repetition.py` changed in names and comments only, and `study.py` and `choice.py` in names and in how they read and stamp their files. Every seed's best plan is in `reference/`.
 
 ## Leaps with and without the trunk
 

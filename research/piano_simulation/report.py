@@ -70,7 +70,7 @@ def summarise(results):
                 "seed": r["seed"], "rollouts": r["rollouts"], "first_feasible": r["first_feasible"],
                 "feasible_rollouts": r["feasible_rollouts"], "feasible": bool(plan),
                 "one_step_only": r["best"]["task"]["feasible"] and not plan, "rank": plan and plan["rank"],
-                "checked_half_step": min(TRIES, r["feasible_rollouts"]),
+                "checked_half_step": plan["rank"] + 1 if plan else min(TRIES, r["feasible_rollouts"]),
                 "half_step": {m: plan["fine"]["effort"][m] for m in MEASURES} if plan else None,
                 "best_without_controller": replay.get("same_step", {}).get("feasible", False),
                 "missed": best["task"]["missed"], "violation": best["task"]["violation"],
@@ -190,7 +190,7 @@ def choice_table(rows, grid):
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
     grid, ablations = load(folder / "grid.jsonl"), load(folder / "ablations.jsonl")
-    for name, rows in (("grid", grid), ("ablations", ablations), ("choice", load(folder / "choice.jsonl"))):
+    for name, rows in (("grid", grid), ("ablations", ablations), *((n, load(folder / f"{n}.jsonl")) for n in ("choice", "leap"))):
         if len({r.get("revision") for r in rows}) > 1:
             raise SystemExit(f"{name}: results of different code are mixed")
     summary = {"grid": summarise(grid), "ablations": summarise(ablations)}
