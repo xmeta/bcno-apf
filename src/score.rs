@@ -60,15 +60,27 @@ pub fn run() -> Result<()> {
         _ => return Err(HELP.into()),
     }
     if args[0] == "compare-timeline" {
-        const USAGE: &str = "compare-timeline INPUT.mid INPUT.{musicxml,mxl} (--left | --split-midi N)";
+        const USAGE: &str =
+            "compare-timeline INPUT.mid INPUT.{musicxml,mxl} (--left | --split-midi N)";
         let (left, split) = match args.as_slice() {
             [_, _, _, flag] if flag == "--left" => (true, None),
-            [_, _, _, flag, value] if flag == "--split-midi" => (false, Some(
-                value.parse::<i32>().ok().filter(|s| (22..=108).contains(s)).ok_or(USAGE)?
-            )),
+            [_, _, _, flag, value] if flag == "--split-midi" => (
+                false,
+                Some(
+                    value
+                        .parse::<i32>()
+                        .ok()
+                        .filter(|s| (22..=108).contains(s))
+                        .ok_or(USAGE)?,
+                ),
+            ),
             _ => return Err(USAGE.into()),
         };
-        if !midi::is_midi(&args[1]) || ![".xml", ".musicxml", ".mxl"].iter().any(|e|args[2].to_ascii_lowercase().ends_with(e)) {
+        if !midi::is_midi(&args[1])
+            || ![".xml", ".musicxml", ".mxl"]
+                .iter()
+                .any(|e| args[2].to_ascii_lowercase().ends_with(e))
+        {
             return Err(USAGE.into());
         }
         return compare_timeline(&args[1], &args[2], left, split);
@@ -209,7 +221,8 @@ pub fn run() -> Result<()> {
                 if model.learned_repair_budget.is_some() {
                     return Err("duplicate --repair-learned-hands".into());
                 }
-                model.learned_repair_budget = Some(learned_repair::budget(opts.next().ok_or(HELP)?)?);
+                model.learned_repair_budget =
+                    Some(learned_repair::budget(opts.next().ok_or(HELP)?)?);
             }
             "--hand-model" => {
                 if model.hands.is_some() {
@@ -819,7 +832,7 @@ fn extract_score_with_clock_policy<'a, 'b>(
 // No source files or output score are changed: compare parsed fixed-hand
 // physical attacks and exact effective native clock only.
 fn compare_timeline(midi_path: &str, xml_path: &str, left: bool, split: Option<i32>) -> Result<()> {
-    use timeline_compare::{incomparable, snapshot, compare, Attack};
+    use timeline_compare::{compare, incomparable, snapshot, Attack};
     let midi_snapshot = midi::comparison_snapshot(midi_path, left, split)?;
     let input = mxl::read(xml_path).map_err(|_| incomparable("cannot read MusicXML/MXL input"))?;
     let doc = parse_xml(&input).map_err(|_| incomparable("invalid MusicXML input"))?;
@@ -828,11 +841,18 @@ fn compare_timeline(midi_path: &str, xml_path: &str, left: bool, split: Option<i
             "tie" | "tied" => Some("MusicXML tie"),
             "grace" => Some("MusicXML grace note"),
             "pedal" => Some("MusicXML pedal"),
-            _ if ["damper-pedal","sostenuto-pedal","soft-pedal"].iter().any(|a| n.attribute(*a).is_some()) => Some("MusicXML pedal"),
+            _ if ["damper-pedal", "sostenuto-pedal", "soft-pedal"]
+                .iter()
+                .any(|a| n.attribute(*a).is_some()) =>
+            {
+                Some("MusicXML pedal")
+            }
             _ if is_hand_mark(n) => Some("existing learned-hand metadata"),
             _ => None,
         };
-        if let Some(reason) = reason {return Err(incomparable(reason));}
+        if let Some(reason) = reason {
+            return Err(incomparable(reason));
+        }
     }
     let mut clock = bem::Clock::default();
     let hands = extract_score_with_clock_policy(&doc, left, &mut clock, split, None, true)
@@ -845,10 +865,17 @@ fn compare_timeline(midi_path: &str, xml_path: &str, left: bool, split: Option<i
     for (h, group) in hands.iter().enumerate() {
         for event in group {
             if event.fixed.is_some() {
-                return Err(incomparable("MusicXML finger pins have no paired MIDI constraint"));
+                return Err(incomparable(
+                    "MusicXML finger pins have no paired MIDI constraint",
+                ));
             }
             let n = event.note;
-            attacks.push(Attack {on:n.on, off:n.off, pitch:if h==1{124-n.p}else{n.p}, left:h==1});
+            attacks.push(Attack {
+                on: n.on,
+                off: n.off,
+                pitch: if h == 1 { 124 - n.p } else { n.p },
+                left: h == 1,
+            });
         }
     }
     println!("{}", compare(&midi_snapshot, &snapshot(&clock, attacks)?)?);
@@ -889,7 +916,15 @@ fn extract_two<'a, 'b>(
             ..Default::default()
         };
         let mut boundaries = Vec::new();
-        let mut hands = read_part(part, i == 1, &mut local, None, Some(&mut boundaries), true, None)?;
+        let mut hands = read_part(
+            part,
+            i == 1,
+            &mut local,
+            None,
+            Some(&mut boundaries),
+            true,
+            None,
+        )?;
         if let Some(expected) = &expected_boundaries {
             if expected != &boundaries {
                 return Err("two-part measure boundaries must match".into());
@@ -1195,16 +1230,23 @@ fn reassign_with_repair(
         e.note.p = 124 - e.note.p;
         e
     }));
-    let inputs = events.iter().map(|e| learned_repair::Input {
-        note: e.note, pin: e.fixed,
-    }).collect::<Vec<_>>();
-    let (choices, diagnostic) = learned_repair::solve(
-        &inputs, model, history, clock, weights, transitions,
-    )?;
-    if choices.len() != events.len() { return Err("hand repair event count mismatch".into()); }
+    let inputs = events
+        .iter()
+        .map(|e| learned_repair::Input {
+            note: e.note,
+            pin: e.fixed,
+        })
+        .collect::<Vec<_>>();
+    let (choices, diagnostic) =
+        learned_repair::solve(&inputs, model, history, clock, weights, transitions)?;
+    if choices.len() != events.len() {
+        return Err("hand repair event count mismatch".into());
+    }
     let mut groups = [Vec::new(), Vec::new()];
     for (mut event, choice) in events.into_iter().zip(choices) {
-        if choice.left { event.note.p = 124 - event.note.p; }
+        if choice.left {
+            event.note.p = 124 - event.note.p;
+        }
         groups[usize::from(choice.left)].push((event, choice.finger));
     }
     let mut fingers = [Vec::new(), Vec::new()];
@@ -1446,8 +1488,10 @@ mod relaxation_fingerprint_tests {
     }
     #[test]
     fn report_fingerprint_matches_old_fold_and_propagates_read_errors() {
-        assert_eq!(report_fingerprint(Cursor::new(b"hello")).unwrap(),
-                   "fnv1a64:a430d84680aabd0b");
+        assert_eq!(
+            report_fingerprint(Cursor::new(b"hello")).unwrap(),
+            "fnv1a64:a430d84680aabd0b"
+        );
         for len in [0, 1, 65535, 65536, 65537, 131089] {
             let bytes: Vec<u8> = (0..len).map(|x| (x % 251) as u8).collect();
             let hash = bytes.iter().fold(0xcbf29ce484222325u64, |h, &b| {
@@ -1455,14 +1499,22 @@ mod relaxation_fingerprint_tests {
             });
             let expected = format!("fnv1a64:{hash:016x}");
             assert_eq!(report_fingerprint(Cursor::new(&bytes)).unwrap(), expected);
-            assert_eq!(report_fingerprint(Chunked {
-                inner: Cursor::new(bytes), interrupt: true,
-                error_after_first: false, read_once: false,
-            }).unwrap(), expected);
+            assert_eq!(
+                report_fingerprint(Chunked {
+                    inner: Cursor::new(bytes),
+                    interrupt: true,
+                    error_after_first: false,
+                    read_once: false,
+                })
+                .unwrap(),
+                expected
+            );
         }
         let result = report_fingerprint(Chunked {
-            inner: Cursor::new(vec![42; 100]), interrupt: false,
-            error_after_first: true, read_once: false,
+            inner: Cursor::new(vec![42; 100]),
+            interrupt: false,
+            error_after_first: true,
+            read_once: false,
         });
         assert_eq!(result.unwrap_err(), "synthetic read error");
     }
@@ -1620,8 +1672,12 @@ fn generate(
         }
         if let Some(budget) = model.learned_repair_budget {
             let (fingers, diagnostic) = reassign_with_repair(
-                &mut hands, learned, model.history, &clock,
-                model.weights.unwrap_or(bem::DEFAULT), budget,
+                &mut hands,
+                learned,
+                model.history,
+                &clock,
+                model.weights.unwrap_or(bem::DEFAULT),
+                budget,
             )?;
             repaired_fingers = Some(fingers);
             report.learned_repair = Some(diagnostic);
@@ -2493,32 +2549,88 @@ mod tests {
         let hm = || learned_repair::test_model();
         // Preserve the original negative observation: this existing fixture
         // cannot be solved with the ordinary all-right strict assignment.
-        assert!(generate_quiet(SCORE, false, None, Model {
-            hands: Some(hm()), relaxed: false, ..Default::default()
-        }).is_err());
-        assert!(generate_quiet(SCORE, false, None, Model {
-            hands: Some(hm()), learned_repair_budget: Some(1), relaxed: false,
-            ..Default::default()
-        }).is_err());
-        let original = generate_quiet(&xml, false, None, Model {
-            hands: Some(hm()), relaxed: false, ..Default::default()
-        }).unwrap();
+        assert!(generate_quiet(
+            SCORE,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                relaxed: false,
+                ..Default::default()
+            }
+        )
+        .is_err());
+        assert!(generate_quiet(
+            SCORE,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                learned_repair_budget: Some(1),
+                relaxed: false,
+                ..Default::default()
+            }
+        )
+        .is_err());
+        let original = generate_quiet(
+            &xml,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                relaxed: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let mut report = RelaxationReport::default();
-        let repaired = generate(&xml, false, None, Model {
-            hands: Some(hm()), learned_repair_budget: Some(1_000_000), relaxed: false,
-            ..Default::default()
-        }, &mut report).unwrap();
+        let repaired = generate(
+            &xml,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                learned_repair_budget: Some(1_000_000),
+                relaxed: false,
+                ..Default::default()
+            },
+            &mut report,
+        )
+        .unwrap();
         assert_eq!(original, repaired);
-        assert!(report.learned_repair.unwrap().line().contains(r#""status":"preserved""#));
+        assert!(report
+            .learned_repair
+            .unwrap()
+            .line()
+            .contains(r#""status":"preserved""#));
         assert!(report.is_empty());
-        assert!(generate_quiet(&xml, false, None, Model {
-            hands: Some(hm()), learned_repair_budget: Some(1), relaxed: false,
-            ..Default::default()
-        }).is_err());
-        assert!(generate_quiet(&repaired.0, false, None, Model {
-            hands: Some(hm()), learned_repair_budget: Some(1_000_000), relaxed: false,
-            ..Default::default()
-        }).is_err(), "existing learned hand markers must not be silently reused");
+        assert!(generate_quiet(
+            &xml,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                learned_repair_budget: Some(1),
+                relaxed: false,
+                ..Default::default()
+            }
+        )
+        .is_err());
+        assert!(
+            generate_quiet(
+                &repaired.0,
+                false,
+                None,
+                Model {
+                    hands: Some(hm()),
+                    learned_repair_budget: Some(1_000_000),
+                    relaxed: false,
+                    ..Default::default()
+                }
+            )
+            .is_err(),
+            "existing learned hand markers must not be silently reused"
+        );
     }
     #[test]
     fn learned_repair_changes_only_metadata_on_existing_tie_fixture() {
@@ -2531,32 +2643,72 @@ mod tests {
         let end = xml.rfind("</note>").unwrap();
         xml.insert_str(end, metadata);
         let hm = || learned_repair::test_model();
-        assert!(generate_quiet(&xml, false, None, Model {
-            hands: Some(hm()), relaxed: false, ..Default::default()
-        }).is_err());
+        assert!(generate_quiet(
+            &xml,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                relaxed: false,
+                ..Default::default()
+            }
+        )
+        .is_err());
         let mut report = RelaxationReport::default();
-        let (out, count) = generate(&xml, false, None, Model {
-            hands: Some(hm()), learned_repair_budget: Some(1_000_000), relaxed: false,
-            ..Default::default()
-        }, &mut report).unwrap();
+        let (out, count) = generate(
+            &xml,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                learned_repair_budget: Some(1_000_000),
+                relaxed: false,
+                ..Default::default()
+            },
+            &mut report,
+        )
+        .unwrap();
         assert_eq!(count, 0); // both original finger pins are retained
-        assert!(report.learned_repair.unwrap().line().contains(r#""status":"repaired_optimal""#));
+        assert!(report
+            .learned_repair
+            .unwrap()
+            .line()
+            .contains(r#""status":"repaired_optimal""#));
         assert!(report.is_empty());
         assert_eq!(marks(&out), "11");
         assert_eq!(out.matches("bcno-apf:hand=left").count(), 1);
         assert_eq!(out.matches("bcno-apf:hand=right").count(), 1);
         // Only hand markers may differ because both fingers were already set.
-        assert_eq!(out.replace(&hand_mark(0), "").replace(&hand_mark(1), ""), xml);
+        assert_eq!(
+            out.replace(&hand_mark(0), "").replace(&hand_mark(1), ""),
+            xml
+        );
         let exact = report.learned_repair.unwrap().used_transitions();
-        let exact_result = generate_quiet(&xml, false, None, Model {
-            hands: Some(hm()), learned_repair_budget: Some(exact), relaxed: false,
-            ..Default::default()
-        }).unwrap();
+        let exact_result = generate_quiet(
+            &xml,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                learned_repair_budget: Some(exact),
+                relaxed: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(exact_result, (out, count));
-        assert!(generate_quiet(&xml, false, None, Model {
-            hands: Some(hm()), learned_repair_budget: Some(exact - 1), relaxed: false,
-            ..Default::default()
-        }).is_err());
+        assert!(generate_quiet(
+            &xml,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                learned_repair_budget: Some(exact - 1),
+                relaxed: false,
+                ..Default::default()
+            }
+        )
+        .is_err());
     }
     #[test]
     fn scale_and_chord() {
@@ -2625,8 +2777,12 @@ mod tests {
         extract(&doc, false, &mut old, None).unwrap();
         assert_eq!(old.changes.get(&0), Some(&90.));
         let mut strict = bem::Clock::default();
-        assert_eq!(extract_score_with_clock_policy(&doc, false, &mut strict, None, None, true)
-                       .err().as_deref(), Some("conflicting tempos within part"));
+        assert_eq!(
+            extract_score_with_clock_policy(&doc, false, &mut strict, None, None, true)
+                .err()
+                .as_deref(),
+            Some("conflicting tempos within part")
+        );
     }
 
     #[test]
