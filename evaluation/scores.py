@@ -9,6 +9,24 @@ Repeats are not played out. Anything this cannot read with certainty is refused.
 import io
 import xml.etree.ElementTree as ET
 import zipfile
+# Compression modules are optional in Python builds, just as in zipfile.
+try:
+    import zlib
+except ImportError:
+    zlib = None
+try:
+    import bz2
+except ImportError:
+    bz2 = None
+try:
+    import lzma
+except ImportError:
+    lzma = None
+
+_CODECS = {zipfile.ZIP_DEFLATED: zlib, zipfile.ZIP_BZIP2: bz2,
+           zipfile.ZIP_LZMA: lzma}
+_DECODE_ERRORS = tuple(m.error if m is zlib else m.LZMAError
+                       for m in (zlib, lzma) if m is not None)
 from fractions import Fraction
 
 MAX_XML = 50 << 20  # bytes of one unpacked score
@@ -22,20 +40,39 @@ class Unreadable(ValueError):
 
 def unpack(data):
     """The score inside a compressed MusicXML file."""
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        container = parse(member(archive, "META-INF/container.xml"))
-        root = container.find(".//{*}rootfile")
-        if root is None:
-            raise Unreadable("no score in the container")
-        return member(archive, root.get("full-path"))
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            container = parse(member(archive, "META-INF/container.xml"))
+            root = container.find(".//{*}rootfile")
+            if root is None:
+                raise Unreadable("no score in the container")
+            return member(archive, root.get("full-path"))
+    except zipfile.BadZipFile as error:
+        raise Unreadable("invalid MXL archive") from error
 
 
 def member(archive, name):
     try:
-        with archive.open(name) as f:
-            data = f.read(MAX_XML + 1)
+        info = archive.getinfo(name)
     except KeyError as error:
         raise Unreadable("missing file in the container") from error
+    if info.flag_bits & 1:
+        raise Unreadable("encrypted MXL entry")
+    if info.compress_type in _CODECS and _CODECS[info.compress_type] is None:
+        raise Unreadable("unsupported MXL archive feature")
+    try:
+        with archive.open(info) as f:
+            data = f.read(MAX_XML + 1)
+    except NotImplementedError as error:
+        raise Unreadable("unsupported MXL archive feature") from error
+    except _DECODE_ERRORS as error:
+        raise Unreadable("invalid MXL archive") from error
+    except OSError as error:
+        # In-memory ZIP BZIP2 decompression reports malformed compressed
+        # streams as OSError. Do not classify arbitrary other I/O failures.
+        if info.compress_type != zipfile.ZIP_BZIP2:
+            raise
+        raise Unreadable("invalid MXL archive") from error
     if len(data) > MAX_XML:
         raise Unreadable("score too large")
     return data
