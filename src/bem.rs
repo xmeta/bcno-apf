@@ -745,15 +745,66 @@ fn solve_learned(
     weights: Features,
     relaxed: bool,
     costs: &history::Potentials,
-) -> Result<Plan, String> {
+) -> Result<Plan, SolveError> {
     let history = Some(costs);
 
     let model = |_: &Attack, _| weights;
     if width.is_none() && monophonic(notes) {
-        return mono_limited(notes, pins, clock, model, None, history).map_err(|e| e.to_string());
+        return mono_limited(notes, pins, clock, model, None, history).map_err(SolveError::from);
     }
     sparse_or_relaxed(notes, pins, clock, width, model, None, relaxed, history)
-        .map_err(|e| e.to_string())
+        .map_err(SolveError::from)
+}
+
+/// Why a solve failed, and the onset tick of the attack where the search
+/// stopped when it stopped at one. `message` is what `solve_history` returns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SolveError {
+    pub message: String,
+    pub tick: Option<i32>,
+}
+
+impl std::fmt::Display for SolveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<SearchFailure> for SolveError {
+    fn from(failure: SearchFailure) -> Self {
+        Self {
+            message: failure.to_string(),
+            tick: failure.tick(),
+        }
+    }
+}
+
+impl From<&str> for SolveError {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
+}
+
+impl From<String> for SolveError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            tick: None,
+        }
+    }
+}
+
+impl SearchFailure {
+    /// Onset tick of the attack where the search stopped, if any.
+    pub(crate) fn tick(&self) -> Option<i32> {
+        match self {
+            Self::TransitionLimit { tick, .. }
+            | Self::StateLimit { tick, .. }
+            | Self::TraceLimit { tick, .. }
+            | Self::NoFeasibleState { tick, .. } => Some(*tick),
+            Self::VerificationFailed => None,
+        }
+    }
 }
 
 /// `solve_with` plus learned costs from the fingers of the last two notes. With
@@ -768,8 +819,22 @@ pub fn solve_history(
     relaxed: bool,
     history: Option<(&history::Learned, &[Note])>,
 ) -> Result<Plan, String> {
+    solve_history_located(notes, pins, clock, width, weights, relaxed, history)
+        .map_err(|e| e.message)
+}
+
+/// `solve_history`, keeping the tick of the attack where the search stopped.
+pub fn solve_history_located(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    width: Option<usize>,
+    weights: Features,
+    relaxed: bool,
+    history: Option<(&history::Learned, &[Note])>,
+) -> Result<Plan, SolveError> {
     if notes.len() != pins.len() {
-        return Err("note/pin length mismatch".into());
+        return Err(String::from("note/pin length mismatch").into());
     }
     if let Some((learned, other)) = history {
         return solve_learned(
@@ -783,8 +848,12 @@ pub fn solve_history(
         );
     }
     if width.is_none() && monophonic(notes) {
-        return mono_limited(notes, pins, clock, |_, _| weights, None, None)
-            .map_err(|_| "monophonic search or path validation failed".to_string());
+        return mono_limited(notes, pins, clock, |_, _| weights, None, None).map_err(|e| {
+            SolveError {
+                message: "monophonic search or path validation failed".to_string(),
+                tick: e.tick(),
+            }
+        });
     }
     sparse_or_relaxed(
         notes,
@@ -796,7 +865,7 @@ pub fn solve_history(
         relaxed,
         None,
     )
-    .map_err(|e| e.to_string())
+    .map_err(SolveError::from)
 }
 
 // Private hand-repair caller owns the shared transition remainder.

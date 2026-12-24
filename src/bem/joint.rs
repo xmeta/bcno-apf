@@ -14,6 +14,20 @@ pub(crate) enum Failure {
     Invalid,
 }
 
+impl Failure {
+    /// Onset tick of the physical attack where the search stopped, if any.
+    pub(crate) fn tick(&self) -> Option<i32> {
+        match self {
+            Self::IntrinsicAttack { tick, .. }
+            | Self::BeamExhausted { tick, .. }
+            | Self::TransitionLimit { tick }
+            | Self::StateLimit { tick }
+            | Self::TraceLimit { tick } => Some(*tick),
+            Self::Budget | Self::Infeasible | Self::Invalid => None,
+        }
+    }
+}
+
 fn oracle(
     notes: &[Note],
     pins: &[Option<usize>],

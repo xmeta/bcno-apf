@@ -335,7 +335,8 @@ pub(super) fn joint(
         reattack,
         cross_weight,
         adaptive,
-    )?;
+    )
+    .map_err(|e| e.message)?;
     let rows = events.iter().zip(map).map(|(e,j)| {
         let (h,f)=path[j];
         format!(r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"physical_end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}{}}}"#,

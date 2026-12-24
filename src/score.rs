@@ -1707,6 +1707,7 @@ fn generate(
                     located(
                         hand,
                         events,
+                        e.tick(),
                         format!(
                             "hand={}: BEM-2: {e} (left-hand model pitches are reflected: MIDI=124-p)",
                             ["right", "left"][hand]
@@ -1714,7 +1715,7 @@ fn generate(
                     )
                 })?
         } else {
-            bem::solve_history(
+            bem::solve_history_located(
                 notes,
                 fixed,
                 &clock,
@@ -1731,6 +1732,7 @@ fn generate(
                 located(
                     hand,
                     events,
+                    e.tick,
                     format!(
                         "hand={}: {e} (left-hand model pitches are reflected: MIDI=124-p)",
                         ["right", "left"][hand]
@@ -1804,21 +1806,6 @@ fn generate(
     output.push_str(&input[last..]);
     parse_xml(&output)?;
     Ok((output, fingering_count))
-}
-
-/// The first tick in a search error, written as `tick=N` by the solvers or
-/// `tick: N` in the joint search's debug form.
-fn failure_tick(detail: &str) -> Option<i32> {
-    let (at, len) = ["tick=", "tick: "]
-        .iter()
-        .filter_map(|key| Some((detail.find(key)?, key.len())))
-        .min()?;
-    let rest = &detail[at + len..];
-    let end = rest
-        .char_indices()
-        .find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && c == '-')))
-        .map_or(rest.len(), |(i, _)| i);
-    rest[..end].parse().ok()
 }
 
 /// The score's own spelling of a note, such as `C#4` or `Bb2`.
@@ -1906,9 +1893,10 @@ fn place_in(lists: &[&[Event<'_, '_>]], tick: i32) -> Option<String> {
 }
 
 /// Puts the measure and notes in front of a joint (`--auto-hands`) failure.
-fn joint_located(hands: &[Vec<Event<'_, '_>>], detail: String) -> String {
+fn joint_located(hands: &[Vec<Event<'_, '_>>], error: bem::SolveError) -> String {
+    let detail = error.message;
     let lists: Vec<&[Event]> = hands.iter().map(Vec::as_slice).collect();
-    let Some(place) = failure_tick(&detail).and_then(|tick| place_in(&lists, tick)) else {
+    let Some(place) = error.tick.and_then(|tick| place_in(&lists, tick)) else {
         return detail;
     };
     let hint = if detail.contains("IntrinsicAttack") {
@@ -1984,9 +1972,10 @@ fn measures(
     }
 }
 
-/// Puts the measure and notes in front of a solver's technical detail.
-fn located(hand: usize, events: &[Event<'_, '_>], detail: String) -> String {
-    match failure_tick(&detail).and_then(|tick| place(events, tick)) {
+/// Puts the measure and notes of the attack at `tick` (where the solver
+/// stopped) in front of its technical detail.
+fn located(hand: usize, events: &[Event<'_, '_>], tick: Option<i32>, detail: String) -> String {
+    match tick.and_then(|tick| place(events, tick)) {
         Some(place) => format!(
             "{}: {place} で止まりました。詳細: {detail}",
             ["右手", "左手"][hand]
@@ -3347,7 +3336,7 @@ fn solve_joint(
     reattack: bool,
     cross_weight: i64,
     adaptive: bool,
-) -> Result<JointPlan> {
+) -> std::result::Result<JointPlan, bem::SolveError> {
     let (mut physical, fixed, map) = normalize_joint(notes, pins, reattack)?;
     bem::joint::preflight_attacks(
         &physical,
@@ -3355,7 +3344,10 @@ fn solve_joint(
         clock,
         model.weights.unwrap_or(bem::DEFAULT),
     )
-    .map_err(|e| format!("joint preflight: {e:?}"))?;
+    .map_err(|e| bem::SolveError {
+        message: format!("joint preflight: {e:?}"),
+        tick: e.tick(),
+    })?;
     let mut releases = Vec::new();
     let widths = if model.release_on_block {
         vec![width, width]
@@ -3402,11 +3394,19 @@ fn solve_joint(
                     }
                 }
                 if releases.is_empty() {
-                    return Err(format!("joint search: {e:?}; attempted beams {attempts:?}"));
+                    return Err(bem::SolveError {
+                        message: format!("joint search: {e:?}; attempted beams {attempts:?}"),
+                        tick: e.tick(),
+                    });
                 }
             }
             Err(bem::joint::Failure::BeamExhausted { .. }) if adaptive && w < 128 => continue,
-            Err(e) => return Err(format!("joint search: {e:?}; attempted beams {attempts:?}")),
+            Err(e) => {
+                return Err(bem::SolveError {
+                    message: format!("joint search: {e:?}; attempted beams {attempts:?}"),
+                    tick: e.tick(),
+                })
+            }
         }
     }
     let (paths, width) = result.ok_or("joint search exhausted")?;
@@ -3748,24 +3748,6 @@ fn wide_chord_score(second_measure: &str) -> String {
 }
 
 #[test]
-fn failure_tick_reads_first_solver_tick() {
-    assert_eq!(
-        failure_tick("hand=right: tick=4, model pitches=[24]"),
-        Some(4)
-    );
-    assert_eq!(
-        failure_tick("hand=left: BEM-2: beam search exhausted at tick=96, model"),
-        Some(96)
-    );
-    assert_eq!(failure_tick("mono state limit at tick=-3"), Some(-3));
-    assert_eq!(
-        failure_tick("joint preflight: IntrinsicAttack { tick: 12, pitches: [36] }"),
-        Some(12)
-    );
-    assert_eq!(failure_tick("search or path validation failed"), None);
-}
-
-#[test]
 fn strict_failure_names_measure_and_notes() {
     // Score spelling is kept: C#1 and Eb5, listed low to high in both hands.
     for (left, hand) in [(false, "右手"), (true, "左手")] {
@@ -4033,14 +4015,23 @@ fn joint_beam_and_resource_failures_name_the_measure() {
     let doc = parse_xml(&xml).unwrap();
     let mut clock = bem::Clock::default();
     let hands = extract(&doc, false, &mut clock, None).unwrap();
-    // The joint search's debug form for a beam and a resource stop.
-    for detail in [
-        "joint search: BeamExhausted { tick: 4, pitches: [25, 75] }; attempted beams [16, 32]",
-        "joint search: TransitionLimit { tick: 4 }; attempted beams [16]",
+    // Beam and resource stops carry the attack's tick; the detail is kept.
+    for (detail, tick) in [
+        (
+            "joint search: BeamExhausted { tick: 4, pitches: [25, 75] }; attempted beams [16, 32]",
+            4,
+        ),
+        (
+            "joint search: TransitionLimit { tick: 4 }; attempted beams [16]",
+            4,
+        ),
     ] {
-        let message = joint_located(&hands, detail.to_string());
+        let error = bem::SolveError {
+            message: detail.to_string(),
+            tick: Some(tick),
+        };
         assert_eq!(
-            message,
+            joint_located(&hands, error),
             format!("両手: 小節 6 の C#1, Eb5 で止まりました。詳細: {detail}")
         );
     }
@@ -4048,5 +4039,70 @@ fn joint_beam_and_resource_failures_name_the_measure() {
     assert_eq!(
         joint_located(&hands, "joint search: Budget".into()),
         "joint search: Budget"
+    );
+}
+
+#[test]
+fn solver_failures_carry_the_attack_tick() {
+    let n = |p, on| Note { p, on, off: on + 4 };
+    // A chord wider than any hand, at tick 4.
+    let notes = [n(60, 0), n(24, 4), n(74, 4)];
+    let pins = [None; 3];
+    let clock = bem::Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    for width in [None, Some(2)] {
+        let Err(error) =
+            bem::solve_history_located(&notes, &pins, &clock, width, bem::DEFAULT, false, None)
+        else {
+            panic!("{width:?}: a chord wider than a hand must fail");
+        };
+        assert_eq!(error.tick, Some(4), "{width:?}: {}", error.message);
+        // The plain API keeps the same message.
+        assert_eq!(
+            bem::solve_history(&notes, &pins, &clock, width, bem::DEFAULT, false, None).err(),
+            Some(error.message)
+        );
+    }
+    let Err(error) =
+        bem::context::solve_with(&notes, &pins, &clock, None, [bem::DEFAULT; 4], false)
+    else {
+        panic!("BEM-2: a chord wider than a hand must fail");
+    };
+    assert_eq!(error.tick(), Some(4), "{error}");
+}
+
+#[test]
+fn joint_failure_tick_comes_from_the_search() {
+    let n = |p, on| Note { p, on, off: on + 4 };
+    // Eleven keys at once: the preflight rejects tick 8 for every hand split.
+    let mut notes = vec![n(60, 0)];
+    notes.extend([36, 41, 48, 64, 67, 72, 88, 96, 100, 103, 108].map(|p| n(p, 8)));
+    let pins = vec![None; notes.len()];
+    let clock = bem::Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    let error = match solve_joint(
+        &notes,
+        &pins,
+        &clock,
+        &Model::default(),
+        16,
+        false,
+        0,
+        false,
+    ) {
+        Err(e) => e,
+        Ok(_) => panic!("eleven keys at once must fail"),
+    };
+    assert_eq!(error.tick, Some(8), "{}", error.message);
+    assert!(
+        error
+            .message
+            .starts_with("joint preflight: IntrinsicAttack"),
+        "{}",
+        error.message
     );
 }
