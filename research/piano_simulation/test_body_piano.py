@@ -105,6 +105,21 @@ class BodyPianoTest(unittest.TestCase):
     def test_white_and_black_together(self):
         self.play((("r", 2, 75), ("r", 4, 79)), {0: [0.2], 1: [0.2]}, 0.32)
 
+    def test_planned_force_belongs_to_the_key_being_played(self):
+        """A finger that plays B4, then B5 expects the weight of each, and the weight grows with depth."""
+        piano = BodyPiano((Place("r", 3, 71), Place("r", 3, 83)))
+        strokes = {i: [Stroke(3, t, 0.25, hold=0.1, up=0.08)] for i, t in ((0, 0.3), (1, 1.3))}
+        player = Performer(piano, piano.ready(), strokes, 1.6)
+        p, resting = piano.p, [piano.balance_force(note) for note in (71, 83)]
+        self.assertGreater(resting[0] - resting[1], 0.005)
+        for time, weight in zip((0.3, 1.3), resting):
+            row = round((time - 0.03) / player.interval)       # on the way down, hammer on the key
+            depth, speed = -player.height[row, 0], -np.gradient(player.height[:, 0], player.interval)
+            wanted = (weight + p["balance_rise"] * depth / p["key_travel"] + p["key_friction"]
+                      + p["key_damping"] * speed[row] + p["key_mass"] * np.gradient(speed, player.interval)[row])
+            self.assertGreater(depth, 0.001)
+            self.assertAlmostEqual(player.force[row, 0], wanted, 6)
+
     def test_fingers_stay_within_their_ranges(self):
         piano = BodyPiano((Place("r", 2, 75), Place("r", 4, 79)))
         q, _ = piano.ready()

@@ -332,7 +332,7 @@ class Performer(Holder):
         if set(strokes) - set(range(len(body.places))):
             raise ValueError("strokes for a place that does not exist")
         plans = [self.plan({i: strokes.get(i, []) for i in group}, self.times) for group in groups.values()]
-        self.shift, self.above, self.height = (np.stack(part, 1) for part in zip(*plans))
+        self.shift, self.above, self.height, self.weight = (np.stack(part, 1) for part in zip(*plans))
         self.force = self.key_forces()
         self.path = self._path()
         m = body.model
@@ -351,14 +351,15 @@ class Performer(Holder):
         return np.arange(whole(seconds, interval, "seconds") + 2) * interval
 
     def plan(self, strokes, times):
-        """One tip over time: shift from its first key (x, y, z), height while travelling, and
-        height with the strokes.
+        """One tip over time: shift from its first key (x, y, z), height while travelling, height
+        with the strokes, and the force (N) that carries the key it plays or played last.
 
         Heights are above the resting top of the key, so negative while the key is down.
         """
         p, home = self.body.p, self.body.spot(min(strokes))
         shift, above = np.zeros((len(times), 3)), np.full(len(times), self.LIFT)
         dip = np.zeros(len(times))
+        weight = np.full(len(times), self.body.balance_force(self.body.places[min(strokes)].note))
         bed = p["key_travel"] + 0.0005
         here, left, rested = np.zeros(3), 0.0, 0.0   # where the tip is, since when it may leave, when it is up
         for s, place in sorted(((s, i) for i, group in strokes.items() for s in group), key=lambda r: r[0].onset):
@@ -381,8 +382,9 @@ class Performer(Holder):
             down = np.maximum(-bed - self.LIFT, down)
             up = -(bed + self.LIFT) * (1 - smooth((times - s.onset - s.hold) / s.up))
             dip = np.where(times > s.onset + s.hold, up, np.where(times > begin, down, dip))
+            weight[times > begin] = self.body.balance_force(self.body.places[place].note)
             here, left, rested = there, s.onset + s.hold + s.up / 2, s.onset + s.hold + s.up
-        return shift, above, above + dip
+        return shift, above, above + dip, weight
 
     def _path(self):
         """Joint positions that put every tip where it is planned.
@@ -432,13 +434,17 @@ class Performer(Holder):
         return total
 
     def key_forces(self):
-        """N that each key pushes back with, a row per time: weight, friction, damping and inertia."""
-        b, p = self.body, self.body.p
+        """N that each key pushes back with, a row per time: weight, friction, damping and inertia.
+
+        An approximate guess for the controller, not the key's dynamics: it follows the plan, not the
+        key, and smears the loss of the hammer at the let-off over neighbouring rows.
+        """
+        p = self.body.p
         speed = -np.gradient(self.height, self.interval, axis=0)
         gain = np.gradient(speed, self.interval, axis=0)
         mass = np.where(-self.height < p["letoff_depth"], p["key_mass"], p["key_mass_after_letoff"])
-        still = np.array([b.balance_force(b.places[k].note) for k in self.first])
-        force = still + p["key_friction"] * np.sign(speed) + p["key_damping"] * speed + mass * gain
+        rise = p["balance_rise"] * np.clip(-self.height / p["key_travel"], 0, 1)
+        force = self.weight + rise + p["key_friction"] * np.sign(speed) + p["key_damping"] * speed + mass * gain
         force = np.where(self.height < -p["key_travel"] + 1e-4, self.PRESS, force)
         return np.where(self.height < 0, np.maximum(force, 0), 0)
 
