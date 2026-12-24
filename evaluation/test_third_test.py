@@ -40,6 +40,31 @@ def score(pitches, fingers):
 
 
 class ThirdTest(unittest.TestCase):
+    def test_malformed_mxl_refusal_does_not_hide_hash_mismatch(self):
+        # One unreadable archive followed by valid metadata-only empty XML.
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as z:
+            z.writestr("META-INF/container.xml",
+                       '<container><rootfiles><rootfile full-path="score.xml"/>'
+                       '</rootfiles></container>')
+            z.writestr("score.xml", '<score-partwise><part><measure><attributes>'
+                       '<staves>2</staves></attributes></measure></part></score-partwise>')
+        blobs = [b"not an archive", out.getvalue()]
+        index = [dict(number=i, original_path="fixture", title="metadata", composer="",
+                      sha256=hashlib.sha256(raw).hexdigest())
+                 for i, raw in enumerate(blobs, 1)]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for i, raw in enumerate(blobs, 1):
+                (root / f"{i:04d}.mxl").write_bytes(raw)
+            selected = third_test.select(root, index, [])
+            self.assertEqual(len(selected), 2)
+            self.assertEqual(selected[0]["refused"], "invalid MXL archive")
+            self.assertEqual(selected[1]["refused"], "too few labels")
+            index[0]["sha256"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "not the listed file"):
+                third_test.select(root, index, [])
+
     def test_melody_finds_a_transposed_copy(self):
         self.assertEqual(third_test.shared(third_test.melody(rows(TUNE)), third_test.melody(rows(TUNE, 5))), 1)
         self.assertEqual(third_test.shared(third_test.melody(rows(TUNE)), third_test.melody(rows(OTHER))), 0)

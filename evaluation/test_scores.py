@@ -1,4 +1,5 @@
 import io
+import struct
 import unittest
 import zipfile
 from unittest import mock
@@ -129,6 +130,61 @@ class ScoreTests(unittest.TestCase):
                 score(note("C", 4, 4)).replace(b"<divisions>2</divisions>", b"")):
             with self.assertRaises(Unreadable):
                 read(data)
+
+    def test_archive_format_failures_are_unreadable(self):
+        # Metadata only: no musical note content.
+        container = (b'<container><rootfiles><rootfile full-path="score.xml"/>'
+                     b'</rootfiles></container>')
+        empty = (b'<score-partwise><part><measure><attributes><staves>2</staves>'
+                 b'</attributes></measure></part></score-partwise>')
+
+        def archive(compression=zipfile.ZIP_STORED):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w", compression=compression) as z:
+                z.writestr("META-INF/container.xml", container)
+                z.writestr("score.xml", empty)
+            return bytearray(out.getvalue())
+
+        self.assertEqual(read(unpack(archive())), [])
+        with self.assertRaisesRegex(Unreadable, "invalid MXL archive"):
+            unpack(b"not an archive")
+        crc = archive()
+        crc[crc.index(empty)] ^= 1
+        with self.assertRaisesRegex(Unreadable, "invalid MXL archive"):
+            unpack(crc)
+        for kind in ("unsupported", "encrypted"):
+            damaged = archive()
+            local = damaged.index(b"PK\x03\x04")
+            central = damaged.index(b"PK\x01\x02")
+            if kind == "unsupported":
+                struct.pack_into("<H", damaged, local + 8, 99)
+                struct.pack_into("<H", damaged, central + 10, 99)
+            else:
+                struct.pack_into("<H", damaged, local + 6, 1)
+                struct.pack_into("<H", damaged, central + 8, 1)
+            with self.assertRaisesRegex(Unreadable, kind):
+                unpack(damaged)
+        for method, offset in ((zipfile.ZIP_DEFLATED, 0), (zipfile.ZIP_BZIP2, 0),
+                               (zipfile.ZIP_LZMA, 4)):
+            with self.subTest(method=method):
+                compressed = archive(method)
+                self.assertEqual(read(unpack(compressed)), [])
+                name_size, extra_size = struct.unpack_from("<HH", compressed, 26)
+                pos = 30 + name_size + extra_size + offset
+                if method == zipfile.ZIP_DEFLATED:
+                    compressed[pos] = 0xff
+                else:
+                    compressed[pos] ^= 0xff
+                with self.assertRaisesRegex(Unreadable, "invalid MXL archive"):
+                    unpack(compressed)
+        # Do not silently convert unforeseen exceptions into score refusals.
+        archive_bytes = archive()
+        with mock.patch.object(zipfile, "ZipFile", side_effect=RuntimeError("unexpected")):
+            with self.assertRaisesRegex(RuntimeError, "unexpected"):
+                unpack(archive_bytes)
+        with mock.patch.object(zipfile.ZipFile, "open", side_effect=OSError("unrelated I/O")):
+            with self.assertRaisesRegex(OSError, "unrelated I/O"):
+                unpack(archive_bytes)
 
     def test_compressed(self):
         out = io.BytesIO()
