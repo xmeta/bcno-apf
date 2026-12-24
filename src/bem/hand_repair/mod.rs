@@ -286,8 +286,10 @@ fn verify(
             weights,
             history.map(|m| (m, &parts[1 - h].notes[..])),
             remaining,
-            limits.states,
-            limits.trace,
+            super::StateCaps {
+                states: limits.states,
+                trace: limits.trace,
+            },
         )
         .map_err(|e| native_failure(e, stage))?;
         if !relaxed.is_empty() || path.len() != part.order.len() {

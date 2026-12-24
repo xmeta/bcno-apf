@@ -62,67 +62,69 @@ fn reference(
 ) -> Option<(i64, Vec<usize>)> {
     assert!(notes.len() <= 6 && notes.len() == pins.len());
     assert!((0..=1000).contains(&weight));
-    fn visit(
-        notes: &[Note],
-        pins: &[Option<usize>],
-        clock: &Clock,
+    struct Search<'a> {
+        notes: &'a [Note],
+        pins: &'a [Option<usize>],
+        clock: &'a Clock,
         weight: i64,
-        start: usize,
-        prev: i32,
-        state: State,
-        total: i64,
-        path: &mut Vec<usize>,
-        best: &mut Option<(i64, Vec<usize>)>,
-    ) {
-        if start == notes.len() {
-            if valid(notes, pins, path) {
-                let candidate = (total, path.clone());
-                if best.as_ref().is_none_or(|old| &candidate < old) {
-                    *best = Some(candidate);
+    }
+    impl Search<'_> {
+        fn visit(
+            &self,
+            start: usize,
+            prev: i32,
+            state: State,
+            total: i64,
+            path: &mut Vec<usize>,
+            best: &mut Option<(i64, Vec<usize>)>,
+        ) {
+            let Self {
+                notes,
+                pins,
+                clock,
+                weight,
+            } = *self;
+            if start == notes.len() {
+                if valid(notes, pins, path) {
+                    let candidate = (total, path.clone());
+                    if best.as_ref().is_none_or(|old| &candidate < old) {
+                        *best = Some(candidate);
+                    }
                 }
+                return;
             }
-            return;
-        }
-        let tick = notes[start].on;
-        let end = start + notes[start..].partition_point(|n| n.on == tick);
-        let attack = Attack {
-            notes: &notes[start..end],
-            ms: clock.ms(prev, tick),
-            next: notes.get(end).map_or(i32::MAX, |n| n.on),
-        };
-        for fs in choices(&pins[start..end]) {
-            if let Some((new, features)) = attack.advance(state, fs) {
-                let extra = motion_cost(features[1] as u32, attack.ms as u32).unwrap() as i64;
-                path.extend_from_slice(&fs[..end - start]);
-                visit(
-                    notes,
-                    pins,
-                    clock,
-                    weight,
-                    end,
-                    tick,
-                    new,
-                    total + cost(features, DEFAULT) + weight * extra,
-                    path,
-                    best,
-                );
-                path.truncate(start);
+            let tick = notes[start].on;
+            let end = start + notes[start..].partition_point(|n| n.on == tick);
+            let attack = Attack {
+                notes: &notes[start..end],
+                ms: clock.ms(prev, tick),
+                next: notes.get(end).map_or(i32::MAX, |n| n.on),
+            };
+            for fs in choices(&pins[start..end]) {
+                if let Some((new, features)) = attack.advance(state, fs) {
+                    let extra = motion_cost(features[1] as u32, attack.ms as u32).unwrap() as i64;
+                    path.extend_from_slice(&fs[..end - start]);
+                    self.visit(
+                        end,
+                        tick,
+                        new,
+                        total + cost(features, DEFAULT) + weight * extra,
+                        path,
+                        best,
+                    );
+                    path.truncate(start);
+                }
             }
         }
     }
     let mut best = None;
-    visit(
+    Search {
         notes,
         pins,
         clock,
         weight,
-        0,
-        0,
-        State::default(),
-        0,
-        &mut Vec::new(),
-        &mut best,
-    );
+    }
+    .visit(0, 0, State::default(), 0, &mut Vec::new(), &mut best);
     best
 }
 

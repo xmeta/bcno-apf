@@ -371,14 +371,14 @@ fn add_products<V: Vector, const N: usize, const R: usize>(
                 // SAFETY: `i` is below the length of `block`, which is that of
                 // `x[r]`. With a check here the loop takes much longer.
                 let x = unsafe { *x[r].get_unchecked(i) };
-                for k in 0..used {
-                    kept[r][k] = kept[r][k].plus_product(x, row, at(k));
+                for (k, kept) in kept[r][..used].iter_mut().enumerate() {
+                    *kept = kept.plus_product(x, row, at(k));
                 }
             }
         }
-        for r in 0..R {
-            for k in 0..used {
-                kept[r][k].store(&mut sums[r], at(k));
+        for (kept, sums) in kept.iter().zip(sums.iter_mut()) {
+            for (k, kept) in kept[..used].iter().enumerate() {
+                kept.store(sums, at(k));
             }
         }
     }

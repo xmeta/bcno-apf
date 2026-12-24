@@ -646,11 +646,8 @@ fn mono_counted_objective(
         // Visit winning children in prefix order. Equal costs keep the first parent.
         let mut children = Vec::with_capacity(25);
         for &id in &order {
-            for k in id % 5 * 5..id % 5 * 5 + 5 {
-                if back[k] == id as u8 {
-                    children.push(k)
-                }
-            }
+            let first = id % 5 * 5;
+            children.extend((first..first + 5).filter(|&k| back[k] == id as u8));
         }
         if limits.is_some_and(|l| children.len() > l.states) {
             return Err(SearchFailure::StateLimit {
@@ -812,6 +809,13 @@ pub(crate) enum CountedStrictFailure {
     Search(SearchFailure),
 }
 
+/// Caps on retained states and trace rows, beside a shared transition budget.
+#[derive(Clone, Copy)]
+pub(crate) struct StateCaps {
+    pub(crate) states: usize,
+    pub(crate) trace: usize,
+}
+
 #[allow(dead_code)]
 pub(crate) fn solve_counted_history_strict(
     notes: &[Note],
@@ -820,9 +824,9 @@ pub(crate) fn solve_counted_history_strict(
     weights: Features,
     history: Option<(&history::Learned, &[Note])>,
     remaining: &mut usize,
-    states: usize,
-    trace: usize,
+    caps: StateCaps,
 ) -> Result<Plan, CountedStrictFailure> {
+    let StateCaps { states, trace } = caps;
     let valid = |ns: &[Note]| {
         ns.len() <= 100_000
             && ns
@@ -2322,7 +2326,16 @@ mod strict_counted_panel {
                 let old = solve_history(&entries, &pins, &c, None, DEFAULT, false, history);
                 let mut rem = 100_000;
                 let next = solve_counted_history_strict(
-                    &entries, &pins, &c, DEFAULT, history, &mut rem, 10000, 100000,
+                    &entries,
+                    &pins,
+                    &c,
+                    DEFAULT,
+                    history,
+                    &mut rem,
+                    StateCaps {
+                        states: 10000,
+                        trace: 100000,
+                    },
                 );
                 let spent = 100_000 - rem;
                 match (old, next) {
@@ -2334,8 +2347,16 @@ mod strict_counted_panel {
                             a,
                             fingerprint(
                                 solve_counted_history_strict(
-                                    &entries, &pins, &c, DEFAULT, history, &mut exact, 10000,
-                                    100000
+                                    &entries,
+                                    &pins,
+                                    &c,
+                                    DEFAULT,
+                                    history,
+                                    &mut exact,
+                                    StateCaps {
+                                        states: 10000,
+                                        trace: 100000
+                                    }
                                 )
                                 .unwrap()
                             )
@@ -2345,7 +2366,16 @@ mod strict_counted_panel {
                             let mut low = spent - 1;
                             assert!(matches!(
                                 solve_counted_history_strict(
-                                    &entries, &pins, &c, DEFAULT, history, &mut low, 10000, 100000
+                                    &entries,
+                                    &pins,
+                                    &c,
+                                    DEFAULT,
+                                    history,
+                                    &mut low,
+                                    StateCaps {
+                                        states: 10000,
+                                        trace: 100000
+                                    }
                                 ),
                                 Err(CountedStrictFailure::Search(
                                     SearchFailure::TransitionLimit { .. }
@@ -2388,8 +2418,10 @@ mod strict_counted_panel {
             weights,
             Some((&model, &b)),
             &mut rem,
-            25,
-            2,
+            StateCaps {
+                states: 25,
+                trace: 2,
+            },
         )
         .unwrap();
         let both_b = solve_counted_history_strict(
@@ -2399,8 +2431,10 @@ mod strict_counted_panel {
             weights,
             Some((&model, &a)),
             &mut rem,
-            25,
-            2,
+            StateCaps {
+                states: 25,
+                trace: 2,
+            },
         )
         .unwrap();
         assert_eq!(rem, 0);
@@ -2424,8 +2458,10 @@ mod strict_counted_panel {
             weights,
             Some((&model, &b)),
             &mut rem,
-            25,
-            2,
+            StateCaps {
+                states: 25,
+                trace: 2,
+            },
         );
         assert!(shared.is_ok());
         assert_eq!(rem, 4);
@@ -2437,8 +2473,10 @@ mod strict_counted_panel {
                 weights,
                 Some((&model, &a)),
                 &mut rem,
-                25,
-                2
+                StateCaps {
+                    states: 25,
+                    trace: 2
+                }
             ),
             Err(CountedStrictFailure::Search(
                 SearchFailure::TransitionLimit { .. }
@@ -2456,8 +2494,10 @@ mod strict_counted_panel {
             weights,
             Some((&model, &[])),
             &mut rem,
-            25,
-            2,
+            StateCaps {
+                states: 25,
+                trace: 2,
+            },
         )
         .unwrap()
         .total_cost;
@@ -2465,14 +2505,36 @@ mod strict_counted_panel {
         // State/trace limits are not physical impossibility.
         let mut rem = 10;
         assert!(matches!(
-            solve_counted_history_strict(&a, &[None], &c, weights, None, &mut rem, 1, 2),
+            solve_counted_history_strict(
+                &a,
+                &[None],
+                &c,
+                weights,
+                None,
+                &mut rem,
+                StateCaps {
+                    states: 1,
+                    trace: 2
+                }
+            ),
             Err(CountedStrictFailure::Search(
                 SearchFailure::StateLimit { .. }
             ))
         ));
         let mut rem = 10;
         assert!(matches!(
-            solve_counted_history_strict(&a, &[None], &c, weights, None, &mut rem, 25, 0),
+            solve_counted_history_strict(
+                &a,
+                &[None],
+                &c,
+                weights,
+                None,
+                &mut rem,
+                StateCaps {
+                    states: 25,
+                    trace: 0
+                }
+            ),
             Err(CountedStrictFailure::Search(
                 SearchFailure::TraceLimit { .. }
             ))
@@ -2480,7 +2542,18 @@ mod strict_counted_panel {
         let bad = [note(60, 4, 4)];
         let mut rem = 10;
         assert!(matches!(
-            solve_counted_history_strict(&bad, &[None], &c, weights, None, &mut rem, 25, 2),
+            solve_counted_history_strict(
+                &bad,
+                &[None],
+                &c,
+                weights,
+                None,
+                &mut rem,
+                StateCaps {
+                    states: 25,
+                    trace: 2
+                }
+            ),
             Err(CountedStrictFailure::InvalidInput)
         ));
         assert_eq!(rem, 10);
