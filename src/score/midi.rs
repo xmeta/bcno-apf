@@ -80,7 +80,8 @@ fn take_open(open: &mut VecDeque<(i32, u8)>) -> Option<(i32, u8)> {
 }
 
 fn parse_native(
-    bytes: &[u8], repair: bool,
+    bytes: &[u8],
+    repair: bool,
     mut effective_tempos: Option<&mut BTreeMap<i32, u32>>,
     reject_pedal: bool,
 ) -> Result<(Vec<Event>, bem::Clock, Repairs)> {
@@ -272,25 +273,36 @@ fn read_events(input: &str, model: &Model) -> Result<(Vec<Event>, bem::Clock, Re
 // Strict native parsed attack/clock snapshot for read-only paired comparison.
 // No repair, no BPM override, and no alternate note parser.
 pub(super) fn comparison_snapshot(
-    input: &str, left: bool, split: Option<i32>,
+    input: &str,
+    left: bool,
+    split: Option<i32>,
 ) -> Result<super::timeline_compare::Snapshot> {
-    use super::timeline_compare::{incomparable, Attack, snapshot};
+    use super::timeline_compare::{incomparable, snapshot, Attack};
     use std::io::Read;
     let mut bytes = Vec::new();
-    fs::File::open(input).map_err(|_| incomparable("cannot read MIDI input"))?
-        .take(16 * 1024 * 1024 + 1).read_to_end(&mut bytes)
+    fs::File::open(input)
+        .map_err(|_| incomparable("cannot read MIDI input"))?
+        .take(16 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
         .map_err(|_| incomparable("cannot read MIDI input"))?;
-    if bytes.len() > 16 * 1024 * 1024 {return Err(incomparable("MIDI input size limit"));}
-    let (events, clock, _) = parse_native(&bytes, false, None, true).map_err(|e|
-        match e.as_str() {
+    if bytes.len() > 16 * 1024 * 1024 {
+        return Err(incomparable("MIDI input size limit"));
+    }
+    let (events, clock, _) =
+        parse_native(&bytes, false, None, true).map_err(|e| match e.as_str() {
             "conflicting MIDI tempos" => incomparable("conflicting MIDI tempos"),
             "pedal controller in fixed-hand comparison" => incomparable("MIDI pedal controller"),
             _ => incomparable("native strict MIDI parser rejected input"),
         })?;
-    let attacks = events.into_iter().map(|e| Attack {
-        on:e.note.on, off:e.note.off, pitch:e.note.p,
-        left:left || split.is_some_and(|s| e.note.p < s),
-    }).collect();
+    let attacks = events
+        .into_iter()
+        .map(|e| Attack {
+            on: e.note.on,
+            off: e.note.off,
+            pitch: e.note.p,
+            left: left || split.is_some_and(|s| e.note.p < s),
+        })
+        .collect();
     snapshot(&clock, attacks)
 }
 
@@ -343,9 +355,23 @@ pub(super) fn joint(
 
 // Keep one shared MIDI output representation for old and opt-in inference.
 fn fingering_row(e: &Event, left: bool, finger: usize) -> (i32, i32, usize, u8, String) {
-    (e.note.on,e.note.p,e.track,e.channel,format!(
-        r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}}}"#,
-        e.note.p,e.note.on,e.note.off,e.track,e.channel,e.velocity,if left{"left"}else{"right"},finger+1))
+    (
+        e.note.on,
+        e.note.p,
+        e.track,
+        e.channel,
+        format!(
+            r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}}}"#,
+            e.note.p,
+            e.note.on,
+            e.note.off,
+            e.track,
+            e.channel,
+            e.velocity,
+            if left { "left" } else { "right" },
+            finger + 1
+        ),
+    )
 }
 
 pub(super) fn run(
@@ -396,19 +422,30 @@ pub(super) fn run(
             return Err("learned-hand repair does not support a relaxation report".into());
         }
         let learned = model.hands.as_ref().ok_or("missing hand model")?;
-        let inputs = events.iter().map(|e| super::learned_repair::Input {
-            note: e.note, pin: None,
-        }).collect::<Vec<_>>();
+        let inputs = events
+            .iter()
+            .map(|e| super::learned_repair::Input {
+                note: e.note,
+                pin: None,
+            })
+            .collect::<Vec<_>>();
         super::learned_repair::validate_midi(&inputs)?;
         let (choices, diagnostic) = super::learned_repair::solve(
-            &inputs, learned, model.history, &clock,
-            model.weights.unwrap_or(bem::DEFAULT), budget,
+            &inputs,
+            learned,
+            model.history,
+            &clock,
+            model.weights.unwrap_or(bem::DEFAULT),
+            budget,
         )?;
         if choices.len() != events.len() {
             return Err("hand repair event count mismatch".into());
         }
-        let mut rows = events.iter().zip(choices).map(|(e, choice)|
-            fingering_row(e, choice.left, choice.finger)).collect::<Vec<_>>();
+        let mut rows = events
+            .iter()
+            .zip(choices)
+            .map(|(e, choice)| fingering_row(e, choice.left, choice.finger))
+            .collect::<Vec<_>>();
         rows.sort();
         let text = format!(
             r#"{{"ppqn":{},{}"notes":[{}]}}"#,
@@ -477,7 +514,7 @@ pub(super) fn run(
             .map_err(|e| format!("MIDI hand {hand}: no fingering (or beam exhausted): {e}"))?;
             (plan.path, plan.relaxed)
         };
-        report.add(hand, notes, &path, &relaxed);
+        report.add(hand, notes, &path, &relaxed, &[]);
         for ((e, _), f) in group.iter().zip(path) {
             rows.push(fingering_row(e, hand == 1, f));
         }
@@ -513,20 +550,33 @@ const SINGLE_EVENT_FIXTURE: &[u8] = b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x
 #[test]
 fn learned_repair_preserves_midi_json_and_refuses_failed_output() {
     // Reuse the existing opaque single-event SMF parser test fixture bytes.
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let root = std::env::temp_dir().join(format!("bcno-hand-repair-{}-{stamp}", std::process::id()));
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("bcno-hand-repair-{}-{stamp}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let input = root.join("input.mid");
     fs::write(&input, SINGLE_EVENT_FIXTURE).unwrap();
     let old = root.join("old.json");
     let new = root.join("new.json");
     let failed = root.join("failed.json");
-    let run_test = |path: &std::path::Path, repair| run(
-        input.to_str().unwrap(), path.to_str().unwrap(), false, None,
-        Model { hands: Some(super::learned_repair::test_model()),
-                learned_repair_budget: repair, relaxed: false, ..Default::default() },
-        None
-    );
+    let run_test = |path: &std::path::Path, repair| {
+        run(
+            input.to_str().unwrap(),
+            path.to_str().unwrap(),
+            false,
+            None,
+            Model {
+                hands: Some(super::learned_repair::test_model()),
+                learned_repair_budget: repair,
+                relaxed: false,
+                ..Default::default()
+            },
+            None,
+        )
+    };
     run_test(&old, None).unwrap();
     run_test(&new, Some(1000)).unwrap();
     let expected = fs::read(&old).unwrap();
@@ -540,7 +590,7 @@ fn learned_repair_preserves_midi_json_and_refuses_failed_output() {
 
 #[test]
 fn parse_velocity_zero() {
-    let bytes=SINGLE_EVENT_FIXTURE;
+    let bytes = SINGLE_EVENT_FIXTURE;
     let (events, clock, _) = parse(bytes, false).unwrap();
     assert_eq!(clock.divisions, 96);
     assert_eq!(events.len(), 1);
@@ -590,14 +640,17 @@ fn tempo_map_field(tempos: &BTreeMap<i32, u32>) -> String {
     if !tempos.contains_key(&0) {
         rows.push(r#"{"tick":0,"microseconds_per_quarter":500000,"explicit":false}"#.to_string());
     }
-    rows.extend(tempos.iter().map(|(tick, tempo)| format!(
-        r#"{{"tick":{tick},"microseconds_per_quarter":{tempo},"explicit":true}}"#
-    )));
+    rows.extend(tempos.iter().map(|(tick, tempo)| {
+        format!(r#"{{"tick":{tick},"microseconds_per_quarter":{tempo},"explicit":true}}"#)
+    }));
     format!(r#""tempo_map":[{}],"#, rows.join(","))
 }
 
 pub(super) fn export_timeline(
-    input: &str, output: &str, repair: bool, include_tempo_map: bool,
+    input: &str,
+    output: &str,
+    repair: bool,
+    include_tempo_map: bool,
 ) -> Result<()> {
     use std::io::Read;
     let mut bytes = Vec::new();
@@ -611,7 +664,9 @@ pub(super) fn export_timeline(
     }
     let mut effective_tempos = BTreeMap::new();
     let (events, clock, repairs) = parse_with_tempos(
-        &bytes, repair, include_tempo_map.then_some(&mut effective_tempos),
+        &bytes,
+        repair,
+        include_tempo_map.then_some(&mut effective_tempos),
     )?;
     let mut ticks: Vec<_> = events
         .iter()
@@ -634,7 +689,11 @@ pub(super) fn export_timeline(
         } else {
             String::new()
         },
-        if include_tempo_map { tempo_map_field(&effective_tempos) } else { String::new() },
+        if include_tempo_map {
+            tempo_map_field(&effective_tempos)
+        } else {
+            String::new()
+        },
         rows.join(",")
     );
     super::write_new_atomic(output, json.as_bytes())
@@ -669,7 +728,9 @@ mod repair_tests {
     fn fifo_open_queue_matches_old_tick_selection() {
         // Abstract ordered timestamp/payload queues only; no MIDI material.
         fn old(open: &mut VecDeque<(i32, u8)>, tick: i32) -> Option<(i32, u8)> {
-            let i = open.iter().position(|&(start, _)| start < tick)
+            let i = open
+                .iter()
+                .position(|&(start, _)| start < tick)
                 .or((!open.is_empty()).then_some(0))?;
             open.remove(i)
         }
@@ -681,7 +742,9 @@ mod repair_tests {
                 let y = take_open(&mut b);
                 assert_eq!(x, y);
                 assert_eq!(a, b);
-                if x.is_none() { break; }
+                if x.is_none() {
+                    break;
+                }
             }
         }
         fn enumerate(buf: &mut Vec<(i32, u8)>, first: i32, count: &mut usize) {
@@ -689,7 +752,9 @@ mod repair_tests {
                 check(buf, tick);
                 *count += 1;
             }
-            if buf.len() == 6 { return; }
+            if buf.len() == 6 {
+                return;
+            }
             for t in first..=4 {
                 buf.push((t, buf.len() as u8));
                 enumerate(buf, t, count);
@@ -719,7 +784,6 @@ mod repair_tests {
         }
         assert_eq!(take_open(&mut b), None);
     }
-
 
     fn vlq(mut n: u32) -> Vec<u8> {
         let mut b = vec![(n & 0x7f) as u8];
@@ -773,8 +837,10 @@ mod repair_tests {
         let source = tempo_fixture(&[&[(0, b"\xb0\x40\x7f")]]);
         let (ordinary, _, _) = parse(&source, false).unwrap();
         assert_eq!(ordinary.len(), 1);
-        assert_eq!(parse_native(&source, false, None, true).err().as_deref(),
-                   Some("pedal controller in fixed-hand comparison"));
+        assert_eq!(
+            parse_native(&source, false, None, true).err().as_deref(),
+            Some("pedal controller in fixed-hand comparison")
+        );
     }
 
     #[test]
@@ -796,7 +862,10 @@ mod repair_tests {
         let right = timeline_seconds(&cb, &[0, 480]);
         assert!((left[1] - right[1]).abs() < 1e-12);
         assert!((left[1] - 0.625).abs() < 1e-12);
-        assert_eq!(ma, BTreeMap::from([(0, 500000), (240, 750000), (480, 600000)]));
+        assert_eq!(
+            ma,
+            BTreeMap::from([(0, 500000), (240, 750000), (480, 600000)])
+        );
         assert_eq!(mb, BTreeMap::from([(0, 625000), (480, 600000)]));
         assert_ne!(tempo_map_field(&ma), tempo_map_field(&mb));
         assert_eq!(
@@ -814,33 +883,54 @@ mod repair_tests {
         let mut tempos = BTreeMap::new();
         let (_, _, _) = parse_with_tempos(&bytes, false, Some(&mut tempos)).unwrap();
         assert_eq!(tempos, BTreeMap::from([(123, 1), (124, 16777215)]));
-        assert_eq!(tempo_map_field(&tempos), r#""tempo_map":[{"tick":0,"microseconds_per_quarter":500000,"explicit":false},{"tick":123,"microseconds_per_quarter":1,"explicit":true},{"tick":124,"microseconds_per_quarter":16777215,"explicit":true}],"#);
-        assert_eq!(tempo_map_field(&BTreeMap::new()), r#""tempo_map":[{"tick":0,"microseconds_per_quarter":500000,"explicit":false}],"#);
+        assert_eq!(
+            tempo_map_field(&tempos),
+            r#""tempo_map":[{"tick":0,"microseconds_per_quarter":500000,"explicit":false},{"tick":123,"microseconds_per_quarter":1,"explicit":true},{"tick":124,"microseconds_per_quarter":16777215,"explicit":true}],"#
+        );
+        assert_eq!(
+            tempo_map_field(&BTreeMap::new()),
+            r#""tempo_map":[{"tick":0,"microseconds_per_quarter":500000,"explicit":false}],"#
+        );
 
         tempos.clear();
         let equal = tempo_fixture(&[&[(0, T120)], &[(0, T120)]]);
         let (_, _, repairs) = parse_with_tempos(&equal, false, Some(&mut tempos)).unwrap();
         assert_eq!(repairs.tempo_overrides, 0);
-        assert_eq!(tempos, BTreeMap::from([(0,500000)]));
+        assert_eq!(tempos, BTreeMap::from([(0, 500000)]));
         tempos.clear();
         let clash = tempo_fixture(&[&[(0, T120)], &[(0, T100)]]);
-        assert_eq!(parse_with_tempos(&clash, false, Some(&mut tempos)).err().as_deref(), Some("conflicting MIDI tempos"));
+        assert_eq!(
+            parse_with_tempos(&clash, false, Some(&mut tempos))
+                .err()
+                .as_deref(),
+            Some("conflicting MIDI tempos")
+        );
         tempos.clear();
         let (_, _, repairs) = parse_with_tempos(&clash, true, Some(&mut tempos)).unwrap();
         assert_eq!(repairs.tempo_overrides, 1);
-        assert_eq!(tempos, BTreeMap::from([(0,600000)]));
+        assert_eq!(tempos, BTreeMap::from([(0, 600000)]));
         const ZERO: &[u8] = b"\xff\x51\x03\x00\x00\x00";
         let zero = tempo_fixture(&[&[(0, ZERO)]]);
         for repair in [false, true] {
             tempos.clear();
-            assert_eq!(parse_with_tempos(&zero, repair, Some(&mut tempos)).err().as_deref(), Some("zero MIDI tempo"));
+            assert_eq!(
+                parse_with_tempos(&zero, repair, Some(&mut tempos))
+                    .err()
+                    .as_deref(),
+                Some("zero MIDI tempo")
+            );
         }
     }
 
     #[test]
     fn timeline_tempo_map_is_opt_in_not_new_default() {
-        let root = std::env::temp_dir().join(format!("bcno-tempo-meta-{}-{}",
-            std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        let root = std::env::temp_dir().join(format!(
+            "bcno-tempo-meta-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         fs::create_dir(&root).unwrap();
         let input = root.join("metadata.mid");
@@ -850,7 +940,17 @@ mod repair_tests {
         // input, no matter whether the optional report is requested.
         fs::write(&input, smf(0, &[&[(123, T100)]])).unwrap();
         for include in [false, true] {
-            assert_eq!(export_timeline(input.to_str().unwrap(), old.to_str().unwrap(), false, include).err().as_deref(), Some("no MIDI notes"));
+            assert_eq!(
+                export_timeline(
+                    input.to_str().unwrap(),
+                    old.to_str().unwrap(),
+                    false,
+                    include
+                )
+                .err()
+                .as_deref(),
+                Some("no MIDI notes")
+            );
             assert!(!old.exists());
         }
         // Reuse the unchanged one-event technical fixture, adding tempo metadata only.
@@ -862,7 +962,9 @@ mod repair_tests {
         let field = r#""tempo_map":[{"tick":0,"microseconds_per_quarter":500000,"explicit":false},{"tick":123,"microseconds_per_quarter":600000,"explicit":true}],"#;
         let expected = baseline.replacen(r#""notes":"#, &format!(r#"{field}"notes":"#), 1);
         assert_eq!(fs::read_to_string(&new).unwrap(), expected);
-        assert!(export_timeline(input.to_str().unwrap(), new.to_str().unwrap(), false, true).is_err());
+        assert!(
+            export_timeline(input.to_str().unwrap(), new.to_str().unwrap(), false, true).is_err()
+        );
         assert_eq!(fs::read_to_string(&new).unwrap(), expected);
         fs::remove_dir_all(root).unwrap();
     }

@@ -443,7 +443,7 @@ impl<'a> Chain<'a> {
         // The numbers of note t: [finger before last][last finger][finger].
         let triple = |t: usize| {
             let step = step(self.notes[t - 2].p, self.notes[t].p);
-            triple[step * 125..][..125].chunks_exact(25)
+            triple[step * 125..][..125].as_chunks::<25>().0.iter()
         };
         // As in `log_marginals`, and the pairs of each note.
         let mut before = filled(n, [0.; 25])?;
@@ -458,7 +458,7 @@ impl<'a> Chain<'a> {
                 _ => [0.; 25],
             };
             if t > 1 {
-                for (past, triple) in before[t - 1].chunks_exact(5).zip(triple(t)) {
+                for (past, triple) in before[t - 1].as_chunks::<5>().0.iter().zip(triple(t)) {
                     for k in 0..25 {
                         row[k] += past[k / 5] * triple[k];
                     }
@@ -494,7 +494,7 @@ impl<'a> Chain<'a> {
                 0 => break,
                 1 => (0..25).for_each(|k| after[k / 5] += ahead[k]),
                 _ => {
-                    for (after, triple) in after.chunks_exact_mut(5).zip(triple(t)) {
+                    for (after, triple) in after.as_chunks_mut::<5>().0.iter_mut().zip(triple(t)) {
                         for k in 0..25 {
                             after[k / 5] += ahead[k] * triple[k];
                         }

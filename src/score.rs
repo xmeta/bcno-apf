@@ -60,15 +60,27 @@ pub fn run() -> Result<()> {
         _ => return Err(HELP.into()),
     }
     if args[0] == "compare-timeline" {
-        const USAGE: &str = "compare-timeline INPUT.mid INPUT.{musicxml,mxl} (--left | --split-midi N)";
+        const USAGE: &str =
+            "compare-timeline INPUT.mid INPUT.{musicxml,mxl} (--left | --split-midi N)";
         let (left, split) = match args.as_slice() {
             [_, _, _, flag] if flag == "--left" => (true, None),
-            [_, _, _, flag, value] if flag == "--split-midi" => (false, Some(
-                value.parse::<i32>().ok().filter(|s| (22..=108).contains(s)).ok_or(USAGE)?
-            )),
+            [_, _, _, flag, value] if flag == "--split-midi" => (
+                false,
+                Some(
+                    value
+                        .parse::<i32>()
+                        .ok()
+                        .filter(|s| (22..=108).contains(s))
+                        .ok_or(USAGE)?,
+                ),
+            ),
             _ => return Err(USAGE.into()),
         };
-        if !midi::is_midi(&args[1]) || ![".xml", ".musicxml", ".mxl"].iter().any(|e|args[2].to_ascii_lowercase().ends_with(e)) {
+        if !midi::is_midi(&args[1])
+            || ![".xml", ".musicxml", ".mxl"]
+                .iter()
+                .any(|e| args[2].to_ascii_lowercase().ends_with(e))
+        {
             return Err(USAGE.into());
         }
         return compare_timeline(&args[1], &args[2], left, split);
@@ -209,7 +221,8 @@ pub fn run() -> Result<()> {
                 if model.learned_repair_budget.is_some() {
                     return Err("duplicate --repair-learned-hands".into());
                 }
-                model.learned_repair_budget = Some(learned_repair::budget(opts.next().ok_or(HELP)?)?);
+                model.learned_repair_budget =
+                    Some(learned_repair::budget(opts.next().ok_or(HELP)?)?);
             }
             "--hand-model" => {
                 if model.hands.is_some() {
@@ -819,7 +832,7 @@ fn extract_score_with_clock_policy<'a, 'b>(
 // No source files or output score are changed: compare parsed fixed-hand
 // physical attacks and exact effective native clock only.
 fn compare_timeline(midi_path: &str, xml_path: &str, left: bool, split: Option<i32>) -> Result<()> {
-    use timeline_compare::{incomparable, snapshot, compare, Attack};
+    use timeline_compare::{compare, incomparable, snapshot, Attack};
     let midi_snapshot = midi::comparison_snapshot(midi_path, left, split)?;
     let input = mxl::read(xml_path).map_err(|_| incomparable("cannot read MusicXML/MXL input"))?;
     let doc = parse_xml(&input).map_err(|_| incomparable("invalid MusicXML input"))?;
@@ -828,11 +841,18 @@ fn compare_timeline(midi_path: &str, xml_path: &str, left: bool, split: Option<i
             "tie" | "tied" => Some("MusicXML tie"),
             "grace" => Some("MusicXML grace note"),
             "pedal" => Some("MusicXML pedal"),
-            _ if ["damper-pedal","sostenuto-pedal","soft-pedal"].iter().any(|a| n.attribute(*a).is_some()) => Some("MusicXML pedal"),
+            _ if ["damper-pedal", "sostenuto-pedal", "soft-pedal"]
+                .iter()
+                .any(|a| n.attribute(*a).is_some()) =>
+            {
+                Some("MusicXML pedal")
+            }
             _ if is_hand_mark(n) => Some("existing learned-hand metadata"),
             _ => None,
         };
-        if let Some(reason) = reason {return Err(incomparable(reason));}
+        if let Some(reason) = reason {
+            return Err(incomparable(reason));
+        }
     }
     let mut clock = bem::Clock::default();
     let hands = extract_score_with_clock_policy(&doc, left, &mut clock, split, None, true)
@@ -845,10 +865,17 @@ fn compare_timeline(midi_path: &str, xml_path: &str, left: bool, split: Option<i
     for (h, group) in hands.iter().enumerate() {
         for event in group {
             if event.fixed.is_some() {
-                return Err(incomparable("MusicXML finger pins have no paired MIDI constraint"));
+                return Err(incomparable(
+                    "MusicXML finger pins have no paired MIDI constraint",
+                ));
             }
             let n = event.note;
-            attacks.push(Attack {on:n.on, off:n.off, pitch:if h==1{124-n.p}else{n.p}, left:h==1});
+            attacks.push(Attack {
+                on: n.on,
+                off: n.off,
+                pitch: if h == 1 { 124 - n.p } else { n.p },
+                left: h == 1,
+            });
         }
     }
     println!("{}", compare(&midi_snapshot, &snapshot(&clock, attacks)?)?);
@@ -889,7 +916,15 @@ fn extract_two<'a, 'b>(
             ..Default::default()
         };
         let mut boundaries = Vec::new();
-        let mut hands = read_part(part, i == 1, &mut local, None, Some(&mut boundaries), true, None)?;
+        let mut hands = read_part(
+            part,
+            i == 1,
+            &mut local,
+            None,
+            Some(&mut boundaries),
+            true,
+            None,
+        )?;
         if let Some(expected) = &expected_boundaries {
             if expected != &boundaries {
                 return Err("two-part measure boundaries must match".into());
@@ -1195,16 +1230,23 @@ fn reassign_with_repair(
         e.note.p = 124 - e.note.p;
         e
     }));
-    let inputs = events.iter().map(|e| learned_repair::Input {
-        note: e.note, pin: e.fixed,
-    }).collect::<Vec<_>>();
-    let (choices, diagnostic) = learned_repair::solve(
-        &inputs, model, history, clock, weights, transitions,
-    )?;
-    if choices.len() != events.len() { return Err("hand repair event count mismatch".into()); }
+    let inputs = events
+        .iter()
+        .map(|e| learned_repair::Input {
+            note: e.note,
+            pin: e.fixed,
+        })
+        .collect::<Vec<_>>();
+    let (choices, diagnostic) =
+        learned_repair::solve(&inputs, model, history, clock, weights, transitions)?;
+    if choices.len() != events.len() {
+        return Err("hand repair event count mismatch".into());
+    }
     let mut groups = [Vec::new(), Vec::new()];
     for (mut event, choice) in events.into_iter().zip(choices) {
-        if choice.left { event.note.p = 124 - event.note.p; }
+        if choice.left {
+            event.note.p = 124 - event.note.p;
+        }
         groups[usize::from(choice.left)].push((event, choice.finger));
     }
     let mut fingers = [Vec::new(), Vec::new()];
@@ -1446,8 +1488,10 @@ mod relaxation_fingerprint_tests {
     }
     #[test]
     fn report_fingerprint_matches_old_fold_and_propagates_read_errors() {
-        assert_eq!(report_fingerprint(Cursor::new(b"hello")).unwrap(),
-                   "fnv1a64:a430d84680aabd0b");
+        assert_eq!(
+            report_fingerprint(Cursor::new(b"hello")).unwrap(),
+            "fnv1a64:a430d84680aabd0b"
+        );
         for len in [0, 1, 65535, 65536, 65537, 131089] {
             let bytes: Vec<u8> = (0..len).map(|x| (x % 251) as u8).collect();
             let hash = bytes.iter().fold(0xcbf29ce484222325u64, |h, &b| {
@@ -1455,14 +1499,22 @@ mod relaxation_fingerprint_tests {
             });
             let expected = format!("fnv1a64:{hash:016x}");
             assert_eq!(report_fingerprint(Cursor::new(&bytes)).unwrap(), expected);
-            assert_eq!(report_fingerprint(Chunked {
-                inner: Cursor::new(bytes), interrupt: true,
-                error_after_first: false, read_once: false,
-            }).unwrap(), expected);
+            assert_eq!(
+                report_fingerprint(Chunked {
+                    inner: Cursor::new(bytes),
+                    interrupt: true,
+                    error_after_first: false,
+                    read_once: false,
+                })
+                .unwrap(),
+                expected
+            );
         }
         let result = report_fingerprint(Chunked {
-            inner: Cursor::new(vec![42; 100]), interrupt: false,
-            error_after_first: true, read_once: false,
+            inner: Cursor::new(vec![42; 100]),
+            interrupt: false,
+            error_after_first: true,
+            read_once: false,
         });
         assert_eq!(result.unwrap_err(), "synthetic read error");
     }
@@ -1477,7 +1529,14 @@ struct RelaxationReport {
     learned_repair: Option<learned_repair::Diagnostic>,
 }
 impl RelaxationReport {
-    fn add(&mut self, hand: usize, notes: &[Note], path: &[usize], relaxed: &[bem::Relaxed]) {
+    fn add(
+        &mut self,
+        hand: usize,
+        notes: &[Note],
+        path: &[usize],
+        relaxed: &[bem::Relaxed],
+        events: &[Event<'_, '_>],
+    ) {
         if relaxed.is_empty() {
             return;
         }
@@ -1511,9 +1570,21 @@ impl RelaxationReport {
                 }
             }
         }
+        // A forced release runs from the held note's onset to the attack that
+        // needs its finger; show both measures when they differ.
+        let releases = relaxed.iter().filter_map(|item| match *item {
+            bem::Relaxed::Released { note, tick } => Some((notes[note].on, tick)),
+            bem::Relaxed::Stretched { .. } => None,
+        });
+        let stretches = relaxed.iter().filter_map(|item| match *item {
+            bem::Relaxed::Stretched { low, .. } => Some((notes[low].on, notes[low].on)),
+            bem::Relaxed::Released { .. } => None,
+        });
         eprintln!(
-            "注意: {}は手の制約を満たす運指がないため、制約を緩めました（早めに離す音 {early}、開きの超過 {excess_total}半音）",
-            ["右手", "左手"][hand]
+            "注意: {}は手の制約を満たす運指がないため、制約を緩めました（早めに離す音 {early}{}、開きの超過 {excess_total}半音{}）",
+            ["右手", "左手"][hand],
+            measures(events, releases, 10),
+            measures(events, stretches, 10)
         );
     }
 
@@ -1601,8 +1672,12 @@ fn generate(
         }
         if let Some(budget) = model.learned_repair_budget {
             let (fingers, diagnostic) = reassign_with_repair(
-                &mut hands, learned, model.history, &clock,
-                model.weights.unwrap_or(bem::DEFAULT), budget,
+                &mut hands,
+                learned,
+                model.history,
+                &clock,
+                model.weights.unwrap_or(bem::DEFAULT),
+                budget,
             )?;
             repaired_fingers = Some(fingers);
             report.learned_repair = Some(diagnostic);
@@ -1618,25 +1693,29 @@ fn generate(
         let path = if let Some(fingers) = &repaired_fingers {
             Some(learned_repair::normalized_path(notes.len(), mapping, &fingers[hand])?)
         } else if model.classic {
-            super::search(&notes, width, Some(&fixed))
-                .filter(|s| super::check(&notes, &s.path, true) == Some(s.cost))
+            super::search(notes, width, Some(fixed))
+                .filter(|s| super::check(notes, &s.path, true) == Some(s.cost))
                 .map(|s| s.path)
         } else if let Some(weights) = model.context_model {
-            bem::context::solve_with(&notes, &fixed, &clock, width, weights, model.relaxed)
+            bem::context::solve_with(notes, fixed, &clock, width, weights, model.relaxed)
                 .map(|plan| {
-                    report.add(hand, &notes, &plan.path, &plan.relaxed);
+                    report.add(hand, notes, &plan.path, &plan.relaxed, events);
                     Some(plan.path)
                 })
                 .map_err(|e| {
-                    format!(
-                        "hand={}: BEM-2: {e} (left-hand model pitches are reflected: MIDI=124-p)",
-                        ["right", "left"][hand]
+                    located(
+                        hand,
+                        events,
+                        format!(
+                            "hand={}: BEM-2: {e} (left-hand model pitches are reflected: MIDI=124-p)",
+                            ["right", "left"][hand]
+                        ),
                     )
                 })?
         } else {
             bem::solve_history(
-                &notes,
-                &fixed,
+                notes,
+                fixed,
                 &clock,
                 width,
                 model.weights.unwrap_or(bem::DEFAULT),
@@ -1644,19 +1723,25 @@ fn generate(
                 model.history.map(|h| (h, &parts[1 - hand].0[..])),
             )
             .map(|s| {
-                report.add(hand, &notes, &s.path, &s.relaxed);
+                report.add(hand, notes, &s.path, &s.relaxed, events);
                 Some(s.path)
             })
             .map_err(|e| {
-                format!(
-                    "hand={}: {e} (left-hand model pitches are reflected: MIDI=124-p)",
-                    ["right", "left"][hand]
+                located(
+                    hand,
+                    events,
+                    format!(
+                        "hand={}: {e} (left-hand model pitches are reflected: MIDI=124-p)",
+                        ["right", "left"][hand]
+                    ),
                 )
             })?
         }
         .ok_or_else(|| {
+            // Only the classic search reports failure without a position.
+            let at = classic_failure_place(events, notes, fixed, width);
             format!(
-                "{}の運指が見つかりません。音の重なり、指番号、探索幅を確認してください",
+                "{}の運指が見つかりません{at}。音の重なり、指番号、探索幅を確認してください",
                 ["右手", "左手"][hand]
             )
         })?;
@@ -1718,6 +1803,244 @@ fn generate(
     output.push_str(&input[last..]);
     parse_xml(&output)?;
     Ok((output, fingering_count))
+}
+
+/// The first tick in a search error, written as `tick=N` by the solvers or
+/// `tick: N` in the joint search's debug form.
+fn failure_tick(detail: &str) -> Option<i32> {
+    let (at, len) = ["tick=", "tick: "]
+        .iter()
+        .filter_map(|key| Some((detail.find(key)?, key.len())))
+        .min()?;
+    let rest = &detail[at + len..];
+    let end = rest
+        .char_indices()
+        .find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && c == '-')))
+        .map_or(rest.len(), |(i, _)| i);
+    rest[..end].parse().ok()
+}
+
+/// The score's own spelling of a note, such as `C#4` or `Bb2`.
+fn spelled(note: Node) -> Option<String> {
+    let p = child(note, "pitch")?;
+    let step = field(p, "step").ok()?;
+    let octave = field(p, "octave").ok()?;
+    let alter = field(p, "alter")
+        .ok()
+        .map_or(Some(0), |a| a.parse::<i8>().ok())?;
+    let sign = if alter < 0 { "b" } else { "#" };
+    Some(format!(
+        "{step}{}{octave}",
+        sign.repeat(usize::from(alter.unsigned_abs()))
+    ))
+}
+
+/// The measure holding the latest attack at or before `tick`, and that
+/// attack's onset. Failures and forced releases happen at attacks.
+fn measure_at<'a, 'b>(events: &[Event<'a, 'b>], tick: i32) -> Option<(Node<'a, 'b>, i32)> {
+    let first = events
+        .iter()
+        .filter(|e| e.note.on <= tick)
+        .max_by_key(|e| e.note.on)?;
+    let measure = first.xml.ancestors().find(|n| n.has_tag_name("measure"))?;
+    Some((measure, first.note.on))
+}
+
+/// How a measure is shown: its `number` attribute as printed, else its
+/// position in the part. A number printed on several measures of the part
+/// (repeats, restarts) also gets the position, so distinct measures differ.
+fn measure_label(measure: Node) -> String {
+    fn printed<'a>(m: Node<'a, '_>) -> Option<&'a str> {
+        m.attribute("number")
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+    }
+    let position = measure
+        .prev_siblings() // starts with the measure itself
+        .filter(|n| n.has_tag_name("measure"))
+        .count();
+    let Some(number) = printed(measure) else {
+        return position.to_string();
+    };
+    let repeated = measure.parent().is_some_and(|part| {
+        part.children()
+            .filter(|m| m.has_tag_name("measure") && printed(*m) == Some(number))
+            .nth(1)
+            .is_some()
+    });
+    if repeated {
+        format!("{number}（{position}番目の小節）")
+    } else {
+        number.to_string()
+    }
+}
+
+/// Measure and notes (low to high) of the attack at `tick`, for error messages.
+fn place(events: &[Event<'_, '_>], tick: i32) -> Option<String> {
+    place_in(&[events], tick)
+}
+
+/// Like `place`, over several hands: the attack is the latest onset at or
+/// before `tick` in any of them, and its notes come from all of them.
+fn place_in(lists: &[&[Event<'_, '_>]], tick: i32) -> Option<String> {
+    let (measure, on) = lists
+        .iter()
+        .filter_map(|events| measure_at(events, tick))
+        .max_by_key(|(_, on)| *on)?;
+    let mut names: Vec<(i32, String)> = lists
+        .iter()
+        .flat_map(|events| events.iter())
+        .filter(|e| e.note.on == on)
+        .filter_map(|e| Some((pitch(e.xml).ok()?, spelled(e.xml)?)))
+        .collect();
+    names.sort();
+    names.dedup();
+    let names: Vec<String> = names.into_iter().map(|(_, name)| name).collect();
+    let number = measure_label(measure);
+    Some(if names.is_empty() {
+        format!("小節 {number}")
+    } else {
+        format!("小節 {number} の {}", names.join(", "))
+    })
+}
+
+/// Puts the measure and notes in front of a joint (`--auto-hands`) failure.
+fn joint_located(hands: &[Vec<Event<'_, '_>>], detail: String) -> String {
+    let lists: Vec<&[Event]> = hands.iter().map(Vec::as_slice).collect();
+    let Some(place) = failure_tick(&detail).and_then(|tick| place_in(&lists, tick)) else {
+        return detail;
+    };
+    let hint = if detail.contains("IntrinsicAttack") {
+        "左右どちらにどう分けても、この打鍵は手の制約を満たせません。"
+    } else {
+        ""
+    };
+    format!("両手: {place} で止まりました。{hint}詳細: {detail}")
+}
+
+/// Distinct measures (by XML node, in score order) of the given tick ranges,
+/// each shown as `A` or `A→B` when a range crosses measures. At most `limit`.
+fn measures(
+    events: &[Event<'_, '_>],
+    ranges: impl IntoIterator<Item = (i32, i32)>,
+    limit: usize,
+) -> String {
+    let mut found = Vec::new();
+    for (from, to) in ranges {
+        if let (Some((a, _)), Some((b, _))) = (measure_at(events, from), measure_at(events, to)) {
+            let key = (a.range().start, b.range().start);
+            if !found.iter().any(|(k, _)| *k == key) {
+                let label = if a == b {
+                    measure_label(a)
+                } else {
+                    format!("{}→{}", measure_label(a), measure_label(b))
+                };
+                found.push((key, label));
+            }
+        }
+    }
+    found.sort_by_key(|(key, _)| *key);
+    let rest = found.len().saturating_sub(limit);
+    let labels: Vec<String> = found.into_iter().take(limit).map(|(_, l)| l).collect();
+    match rest {
+        _ if labels.is_empty() => String::new(),
+        0 => format!("：小節 {}", labels.join(", ")),
+        _ => format!("：小節 {} ほか {rest} 箇所", labels.join(", ")),
+    }
+}
+
+/// Puts the measure and notes in front of a solver's technical detail.
+fn located(hand: usize, events: &[Event<'_, '_>], detail: String) -> String {
+    match failure_tick(&detail).and_then(|tick| place(events, tick)) {
+        Some(place) => format!(
+            "{}: {place} で止まりました。詳細: {detail}",
+            ["右手", "左手"][hand]
+        ),
+        None => detail,
+    }
+}
+
+/// Prefix notes the classic diagnostic may search in total, as a multiple
+/// of the score length: at most about this many extra full searches.
+const CLASSIC_DIAGNOSTIC_BUDGET: usize = 4;
+
+/// Onsets between which the classic search first fails, found by bisecting
+/// prefixes after the full search failed. Equal onsets pin the attack; a
+/// wider range means the diagnostic budget ran out first. Exact search makes
+/// failure monotone in the prefix; with a beam it is the first failing
+/// prefix found, not a proof that the score is unplayable.
+fn classic_failure_range(
+    notes: &[Note],
+    fixed: &[Option<usize>],
+    width: Option<usize>,
+) -> Option<(i32, i32)> {
+    let budget = CLASSIC_DIAGNOSTIC_BUDGET.saturating_mul(notes.len());
+    classic_failure_range_within(notes, fixed, width, budget)
+}
+
+fn classic_failure_range_within(
+    notes: &[Note],
+    fixed: &[Option<usize>],
+    width: Option<usize>,
+    mut budget: usize,
+) -> Option<(i32, i32)> {
+    let solves = |k: usize| {
+        super::search(&notes[..k], width, Some(&fixed[..k]))
+            .is_some_and(|s| super::check(&notes[..k], &s.path, true) == Some(s.cost))
+    };
+    // Invariant: prefix `low` solves (the empty prefix trivially), `high` fails.
+    let (mut low, mut high) = (0, notes.len());
+    while high - low > 1 {
+        let mid = low + (high - low) / 2;
+        let Some(left) = budget.checked_sub(mid) else {
+            break;
+        };
+        budget = left;
+        if solves(mid) {
+            low = mid
+        } else {
+            high = mid
+        }
+    }
+    (high > 0).then(|| (notes[low.min(high - 1)].on, notes[high - 1].on))
+}
+
+/// The classic failure's position for the error message, with the beam
+/// caveat when a beam was used.
+fn classic_failure_place(
+    events: &[Event<'_, '_>],
+    notes: &[Note],
+    fixed: &[Option<usize>],
+    width: Option<usize>,
+) -> String {
+    let Some((from, to)) = classic_failure_range(notes, fixed, width) else {
+        return String::new();
+    };
+    let at = if from == to {
+        place(events, to)
+    } else {
+        // The budget ran out first: give the measures that bound the attack.
+        match (measure_at(events, from), measure_at(events, to)) {
+            (Some((a, _)), Some((b, _))) if a == b => {
+                Some(format!("小節 {} のどこか", measure_label(a)))
+            }
+            (Some((a, _)), Some((b, _))) => Some(format!(
+                "小節 {}〜{} のどこか",
+                measure_label(a),
+                measure_label(b)
+            )),
+            _ => None,
+        }
+    };
+    let Some(at) = at else {
+        return String::new();
+    };
+    match width {
+        None => format!("（{at} で解けなくなります）"),
+        Some(w) => format!(
+            "（探索幅 {w} では {at} で解けなくなります。幅を広げるか外すと解ける場合があります）"
+        ),
+    }
 }
 
 fn parse_xml(text: &str) -> Result<Document<'_>> {
@@ -2255,32 +2578,88 @@ mod tests {
         let hm = || learned_repair::test_model();
         // Preserve the original negative observation: this existing fixture
         // cannot be solved with the ordinary all-right strict assignment.
-        assert!(generate_quiet(SCORE, false, None, Model {
-            hands: Some(hm()), relaxed: false, ..Default::default()
-        }).is_err());
-        assert!(generate_quiet(SCORE, false, None, Model {
-            hands: Some(hm()), learned_repair_budget: Some(1), relaxed: false,
-            ..Default::default()
-        }).is_err());
-        let original = generate_quiet(&xml, false, None, Model {
-            hands: Some(hm()), relaxed: false, ..Default::default()
-        }).unwrap();
+        assert!(generate_quiet(
+            SCORE,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                relaxed: false,
+                ..Default::default()
+            }
+        )
+        .is_err());
+        assert!(generate_quiet(
+            SCORE,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                learned_repair_budget: Some(1),
+                relaxed: false,
+                ..Default::default()
+            }
+        )
+        .is_err());
+        let original = generate_quiet(
+            &xml,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                relaxed: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let mut report = RelaxationReport::default();
-        let repaired = generate(&xml, false, None, Model {
-            hands: Some(hm()), learned_repair_budget: Some(1_000_000), relaxed: false,
-            ..Default::default()
-        }, &mut report).unwrap();
+        let repaired = generate(
+            &xml,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                learned_repair_budget: Some(1_000_000),
+                relaxed: false,
+                ..Default::default()
+            },
+            &mut report,
+        )
+        .unwrap();
         assert_eq!(original, repaired);
-        assert!(report.learned_repair.unwrap().line().contains(r#""status":"preserved""#));
+        assert!(report
+            .learned_repair
+            .unwrap()
+            .line()
+            .contains(r#""status":"preserved""#));
         assert!(report.is_empty());
-        assert!(generate_quiet(&xml, false, None, Model {
-            hands: Some(hm()), learned_repair_budget: Some(1), relaxed: false,
-            ..Default::default()
-        }).is_err());
-        assert!(generate_quiet(&repaired.0, false, None, Model {
-            hands: Some(hm()), learned_repair_budget: Some(1_000_000), relaxed: false,
-            ..Default::default()
-        }).is_err(), "existing learned hand markers must not be silently reused");
+        assert!(generate_quiet(
+            &xml,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                learned_repair_budget: Some(1),
+                relaxed: false,
+                ..Default::default()
+            }
+        )
+        .is_err());
+        assert!(
+            generate_quiet(
+                &repaired.0,
+                false,
+                None,
+                Model {
+                    hands: Some(hm()),
+                    learned_repair_budget: Some(1_000_000),
+                    relaxed: false,
+                    ..Default::default()
+                }
+            )
+            .is_err(),
+            "existing learned hand markers must not be silently reused"
+        );
     }
     #[test]
     fn learned_repair_changes_only_metadata_on_existing_tie_fixture() {
@@ -2293,32 +2672,72 @@ mod tests {
         let end = xml.rfind("</note>").unwrap();
         xml.insert_str(end, metadata);
         let hm = || learned_repair::test_model();
-        assert!(generate_quiet(&xml, false, None, Model {
-            hands: Some(hm()), relaxed: false, ..Default::default()
-        }).is_err());
+        assert!(generate_quiet(
+            &xml,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                relaxed: false,
+                ..Default::default()
+            }
+        )
+        .is_err());
         let mut report = RelaxationReport::default();
-        let (out, count) = generate(&xml, false, None, Model {
-            hands: Some(hm()), learned_repair_budget: Some(1_000_000), relaxed: false,
-            ..Default::default()
-        }, &mut report).unwrap();
+        let (out, count) = generate(
+            &xml,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                learned_repair_budget: Some(1_000_000),
+                relaxed: false,
+                ..Default::default()
+            },
+            &mut report,
+        )
+        .unwrap();
         assert_eq!(count, 0); // both original finger pins are retained
-        assert!(report.learned_repair.unwrap().line().contains(r#""status":"repaired_optimal""#));
+        assert!(report
+            .learned_repair
+            .unwrap()
+            .line()
+            .contains(r#""status":"repaired_optimal""#));
         assert!(report.is_empty());
         assert_eq!(marks(&out), "11");
         assert_eq!(out.matches("bcno-apf:hand=left").count(), 1);
         assert_eq!(out.matches("bcno-apf:hand=right").count(), 1);
         // Only hand markers may differ because both fingers were already set.
-        assert_eq!(out.replace(&hand_mark(0), "").replace(&hand_mark(1), ""), xml);
+        assert_eq!(
+            out.replace(&hand_mark(0), "").replace(&hand_mark(1), ""),
+            xml
+        );
         let exact = report.learned_repair.unwrap().used_transitions();
-        let exact_result = generate_quiet(&xml, false, None, Model {
-            hands: Some(hm()), learned_repair_budget: Some(exact), relaxed: false,
-            ..Default::default()
-        }).unwrap();
+        let exact_result = generate_quiet(
+            &xml,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                learned_repair_budget: Some(exact),
+                relaxed: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(exact_result, (out, count));
-        assert!(generate_quiet(&xml, false, None, Model {
-            hands: Some(hm()), learned_repair_budget: Some(exact - 1), relaxed: false,
-            ..Default::default()
-        }).is_err());
+        assert!(generate_quiet(
+            &xml,
+            false,
+            None,
+            Model {
+                hands: Some(hm()),
+                learned_repair_budget: Some(exact - 1),
+                relaxed: false,
+                ..Default::default()
+            }
+        )
+        .is_err());
     }
     #[test]
     fn scale_and_chord() {
@@ -2387,8 +2806,12 @@ mod tests {
         extract(&doc, false, &mut old, None).unwrap();
         assert_eq!(old.changes.get(&0), Some(&90.));
         let mut strict = bem::Clock::default();
-        assert_eq!(extract_score_with_clock_policy(&doc, false, &mut strict, None, None, true)
-                       .err().as_deref(), Some("conflicting tempos within part"));
+        assert_eq!(
+            extract_score_with_clock_policy(&doc, false, &mut strict, None, None, true)
+                .err()
+                .as_deref(),
+            Some("conflicting tempos within part")
+        );
     }
 
     #[test]
@@ -2609,7 +3032,7 @@ fn normalize_joint(
         } else {
             if let Some(last) = merged.last_mut().filter(|v| v.p == n.p && v.off > n.on) {
                 if !reattack {
-                    return Err(format!("overlapping key {} at tick {}", n.p, n.on).into());
+                    return Err(format!("overlapping key {} at tick {}", n.p, n.on));
                 }
                 last.off = n.on;
             }
@@ -2772,7 +3195,8 @@ fn joint_output(
         reattack,
         cross_weight,
         adaptive,
-    )?;
+    )
+    .map_err(|e| joint_located(&hands, e))?;
     let counts = format!(
         r#""split_ties":{},"rolled_chords":{}"#,
         repairs.gaps.len(),
@@ -3279,3 +3703,236 @@ fn motion_training_sweep() {
         println!("{variant:?} {row:?}");
     }
 }
+
+#[cfg(test)]
+fn wide_chord_score(second_measure: &str) -> String {
+    format!(
+        r#"<score-partwise><part id="P"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure><measure {second_measure}><note><pitch><step>C</step><alter>1</alter><octave>1</octave></pitch><duration>4</duration></note><note><chord/><pitch><step>E</step><alter>-1</alter><octave>5</octave></pitch><duration>4</duration></note></measure></part></score-partwise>"#
+    )
+}
+
+#[test]
+fn failure_tick_reads_first_solver_tick() {
+    assert_eq!(
+        failure_tick("hand=right: tick=4, model pitches=[24]"),
+        Some(4)
+    );
+    assert_eq!(
+        failure_tick("hand=left: BEM-2: beam search exhausted at tick=96, model"),
+        Some(96)
+    );
+    assert_eq!(failure_tick("mono state limit at tick=-3"), Some(-3));
+    assert_eq!(
+        failure_tick("joint preflight: IntrinsicAttack { tick: 12, pitches: [36] }"),
+        Some(12)
+    );
+    assert_eq!(failure_tick("search or path validation failed"), None);
+}
+
+#[test]
+fn strict_failure_names_measure_and_notes() {
+    // Score spelling is kept: C#1 and Eb5, listed low to high in both hands.
+    for (left, hand) in [(false, "右手"), (true, "左手")] {
+        let error = generate_quiet(
+            &wide_chord_score(r#"number="12""#),
+            left,
+            None,
+            Model::default(),
+        )
+        .unwrap_err();
+        assert!(
+            error.starts_with(&format!(
+                "{hand}: 小節 12 の C#1, Eb5 で止まりました。詳細: hand="
+            )),
+            "{error}"
+        );
+        assert!(error.contains("tick=4"), "{error}");
+    }
+    // A beam keeps the same position and the beam hint.
+    let error = generate_quiet(
+        &wide_chord_score(r#"number="2""#),
+        false,
+        Some(4),
+        Model::default(),
+    )
+    .unwrap_err();
+    assert!(
+        error.starts_with("右手: 小節 2 の C#1, Eb5 で止まりました。"),
+        "{error}"
+    );
+    assert!(error.contains("use a wider beam"), "{error}");
+}
+
+#[test]
+fn context_failure_names_measure() {
+    let model = Model {
+        context_model: Some([bem::DEFAULT; 4]),
+        ..Model::default()
+    };
+    let error = generate_quiet(&wide_chord_score(r#"number="7""#), false, None, model).unwrap_err();
+    assert!(
+        error.starts_with("右手: 小節 7 の C#1, Eb5 で止まりました。詳細: hand=right: BEM-2:"),
+        "{error}"
+    );
+}
+
+#[test]
+fn classic_failure_names_first_failing_measure() {
+    let model = Model {
+        classic: true,
+        ..Model::default()
+    };
+    let error = generate_quiet(&wide_chord_score(r#"number="3""#), false, None, model).unwrap_err();
+    assert_eq!(
+        error,
+        "右手の運指が見つかりません（小節 3 の C#1, Eb5 で解けなくなります）。音の重なり、指番号、探索幅を確認してください"
+    );
+}
+
+#[test]
+fn measure_without_number_uses_its_position() {
+    let error = generate_quiet(&wide_chord_score(""), false, None, Model::default()).unwrap_err();
+    assert!(
+        error.starts_with("右手: 小節 2 の C#1, Eb5 で止まりました。"),
+        "{error}"
+    );
+}
+
+#[test]
+fn classic_failure_range_bisects_prefixes_within_budget() {
+    let n = |p, on| Note { p, on, off: on + 1 };
+    // Playable notes, then a chord wider than any hand.
+    let mut notes: Vec<Note> = (0..30).map(|i| n(60 + i % 5, i)).collect();
+    notes.extend([n(24, 30), n(74, 30)]);
+    let pins = vec![None; notes.len()];
+    assert_eq!(classic_failure_range(&notes, &pins, None), Some((30, 30)));
+    // No budget: only the whole score is known to fail.
+    assert_eq!(
+        classic_failure_range_within(&notes, &pins, None, 0),
+        Some((0, 30))
+    );
+    // A small budget narrows the range without passing the failing attack.
+    let (from, to) = classic_failure_range_within(&notes, &pins, None, 40).unwrap();
+    assert!(0 < from && from <= 30 && to == 30, "{from} {to}");
+    assert_eq!(classic_failure_range(&[], &[], None), None);
+}
+
+#[test]
+fn classic_beam_failure_is_not_definitive() {
+    let model = Model {
+        classic: true,
+        ..Model::default()
+    };
+    let error =
+        generate_quiet(&wide_chord_score(r#"number="3""#), false, Some(2), model).unwrap_err();
+    assert!(
+        error.contains("（探索幅 2 では 小節 3 の C#1, Eb5 で解けなくなります。幅を広げるか外すと解ける場合があります）"),
+        "{error}"
+    );
+}
+
+#[test]
+fn relaxation_notice_lists_measures() {
+    let events: Vec<Event> = Vec::new();
+    assert_eq!(measures(&events, [(0, 4)], 10), "");
+    let xml = wide_chord_score(r#"number="5""#);
+    let doc = parse_xml(&xml).unwrap();
+    let mut clock = bem::Clock::default();
+    let hands = extract(&doc, false, &mut clock, None).unwrap();
+    assert_eq!(
+        measures(&hands[0], [(4, 4), (0, 0), (4, 4)], 10),
+        "：小節 1, 5"
+    );
+    assert_eq!(
+        measures(&hands[0], [(4, 4), (0, 0)], 1),
+        "：小節 1 ほか 1 箇所"
+    );
+}
+
+#[test]
+fn forced_release_names_both_measures() {
+    // C4 is tied into measure 2, where a five-note chord needs every finger.
+    let chord: String = ["D", "E", "F", "G", "A"]
+        .iter()
+        .enumerate()
+        .map(|(i, step)| {
+            let chord = if i == 0 { "" } else { "<chord/>" };
+            format!("<note>{chord}<pitch><step>{step}</step><octave>4</octave></pitch><duration>4</duration></note>")
+        })
+        .collect();
+    let xml = format!(
+        r#"<score-partwise><part id="P"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><tie type="start"/></note></measure><measure number="2"><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><tie type="stop"/></note><backup><duration>4</duration></backup>{chord}</measure></part></score-partwise>"#
+    );
+    let doc = parse_xml(&xml).unwrap();
+    let mut clock = bem::Clock::default();
+    let hands = extract(&doc, false, &mut clock, None).unwrap();
+    let (notes, fixed, _) = normalize_attacks(&hands[0]).unwrap();
+    clock.divisions = clock.divisions.max(1);
+    let plan = bem::solve_history(&notes, &fixed, &clock, None, bem::DEFAULT, true, None).unwrap();
+    let releases: Vec<(i32, i32)> = plan
+        .relaxed
+        .iter()
+        .filter_map(|item| match *item {
+            bem::Relaxed::Released { note, tick } => Some((notes[note].on, tick)),
+            bem::Relaxed::Stretched { .. } => None,
+        })
+        .collect();
+    assert_eq!(releases, [(0, 4)]);
+    assert_eq!(measures(&hands[0], releases, 10), "：小節 1→2");
+}
+
+#[test]
+fn repeated_measure_numbers_stay_distinct() {
+    let m = |n: &str| {
+        format!(
+            r#"<measure number="{n}"><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure>"#
+        )
+    };
+    let xml = format!(
+        r#"<score-partwise><part id="P"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure>{}{}</part></score-partwise>"#,
+        m("2"),
+        m("1")
+    );
+    let doc = parse_xml(&xml).unwrap();
+    let mut clock = bem::Clock::default();
+    let hands = extract(&doc, false, &mut clock, None).unwrap();
+    assert_eq!(
+        measures(&hands[0], [(8, 8), (0, 0), (4, 4)], 10),
+        "：小節 1（1番目の小節）, 2, 1（3番目の小節）"
+    );
+}
+
+#[test]
+fn joint_failure_names_measure_and_both_hands_notes() {
+    // Eleven keys at once: no split over two hands can play them.
+    let keys = [
+        ("C", 2),
+        ("F", 2),
+        ("C", 3),
+        ("E", 4),
+        ("G", 4),
+        ("C", 5),
+        ("E", 6),
+        ("C", 7),
+        ("E", 7),
+        ("G", 7),
+        ("C", 8),
+    ];
+    let chord: String = keys
+        .iter()
+        .enumerate()
+        .map(|(i, (step, octave))| {
+            let chord = if i == 0 { "" } else { "<chord/>" };
+            format!("<note>{chord}<pitch><step>{step}</step><octave>{octave}</octave></pitch><duration>4</duration></note>")
+        })
+        .collect();
+    let xml = format!(
+        r#"<score-partwise><part id="P"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure><measure number="9">{chord}</measure></part></score-partwise>"#
+    );
+    let error = joint_json(&xml, Model::default(), 16, false).unwrap_err();
+    assert!(
+        error.starts_with("両手: 小節 9 の C2, F2, C3, E4, G4, C5, E6, C7, E7, G7, C8 で止まりました。左右どちらにどう分けても、この打鍵は手の制約を満たせません。詳細: joint preflight: IntrinsicAttack"),
+        "{error}"
+    );
+}
+

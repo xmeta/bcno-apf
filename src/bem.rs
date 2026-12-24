@@ -1,15 +1,15 @@
 //! BEM-1: event-level dynamic programming. All finger indices are zero based.
 pub mod context;
 pub mod crf;
-pub mod hands;
 #[allow(dead_code)]
 pub(crate) mod hand_repair;
+pub mod hands;
 pub mod history;
 #[allow(dead_code)]
 pub(crate) mod joint;
+mod kernel;
 #[cfg(test)]
 mod motion_research;
-mod kernel;
 mod networks;
 mod packed;
 mod recurrent;
@@ -825,7 +825,9 @@ pub(crate) fn solve_counted_history_strict(
 ) -> Result<Plan, CountedStrictFailure> {
     let valid = |ns: &[Note]| {
         ns.len() <= 100_000
-            && ns.iter().all(|n| (16..=108).contains(&n.p) && n.on >= 0 && n.off > n.on)
+            && ns
+                .iter()
+                .all(|n| (16..=108).contains(&n.p) && n.on >= 0 && n.off > n.on)
             && ns.windows(2).all(|w| (w[0].on, w[0].p) < (w[1].on, w[1].p))
     };
     if !valid(notes)
@@ -833,8 +835,13 @@ pub(crate) fn solve_counted_history_strict(
         || pins.iter().flatten().any(|&f| f >= 5)
         || weights.iter().any(|w| !(0..=1000).contains(w))
         || clock.divisions <= 0
-        || clock.changes.iter().any(|(&t, &b)| t < 0 || !b.is_finite() || b <= 0.)
-        || clock.override_bpm.is_some_and(|b| !b.is_finite() || b <= 0.)
+        || clock
+            .changes
+            .iter()
+            .any(|(&t, &b)| t < 0 || !b.is_finite() || b <= 0.)
+        || clock
+            .override_bpm
+            .is_some_and(|b| !b.is_finite() || b <= 0.)
         || history.is_some_and(|(_, other)| !valid(other))
     {
         return Err(CountedStrictFailure::InvalidInput);
@@ -850,15 +857,36 @@ pub(crate) fn solve_counted_history_strict(
     } else {
         weights
     };
-    let mut limits = Some(SearchLimits { transitions: *remaining, states, trace });
+    let mut limits = Some(SearchLimits {
+        transitions: *remaining,
+        states,
+        trace,
+    });
     let result = if monophonic(notes) {
-        mono_counted_objective(notes, pins, clock, |_, _| weights,
-                               &mut limits, potentials.as_ref(), |_, _| 0)
+        mono_counted_objective(
+            notes,
+            pins,
+            clock,
+            |_, _| weights,
+            &mut limits,
+            potentials.as_ref(),
+            |_, _| 0,
+        )
     } else {
-        sparse_search(notes, pins, clock, None, |_, _| weights,
-                      &mut limits, None, potentials.as_ref())
+        sparse_search(
+            notes,
+            pins,
+            clock,
+            None,
+            |_, _| weights,
+            &mut limits,
+            None,
+            potentials.as_ref(),
+        )
     };
-    *remaining = limits.expect("counted strict limits are retained").transitions;
+    *remaining = limits
+        .expect("counted strict limits are retained")
+        .transitions;
     result.map_err(CountedStrictFailure::Search)
 }
 
@@ -2207,25 +2235,60 @@ pub(crate) fn motion_evaluate(
 #[cfg(test)]
 mod strict_counted_panel {
     use super::*;
-    fn note(p: i32, on: i32, off: i32) -> Note { Note { p, on, off } }
-    fn clock() -> Clock { let mut c = Clock { divisions: 480, ..Clock::default() }; c.changes.insert(3, 97.); c }
+    fn note(p: i32, on: i32, off: i32) -> Note {
+        Note { p, on, off }
+    }
+    fn clock() -> Clock {
+        let mut c = Clock {
+            divisions: 480,
+            ..Clock::default()
+        };
+        c.changes.insert(3, 97.);
+        c
+    }
     fn fingerprint(p: Plan) -> (Vec<usize>, Features, i64, Vec<Relaxed>) {
         (p.path, p.features, p.total_cost, p.relaxed)
     }
-    fn row(values: &[f32]) -> String { values.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" ") }
-    fn zeros(n: usize) -> String { vec!["0"; n].join(" ") }
+    fn row(values: &[f32]) -> String {
+        values
+            .iter()
+            .map(|v| v.to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+    fn zeros(n: usize) -> String {
+        vec!["0"; n].join(" ")
+    }
     fn cross_model() -> history::Learned {
         // Opaque coefficients in a minimal real decoded network. Only one
         // opposite-side presence feature can affect the first output.
-        let mut rows = vec!["BEM-1-networks-v1".to_string(), "1".into(), "lstm 1 1 1".into()];
+        let mut rows = vec![
+            "BEM-1-networks-v1".to_string(),
+            "1".into(),
+            "lstm 1 1 1".into(),
+        ];
         let mut inner = vec![0.; (98 + 20) * 96];
         inner[(98 + 5) * 96] = 1.;
-        rows.push(row(&inner)); rows.push(zeros(96));
-        let mut forward = vec![0.; 96 * 4]; forward[2] = 8.;
-        rows.extend([row(&forward), zeros(4), row(&[4., -4., 0., 4.]),
-                     zeros(96 * 4), zeros(4), zeros(4)]);
-        let mut out = vec![0.; 2 * 30]; out[0] = 8.;
-        rows.extend([row(&out), zeros(30), zeros(2 * 49 * 4 * 25), zeros(49 * 125)]);
+        rows.push(row(&inner));
+        rows.push(zeros(96));
+        let mut forward = vec![0.; 96 * 4];
+        forward[2] = 8.;
+        rows.extend([
+            row(&forward),
+            zeros(4),
+            row(&[4., -4., 0., 4.]),
+            zeros(96 * 4),
+            zeros(4),
+            zeros(4),
+        ]);
+        let mut out = vec![0.; 2 * 30];
+        out[0] = 8.;
+        rows.extend([
+            row(&out),
+            zeros(30),
+            zeros(2 * 49 * 4 * 25),
+            zeros(49 * 125),
+        ]);
         history::Learned::decode(rows.join("\n").as_bytes()).unwrap()
     }
 
@@ -2234,40 +2297,75 @@ mod strict_counted_panel {
         let c = clock();
         let model = cross_model();
         let mut seed = 72u32;
-        let mut rand = |n: u32| { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); ((seed >> 10) % n) as i32 };
+        let mut rand = |n: u32| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            ((seed >> 10) % n) as i32
+        };
         let mut cases = [0usize; 3];
         for k in 0..200 {
             let n = 1 + rand(5);
-            let mut entries = (0..n).map(|i| {
-                let on = if k % 2 == 0 { i * 3 } else { i / 2 * 2 };
-                let len = if k % 2 == 0 { 2 } else { 1 + rand(4) };
-                note(45 + rand(40), on, on + len)
-            }).collect::<Vec<_>>();
+            let mut entries = (0..n)
+                .map(|i| {
+                    let on = if k % 2 == 0 { i * 3 } else { i / 2 * 2 };
+                    let len = if k % 2 == 0 { 2 } else { 1 + rand(4) };
+                    note(45 + rand(40), on, on + len)
+                })
+                .collect::<Vec<_>>();
             entries.sort_by_key(|n| (n.on, n.p));
             entries.dedup_by_key(|n| (n.on, n.p));
-            let pins = entries.iter().map(|_| (rand(4) == 0).then(|| rand(5) as usize)).collect::<Vec<_>>();
+            let pins = entries
+                .iter()
+                .map(|_| (rand(4) == 0).then(|| rand(5) as usize))
+                .collect::<Vec<_>>();
             let other = [note(60, 0, 2), note(64, 2, 3)];
             for history in [None, Some((&model, &other[..]))] {
                 let old = solve_history(&entries, &pins, &c, None, DEFAULT, false, history);
                 let mut rem = 100_000;
-                let next = solve_counted_history_strict(&entries, &pins, &c, DEFAULT, history, &mut rem, 10000, 100000);
+                let next = solve_counted_history_strict(
+                    &entries, &pins, &c, DEFAULT, history, &mut rem, 10000, 100000,
+                );
                 let spent = 100_000 - rem;
                 match (old, next) {
                     (Ok(a), Ok(b)) => {
-                        let a = fingerprint(a); assert_eq!(a, fingerprint(b));
+                        let a = fingerprint(a);
+                        assert_eq!(a, fingerprint(b));
                         let mut exact = spent;
-                        assert_eq!(a, fingerprint(solve_counted_history_strict(&entries, &pins, &c, DEFAULT, history, &mut exact, 10000, 100000).unwrap()));
+                        assert_eq!(
+                            a,
+                            fingerprint(
+                                solve_counted_history_strict(
+                                    &entries, &pins, &c, DEFAULT, history, &mut exact, 10000,
+                                    100000
+                                )
+                                .unwrap()
+                            )
+                        );
                         assert_eq!(exact, 0);
                         if spent > 0 {
                             let mut low = spent - 1;
-                            assert!(matches!(solve_counted_history_strict(&entries, &pins, &c, DEFAULT, history, &mut low, 10000, 100000),
-                                Err(CountedStrictFailure::Search(SearchFailure::TransitionLimit { .. }))));
-                            assert_eq!(low, 0); cases[2] += 1;
+                            assert!(matches!(
+                                solve_counted_history_strict(
+                                    &entries, &pins, &c, DEFAULT, history, &mut low, 10000, 100000
+                                ),
+                                Err(CountedStrictFailure::Search(
+                                    SearchFailure::TransitionLimit { .. }
+                                ))
+                            ));
+                            assert_eq!(low, 0);
+                            cases[2] += 1;
                         }
                         cases[0] += 1;
                     }
-                    (Err(_), Err(CountedStrictFailure::Search(SearchFailure::NoFeasibleState { truncated: false, .. }))) => { cases[1] += 1; }
-                    (a,b) => panic!("unexpected old/new status {}/{}", a.is_ok(), b.is_ok()),
+                    (
+                        Err(_),
+                        Err(CountedStrictFailure::Search(SearchFailure::NoFeasibleState {
+                            truncated: false,
+                            ..
+                        })),
+                    ) => {
+                        cases[1] += 1;
+                    }
+                    (a, b) => panic!("unexpected old/new status {}/{}", a.is_ok(), b.is_ok()),
                 }
             }
         }
@@ -2277,34 +2375,115 @@ mod strict_counted_panel {
 
     #[test]
     fn context_recomputed_with_common_remainder() {
-        let c = clock(); let model = cross_model();
+        let c = clock();
+        let model = cross_model();
         let a = [note(60, 1, 4)];
         let b = [note(64, 0, 4)];
         let weights = [0; 9];
         let mut rem = 10;
-        let both_a = solve_counted_history_strict(&a, &[None], &c, weights, Some((&model, &b)), &mut rem, 25, 2).unwrap();
-        let both_b = solve_counted_history_strict(&b, &[None], &c, weights, Some((&model, &a)), &mut rem, 25, 2).unwrap();
+        let both_a = solve_counted_history_strict(
+            &a,
+            &[None],
+            &c,
+            weights,
+            Some((&model, &b)),
+            &mut rem,
+            25,
+            2,
+        )
+        .unwrap();
+        let both_b = solve_counted_history_strict(
+            &b,
+            &[None],
+            &c,
+            weights,
+            Some((&model, &a)),
+            &mut rem,
+            25,
+            2,
+        )
+        .unwrap();
         assert_eq!(rem, 0);
-        assert_eq!(fingerprint(both_a), fingerprint(solve_history(&a, &[None], &c, None, weights, false, Some((&model, &b))).unwrap()));
-        assert_eq!(fingerprint(both_b), fingerprint(solve_history(&b, &[None], &c, None, weights, false, Some((&model, &a))).unwrap()));
+        assert_eq!(
+            fingerprint(both_a),
+            fingerprint(
+                solve_history(&a, &[None], &c, None, weights, false, Some((&model, &b))).unwrap()
+            )
+        );
+        assert_eq!(
+            fingerprint(both_b),
+            fingerprint(
+                solve_history(&b, &[None], &c, None, weights, false, Some((&model, &a))).unwrap()
+            )
+        );
         let mut rem = 9;
-        let shared = solve_counted_history_strict(&a, &[None], &c, weights, Some((&model, &b)), &mut rem, 25, 2);
-        assert!(shared.is_ok()); assert_eq!(rem, 4);
-        assert!(matches!(solve_counted_history_strict(&b, &[None], &c, weights, Some((&model, &a)), &mut rem, 25, 2),
-              Err(CountedStrictFailure::Search(SearchFailure::TransitionLimit { .. }))));
+        let shared = solve_counted_history_strict(
+            &a,
+            &[None],
+            &c,
+            weights,
+            Some((&model, &b)),
+            &mut rem,
+            25,
+            2,
+        );
+        assert!(shared.is_ok());
+        assert_eq!(rem, 4);
+        assert!(matches!(
+            solve_counted_history_strict(
+                &b,
+                &[None],
+                &c,
+                weights,
+                Some((&model, &a)),
+                &mut rem,
+                25,
+                2
+            ),
+            Err(CountedStrictFailure::Search(
+                SearchFailure::TransitionLimit { .. }
+            ))
+        ));
         assert_eq!(rem, 0);
-        let with = solve_history(&a, &[None], &c, None, weights, false, Some((&model, &b))).unwrap().total_cost;
-        let mut rem=5;
-        let absent=solve_counted_history_strict(&a,&[None],&c,weights,Some((&model,&[])),&mut rem,25,2).unwrap().total_cost;
+        let with = solve_history(&a, &[None], &c, None, weights, false, Some((&model, &b)))
+            .unwrap()
+            .total_cost;
+        let mut rem = 5;
+        let absent = solve_counted_history_strict(
+            &a,
+            &[None],
+            &c,
+            weights,
+            Some((&model, &[])),
+            &mut rem,
+            25,
+            2,
+        )
+        .unwrap()
+        .total_cost;
         assert_ne!(with, absent);
         // State/trace limits are not physical impossibility.
-        let mut rem=10;
-        assert!(matches!(solve_counted_history_strict(&a,&[None],&c,weights,None,&mut rem,1,2),Err(CountedStrictFailure::Search(SearchFailure::StateLimit{..}))));
-        let mut rem=10;
-        assert!(matches!(solve_counted_history_strict(&a,&[None],&c,weights,None,&mut rem,25,0),Err(CountedStrictFailure::Search(SearchFailure::TraceLimit{..}))));
-        let bad = [note(60,4,4)]; let mut rem=10;
-        assert!(matches!(solve_counted_history_strict(&bad,&[None],&c,weights,None,&mut rem,25,2),Err(CountedStrictFailure::InvalidInput)));
-        assert_eq!(rem,10);
+        let mut rem = 10;
+        assert!(matches!(
+            solve_counted_history_strict(&a, &[None], &c, weights, None, &mut rem, 1, 2),
+            Err(CountedStrictFailure::Search(
+                SearchFailure::StateLimit { .. }
+            ))
+        ));
+        let mut rem = 10;
+        assert!(matches!(
+            solve_counted_history_strict(&a, &[None], &c, weights, None, &mut rem, 25, 0),
+            Err(CountedStrictFailure::Search(
+                SearchFailure::TraceLimit { .. }
+            ))
+        ));
+        let bad = [note(60, 4, 4)];
+        let mut rem = 10;
+        assert!(matches!(
+            solve_counted_history_strict(&bad, &[None], &c, weights, None, &mut rem, 25, 2),
+            Err(CountedStrictFailure::InvalidInput)
+        ));
+        assert_eq!(rem, 10);
         println!("cross cost present {with}, absent {absent}; common budget 10 exact, 9 blocked");
     }
 }

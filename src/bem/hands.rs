@@ -71,14 +71,21 @@ impl Hands {
     /// Raw aggregate f32 values and the legacy f64-split assignment from one
     /// forward evaluation of the caller's canonical slice.
     pub(crate) fn assign_with_logits(
-        &self, notes: &[Note], clock: &Clock,
+        &self,
+        notes: &[Note],
+        clock: &Clock,
     ) -> Result<(Vec<bool>, Vec<[f32; 1]>), String> {
         check(&self.sizes, notes.len())?;
         let ms = times(notes, clock)?;
         let x: Vec<_> = (0..notes.len()).map(|t| inputs(notes, &ms, t)).collect();
         let mut odds = vec![[0f32; 1]; notes.len()];
         for member in &self.members {
-            member.score(x.as_flattened(), &self.sizes, &mut odds, threads(notes.len()) > 1)?;
+            member.score(
+                x.as_flattened(),
+                &self.sizes,
+                &mut odds,
+                threads(notes.len()) > 1,
+            )?;
         }
         let raw = odds;
         let odds: Vec<f64> = raw.iter().map(|o| f64::from(o[0])).collect();
@@ -156,27 +163,54 @@ mod raw_logits_panel {
     fn actual_model_raw_and_legacy_split_agree() {
         let zeros = |n| vec!["0"; n].join(" ");
         for bias in ["-1", "0", "1"] {
-            let mut rows=vec!["BEM-1-hands-v1".to_string(),"2 1 1".into()];
-            for b in [bias,"-0.5"] {
-                rows.extend([zeros(98*96),zeros(96),zeros(96*4),zeros(4),zeros(4),
-                             zeros(96*4),zeros(4),zeros(4),zeros(2),b.into()]);
+            let mut rows = vec!["BEM-1-hands-v1".to_string(), "2 1 1".into()];
+            for b in [bias, "-0.5"] {
+                rows.extend([
+                    zeros(98 * 96),
+                    zeros(96),
+                    zeros(96 * 4),
+                    zeros(4),
+                    zeros(4),
+                    zeros(96 * 4),
+                    zeros(4),
+                    zeros(4),
+                    zeros(2),
+                    b.into(),
+                ]);
             }
-            let model=Hands::decode(rows.join("\n").as_bytes()).unwrap();
-            let clock=Clock {divisions:480,..Clock::default()};
-            let notes=(0..6).map(|i| Note {p: 50+i,on:0,off:1}).collect::<Vec<_>>();
+            let model = Hands::decode(rows.join("\n").as_bytes()).unwrap();
+            let clock = Clock {
+                divisions: 480,
+                ..Clock::default()
+            };
+            let notes = (0..6)
+                .map(|i| Note {
+                    p: 50 + i,
+                    on: 0,
+                    off: 1,
+                })
+                .collect::<Vec<_>>();
             // Frozen legacy body, no extra model or new assign in the comparison.
-            let ms=times(&notes,&clock).unwrap();
-            let x= (0..notes.len()).map(|t|inputs(&notes,&ms,t)).collect::<Vec<_>>();
-            let mut odds=vec![[0f32;1]; notes.len()];
-            for member in &model.members {member.score(x.as_flattened(),&model.sizes,&mut odds,false).unwrap();}
-            let f64odds=odds.iter().map(|o|f64::from(o[0])).collect::<Vec<_>>();
-            let mut old=f64odds.iter().map(|&o|o>0.).collect::<Vec<_>>();
-            split(&notes,&f64odds,&mut old);
-            let (left,raw)=model.assign_with_logits(&notes,&clock).unwrap();
-            assert_eq!(left,old);
-            assert_eq!(raw.iter().map(|a|a[0].to_bits()).collect::<Vec<_>>(),
-                       odds.iter().map(|a|a[0].to_bits()).collect::<Vec<_>>());
-            assert_eq!(model.assign(&notes,&clock).unwrap(),old);
+            let ms = times(&notes, &clock).unwrap();
+            let x = (0..notes.len())
+                .map(|t| inputs(&notes, &ms, t))
+                .collect::<Vec<_>>();
+            let mut odds = vec![[0f32; 1]; notes.len()];
+            for member in &model.members {
+                member
+                    .score(x.as_flattened(), &model.sizes, &mut odds, false)
+                    .unwrap();
+            }
+            let f64odds = odds.iter().map(|o| f64::from(o[0])).collect::<Vec<_>>();
+            let mut old = f64odds.iter().map(|&o| o > 0.).collect::<Vec<_>>();
+            split(&notes, &f64odds, &mut old);
+            let (left, raw) = model.assign_with_logits(&notes, &clock).unwrap();
+            assert_eq!(left, old);
+            assert_eq!(
+                raw.iter().map(|a| a[0].to_bits()).collect::<Vec<_>>(),
+                odds.iter().map(|a| a[0].to_bits()).collect::<Vec<_>>()
+            );
+            assert_eq!(model.assign(&notes, &clock).unwrap(), old);
         }
     }
 }

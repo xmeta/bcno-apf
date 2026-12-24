@@ -18,7 +18,7 @@ fn x(p: i32) -> i32 {
 fn step(s: &State, n: Note, f: usize) -> Option<State> {
     let mut t = s.clone();
     for h in &mut t.held {
-        if h.map_or(false, |v| v.off <= n.on) {
+        if h.is_some_and(|v| v.off <= n.on) {
             *h = None;
         }
     }
@@ -151,6 +151,9 @@ fn synth(kind: usize, n: usize) -> Vec<Note> {
         })
         .collect()
 }
+pub(super) fn reference(k: usize, n: usize) -> Option<i64> {
+    oracle(&synth(k, n), initial()).map(|s| s.cost)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,7 +185,4 @@ mod tests {
         let ns = synth(4, 3);
         assert!(!verify(&ns, &[0, 0, 0]));
     }
-}
-pub(super) fn reference(k: usize, n: usize) -> Option<i64> {
-    oracle(&synth(k, n), initial()).map(|s| s.cost)
 }
