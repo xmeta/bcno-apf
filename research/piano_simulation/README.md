@@ -17,6 +17,7 @@ python -m unittest test_piano_simulation test_keyboard    # about 10 s
 python validate.py                           # about 30 s on 4 cores, writes reference/validation.json
 python make_reference.py                     # writes reference/stroke.json
 python -m unittest test_body test_body_piano test_pedal  # about 2 min
+python -m unittest test_repetition test_leap  # about 1 min
 python validate_body.py                      # about 10 s, writes reference/body.json
 ```
 
@@ -40,6 +41,11 @@ sim.state(); sim.contacts(); sim.diagnostics(); sim.provenance()
 | `body.py` | Seated whole body: posture, supports, static balance, holding still |
 | `body_piano.py` | The whole body plays keys with both hands |
 | `validate_body.py` | Balance, segment masses and holding still in numbers |
+| `repetition.py`, `study.py` | Repeated notes: one plan, one search, all searches (#228) |
+| `leap.py`, `leap_angles.py` | Leaps with a fixed and with a moving trunk, and their joint angles by the definitions of #165 (#228) |
+| `report.py` | Tables of the searches |
+| `runs.py` | Result files that refuse results of other code or budgets |
+| [`EXPERIMENTS.md`](EXPERIMENTS.md) | What the searches found |
 
 ## Which software, and why
 
@@ -117,21 +123,21 @@ The same excitations at five time steps:
 
 | Time step (ms) | Onset (ms) | Speed (m/s) | Energy not accounted for (mJ) |
 | ---: | ---: | ---: | ---: |
-| 2 | 283.9 | 0.208 | 4.20 |
-| 1 (default) | 283.2 | 0.207 | 1.46 |
-| 0.5 | 283.9 | 0.206 | 0.66 |
-| 0.25 | 284.3 | 0.205 | 0.32 |
-| 0.125 | 284.5 | 0.205 | 0.16 |
+| 2 | 272.2 | 0.191 | 4.25 |
+| 1 (default) | 271.9 | 0.195 | 1.58 |
+| 0.5 | 272.0 | 0.194 | 0.75 |
+| 0.25 | 272.1 | 0.194 | 0.35 |
+| 0.125 | 272.2 | 0.195 | 0.17 |
 
-The unexplained energy halves with the time step, as expected of a first-order method. At 1 ms it is 0.6% of the positive muscle work. The peak contact force does not settle as well (7 to 11 N), so treat it as rough.
+The unexplained energy halves with the time step, as expected of a first-order method. At 1 ms it is 0.7% of the positive muscle work. The peak contact force does not settle as well (7 to 9 N), so treat it as rough.
 
-**Sensitivity.** Each parameter was set to the ends of its range, once with the same excitations and once with the controller adapting. Starting from 0.207 m/s, the largest changes with the same excitations come from finger damping (0.09), the shape of the return spring (0.16), key damping (0.17), balance force and friction (0.19) and key mass (0.19 to 0.24). A conclusion about playing technique should hold across these ranges.
+**Sensitivity.** Each parameter was set to the ends of its range, once with the same excitations and once with the controller adapting. Starting from 0.195 m/s, the largest changes with the same excitations come from finger damping (at its upper end no note sounds), the rise of the key's weight with depth (0.07), key damping (0.04) and key mass (0.02 to 0.04). A conclusion about playing technique should hold across these ranges.
 
 ## Known problems
 
 - **Weak against measured force.** The largest steady downward force the model can produce in this posture is 1.6, 14.7, 12.2, 3.3 and 11.1 N for thumb to little finger. Pianists reached 64 N (28 to 100) in finger flexion ([Furuya et al. 2015](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4621510/)). The tasks differ, but the thumb and ring finger values look too low. In this single-hand model the thumb does not play a note yet.
 - **Forearm.** Beyond about 1.1 rad of pronation MyoHand's pronator teres turns into a supinator, so we stay at 1.0 rad and lift the upper arm.
-- **The controller is a tool, not a person.** It knows the whole state. It strikes about 30 ms late and 17% slow at a wanted 0.25 m/s, and end joints of idle fingers sag. Repetition at 0.3 s with one finger works; faster playing needs the optimisation in #228.
+- **The controller is a tool, not a person.** It knows the whole state. It strikes about 20 ms late and 22% slow at a wanted 0.25 m/s, and end joints of idle fingers sag. Muscles need time to follow, so it chooses commands by where they bring the activations five commands later. Aiming only one command ahead made the commands chatter, and plans then worked at one time step and failed at another. For faster playing see [EXPERIMENTS.md](EXPERIMENTS.md).
 - **Unmeasured values.** Of the numbers in `parameters.json`, most are marked `assumed`. Touch weight, let-off and return were not measured on an instrument (#127).
 
 ## Whole body
