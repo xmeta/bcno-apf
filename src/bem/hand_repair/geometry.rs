@@ -41,7 +41,9 @@ fn valid(notes: &[ProofNote]) -> bool {
     let mut ends = [-1; 93];
     let mut previous = None;
     for note in notes {
-        if note.on < 0 || note.off <= note.on || !(16..=108).contains(&note.p)
+        if note.on < 0
+            || note.off <= note.on
+            || !(16..=108).contains(&note.p)
             || note.pin.is_some_and(|f| f >= 5)
             || previous.is_some_and(|key| key > (note.on, note.p))
         {
@@ -89,9 +91,7 @@ pub(crate) fn geometry(
     // asserted. Vec insertion is O(states), so performance needs measurement.
     let mut layer: Vec<Held> = Vec::new();
     let mut next: Vec<Held> = Vec::new();
-    if layer.try_reserve_exact(state_cap).is_err()
-        || next.try_reserve_exact(state_cap).is_err()
-    {
+    if layer.try_reserve_exact(state_cap).is_err() || next.try_reserve_exact(state_cap).is_err() {
         return finish(Decision::Allocation, budget.remaining, 0);
     }
     layer.push([EMPTY; 5]);
@@ -162,10 +162,13 @@ mod tests {
 
     fn span(i: usize, j: usize, d: i32) -> bool {
         const LIMITS: [[i32; 5]; 5] = [
-            [0,10,12,14,15], [10,0,5,7,10], [12,5,0,4,7],
-            [14,7,4,0,5], [15,10,7,5,0],
+            [0, 10, 12, 14, 15],
+            [10, 0, 5, 7, 10],
+            [12, 5, 0, 4, 7],
+            [14, 7, 4, 0, 5],
+            [15, 10, 7, 5, 0],
         ];
-        d >= (if (i,j)==(1,4) { 2 } else { 1 }) && d <= LIMITS[i][j]
+        d >= (if (i, j) == (1, 4) { 2 } else { 1 }) && d <= LIMITS[i][j]
     }
 
     fn n(on: i32, off: i32, p: i32, pin: Option<u8>) -> ProofNote {
@@ -175,32 +178,59 @@ mod tests {
     #[test]
     fn pinned_hold_touch_and_duplicate() {
         let mut budget = TransitionBudget { remaining: 20 };
-        assert_eq!(geometry(&[], 1, &mut budget, span).decision, Decision::Feasible);
-        let hold = [n(0,2,60,Some(0)),n(1,3,64,Some(0))];
-        assert_eq!(geometry(&hold, 5, &mut budget, span).decision, Decision::Infeasible);
-        let touch = [n(0,1,60,Some(0)),n(1,2,60,Some(0))];
-        assert_eq!(geometry(&touch, 1, &mut budget, span).decision, Decision::Feasible);
-        let duplicate = [n(0,2,60,None),n(1,3,60,None)];
+        assert_eq!(
+            geometry(&[], 1, &mut budget, span).decision,
+            Decision::Feasible
+        );
+        let hold = [n(0, 2, 60, Some(0)), n(1, 3, 64, Some(0))];
+        assert_eq!(
+            geometry(&hold, 5, &mut budget, span).decision,
+            Decision::Infeasible
+        );
+        let touch = [n(0, 1, 60, Some(0)), n(1, 2, 60, Some(0))];
+        assert_eq!(
+            geometry(&touch, 1, &mut budget, span).decision,
+            Decision::Feasible
+        );
+        let duplicate = [n(0, 2, 60, None), n(1, 3, 60, None)];
         let left = budget.remaining;
-        assert_eq!(geometry(&duplicate, 5, &mut budget, span).decision, Decision::InvalidInput);
+        assert_eq!(
+            geometry(&duplicate, 5, &mut budget, span).decision,
+            Decision::InvalidInput
+        );
         assert_eq!(budget.remaining, left);
     }
 
     #[test]
     fn strict_caps_and_final_witness() {
-        let rows = [n(0,2,60,None),n(1,3,64,None)];
+        let rows = [n(0, 2, 60, None), n(1, 3, 64, None)];
         let mut budget = TransitionBudget { remaining: 20 };
-        assert_eq!(geometry(&rows, 1, &mut budget, span), Report {
-            decision: Decision::StateLimit, attempted: 2, peak_states: 1,
-        });
+        assert_eq!(
+            geometry(&rows, 1, &mut budget, span),
+            Report {
+                decision: Decision::StateLimit,
+                attempted: 2,
+                peak_states: 1,
+            }
+        );
         let mut budget = TransitionBudget { remaining: 1 };
-        assert_eq!(geometry(&rows, 20, &mut budget, span), Report {
-            decision: Decision::TransitionLimit, attempted: 1, peak_states: 1,
-        });
+        assert_eq!(
+            geometry(&rows, 20, &mut budget, span),
+            Report {
+                decision: Decision::TransitionLimit,
+                attempted: 1,
+                peak_states: 1,
+            }
+        );
         let mut budget = TransitionBudget { remaining: 1 };
-        assert_eq!(geometry(&[n(0,1,60,None)], 1, &mut budget, span), Report {
-            decision: Decision::Feasible, attempted: 1, peak_states: 1,
-        });
+        assert_eq!(
+            geometry(&[n(0, 1, 60, None)], 1, &mut budget, span),
+            Report {
+                decision: Decision::Feasible,
+                attempted: 1,
+                peak_states: 1,
+            }
+        );
         assert_eq!(budget.remaining, 0);
     }
 }

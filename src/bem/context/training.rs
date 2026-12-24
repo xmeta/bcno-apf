@@ -271,7 +271,8 @@ impl Graph {
                     m[c][j] += f64::from(e.phi[j]);
                 }
                 let item = (
-                    z - e.phi
+                    z - e
+                        .phi
                         .iter()
                         .zip(weights[c])
                         .map(|(&v, w)| f64::from(v) * w)
@@ -611,19 +612,23 @@ fn objective_cached(
     }
     // Fail closed to the uncached implementation for a different prepared
     // slice, even if it happens to have the same partition counts.
-    if cache.as_ref().is_some_and(|c| !std::ptr::eq(c.scores, scores)) {
+    if cache
+        .as_ref()
+        .is_some_and(|c| !std::ptr::eq(c.scores, scores))
+    {
         cache = None;
     }
     let mut slot = 0usize;
-    let mut partition = |notes: &[Note], pins: &[Option<usize>], clock: &Clock, w, budget: &mut Budget| {
-        let index = slot;
-        slot += 1;
-        if let Some(c) = cache.as_deref_mut() {
-            c.partition(index, notes, pins, clock, w, budget)
-        } else {
-            partition_limited_impl(notes, pins, clock, w, budget)
-        }
-    };
+    let mut partition =
+        |notes: &[Note], pins: &[Option<usize>], clock: &Clock, w, budget: &mut Budget| {
+            let index = slot;
+            slot += 1;
+            if let Some(c) = cache.as_deref_mut() {
+                c.partition(index, notes, pins, clock, w, budget)
+            } else {
+                partition_limited_impl(notes, pins, clock, w, budget)
+            }
+        };
     let n = scores.len() as f64;
     let mut loss = 0.;
     let mut grad = [[0.; 9]; 4];
@@ -632,8 +637,7 @@ fn objective_cached(
         let mut free_mean = [[0.; 9]; 4];
         for hand in 0..2 {
             let pins = vec![None; score.notes[hand].len()];
-            let (z, mean) =
-                partition(&score.notes[hand], &pins, &score.clock, w, budget)?;
+            let (z, mean) = partition(&score.notes[hand], &pins, &score.clock, w, budget)?;
             free_z += z;
             for c in 0..4 {
                 for j in 0..9 {
@@ -988,7 +992,8 @@ fn train_with_cache_limit(
         dequantized,
         &mut quantized_budget,
         cache.as_mut(),
-    )?.0;
+    )?
+    .0;
     let resources = |b: Budget| TrainingResources {
         transitions: b.transitions,
         states: b.states,
@@ -1897,19 +1902,24 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod cache_tests {
     use super::*;
 
     fn equal_value(a: &Value, b: &Value) -> bool {
         a.0.to_bits() == b.0.to_bits()
-            && a.1.iter().flatten().zip(b.1.iter().flatten())
+            && a.1
+                .iter()
+                .flatten()
+                .zip(b.1.iter().flatten())
                 .all(|(x, y)| x.to_bits() == y.to_bits())
     }
 
     fn budget(limit: usize) -> Budget {
-        Budget { remaining: limit, ..Default::default() }
+        Budget {
+            remaining: limit,
+            ..Default::default()
+        }
     }
 
     fn counts(b: Budget) -> (usize, usize, usize, usize) {
@@ -1917,38 +1927,64 @@ mod cache_tests {
     }
 
     fn fixture(n: usize, form: usize, complete: bool) -> TrainingScore {
-        let clock = Clock { divisions: 480, ..Default::default() };
+        let clock = Clock {
+            divisions: 480,
+            ..Default::default()
+        };
         // Abstract constraints: isolated, held, or two concurrent intervals.
-        let notes = (0..n).map(|i| {
-            let (on, off, p) = match form {
-                0 => (i * 3, i * 3 + 1, 60 + (i % 5) as i32),
-                1 => (i * 2, i * 2 + 3, 60 + (i % 3) as i32),
-                _ => (i / 2 * 4, i / 2 * 4 + 2, 60 + (i % 2 * 4) as i32),
-            };
-            Note { p, on: on as i32, off: off as i32 }
-        }).collect::<Vec<_>>();
-        let reference = (0..notes.len()).map(|i| {
-            if i == 0 || form == 0 && i % 5 == 0 { Some(0) } else { None }
-        }).collect::<Vec<_>>();
+        let notes = (0..n)
+            .map(|i| {
+                let (on, off, p) = match form {
+                    0 => (i * 3, i * 3 + 1, 60 + (i % 5) as i32),
+                    1 => (i * 2, i * 2 + 3, 60 + (i % 3) as i32),
+                    _ => (i / 2 * 4, i / 2 * 4 + 2, 60 + (i % 2 * 4) as i32),
+                };
+                Note {
+                    p,
+                    on: on as i32,
+                    off: off as i32,
+                }
+            })
+            .collect::<Vec<_>>();
+        let reference = (0..notes.len())
+            .map(|i| {
+                if i == 0 || form == 0 && i % 5 == 0 {
+                    Some(0)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
         let references = if complete {
             vec![[vec![Some(0); n], vec![]], [vec![Some(4); n], vec![]]]
         } else {
             vec![[reference, vec![]]]
         };
-        TrainingScore { notes: [notes, vec![]], clock, references }
+        TrainingScore {
+            notes: [notes, vec![]],
+            clock,
+            references,
+        }
     }
 
     fn panel() -> Vec<TrainingScore> {
-        vec![fixture(128, 0, false), fixture(128, 1, false),
-             fixture(128, 2, false), fixture(56, 0, true)]
+        vec![
+            fixture(128, 0, false),
+            fixture(128, 1, false),
+            fixture(128, 2, false),
+            fixture(56, 0, true),
+        ]
     }
 
     fn retained(c: &Cache<'_>) -> usize {
         c.slots.capacity() * std::mem::size_of::<Slot>()
-            + c.slots.iter().map(|s| match s {
-                Slot::Ready(g) => g.bytes(),
-                _ => 0,
-            }).sum::<usize>()
+            + c.slots
+                .iter()
+                .map(|s| match s {
+                    Slot::Ready(g) => g.bytes(),
+                    _ => 0,
+                })
+                .sum::<usize>()
     }
 
     #[test]
@@ -2002,16 +2038,30 @@ mod cache_tests {
 
     #[test]
     fn cache_training_full_outcome_parity() {
-        let tiny = [fixture(16, 0, false), fixture(16, 1, false),
-                    fixture(16, 2, false), fixture(12, 0, true)];
+        let tiny = [
+            fixture(16, 0, false),
+            fixture(16, 1, false),
+            fixture(16, 2, false),
+            fixture(12, 0, true),
+        ];
         let check = |a: Result<TrainingOutcome, TrainingError>,
                      b: Result<TrainingOutcome, TrainingError>| {
             assert_eq!(a, b);
             if let (Ok(a), Ok(b)) = (a, b) {
-                assert_eq!([a.initial_objective.to_bits(), a.final_objective.to_bits(),
-                            a.quantized_objective.to_bits(), a.projected_residual.to_bits()],
-                           [b.initial_objective.to_bits(), b.final_objective.to_bits(),
-                            b.quantized_objective.to_bits(), b.projected_residual.to_bits()]);
+                assert_eq!(
+                    [
+                        a.initial_objective.to_bits(),
+                        a.final_objective.to_bits(),
+                        a.quantized_objective.to_bits(),
+                        a.projected_residual.to_bits()
+                    ],
+                    [
+                        b.initial_objective.to_bits(),
+                        b.final_objective.to_bits(),
+                        b.quantized_objective.to_bits(),
+                        b.projected_residual.to_bits()
+                    ]
+                );
             }
         };
         for n in [1, 2, 4] {
@@ -2054,32 +2104,67 @@ mod cache_tests {
 
     #[test]
     fn cache_discards_partial_graphs_and_failed_partition() {
-        for (parent, phi) in [(usize::MAX, [0; 9]), (0, [-1; 9]),
-                              (0, [i64::from(u16::MAX) + 1; 9])] {
-            let mut r = Record { graph: Some(Graph::default()), limit: CACHE_BYTES };
+        for (parent, phi) in [
+            (usize::MAX, [0; 9]),
+            (0, [-1; 9]),
+            (0, [i64::from(u16::MAX) + 1; 9]),
+        ] {
+            let mut r = Record {
+                graph: Some(Graph::default()),
+                limit: CACHE_BYTES,
+            };
             r.edge(parent, 0, phi);
             assert!(r.graph.is_none());
         }
-        let mut r = Record { graph: Some(Graph::default()), limit: 1 };
+        let mut r = Record {
+            graph: Some(Graph::default()),
+            limit: 1,
+        };
         r.edge(0, 0, [0; 9]);
         assert!(r.graph.is_none());
 
         let score = TrainingScore {
-            notes: [vec![Note { p: 21, on: 0, off: 1 }, Note { p: 108, on: 0, off: 1 }], vec![]],
-            clock: Clock { divisions: 480, ..Default::default() },
+            notes: [
+                vec![
+                    Note {
+                        p: 21,
+                        on: 0,
+                        off: 1,
+                    },
+                    Note {
+                        p: 108,
+                        on: 0,
+                        off: 1,
+                    },
+                ],
+                vec![],
+            ],
+            clock: Clock {
+                divisions: 480,
+                ..Default::default()
+            },
             references: vec![[vec![Some(0), None], vec![]]],
         };
         let scores = prepare_scores(&[score]).unwrap();
         let mut cache = Cache::new(&scores, CACHE_BYTES).unwrap();
         let w = [[0.; 9]; 4];
         let mut a = budget(1_000_000);
-        assert_eq!(objective_cached(&scores, w, &mut a, Some(&mut cache)), Err(TrainingError::Infeasible));
+        assert_eq!(
+            objective_cached(&scores, w, &mut a, Some(&mut cache)),
+            Err(TrainingError::Infeasible)
+        );
         assert!(matches!(cache.slots[0], Slot::Disabled));
         assert_eq!(retained(&cache), cache.bytes);
         let mut a = budget(1);
         let mut b = a;
-        assert_eq!(objective_cached(&scores, w, &mut a, Some(&mut cache)), Err(TrainingError::TransitionLimit));
-        assert_eq!(objective_cached(&scores, w, &mut b, None), Err(TrainingError::TransitionLimit));
+        assert_eq!(
+            objective_cached(&scores, w, &mut a, Some(&mut cache)),
+            Err(TrainingError::TransitionLimit)
+        );
+        assert_eq!(
+            objective_cached(&scores, w, &mut b, None),
+            Err(TrainingError::TransitionLimit)
+        );
         assert_eq!(counts(a), counts(b));
     }
 

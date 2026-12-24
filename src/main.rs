@@ -1,9 +1,9 @@
+#[cfg(test)]
+mod allocations;
 mod bem;
 #[cfg(test)]
 mod legacy;
 mod score;
-#[cfg(test)]
-mod allocations;
 use std::{collections::HashMap, time::Instant};
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Note {
