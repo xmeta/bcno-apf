@@ -4,7 +4,7 @@
 //! The costs come from the mean over the networks of the probability of each
 //! finger on each note.
 use super::history::{Source, STEPS};
-use super::recurrent::{allow, check, costs, filled, row, sigmoid, Chain, Dense, Member, Sizes};
+use super::recurrent::{allow, costs, filled, row, sigmoid, Chain, Dense, Member, Sizes};
 use super::window::{inputs, times, INPUTS, OUTPUTS, PAIR, TRIPLE};
 use super::Clock;
 use crate::Note;
@@ -382,7 +382,15 @@ impl Network {
         })
     }
 
-    /// Probability of each finger on each note.
+    /// Bytes and multiply-adds of `notes` notes, at most.
+    fn needs(&self, notes: usize) -> Option<(usize, u64)> {
+        match &self.body {
+            Body::Lstm(sizes, _) => sizes.needs(notes),
+            Body::Mixed(m) => m.needs(Self::inputs(self.beside), notes),
+        }
+    }
+
+    /// Probability of each finger on each note. The caller checks what it needs.
     fn marginals(
         &self,
         notes: &[Note],
@@ -391,10 +399,6 @@ impl Network {
         clock: &Clock,
     ) -> Result<Vec<[f64; 5]>, String> {
         let width = Self::inputs(self.beside);
-        match &self.body {
-            Body::Lstm(sizes, _) => check(sizes, notes.len())?,
-            Body::Mixed(m) => allow(notes.len(), || m.needs(width, notes.len()))?,
-        }
         let ms = times(notes, clock)?;
         let mut x = filled(notes.len() * width, 0.)?;
         for (t, row) in x.chunks_exact_mut(width).enumerate() {
@@ -414,6 +418,21 @@ impl Network {
 }
 
 impl Networks {
+    /// Bytes and multiply-adds of `notes` notes, at most. The networks run one
+    /// after another, so their work adds up, but only one is in memory at a
+    /// time, beside the mean.
+    fn needs(&self, notes: usize) -> Option<(usize, u64)> {
+        let mut most = 0;
+        let mut total = 0u64;
+        for network in &self.0 {
+            let (memory, work) = network.needs(notes)?;
+            most = most.max(memory);
+            total = total.checked_add(work)?;
+        }
+        let mean = notes.checked_mul(size_of::<[f64; 5]>())?;
+        Some((most.checked_add(mean)?, total))
+    }
+
     /// Costs of every note, given the fixed fingers and the notes that the
     /// other hand plays, in that hand's own frame.
     pub(super) fn source(
@@ -423,6 +442,7 @@ impl Networks {
         pins: &[Option<usize>],
         clock: &Clock,
     ) -> Result<Source<'static>, String> {
+        allow(notes.len(), || self.needs(notes.len()))?;
         let mut mean = filled(notes.len(), [0.; 5])?;
         for network in &self.0 {
             for (total, row) in mean
@@ -456,6 +476,61 @@ const _: () = assert!(PAIR == 2 * STEPS * 4 * 25 && TRIPLE == STEPS * 125);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A network with the weights of the smallest LSTM that is counted as one of
+    /// `hidden` units and `layers` layers. It must be refused before it runs.
+    fn counted_as(hidden: usize, layers: usize) -> Network {
+        let small = Sizes::new(1, 1, 1, INPUTS, OUTPUTS).unwrap();
+        let direction = [96 * 4, 4, 4];
+        let lines: Vec<String> = [INPUTS * 96, 96]
+            .into_iter()
+            .chain(direction)
+            .chain(direction)
+            .chain([2 * OUTPUTS, OUTPUTS])
+            .map(|len| vec!["0"; len].join(" "))
+            .collect();
+        let member = Member::decode(&mut lines.iter().map(String::as_str), &small).unwrap();
+        Network {
+            body: Body::Lstm(
+                Sizes::new(1, hidden, layers, INPUTS, OUTPUTS).unwrap(),
+                member,
+            ),
+            beside: false,
+            pair: vec![0.; PAIR],
+            triple: vec![0.; TRIPLE],
+        }
+    }
+
+    #[test]
+    fn work_of_all_networks_is_bounded_together() {
+        let notes = 15_000;
+        let one = Networks(vec![counted_as(512, 2)]);
+        let two = Networks(vec![counted_as(512, 2), counted_as(512, 2)]);
+        let (memory, work) = one.needs(notes).unwrap();
+        assert_eq!(allow(notes, || one.needs(notes)), Ok(()));
+        assert_eq!(two.needs(notes), Some((memory, 2 * work)));
+        let hand: Vec<Note> = (0..notes as i32)
+            .map(|t| Note {
+                p: 60,
+                on: t,
+                off: t + 1,
+            })
+            .collect();
+        let refused = two
+            .source(&hand, &[], &vec![None; notes], &Clock::default())
+            .err()
+            .unwrap();
+        assert!(refused.contains("multiply-adds"), "{refused}");
+    }
+
+    #[test]
+    fn memory_is_that_of_the_largest_network_and_the_mean() {
+        let (small, large) = (counted_as(8, 1), counted_as(64, 1));
+        let largest = large.needs(1000).unwrap().0;
+        let all = Networks(vec![small, large]);
+        assert_eq!(all.needs(1000).unwrap().0, largest + 40 * 1000);
+        assert_eq!(all.needs(usize::MAX), None);
+    }
 
     #[test]
     fn gelu_matches_known_values() {

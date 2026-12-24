@@ -284,7 +284,7 @@ impl Sizes {
 
     /// Bytes and multiply-adds one sequence of `notes` notes needs, at most.
     /// Every buffer is counted as if all were held at once.
-    fn needs(&self, notes: usize) -> Option<(usize, u64)> {
+    pub(super) fn needs(&self, notes: usize) -> Option<(usize, u64)> {
         let hidden = self.hidden;
         let widest = INNER.max(2 * hidden);
         let floats = widest.checked_add(2 * hidden)? + self.inputs + self.outputs;
@@ -310,7 +310,7 @@ pub(super) fn check(sizes: &Sizes, notes: usize) -> Result<(), String> {
     allow(notes, || sizes.needs(notes))
 }
 
-/// As `check`, for any network, given its bytes and multiply-adds.
+/// As `check`, for any model, given its bytes and multiply-adds.
 pub(super) fn allow(
     notes: usize,
     needs: impl FnOnce() -> Option<(usize, u64)>,

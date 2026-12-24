@@ -319,6 +319,10 @@ So the pair is ahead by 0.2 points of the model used so far, not by one. On Für
 the interval (-0.1 to +0.3) includes zero. No passage failed. 1,000 notes take 0.44 s of
 CPU with the pair, 0.25 s with two LSTMs and 0.01 s without a network.
 
+Before a hand is computed, the multiply-adds of all networks of the file are added up and checked
+against one limit, and so is the memory of the largest network with the mean. The pair
+takes up to about 75,000 notes per hand.
+
 The CLI table uses the networks of the recorded runs.
 
 The pair was then scored on six pieces of another data set: [sky_piano.md](sky_piano.md).
