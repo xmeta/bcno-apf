@@ -142,12 +142,36 @@ class PedalWithBodyTest(unittest.TestCase):
         d.geom_xmat[nose] = d.geom("foot_col1_r").xmat
         with self.assertRaises(FootOffPedal):
             piano.sole(d)
+        # Axes that cross have no direction between them.
+        piano.look(piano.tread(q, 0.0))
+        g = d.geom("foot_col1_r").id
+        d.geom_xpos[nose] = d.geom_xpos[g]
+        with self.assertRaisesRegex(FootOffPedal, "cross"):
+            piano.sole(d)
         for place in ({"setback": 0.6}, {"aside": 0.7}):
             far = BodyPiano((Place("r", 3, 79),), pedal=DamperPedal(**place))
             self.assertIsNone(far.tread(q, 0.0))
 
+    def test_push_that_would_not_turn_the_pedal(self):
+        piano, (q, _) = self.piano, self.ready
+        d, hinge = piano.scratch, piano.model.body(DamperPedal.NAME).id
+        piano.look(piano.tread(q, 0.0))
+        rows = piano.sole_forces(d, 20.0)
+        self.assertTrue(all(np.isfinite(push) and push > 0 for push, _, _ in rows))
+        _, point, up = piano.sole(d)[0]
+        for behind in (0.0, -0.1):               # hinge on the line of the push, and on its other side
+            d.xpos[hinge] = point - behind * np.cross(up, [1.0, 0, 0])
+            with self.assertRaisesRegex(FootOffPedal, "cannot push"):
+                piano.sole_forces(d, 20.0)
+
+    def test_release_may_outlast_the_simulation(self):
+        player = Performer(self.piano, self.ready, {}, 1.0, pedal=[Press(0.3, 1.0)])
+        self.assertLess(player.foot[-1], 0)             # the foot is still on the pedal
+        with self.assertRaisesRegex(ValueError, "simulation ends"):
+            Performer(self.piano, self.ready, {}, 1.0, pedal=[Press(0.3, 1.01)])
+
     def test_presses_that_cannot_be_planned(self):
-        for presses in ([Press(2.0, 3.0)], [Press(0.3, 1.01)], [Press(0.05, 0.5)], [Press(0.3, 0.35)], [Press(0.3, 0.6), Press(0.62, 0.9)],
+        for presses in ([Press(2.0, 3.0)], [Press(0.05, 0.5)], [Press(0.3, 0.35)], [Press(0.3, 0.6), Press(0.62, 0.9)],
                         [Press(0.3, 0.6, move=0.0)], [Press(float("nan"), 0.6)]):
             with self.assertRaises(ValueError):
                 Performer(self.piano, self.ready, {}, 1.0, pedal=presses)

@@ -233,6 +233,8 @@ class BodyPiano(SeatedBody, KeyMechanics):
         rows = []
         for _, point, up in self.sole(data):
             turn = axis @ np.cross(point - hinge, -up)          # of the pedal, per N that the foot pushes
+            if not turn > 0.1 * self.pedal.nose_arm:
+                raise FootOffPedal("the foot cannot push the pedal down from here")
             rows.append((force * self.pedal.arm / turn, point, up))
         return rows
 
@@ -266,6 +268,8 @@ class BodyPiano(SeatedBody, KeyMechanics):
             up = axis - middle - on_nose * across
             # Below the pedal, where the search for a posture starts, the distance counts as negative.
             distance = np.linalg.norm(up) * (1 if up[2] > 0 else -1)
+            if abs(distance) < 1e-6:
+                raise FootOffPedal("the axes of the foot and of the pedal's end cross")
             up /= distance
             rows.append((distance - g.size[0] - nose.size[0], axis - g.size[0] * up, up))
         return rows
@@ -585,6 +589,7 @@ class Performer(Holder):
             down, up = press.down - leave * press.move, press.up - (1 - leave) * press.move
             if down < free - 1e-9 or up < down + press.move - 1e-9:
                 raise ValueError(f"no time for the foot to press at {press.down} s")
+            # The event at `up` must be simulated. The foot may still be on its way up when time ends.
             if press.up > t[-2]:
                 raise ValueError(f"the simulation ends at {t[-2]:.2f} s, before the pedal comes up at {press.up} s")
             height += (bottom - top) * (smooth((t - down) / press.move) - smooth((t - up) / press.move))

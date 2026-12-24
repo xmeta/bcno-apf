@@ -223,7 +223,7 @@ piano.pedal.events
 
 The triad is struck twice. The pedal passes the depth at which the dampers count as lifted at 0.435 s (wanted 0.420), after the first chord, and passes it again on its way up at 0.954 s (wanted 0.950), with the second one. No wrong key is struck. These are times of events, not sound: there are no strings, no dampers and no ringing in the model, so it cannot show whether the chords are heard as joined.
 
-Depths and forces hold at the load point, `load_inset` behind the front end. The foot rests on the end itself, which moves further with less force; the plan converts both. A press must end within the simulated time, and a pedal that the foot cannot reach, or would only meet beside its end, is refused.
+Depths and forces hold at the load point, `load_inset` behind the front end. The foot rests on the end itself, which moves further with less force; the plan converts both. The time at which the dampers come down again must lie within the simulated time; the foot may still be rising when the simulation ends. A press that ends later is refused, and so is a pedal that the foot cannot reach or would only meet beside its end.
 
 | Pedal value | Used | Range | Basis |
 | --- | --- | --- | --- |
