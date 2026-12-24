@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 
 from angles import angles
-from westney import fill_short_gaps, read_tsv, smooth, thorax_deformation
+from westney import fill_short_gaps, read_tsv, smooth, speed, spread, thorax_deformation
 
 THORAX_SHAPE = {
     "C7": (-0.07, 0.0, 0.50),
@@ -95,9 +95,19 @@ class AngleTests(unittest.TestCase):
         for name, values in angles(markers).items():
             np.testing.assert_allclose(angles(moved)[name], values, atol=1e-9)
 
-    def test_plane_is_undefined_near_hanging(self):
-        self.assertTrue(np.isnan(angles(body(elevation=14))["left_arm_plane"][0]))
-        self.assertFalse(np.isnan(angles(body(elevation=16))["left_arm_plane"][0]))
+    def test_plane_is_undefined_near_both_poles(self):
+        for elevation, undefined in (
+            (0, True),
+            (14, True),
+            (16, False),
+            (164, False),
+            (166, True),
+            (180, True),
+        ):
+            result = angles(body(elevation=elevation))
+            for side in ("left", "right"):
+                self.assertEqual(np.isnan(result[f"{side}_arm_plane"][0]), undefined, elevation)
+                self.assertAlmostEqual(result[f"{side}_arm_elevation"][0], elevation, places=5)
 
     def test_missing_markers(self):
         markers = body()
@@ -107,6 +117,36 @@ class AngleTests(unittest.TestCase):
         self.assertIn("left_arm_elevation", result)
         markers["C7"] = markers["C7"] * np.nan
         self.assertTrue(np.isnan(angles(markers)["trunk_flexion"][0]))
+
+
+class SummaryTests(unittest.TestCase):
+    def test_crossing_the_branch_changes_nothing_but_the_mean(self):
+        plain = 20 * np.sin(np.arange(500) / 40) + np.arange(500) / 100
+        crossing = (plain + 178 + 180) % 360 - 180
+        self.assertGreater(np.abs(np.diff(crossing)).max(), 300)
+        expected, found = spread(plain), spread(crossing)
+        for name in ("p5_from_mean", "p95_from_mean", "range_5_95"):
+            self.assertAlmostEqual(found[name], expected[name], places=9)
+        self.assertAlmostEqual((found["mean"] - expected["mean"] - 178) % 360, 0, places=9)
+        np.testing.assert_allclose(speed(crossing, 100), speed(plain, 100), atol=1e-8)
+
+    def test_two_frames_across_the_branch(self):
+        np.testing.assert_allclose(speed(np.array([179.0, -179.0]), 100), [200, 200])
+        self.assertAlmostEqual(abs(spread(np.array([179.0, -179.0]))["mean"]), 180)
+
+    def test_matches_ordinary_statistics_away_from_the_branch(self):
+        values = np.random.default_rng(1).normal(40, 15, 300)
+        result = spread(values)
+        self.assertAlmostEqual(result["mean"], values.mean())
+        self.assertAlmostEqual(result["range_5_95"], np.subtract(*np.percentile(values, [95, 5])))
+        np.testing.assert_allclose(speed(values, 100), np.abs(np.gradient(values)) * 100)
+
+    def test_no_speed_is_made_up_across_a_gap(self):
+        values = np.array([178.0, 179.0, np.nan, np.nan, -179.0, -178.0, -177.0])
+        result = speed(values, 100)
+        np.testing.assert_allclose(result[[0, 5, 6]], 100)
+        self.assertTrue(np.isnan(result[1:5]).all())
+        self.assertAlmostEqual(abs(spread(values)["mean"]), 180, delta=1)
 
 
 class RecordingTests(unittest.TestCase):

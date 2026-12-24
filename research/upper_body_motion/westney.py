@@ -71,15 +71,35 @@ def smooth(track, rate, cutoff=CUTOFF_HZ):
     return result
 
 
+def wrap(degrees):
+    """The same angles between -180 and 180."""
+    return (degrees + 180) % 360 - 180
+
+
 def spread(values):
-    low, high = np.nanpercentile(values, [5, 95])
-    mean = np.nanmean(values)
+    """Mean and percentiles that do not depend on where the angle wraps.
+
+    Values are measured from their circular mean, so they must stay within half
+    a turn of it. Where they are, the mean is the ordinary one.
+    """
+    radians = np.radians(values)
+    centre = np.degrees(np.arctan2(np.nanmean(np.sin(radians)), np.nanmean(np.cos(radians))))
+    offsets = wrap(values - centre)
+    low, high = np.nanpercentile(offsets, [5, 95])
+    shift = np.nanmean(offsets)
     return {
-        "mean": mean,
-        "p5_from_mean": low - mean,
-        "p95_from_mean": high - mean,
+        "mean": wrap(centre + shift),
+        "p5_from_mean": low - shift,
+        "p95_from_mean": high - shift,
         "range_5_95": high - low,
     }
+
+
+def speed(values, rate):
+    """Absolute angular speed in degrees per second, NaN beside a gap."""
+    steps = wrap(np.diff(values))
+    steps = np.concatenate([steps[:1], steps, steps[-1:]])
+    return np.abs(steps[1:] + steps[:-1]) / 2 * rate
 
 
 def fit_rotation(shape, frames):
@@ -112,27 +132,31 @@ def thorax_deformation(markers):
     return {"marker_residual_rms_mm": residual, "worst_three_marker_rms_deg": worst}
 
 
-def placement_uncertainty(markers, generator):
+def placement_sensitivity(markers, generator):
     """Spread of the results when every marker sits a fixed distance off its spot.
+
+    This is an approximate sensitivity, not the full measurement uncertainty.
 
     The rear pelvis offsets turn with the pelvis heading. All others turn with
     the thorax, which is only an approximation for the elbow and the wrist.
     """
-    thinned = {name: track[::20] for name, track in markers.items()}
-    thorax, heading = thorax_frame(thinned), heading_frame(thinned)
+    thorax, heading = thorax_frame(markers), heading_frame(markers)
     means, ranges = {}, {}
     for _ in range(DRAWS):
         moved = {
             name: track
             + (heading if name in PELVIS else thorax) @ generator.normal(0, PLACEMENT_SD_MM, 3)
-            for name, track in thinned.items()
+            for name, track in markers.items()
         }
         for name, values in angles(moved).items():
             summary = spread(values)
             means.setdefault(name, []).append(summary["mean"])
             ranges.setdefault(name, []).append(summary["range_5_95"])
     return {
-        name: {"mean_sd": np.std(means[name]), "range_5_95_sd": np.std(ranges[name])}
+        name: {
+            "placement_mean_sd": np.std(wrap(np.subtract(means[name], means[name][0]))),
+            "placement_range_5_95_sd": np.std(ranges[name]),
+        }
         for name in means
     }
 
@@ -148,16 +172,15 @@ def summarise(text, generator):
         raise ValueError("the left shoulder is not on the left")
     result = angles(markers)
     unsmoothed = angles(filled)
-    uncertainty = placement_uncertainty(markers, generator)
+    sensitivity = placement_sensitivity(markers, generator)
     table = {}
     for name, values in result.items():
-        speed = np.abs(np.gradient(values)) * rate
         table[name] = {
             **spread(values),
             "range_5_95_unsmoothed": spread(unsmoothed[name])["range_5_95"],
-            "speed_p95_deg_s": np.nanpercentile(speed, 95),
+            "speed_p95_deg_s": np.nanpercentile(speed(values, rate), 95),
             "missing_fraction": np.isnan(values).mean(),
-            **uncertainty[name],
+            **sensitivity[name],
         }
     lengths = {}
     for name, a, b in [

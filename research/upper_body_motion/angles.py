@@ -5,7 +5,7 @@ simulated body, so that neither side needs the other's joint definitions.
 
 Axes are x forward, y to the player's left, z up. Positions share one length
 unit, and all angles are in degrees. Missing markers are NaN and give NaN angles.
-The plane of arm elevation is also NaN while the arm hangs almost straight down.
+The plane of arm elevation is also NaN while the arm points almost straight down or up.
 """
 
 import numpy as np
@@ -13,7 +13,7 @@ import numpy as np
 THORAX = ("C7", "T10", "CLAV", "STRN")
 PELVIS = ("LPSI", "RPSI")
 SIDES = {"left": "L", "right": "R"}
-LEAST_ELEVATION_FOR_PLANE = 15.0  # degrees; nearer to hanging, the plane is noise
+POLE_MARGIN = 15.0  # degrees; nearer to straight down or up, the plane is noise
 
 
 def _unit(vector):
@@ -75,9 +75,8 @@ def angles(markers):
         elevation = np.degrees(np.arccos(np.clip(-local[..., 2], -1, 1)))
         plane = np.degrees(np.arctan2(local[..., 0], outward * local[..., 1]))
         result[f"{side}_arm_elevation"] = elevation
-        result[f"{side}_arm_plane"] = np.where(
-            elevation >= LEAST_ELEVATION_FOR_PLANE, plane, np.nan
-        )
+        near_pole = np.minimum(elevation, 180 - elevation) < POLE_MARGIN
+        result[f"{side}_arm_plane"] = np.where(near_pole, np.nan, plane)
         if letter + "WRI" not in markers:
             continue
         forearm = _unit(markers[letter + "WRI"] - markers[letter + "ELB"])
