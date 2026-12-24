@@ -1,5 +1,5 @@
 {
-  "comment": "SI units. value is the default, low/high the range to test in a sensitivity run, not a confidence interval. basis: literature = published measurement near this quantity; upstream = MyoSim 0.3.0 value kept as is; assumed = no measurement found, chosen by us.",
+  "comment": "SI units. value is the default, low/high the range to test in a sensitivity run, not a confidence interval. basis: literature = published measurement near this quantity; upstream = MyoSim 0.3.0 value kept as is; chosen = set by the project owner; assumed = no measurement found, chosen by us.",
   "key_length": {"value": 0.22, "low": 0.20, "high": 0.25, "unit": "m", "basis": "assumed", "source": "Pivot to key front. Somma et al. 2024 (doi:10.1051/aacus/2024063) state lever arms of 0.20 m (Stodart) and about 0.25 m (modern)."},
   "key_travel": {"value": 0.010, "low": 0.009, "high": 0.0115, "unit": "m", "basis": "assumed", "source": "Full dip at the front. RoboPianist uses 0.010 m."},
   "letoff_depth": {"value": 0.008, "low": 0.007, "high": 0.009, "unit": "m", "basis": "literature", "source": "Escapement at 8 mm of key travel, Kawai grand, Somma et al. 2024."},
@@ -9,6 +9,8 @@
   "balance_force": {"value": 0.343, "low": 0.25, "high": 0.47, "unit": "N", "basis": "assumed", "source": "35 g balance weight, (down + up) / 2 of a 50/20 g touch weight. No instrument was measured; see evaluation/key_mechanics.py for the definition."},
   "balance_rise": {"value": 0.017, "low": 0.001, "high": 0.888, "unit": "N", "basis": "assumed", "source": "Growth of the balance force from rest to full dip; 5% so that the force is nearly constant. high = RoboPianist's spring."},
   "key_friction": {"value": 0.147, "low": 0.08, "high": 0.26, "unit": "N", "basis": "assumed", "source": "15 g, (down - up) / 2 of the same touch weight."},
+  "downweight_lowest": {"value": 0.5394, "low": 0.4903, "high": 0.5394, "unit": "N", "basis": "chosen", "source": "55 g. The project owner set 50 to 55 g on 2026-12-24; that it falls evenly from the lowest to the highest key is our assumption. Weight that just sinks a key as far as the let-off. For keys with a note; replaces balance_force there."},
+  "downweight_highest": {"value": 0.4903, "low": 0.4903, "high": 0.5394, "unit": "N", "basis": "chosen", "source": "50 g, see downweight_lowest."},
   "key_damping": {"value": 0.5, "low": 0.0, "high": 2.2, "unit": "N s/m", "basis": "assumed", "source": "At the key front. high = RoboPianist's 0.05 N m s/rad at 0.15 m."},
   "finger_mcp_damping": {"value": 0.003, "low": 0.001, "high": 0.05, "unit": "N m s/rad", "basis": "literature", "source": "0.0031 (SD 0.0050) while tapping a key switch, Jindrich et al. 2004, J Biomech 37:1589; 0.0008-0.0018 relaxed, Tsakonas et al. 2023, Healthc Technol Lett. high = MyoSim 0.3.0."},
   "finger_pip_damping": {"value": 0.0015, "low": 0.0005, "high": 0.05, "unit": "N m s/rad", "basis": "assumed", "source": "Between the MCP and DIP values; the PIP estimates of Jindrich et al. change sign between subjects. high = MyoSim 0.3.0."},

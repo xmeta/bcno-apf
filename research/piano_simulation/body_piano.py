@@ -344,7 +344,7 @@ class Performer(Holder):
         b, total = self.body, np.zeros(self.body.model.nv)
         for k, height in zip(self.first, self.height[i]):
             if height < 0:
-                force = b.p["balance_force"] + b.p["key_friction"]
+                force = b.balance_force(b.places[k].note) + b.p["key_friction"]
                 if height < -b.p["key_travel"] + 1e-4:
                     force = self.PRESS
                 total += force * b.tip_slopes(k, self.scratch)[2]

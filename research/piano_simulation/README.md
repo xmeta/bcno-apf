@@ -94,7 +94,9 @@ piano.parts(61)                                  # boxes of C sharp: left, right
 | Black keys off the line between white keys | 2.1 mm in the group of two, 3.1 and 0 mm in the group of three | assumed, not in DIN; gives equally wide white tails within each group |
 | Key dip | 10 mm, white and black | assumed, not in DIN; in `parameters.json` with the other mechanics |
 
-White and black keys turn about the same line, so a black key's lever is 50 mm shorter. Weight, inertia, damping and dip apply at the front edge of either kind; real black keys are weighted separately, which we did not look up.
+White and black keys turn about the same line, so a black key's lever is 50 mm shorter. Weight, inertia, damping and dip apply at the front edge of either kind.
+
+**Downweight.** 55 g at the lowest key, falling evenly to 50 g at the highest. The range was chosen by the project owner (2026-12-24); the even fall, and equal weights for black and white keys, are our assumptions. It means the weight that just sinks a key as far as the let-off. Friction stays at 15 g, so the upweight runs from 25 to 20 g. The single hand's key has no pitch and needs 51 g, inside the range.
 
 ## Checks
 
@@ -192,7 +194,7 @@ Middle finger, wanted speed 0.25 m/s, keys held 0.08 s and released in 0.08 s:
 | Right G5, then left D3 | 0.300, 0.500 | 0.307, 0.507 | 0.27, 0.27 | none |
 | G5, then G6 with the same finger | 0.250, 1.050 | 0.257, 1.056 | 0.27, 0.27 | none |
 | G5, then B flat 5 (black) with the same finger | 0.250, 0.850 | 0.257, 0.856 | 0.27, 0.27 | none |
-| G5, then G6 in 0.5 s instead of 0.8 s | 0.250, 0.750 | 0.257, 0.786 | 0.27, 0.13 | A6 sounds first |
+| G5, then G6 in 0.5 s instead of 0.8 s | 0.250, 0.750 | 0.257, 0.783 | 0.27, 0.15 | A6 sounds first |
 
 The first version had a key under each playing finger and no others. With real neighbours it turned out to press up to two wrong keys with every note. Two changes cured that: idle fingers and the thumb are held 25 mm higher, and the controller now plans only with activations that a muscle can reach within the next interval. Before, it counted on muscles to relax at once, and the hand drifted several mm sideways.
 

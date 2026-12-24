@@ -58,6 +58,21 @@ class KeyMechanics:
 
     keyboard = KeyboardGeometry()
 
+    def balance_force(self, note=None):
+        """N at the key front that carry the resting key, without friction.
+
+        With a MIDI note it follows from the downweight, which changes evenly along the keyboard.
+        """
+        p, shape = self.p, self.keyboard
+        if note is None:
+            return p["balance_force"]
+        along = (note - shape.lowest) / max(1, shape.highest - shape.lowest)
+        down = p["downweight_lowest"] + along * (p["downweight_highest"] - p["downweight_lowest"])
+        force = down - p["key_friction"] - p["balance_rise"] * p["letoff_depth"] / p["key_travel"]
+        if force <= p["key_friction"]:
+            raise ValueError(f"key {note} would stay down: too much friction for its downweight")
+        return force
+
     def _add_key(self, spec, name, x, front, top, note=None):
         """Add a key; x: its middle, front: y of the white keys' front edge, top: their height.
 
@@ -71,7 +86,7 @@ class KeyMechanics:
         if length <= p["key_travel"]:
             raise ValueError(f"key {note}: the lever must be longer than the key travel")
         limit = math.asin(p["key_travel"] / length)
-        torque = p["balance_force"] * length
+        torque = self.balance_force(note) * length
         stiffness = p["balance_rise"] * length / limit
         body = spec.worldbody.add_body(
             name=name, pos=[x, front - p["key_length"], top])
