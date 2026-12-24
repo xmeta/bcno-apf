@@ -27,6 +27,7 @@ from recurrent_model import load as load_training
 from scores import Unreadable, read, unpack
 from second_test import as_segments, passages, prepare
 
+SPENT = True  # scored at commit f6ffaeb; see third_test.md
 SYSTEM = "BEM-1 + mixed networks"  # under test
 OURS = ("BEM-1 + recurrent", "BEM-1 + window network, same data")  # compared, not rivals
 
@@ -197,6 +198,9 @@ def main():
                      help="score training recordings instead, to test this code")
     two.add_argument("--jobs", type=int, default=4)
     args = p.parse_args()
+    if SPENT and args.step == "score" and not args.rehearse:
+        p.error("the test on printed fingering was scored on 2026-12-24 and is spent; "
+                "only select and score --rehearse may run")
     if args.output.exists() or not args.output.parent.is_dir():
         p.error("output exists or its directory does not")
     if args.step == "select":
