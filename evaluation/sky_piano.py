@@ -1,12 +1,18 @@
 """Score frozen models on the SKY-Piano sample pieces, in two steps.
 
     python evaluation/sky_piano.py freeze SKYPIANO record.json --binary BINARY \\
-        --hands model.hands --networks new.networks --recurrent recurrent.model --works works.json
+        --hands model.hands --networks new.networks --recurrent recurrent.model --works works.json \\
+        --same same.json
     python evaluation/sky_piano.py score SKYPIANO record.json out.json --binary ... (as above)
 
 SKYPIANO holds a folder per piece with fingering_events.csv: onset, offset and pitch of
 each played note, and a hand and finger where the dataset's authors accepted their
 automatic label.
+
+works.json is the file all models were trained with, and same.json maps each piece to the
+recordings in it of the same work, found by title. Both steps read the training record of
+each model (training_record.py) and stop if a model was not trained on exactly the works
+file's training recordings, or if one of those is a work that is scored.
 
 `freeze` scores nothing. It records the SHA-256 of every file by its role, the options of
 each method and the commit of this code, which must have no local change. `score` refuses
@@ -28,11 +34,13 @@ from pathlib import Path
 import numpy as np
 
 import external
+import training_record
 from final_test import RunLog, source
 from hand_model import PASSAGE, SEARCH, ask
 from second_test import prepare
 
-ROLES = ("binary", "hands", "networks", "recurrent", "works")
+MODELS = ("hands", "networks", "recurrent")
+ROLES = ("binary", *MODELS, "works", "same")
 # Files of each method, by role, and its other options.
 GIVEN = {"networks": ["--history-model", "networks"],
          "recurrent": ["--history-model", "recurrent"], "BEM-1": []}
@@ -61,6 +69,8 @@ def read(path):
             held[pitch][1] = min(held[pitch][1], on)
         held[pitch] = rows[-1]
     known = [r for r in rows if r[3] is not None]
+    if not known:
+        raise ValueError(f"{path}: no attack has a known hand")
     near = [r[3] if r[3] is not None else min(
         known, key=lambda k: abs(k[0] - r[0])*.012 + abs(k[2] - r[2]))[3] for r in rows]
     return [(on/1000, off/1000, pitch, left, finger)
@@ -116,8 +126,13 @@ def evaluate(binary, rows, files):
 
 
 def describe(files, pieces):
-    """All that decides a score."""
-    return dict(commit=source(), files={k: external.digest(v) for k, v in files.items()},
+    """All that decides a score. Fails if a model learned from a work that is scored."""
+    same = json.loads(files["same"].read_text(encoding="utf-8"))
+    if set(same) != {p.parent.name for p in pieces}:
+        raise ValueError("same.json must name every piece")
+    training_record.check([files[k] for k in MODELS], files["works"], same)
+    return dict(training={k: external.digest(training_record.file(files[k])) for k in MODELS},
+                commit=source(), files={k: external.digest(v) for k, v in files.items()},
                 pieces={p.parent.name: external.digest(p) for p in pieces},
                 options=json.loads(json.dumps(dict(given=GIVEN, free=FREE, passage=PASSAGE))))
 

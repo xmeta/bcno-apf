@@ -25,11 +25,11 @@ not made on the same notes, labels and folds, in the same order. For the kinds l
 mixed, `run` also writes each fold's network, and `cli` scores the fingers of the CLI with
 them. `fit` trains one network on every recording, and `join` makes the file that
 `--history-model` reads (format BEM-1-networks-v1, src/bem/networks.rs). The folds choose
-the model, so their numbers are exploratory. Data and results stay outside the repository.
+the model, so their numbers are exploratory. Next to a model, `fit` and `join` write what it was
+trained on (training_record.py). Data and results stay outside the repository.
 Needs numpy and torch.
 """
 import argparse
-import hashlib
 import json
 import random
 import tempfile
@@ -44,8 +44,10 @@ import torch
 from torch import nn
 
 import external
+import training_record
 from recurrent_model import BATCH, CHORD, CHUNK, RATE, loss, pianovam_rows, parts, read_notes, text, weights
 from second_test import passages, prepare
+from training_record import digest
 from window_model import CROSSED, INPUTS, STEPS, encode
 
 FOLDS = 4
@@ -384,14 +386,9 @@ def run_fold(task):
     return out, network, sum(p.numel() for p in model.parameters()), *seconds
 
 
-def digest(value):
-    return hashlib.sha256(json.dumps(value).encode()).hexdigest()
-
-
 def identity(data, works):
     """What two runs must share: every note and label in order, the works and the folds."""
-    return dict(notes={k: digest([[float(r[0]), float(r[1]), *map(int, r[2:])] for r in rows])
-                       for k, rows in data.items()},
+    return dict(notes=training_record.notes(data),
                 works={k: works[k]["work"] for k in data}, folds=folds(works))
 
 
@@ -451,8 +448,11 @@ def read_runs(out, names, works):
 def fit(options):
     works = json.loads(options.works.read_text(encoding="utf-8"))
     data = load(options.pianovam, options.labels, works)
-    with options.out.open("x") as f:
-        f.write(section(train(list(data.values()), options)))
+    settings = {k: getattr(options, k) for k in (
+        "encoder", "across", "seed", "width", "layers", "epochs", "chunk", "rate", "warm", "device")}
+    training_record.save(options.out, lambda: (
+        section(train(list(data.values()), options)),
+        training_record.about(data, options.works, works, **settings)))
 
 
 def fold_networks(out, name, now):
@@ -560,8 +560,9 @@ def main():
     c.add_argument("names", nargs="+")
     options = p.parse_args()
     if options.command == "join":
-        with options.out.open("x") as f:
-            f.write(join([part.read_text() for part in options.parts]))
+        training_record.save(options.out, lambda: (
+            join([part.read_text() for part in options.parts]),
+            dict(parts=[training_record.load(part) for part in options.parts])))
         return
     {"run": run, "fit": fit, "cli": cli, "report": report}[options.command](options)
 

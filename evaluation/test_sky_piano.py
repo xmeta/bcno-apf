@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 import sys
 import tempfile
@@ -12,6 +13,7 @@ if HAS_TORCH:
     import hand_model
     import recurrent_model
     import sky_piano
+    import training_record
     import torch
 
 HEAD = "onset,offset,pitch,hand,finger,finger_name,distance_mm\n"
@@ -48,6 +50,15 @@ class SkyPianoTest(unittest.TestCase):
         self.assertEqual(self.rows("0.5,0.9,60,R,1,RTF,\n0.501,0.8,60,R,2,RIF,\n"),
                          [(.5, .501, 60, 0, 1), (.501, .8, 60, 0, 2)])
 
+    def test_piece_without_any_hand_is_an_error(self):
+        for text in ("", "0.5,0.9,60,,,,\n0.6,0.9,62,,,,\n",
+                     "0.5,0.9,60,R,1,RTF,\n0.5,0.9,60,L,1,LTF,\n"):
+            with self.assertRaisesRegex(ValueError, "no attack has a known hand"):
+                self.rows(text)
+        # A rejected label still names a hand.
+        self.assertEqual(self.rows("0.5,0.9,60,,,LTF,\n0.6,0.9,62,,,,\n"),
+                         [(.5, .9, 60, 1, 0), (.6, .9, 62, 1, 0)])
+
     def test_passages_keep_onsets_whole(self):
         rows = [(i//3, i//3 + 1, 60 + i % 3, 0, 1) for i in range(800)]
         parts = list(sky_piano.cut(rows))
@@ -65,11 +76,15 @@ class SkyPianoTest(unittest.TestCase):
                            + f"{i*.5},{i*.5 + .4},{45 + i % 3},L,2,LIF,\n" for i in range(20))
             piece = root/"sky/a/fingering_events.csv"
             piece.write_text(HEAD + text)
-            (root/"hands").write_text(hand_model.dump([hand_model.HandNetwork(4)]))
-            (root/"net").write_text(recurrent_model.dump([recurrent_model.Network()]))
-            (root/"works").write_text("{}")
+            works = {"p": dict(work="P", train=True), "q": dict(work="Q", train=False)}
+            (root/"works").write_text(json.dumps(works))
+            (root/"same").write_text(json.dumps({"a": ["q"]}))
+            for name, model in (("hands", hand_model.dump([hand_model.HandNetwork(4)])),
+                                ("net", recurrent_model.dump([recurrent_model.Network()]))):
+                training_record.save(root/name, lambda: (model, training_record.about(
+                    {"p": [(0, 1, 60, 0, 1)]}, root/"works", works)))
             files = dict(binary=Path(BIN).resolve(), hands=root/"hands", networks=root/"net",
-                         recurrent=root/"net", works=root/"works")
+                         recurrent=root/"net", works=root/"works", same=root/"same")
             row = sky_piano.evaluate(files["binary"], sky_piano.read(piece), files)
             self.assertEqual((row["attacks"], row["labels"]), (40, 40))
             for name in sky_piano.FREE:
@@ -83,6 +98,12 @@ class SkyPianoTest(unittest.TestCase):
                         patch.object(sky_piano, "source", return_value="commit"), \
                         patch("builtins.print"):
                     sky_piano.main()
+            for same in ({"a": ["p"]}, {"a": ["unknown"]}, {}):
+                (root/"same").write_text(json.dumps(same))
+                with self.assertRaises(ValueError):
+                    main("freeze")
+            self.assertFalse((root/"record").exists())
+            (root/"same").write_text(json.dumps({"a": ["q"]}))
             main("freeze")
             with self.assertRaises(FileExistsError):
                 main("freeze")
