@@ -79,6 +79,24 @@ class MidiCLI(unittest.TestCase):
                  "excess_semitones": 4}]})
             full = json.loads(report.read_bytes())
             self.assertEqual({k: full[k] for k in record}, record)
+            # Independent FNV-1a over existing bytes; no change to the fixture.
+            def fingerprint(data):
+                h = 0xcbf29ce484222325
+                for byte in data:
+                    h = ((h ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+                return f"fnv1a64:{h:016x}"
+            self.assertEqual(full["schema"], "relaxation-report-v1")
+            self.assertEqual(full["input"], fingerprint(src.read_bytes()))
+            self.assertEqual(full["output"], fingerprint(dst.read_bytes()))
+            # An existing report must still cause the newly created output
+            # to be rolled back, without replacing the original report.
+            existing_report = report.read_bytes()
+            second = pathlib.Path(tmp) / "second.json"
+            failed = subprocess.run([BIN, str(src), str(second), "--split-midi", "60",
+                                     "--relaxation-report", str(report)], capture_output=True)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertFalse(second.exists())
+            self.assertEqual(report.read_bytes(), existing_report)
 
     def test_malformed_after_complete_notes(self):
         with tempfile.TemporaryDirectory() as tmp:
