@@ -20,11 +20,12 @@ cargo run --release -- examples/scale.musicxml scale-fingered.musicxml
 |---|---|---|---|---|---|
 | BEM-1（既定） | MusicXML、MXL、MIDI | MusicXML、MXL（MIDIはJSON） | 譜表（既定）、`--left`、`--split-midi N`、`--two-parts` | — | 標準 |
 | BEM-1＋学習モデル（`--history-model FILE`） | MusicXML、MXL、MIDI | 同上（自動割り当てはJSONも可） | 同上、`--auto-hands` | `--classic`、`--context-model` | 実験的 |
+| 学習モデルによる手の割り当て（`--hand-model FILE`） | MusicXML、MXL、MIDI | MusicXML、MXL（MIDIはJSON） | 音ごとに学習モデルで選ぶ | `--left`、`--split-midi`、`--two-parts`、`--repair-staff-overlaps`、`--classic`、`--context-model`、`--auto-hands` | 実験的 |
 | 旧モデル（`--classic`） | MusicXML、MXL | MusicXML、MXL | 譜表、`--left`、`--split-midi N`、`--two-parts` | `--weights`、`--bpm`、`--strict`、`--relaxation-report`、`--history-model`、`--context-model`、`--auto-hands`、`--repair-staff-overlaps`、MIDI入力 | 比較用 |
 | BEM-2 文脈依存モデル（`--context-model FILE`） | MusicXML、MXL、MIDI | MusicXML、MXL、JSON（MIDI入力） | 譜表、`--left`、`--split-midi N`、`--two-parts`（MusicXML/MXLのみ） | `--classic`、`--weights`、`--history-model`、`--auto-hands`、`--repair-midi` | 実験的 |
 | 両手の同時割り当て（`--auto-hands`） | MusicXML、MXL、MIDI | JSON、MusicXML、MXL（MIDI入力はJSONのみ） | 音ごとに両手から選ぶ（`--two-parts` 可） | `--left`、`--split-midi`、`--classic`、`--strict`、`--relaxation-report`、`--context-model`、`--repair-staff-overlaps` | 実験的 |
 
-- MIDI入力（実験的）は BEM-1 と固定手BEM-2 に対応します。BEM-1では `--left`、`--split-midi N`、`--auto-hands`、BEM-2では `--left` または `--split-midi N` が必要です。出力は `.json` だけです。
+- MIDI入力（実験的）は BEM-1 と固定手BEM-2 に対応します。BEM-1では `--left`、`--split-midi N`、`--hand-model FILE`、`--auto-hands`、BEM-2では `--left` または `--split-midi N` が必要です。出力は `.json` だけです。
 - `--history-model` に渡せるのは、`train-history` で学習した指の移り方の統計、`evaluation/window_model.py` で学習した前後4音のネット、`evaluation/recurrent_model.py` で学習した曲全体の再帰型ネットです。
 - `--allow-reattack`、`--cross-weight`、`--adaptive-beam` は `--auto-hands` が必要です。`--adaptive-beam` と `--beam` は併用できません。
 - 譜表の重なりの修復（`--repair-staff-overlaps`）は譜表による割り当てでだけ使えます。`--left`、`--split-midi`、`--two-parts`、`--auto-hands`、`--classic`、MIDI入力とは併用できません。
@@ -39,6 +40,7 @@ cargo run --release -- examples/scale.musicxml scale-fingered.musicxml
 | `train-context` | 指番号付きの MusicXML、MXL | BEM-2 のモデル | 譜表のみ | `--context-model`（実験的） |
 | `train-history` | 指番号付きの MusicXML、MXL | 指の移り方の統計 | 譜表のみ | `--history-model`（実験的） |
 | `evaluation/window_model.py`、`evaluation/recurrent_model.py` | 評価用データ（Python、numpy と torch が必要） | ニューラルネット | — | `--history-model`（実験的） |
+| `evaluation/hand_model.py` | 同上 | 左右の手を選ぶニューラルネット | — | `--hand-model`（実験的） |
 
 ### 補助
 
@@ -84,7 +86,7 @@ MXLの入力は `META-INF/container.xml` の最初の rootfile を使います�
     bcno-apf input.mid output.json --split-midi 60
     bcno-apf left.mid left.json --left
 
-- PPQN の時間単位を使う SMF タイプ0/1 に対応します。拡張子 `.mid` または `.midi` で判定します。`--split-midi N`、`--left`、`--auto-hands` のいずれかが必要です。
+- PPQN の時間単位を使う SMF タイプ0/1 に対応します。拡張子 `.mid` または `.midi` で判定します。`--split-midi N`、`--left`、`--hand-model FILE`、`--auto-hands` のいずれかが必要です。
 - 出力はJSONで、tick単位の発音区間、PPQN、元のトラックとチャンネル、ベロシティ、手、指番号を含みます。制約を緩めた場合は `relaxation` も含みます。
 - テンポ変更はBEMのコストに反映します。ペダルとプログラムチェンジは無視します。`--beam`、`--bpm`、`--weights`、`--history-model`、`--strict`、`--relaxation-report`、`--repair-midi` も使えます。
 - すべてのトラックをピアノとして扱い、打楽器の音は拒否します（`--repair-midi` では捨てます）。ピアノだけのMIDIファイルを使ってください。ノートオンとノートオフは同じトラック・同じチャンネルで対になっている必要があります。
@@ -117,6 +119,18 @@ MXLの入力は `META-INF/container.xml` の最初の rootfile を使います�
     bcno-apf input.musicxml output.musicxml --two-parts
 
 1つ目のパートを右手、2つ目のパートを左手に明示的に割り当てます。同じピアノ演奏の2パートで、divisions と、弱起を含む小節の累積の区切りが一致する場合だけ使ってください。食い違うテンポ指定と、複数の譜表を持つパートは拒否します。`--bpm` か `--classic` を付けると楽譜のテンポ指定は無視します。元のパート構成は残ります。自動の割り当てではありません。学習とMIDI入力では使えません。
+
+### 学習モデルによる割り当て（実験的）
+
+```sh
+bcno-apf input.mid output.json --repair-midi --hand-model model.hands --history-model model.recurrent
+bcno-apf input.mxl output.mxl --hand-model model.hands
+```
+
+- 曲全体の音を読む双方向LSTMが、音ごとに左手で弾く確率を求めます。決めた手で、通常の固定手と同じように左右別に運指を解きます。`--strict`、`--relaxation-report`、`--history-model` も同じように使えます。
+- 同時に打つ音が片手に6鍵以上、または15半音を超えて集まった場合は、確率の損失が最も小さい分け方に直します。両手でも弾けない和音はそのまま残します。直すのは同時の打鍵だけで、保持音との組み合わせは見ません。両手の衝突も検査しません。
+- MusicXMLでは譜表を使わずに手を決めます。譜表と声部は変えず、指番号と一緒に独自の other-technical マーカー（`bcno-apf:hand=left/right`）を書きます。このマーカーが既にある楽譜は拒否します。
+- モデルはリポジトリに含めていません。`evaluation/hand_model.py` で学習します。比較の結果は [evaluation/hands.md](evaluation/hands.md) にあります。
 
 ### 両手の同時割り当て（実験的）
 

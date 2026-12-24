@@ -83,6 +83,27 @@ def parts(rows, chord=0):
             yield mine, list(zip(a, b, p)), finger[mine] - 1
 
 
+def read_notes(lstm, x, mask=None):
+    """Output of a bidirectional LSTM; steps outside the mask reach neither direction.
+
+    A mask describes nonempty prefixes. Without one, or when it is full, x is read whole.
+    """
+    if mask is not None:
+        if mask.shape != x.shape[:2] or mask.dtype != torch.bool:
+            raise ValueError("invalid recurrent batch mask")
+        lengths = mask.sum(dim=1)
+        if (not lengths.numel() or (lengths == 0).any()
+                or not torch.equal(mask, torch.arange(x.shape[1], device=mask.device)[None, :]
+                                   < lengths[:, None])):
+            raise ValueError("recurrent batch mask must contain nonempty prefixes")
+    if mask is None or mask.all():
+        return lstm(x)[0]
+    packed = torch.nn.utils.rnn.pack_padded_sequence(
+        x, lengths.cpu(), batch_first=True, enforce_sorted=False)
+    return torch.nn.utils.rnn.pad_packed_sequence(
+        lstm(packed)[0], batch_first=True, total_length=x.shape[1])[0]
+
+
 class Network(torch.nn.Module):
     def __init__(self):
         super().__init__()
@@ -105,24 +126,7 @@ class Network(torch.nn.Module):
         """
         step, wide, same, colours = index.unbind(-1)
         x = self.drops[0](torch.relu(self.inner(x)))
-        lengths = None
-        if mask is not None:
-            if mask.shape != x.shape[:2] or mask.dtype != torch.bool:
-                raise ValueError("invalid recurrent batch mask")
-            lengths = mask.sum(dim=1)
-            if (not lengths.numel() or (lengths == 0).any()
-                    or not torch.equal(mask, torch.arange(x.shape[1], device=mask.device)[None, :]
-                                       < lengths[:, None])):
-                raise ValueError("recurrent batch mask must contain nonempty prefixes")
-        if lengths is None or (lengths == x.shape[1]).all():
-            x = self.lstm(x)[0]
-        else:
-            total_length = x.shape[1]
-            packed = torch.nn.utils.rnn.pack_padded_sequence(
-                x, lengths.cpu(), batch_first=True, enforce_sorted=False)
-            packed = self.lstm(packed)[0]
-            x = torch.nn.utils.rnn.pad_packed_sequence(
-                packed, batch_first=True, total_length=total_length)[0]
+        x = read_notes(self.lstm, x, mask)
         x = self.outer(self.drops[1](x))
         pair = self.pair[same, step, colours] + self.near[same, step] + x[..., 5:]
         pair = pair.unflatten(-1, (5, 5)) + x[..., None, :5]
@@ -193,21 +197,28 @@ def train(recordings, seed=0, epochs=EPOCHS):
     return model.eval()
 
 
+def weights(m):
+    """Rows of one network, in the order src/bem/recurrent.rs reads them."""
+    yield from (m.inner.weight.T, m.inner.bias)
+    for layer in range(m.lstm.num_layers):
+        for way in ("", "_reverse"):
+            part = {k: getattr(m.lstm, f"{k}_l{layer}{way}") for k in (
+                "weight_ih", "weight_hh", "bias_ih", "bias_hh")}
+            yield from (part["weight_ih"].T, part["weight_hh"].T, part["bias_ih"] + part["bias_hh"])
+    yield from (m.outer.weight.T, m.outer.bias)
+
+
+def text(rows):
+    return "".join(" ".join(f"{v:.6g}" for v in row.detach().flatten().tolist()) + "\n"
+                   for row in rows)
+
+
 def dump(models):
     """Text form for the CLI."""
-    rows = []
-    for m in models:
-        rows += [m.inner.weight.T, m.inner.bias]
-        for layer in range(LAYERS):
-            for way in ("", "_reverse"):
-                part = {k: getattr(m.lstm, f"{k}_l{layer}{way}") for k in (
-                    "weight_ih", "weight_hh", "bias_ih", "bias_hh")}
-                rows += [part["weight_ih"].T, part["weight_hh"].T, part["bias_ih"] + part["bias_hh"]]
-        rows += [m.outer.weight.T, m.outer.bias]
+    rows = [row for m in models for row in weights(m)]
     rows += [sum(m.pair + m.near[:, :, None] for m in models)/len(models),
              sum(m.triple + m.any for m in models)/len(models)]
-    return f"BEM-1-recurrent-v1\n{len(models)} {HIDDEN} {LAYERS}\n" + "".join(
-        " ".join(f"{v:.6g}" for v in row.detach().flatten().tolist()) + "\n" for row in rows)
+    return f"BEM-1-recurrent-v1\n{len(models)} {HIDDEN} {LAYERS}\n" + text(rows)
 
 
 def load(pianovam, for_elise, works):

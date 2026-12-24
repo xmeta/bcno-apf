@@ -255,6 +255,29 @@ window network and 0.01 s without a model, on one core of a shared machine.
 All of this is exploratory: the same folds served to choose the network. The final test
 is in [second_test.md](second_test.md).
 
+### Other encoders
+
+    python evaluation/encoder_study.py run PIANOVAM LABELS works.json OUT --encoder mixed --width 128 --epochs 10 --rate 1e-3 --warm 200
+    python evaluation/encoder_study.py report works.json OUT lstm-0 mixed-0 lstm-0+mixed-0
+
+Does a Transformer do better than the LSTM? [encoder_study.py](encoder_study.py) swaps
+only the encoder and keeps the inputs, CRF, loss and data. Networks alone, without BEM-1,
+seed 0, on four folds of 221 recordings that share no work and no FürElise pianist:
+
+| Encoder | Parameters | PianoVAM, 317,063 labels | FürElise, 266,807 labels | Lead over the LSTM, all labels |
+|---|---:|---:|---:|---:|
+| LSTM | 0.66 M | 74.0% | 79.0% | |
+| Graph Transformer: attention sees interval, time gap and overlap | 0.57 M | 73.4% | 78.8% | -0.6 to -0.1 |
+| the same with a convolution in each block | 0.77 M | 74.0% | 79.1% | -0.2 to +0.3 |
+| mean of LSTM and Graph Transformer | | 74.6% | 79.7% | +0.5 to +0.9 |
+| mean of LSTM and Graph Transformer with convolution | | 74.7% | 79.8% | +0.6 to +0.9 |
+
+The leads are 95% paired intervals over works, in points. No Transformer beat the LSTM
+alone, although they trained for 10 epochs against 6. Averaging two networks helps;
+whether it helps more than two LSTMs is not settled by this table. Settings of the
+Transformers were set once, not searched. The folds and recordings differ from the table
+above, so compare only within this one.
+
 ## Agreement of automatic with human labels
 
     python evaluation/history_checks.py labels ROOT split-audit.json out.json

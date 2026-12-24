@@ -51,16 +51,26 @@ struct Lstm {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Member {
+pub(super) struct Member {
     inner: Dense,
     // Forward and backward direction of each layer.
     layers: Vec<[Lstm; 2]>,
     output: Dense,
 }
 
+/// Dimensions of the networks in a model file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Sizes {
+    pub(super) members: usize,
+    pub(super) hidden: usize,
+    layers: usize,
+    /// Scores each network gives a note.
+    outputs: usize,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Recurrent {
-    hidden: usize,
+    sizes: Sizes,
     members: Vec<Member>,
     // Means over the members, laid out as in the window network.
     pair: Vec<f32>,
@@ -155,11 +165,11 @@ impl Lstm {
 
 impl Member {
     /// Add this network's scores for each note to `scores`.
-    fn score(
+    pub(super) fn score<const N: usize>(
         &self,
         x: &[[f32; INPUTS]],
         hidden: usize,
-        scores: &mut [[f32; OUTPUTS]],
+        scores: &mut [[f32; N]],
     ) -> Result<(), String> {
         let mut width = INNER;
         let mut rows = filled(x.len() * INNER, 0.)?;
@@ -173,7 +183,7 @@ impl Member {
             backward.run(&rows, width, &mut next, hidden, (0..x.len()).rev());
             (rows, width) = (next, 2 * hidden);
         }
-        let mut out = [0.; OUTPUTS];
+        let mut out = [0.; N];
         for (total, row) in scores.iter_mut().zip(rows.chunks_exact(width)) {
             self.output.apply(row, &mut out);
             for (t, o) in total.iter_mut().zip(out) {
@@ -181,6 +191,117 @@ impl Member {
             }
         }
         Ok(())
+    }
+
+    /// The weights of one network, from the lines that hold them.
+    pub(super) fn decode<'a>(
+        lines: &mut impl Iterator<Item = &'a str>,
+        sizes: &Sizes,
+    ) -> Option<Self> {
+        let hidden = sizes.hidden;
+        let inner = Dense {
+            weights: row(lines, INPUTS * INNER)?,
+            bias: row(lines, INNER)?,
+        };
+        let mut layers = Vec::with_capacity(sizes.layers);
+        for layer in 0..sizes.layers {
+            let width = if layer == 0 { INNER } else { 2 * hidden };
+            let mut lstm = || {
+                Some(Lstm {
+                    from_input: row(lines, width * 4 * hidden)?,
+                    from_state: row(lines, hidden * 4 * hidden)?,
+                    bias: row(lines, 4 * hidden)?,
+                })
+            };
+            layers.push([lstm()?, lstm()?]);
+        }
+        let output = Dense {
+            weights: row(lines, 2 * hidden * sizes.outputs)?,
+            bias: row(lines, sizes.outputs)?,
+        };
+        Some(Self {
+            inner,
+            layers,
+            output,
+        })
+    }
+}
+
+/// The next line, as `len` numbers.
+fn row<'a>(lines: &mut impl Iterator<Item = &'a str>, len: usize) -> Option<Vec<f32>> {
+    let values: Vec<f32> = lines
+        .next()?
+        .split(' ')
+        .map(|v| v.parse().ok())
+        .collect::<Option<_>>()?;
+    // The bound keeps every sum in the network finite.
+    let bounded = values.iter().all(|v| v.abs() <= 1000.);
+    (values.len() == len && bounded).then_some(values)
+}
+
+impl Sizes {
+    /// The numbers of networks, hidden units and layers.
+    pub(super) fn decode(line: &str, outputs: usize) -> Option<Self> {
+        let sizes: Vec<usize> = line
+            .split(' ')
+            .map(|v| v.parse().ok())
+            .collect::<Option<_>>()?;
+        let &[members, hidden, layers] = sizes.as_slice() else {
+            return None;
+        };
+        let valid = (1..=MAX_MEMBERS).contains(&members)
+            && (1..=MAX_HIDDEN).contains(&hidden)
+            && (1..=MAX_LAYERS).contains(&layers);
+        valid.then_some(Self {
+            members,
+            hidden,
+            layers,
+            outputs,
+        })
+    }
+
+    /// Bytes and multiply-adds one sequence of `notes` notes needs, at most.
+    /// Every buffer is counted as if all were held at once.
+    fn needs(&self, notes: usize) -> Option<(usize, u64)> {
+        let hidden = self.hidden;
+        let widest = INNER.max(2 * hidden);
+        let floats = widest.checked_add(2 * hidden)? + INPUTS + self.outputs;
+        // ms; pair and before of the chain; marginals; the costs handed on.
+        let other = 8 + 2 * 25 * 8 + 5 * 8 + 25 * 2;
+        let per_note = floats * 4 + other;
+        let memory = per_note.checked_mul(notes)?;
+        let mut work = (INPUTS * INNER + 2 * hidden * self.outputs) as u64;
+        for layer in 0..self.layers {
+            let width = if layer == 0 { INNER } else { 2 * hidden };
+            work += 2 * (4 * hidden * (width + hidden)) as u64;
+        }
+        let work = work
+            .checked_mul(self.members as u64)?
+            .checked_mul(notes as u64)?;
+        Some((memory, work))
+    }
+}
+
+/// Refuse a sequence that would take too much memory or time, before any of it
+/// is allocated or computed.
+pub(super) fn check(sizes: &Sizes, notes: usize) -> Result<(), String> {
+    if notes > MAX_NOTES {
+        return Err(format!(
+            "recurrent model: more than {MAX_NOTES} notes in one hand"
+        ));
+    }
+    match sizes.needs(notes) {
+        Some((memory, _)) if memory > MAX_MEMORY => Err(format!(
+            "recurrent model: {notes} notes in one hand need {} MiB, more than {} MiB",
+            memory >> 20,
+            MAX_MEMORY >> 20
+        )),
+        Some((_, work)) if work > MAX_WORK => Err(format!(
+            "recurrent model: {notes} notes in one hand need {work} multiply-adds, \
+             more than {MAX_WORK}"
+        )),
+        Some(_) => Ok(()),
+        None => Err("recurrent model: resource count overflows".into()),
     }
 }
 
@@ -265,7 +386,7 @@ impl Recurrent {
         pins: &[Option<usize>],
         clock: &Clock,
     ) -> Result<Chain<'a>, String> {
-        self.check_resources(notes.len())?;
+        check(&self.sizes, notes.len())?;
         let ms = times(notes, clock)?;
         let mut x = Vec::new();
         x.try_reserve_exact(notes.len())
@@ -273,7 +394,7 @@ impl Recurrent {
         x.extend((0..notes.len()).map(|t| inputs(notes, &ms, t)));
         let mut scores = filled(notes.len(), [0.; OUTPUTS])?;
         for member in &self.members {
-            member.score(&x, self.hidden, &mut scores)?;
+            member.score(&x, self.sizes.hidden, &mut scores)?;
         }
         let members = self.members.len() as f64;
         let mut pair = Vec::new();
@@ -306,50 +427,6 @@ impl Recurrent {
         })
     }
 
-    /// Bytes and multiply-adds one hand of `notes` notes needs, at most.
-    /// Every buffer is counted as if all were held at once.
-    fn needs(&self, notes: usize) -> Option<(usize, u64)> {
-        let hidden = self.hidden;
-        let widest = INNER.max(2 * hidden);
-        let floats = widest.checked_add(2 * hidden)? + INPUTS + OUTPUTS;
-        // ms; pair and before of the chain; marginals; the costs handed on.
-        let other = 8 + 2 * 25 * 8 + 5 * 8 + 25 * 2;
-        let per_note = floats * 4 + other;
-        let memory = per_note.checked_mul(notes)?;
-        let mut work = (INPUTS * INNER + 2 * hidden * OUTPUTS) as u64;
-        for layer in 0..self.members.first().map_or(0, |m| m.layers.len()) {
-            let width = if layer == 0 { INNER } else { 2 * hidden };
-            work += 2 * (4 * hidden * (width + hidden)) as u64;
-        }
-        let work = work
-            .checked_mul(self.members.len() as u64)?
-            .checked_mul(notes as u64)?;
-        Some((memory, work))
-    }
-
-    /// Refuse a hand that would take too much memory or time, before any of
-    /// it is allocated or computed.
-    fn check_resources(&self, notes: usize) -> Result<(), String> {
-        if notes > MAX_NOTES {
-            return Err(format!(
-                "recurrent model: more than {MAX_NOTES} notes in one hand"
-            ));
-        }
-        match self.needs(notes) {
-            Some((memory, _)) if memory > MAX_MEMORY => Err(format!(
-                "recurrent model: {notes} notes in one hand need {} MiB, more than {} MiB",
-                memory >> 20,
-                MAX_MEMORY >> 20
-            )),
-            Some((_, work)) if work > MAX_WORK => Err(format!(
-                "recurrent model: {notes} notes in one hand need {work} multiply-adds, \
-                 more than {MAX_WORK}"
-            )),
-            Some(_) => Ok(()),
-            None => Err("recurrent model: resource count overflows".into()),
-        }
-    }
-
     /// Costs of every note, given the fixed fingers.
     pub(super) fn source(
         &self,
@@ -374,63 +451,15 @@ impl Recurrent {
     /// Lines after the format name: the numbers of networks, hidden units and
     /// layers, the weights of each network, then the tables.
     pub(super) fn decode<'a>(mut lines: impl Iterator<Item = &'a str>) -> Option<Self> {
-        let sizes: Vec<usize> = lines
-            .next()?
-            .split(' ')
-            .map(|v| v.parse().ok())
+        let sizes = Sizes::decode(lines.next()?, OUTPUTS)?;
+        let members = (0..sizes.members)
+            .map(|_| Member::decode(&mut lines, &sizes))
             .collect::<Option<_>>()?;
-        let &[count, hidden, depth] = sizes.as_slice() else {
-            return None;
-        };
-        if !(1..=MAX_MEMBERS).contains(&count)
-            || !(1..=MAX_HIDDEN).contains(&hidden)
-            || !(1..=MAX_LAYERS).contains(&depth)
-        {
-            return None;
-        }
-        let mut row = |len: usize| -> Option<Vec<f32>> {
-            let values: Vec<f32> = lines
-                .next()?
-                .split(' ')
-                .map(|v| v.parse().ok())
-                .collect::<Option<_>>()?;
-            // The bound keeps every sum in the network finite.
-            let bounded = values.iter().all(|v| v.abs() <= 1000.);
-            (values.len() == len && bounded).then_some(values)
-        };
-        let mut members = Vec::with_capacity(count);
-        for _ in 0..count {
-            let inner = Dense {
-                weights: row(INPUTS * INNER)?,
-                bias: row(INNER)?,
-            };
-            let mut layers = Vec::with_capacity(depth);
-            for layer in 0..depth {
-                let width = if layer == 0 { INNER } else { 2 * hidden };
-                let mut lstm = || {
-                    Some(Lstm {
-                        from_input: row(width * 4 * hidden)?,
-                        from_state: row(hidden * 4 * hidden)?,
-                        bias: row(4 * hidden)?,
-                    })
-                };
-                layers.push([lstm()?, lstm()?]);
-            }
-            let output = Dense {
-                weights: row(2 * hidden * OUTPUTS)?,
-                bias: row(OUTPUTS)?,
-            };
-            members.push(Member {
-                inner,
-                layers,
-                output,
-            });
-        }
         let model = Self {
-            hidden,
+            sizes,
             members,
-            pair: row(PAIR)?,
-            triple: row(TRIPLE)?,
+            pair: row(&mut lines, PAIR)?,
+            triple: row(&mut lines, TRIPLE)?,
         };
         lines.next().is_none().then_some(model)
     }
@@ -440,27 +469,12 @@ impl Recurrent {
 mod tests {
     use super::*;
 
-    /// A model with the given sizes. Only the sizes matter to the checks.
-    fn sized(members: usize, hidden: usize, depth: usize) -> Recurrent {
-        let empty = || Dense {
-            weights: Vec::new(),
-            bias: Vec::new(),
-        };
-        let lstm = || Lstm {
-            from_input: Vec::new(),
-            from_state: Vec::new(),
-            bias: Vec::new(),
-        };
-        let member = || Member {
-            inner: empty(),
-            layers: (0..depth).map(|_| [lstm(), lstm()]).collect(),
-            output: empty(),
-        };
-        Recurrent {
+    fn sized(members: usize, hidden: usize, layers: usize) -> Sizes {
+        Sizes {
+            members,
             hidden,
-            members: (0..members).map(|_| member()).collect(),
-            pair: Vec::new(),
-            triple: Vec::new(),
+            layers,
+            outputs: OUTPUTS,
         }
     }
 
@@ -524,7 +538,7 @@ mod tests {
     #[test]
     fn usual_model_fits_the_longest_hand() {
         let model = sized(2, 128, 2);
-        assert_eq!(model.check_resources(MAX_NOTES), Ok(()));
+        assert_eq!(check(&model, MAX_NOTES), Ok(()));
         let (memory, work) = model.needs(1).unwrap();
         assert!((2_500..3_500).contains(&memory), "{memory}");
         assert!((1_200_000..1_400_000).contains(&work), "{work}");
@@ -534,12 +548,12 @@ mod tests {
     fn large_models_are_refused_before_allocation() {
         // About 820 MB of layers: refused by the count, not by an allocation.
         let model = sized(1, MAX_HIDDEN, 2);
-        let refused = model.check_resources(MAX_NOTES).unwrap_err();
+        let refused = check(&model, MAX_NOTES).unwrap_err();
         assert!(refused.contains("MiB"), "{refused}");
         let model = sized(MAX_MEMBERS, MAX_HIDDEN, MAX_LAYERS);
-        assert!(model.check_resources(10_000).is_err());
-        assert!(model.check_resources(MAX_NOTES + 1).is_err());
-        assert_eq!(model.check_resources(0), Ok(()));
+        assert!(check(&model, 10_000).is_err());
+        assert!(check(&model, MAX_NOTES + 1).is_err());
+        assert_eq!(check(&model, 0), Ok(()));
     }
 
     #[test]
@@ -548,7 +562,7 @@ mod tests {
         let model = sized(MAX_MEMBERS, 256, MAX_LAYERS);
         let (memory, _) = model.needs(20_000).unwrap();
         assert!(memory <= MAX_MEMORY);
-        let refused = model.check_resources(20_000).unwrap_err();
+        let refused = check(&model, 20_000).unwrap_err();
         assert!(refused.contains("multiply-adds"), "{refused}");
     }
 }
