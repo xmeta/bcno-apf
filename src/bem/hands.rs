@@ -64,6 +64,14 @@ impl Hands {
     /// Whether the left hand plays each note. Notes are in onset, then pitch
     /// order, with true pitches and no key struck twice at once.
     pub fn assign(&self, notes: &[Note], clock: &Clock) -> Result<Vec<bool>, String> {
+        self.assign_with_logits(notes, clock).map(|(left, _)| left)
+    }
+
+    /// Raw aggregate f32 values and the legacy f64-split assignment from one
+    /// forward evaluation of the caller's canonical slice.
+    pub(crate) fn assign_with_logits(
+        &self, notes: &[Note], clock: &Clock,
+    ) -> Result<(Vec<bool>, Vec<[f32; 1]>), String> {
         check(&self.sizes, notes.len())?;
         let ms = times(notes, clock)?;
         let x: Vec<_> = (0..notes.len()).map(|t| inputs(notes, &ms, t)).collect();
@@ -71,7 +79,8 @@ impl Hands {
         for member in &self.members {
             member.score(x.as_flattened(), &self.sizes, &mut odds)?;
         }
-        let odds: Vec<f64> = odds.iter().map(|o| f64::from(o[0])).collect();
+        let raw = odds;
+        let odds: Vec<f64> = raw.iter().map(|o| f64::from(o[0])).collect();
         let mut left: Vec<bool> = odds.iter().map(|&o| o > 0.).collect();
         let mut start = 0;
         for attack in notes.chunk_by(|a, b| a.on == b.on) {
@@ -79,7 +88,7 @@ impl Hands {
             split(attack, &odds[range.clone()], &mut left[range.clone()]);
             start = range.end;
         }
-        Ok(left)
+        Ok((left, raw))
     }
 
     /// The format name, the numbers of networks, hidden units and layers, then
@@ -136,5 +145,37 @@ mod tests {
         );
         let many: Vec<i32> = (40..51).collect();
         assert_eq!(after_split(&many, &[-1.; 11]), [false; 11]);
+    }
+}
+
+#[cfg(test)]
+mod raw_logits_panel {
+    use super::*;
+    #[test]
+    fn actual_model_raw_and_legacy_split_agree() {
+        let zeros = |n| vec!["0"; n].join(" ");
+        for bias in ["-1", "0", "1"] {
+            let mut rows=vec!["BEM-1-hands-v1".to_string(),"2 1 1".into()];
+            for b in [bias,"-0.5"] {
+                rows.extend([zeros(98*96),zeros(96),zeros(96*4),zeros(4),zeros(4),
+                             zeros(96*4),zeros(4),zeros(4),zeros(2),b.into()]);
+            }
+            let model=Hands::decode(&rows.join("\n")).unwrap();
+            let clock=Clock {divisions:480,..Clock::default()};
+            let notes=(0..6).map(|i| Note {p: 50+i,on:0,off:1}).collect::<Vec<_>>();
+            // Frozen legacy body, no extra model or new assign in the comparison.
+            let ms=times(&notes,&clock).unwrap();
+            let x= (0..notes.len()).map(|t|inputs(&notes,&ms,t)).collect::<Vec<_>>();
+            let mut odds=vec![[0f32;1]; notes.len()];
+            for member in &model.members {member.score(x.as_flattened(),&model.sizes,&mut odds).unwrap();}
+            let f64odds=odds.iter().map(|o|f64::from(o[0])).collect::<Vec<_>>();
+            let mut old=f64odds.iter().map(|&o|o>0.).collect::<Vec<_>>();
+            split(&notes,&f64odds,&mut old);
+            let (left,raw)=model.assign_with_logits(&notes,&clock).unwrap();
+            assert_eq!(left,old);
+            assert_eq!(raw.iter().map(|a|a[0].to_bits()).collect::<Vec<_>>(),
+                       odds.iter().map(|a|a[0].to_bits()).collect::<Vec<_>>());
+            assert_eq!(model.assign(&notes,&clock).unwrap(),old);
+        }
     }
 }

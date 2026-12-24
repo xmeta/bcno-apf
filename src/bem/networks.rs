@@ -524,6 +524,23 @@ mod tests {
     }
 
     #[test]
+    fn counted_history_setup_failure_does_not_enter_geometry() {
+        use super::super::{solve_counted_history_strict, CountedStrictFailure, DEFAULT};
+        use super::super::history::Learned;
+        // The existing memory/work test intentionally supplies the smallest
+        // decoded weights billed as two large networks: preflight must stop
+        // before using those arrays. This is a setup failure, not no path.
+        let model = Learned::Networks(Networks(vec![counted_as(512, 2), counted_as(512, 2)]));
+        let notes = (0..15_000).map(|t| Note {p: 60, on: t, off: t+1}).collect::<Vec<_>>();
+        let clock = Clock {divisions: 480, ..Clock::default()};
+        let mut remaining = 19;
+        let result = solve_counted_history_strict(&notes, &vec![None; notes.len()],
+            &clock, DEFAULT, Some((&model, &[])), &mut remaining, 10000, 100000);
+        assert!(matches!(result, Err(CountedStrictFailure::History(ref e)) if e.contains("multiply-adds")));
+        assert_eq!(remaining, 19);
+    }
+
+    #[test]
     fn memory_is_that_of_the_largest_network_and_the_mean() {
         let (small, large) = (counted_as(8, 1), counted_as(64, 1));
         let largest = large.needs(1000).unwrap().0;
