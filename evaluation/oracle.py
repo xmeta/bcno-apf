@@ -256,6 +256,65 @@ def press_oracle(notes, labels, rule, soft, hard, *, max_states=100000, stats=No
     return min(layer.values())
 
 
+def masked_reference_bound(rows, rule="bem", *, max_states=100000):
+    """Exact observed-label match bound for independently fixed-hand rows.
+
+    Each row is (on, off, MIDI pitch, hand, observed signed finger or None).
+    Times are nonnegative integer ticks; the hand is "L", "R" or None
+    (unknown). The caller must supply fixed hands independently of target
+    labels, on permitted development inputs. This is a diagnostic for the
+    per-hand overlap constraints in this module, not a joint-hand, native
+    solver, comfort, or held-out accuracy claim. The existing logical
+    frontier cap applies per hand; it is not a memory/time limit.
+    """
+    if rule not in ("bem", "classic", "relaxed"):
+        raise ValueError("unknown rule")
+    if type(max_states) is not int or max_states < 0:
+        raise ValueError("invalid state limit")
+    rows = list(rows)
+    hands = {"R": [], "L": []}
+    labels = []
+    observed = 0
+    unknown_hand = False
+    pitches = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+    for i, (on, off, pitch, hand, target) in enumerate(rows):
+        if (type(on) is not int or type(off) is not int or not 0 <= on < off
+                or type(pitch) is not int or not 21 <= pitch <= 108
+                or hand not in ("L", "R", None)
+                or (target is not None and (type(target) is not int or not 1 <= abs(target) <= 5))):
+            raise ValueError("invalid masked reference row")
+        observed += target is not None
+        if hand is None:
+            unknown_hand = True
+            labels.append("0")
+            continue
+        # The zero sentinel is never a selectable finger (1..5). A masked
+        # row or a label on the opposite hand therefore contributes a
+        # constant mismatch while the actual note still occupies a finger.
+        agrees = target is not None and (target < 0) == (hand == "L")
+        labels.append(str(abs(target)) if agrees else "0")
+        name = pitches[pitch % 12] + str(pitch // 12 - 1)
+        x = position(name, "1" if hand == "L" else "0", rule)
+        hands[hand].append((on, off, x, i))
+    out = dict(notes=len(rows), observed=observed, masked=len(rows) - observed,
+               matches=None, upper_bound=None, peak_states=None)
+    if unknown_hand:
+        return dict(out, status="unsupported_hand")
+    stats = {}
+    try:
+        costs = [press_oracle(hand, [labels], rule, 0, 0,
+                              max_states=max_states, stats=stats)
+                 for hand in hands.values() if hand]
+    except ResourceLimit:
+        return dict(out, status="resource_limit", peak_states=stats.get("peak_states", 0))
+    peak = stats.get("peak_states", 0)
+    if None in costs:
+        return dict(out, status="infeasible", peak_states=peak)
+    matches = len(rows) - sum(costs)
+    return dict(out, status="exact", matches=matches,
+                upper_bound=matches / observed if observed else None, peak_states=peak)
+
+
 def audit(refs, *, max_states=100000):
     keys = read(refs[0])[0]
     labels = []
