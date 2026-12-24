@@ -4,10 +4,9 @@ import random
 import types
 import unittest
 
-import numpy as np
-
 HAS_TORCH = importlib.util.find_spec("torch") is not None
 if HAS_TORCH:
+    import numpy as np
     import torch
     import encoder_study as study
 
