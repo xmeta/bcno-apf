@@ -42,3 +42,6 @@ fn candidate_status(rows:&[Row],hands:&[bool],screen:bool)->(String,u64,bool){
     let d=check(rows,hands,&mut buf,lim,&mut budget,&mut peak,if screen{Some(&mut work)}else{None});
     (format!("{d:?}"),lim.transitions-budget.remaining,work.rejected>0)
 }
+
+#[cfg(test)]
+mod component_factor;
