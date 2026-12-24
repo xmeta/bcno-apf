@@ -9,7 +9,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from pianovam import audit, verify_upstream, read, align, labelled_segments, REVISION
-from predict import score
+from predict import score, output_fingers
 
 PITCHES = ("C","C#","D","D#","E","F","F#","G","G#","A","A#","B")
 
@@ -31,26 +31,17 @@ def evaluate_window(segment, targets, binary, model, timeout):
              "1" if v < 0 else "0") for i,(k,v) in enumerate(segment)]
     with tempfile.TemporaryDirectory() as tmp:
         src, dst = Path(tmp)/"in.xml", Path(tmp)/"out.xml"
-        src.write_bytes(score(keys))
+        expected = score(keys)
+        src.write_bytes(expected)
         cmd = [str(binary), str(src), str(dst), "--strict"]
         if model is not None:
             cmd += ["--context-model", str(model)]
         start = time.perf_counter()
         try:
             subprocess.run(cmd, check=True, capture_output=True, timeout=timeout)
-            rows = ET.parse(dst).findall(".//note")
-            if len(rows) != len(keys):
-                raise ValueError("note count")
-            original = ET.parse(src).findall(".//note")
-            predictions = []
-            for i,(row, key) in enumerate(zip(rows,keys)):
-                marks = row.findall("notations/technical/fingering")
-                if row.get("id") != f"n{i}" or len(marks) != 1 or marks[0].text not in ("1","2","3","4","5"):
-                    raise ValueError("invalid prediction")
-                for field in ("pitch/step", "pitch/alter", "pitch/octave", "duration", "staff"):
-                    if row.findtext(field) != original[i].findtext(field):
-                        raise ValueError("changed note identity")
-                predictions.append(int(marks[0].text)*(-1 if key[4]=="1" else 1))
+            marks = output_fingers(expected, dst)
+            predictions = [int(mark)*(-1 if key[4]=="1" else 1)
+                           for mark, key in zip(marks, keys)]
             return dict(status="ok", correct=sum(p==t for p,t in zip(predictions,targets) if t is not None),
                         seconds=time.perf_counter()-start)
         except subprocess.TimeoutExpired:

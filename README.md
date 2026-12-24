@@ -22,10 +22,10 @@ cargo run --release -- examples/scale.musicxml scale-fingered.musicxml
 | BEM-1＋学習モデル（`--history-model FILE`） | MusicXML、MXL、MIDI | 同上（自動割り当てはJSONも可） | 同上、`--auto-hands` | `--classic`、`--context-model` | 実験的 |
 | 学習モデルによる手の割り当て（`--hand-model FILE`） | MusicXML、MXL、MIDI | MusicXML、MXL（MIDIはJSON） | 音ごとに学習モデルで選ぶ | `--left`、`--split-midi`、`--two-parts`、`--repair-staff-overlaps`、`--classic`、`--context-model`、`--auto-hands` | 実験的 |
 | 旧モデル（`--classic`） | MusicXML、MXL | MusicXML、MXL | 譜表、`--left`、`--split-midi N`、`--two-parts` | `--weights`、`--bpm`、`--strict`、`--relaxation-report`、`--history-model`、`--context-model`、`--auto-hands`、`--repair-staff-overlaps`、MIDI入力 | 比較用 |
-| BEM-2 文脈依存モデル（`--context-model FILE`） | MusicXML、MXL | MusicXML、MXL | 譜表、`--left`、`--split-midi N`、`--two-parts` | `--classic`、`--weights`、`--history-model`、`--auto-hands`、MIDI入力 | 実験的 |
+| BEM-2 文脈依存モデル（`--context-model FILE`） | MusicXML、MXL、MIDI | MusicXML、MXL、JSON（MIDI入力） | 譜表、`--left`、`--split-midi N`、`--two-parts`（MusicXML/MXLのみ） | `--classic`、`--weights`、`--history-model`、`--auto-hands`、`--repair-midi` | 実験的 |
 | 両手の同時割り当て（`--auto-hands`） | MusicXML、MXL、MIDI | JSON、MusicXML、MXL（MIDI入力はJSONのみ） | 音ごとに両手から選ぶ（`--two-parts` 可） | `--left`、`--split-midi`、`--classic`、`--strict`、`--relaxation-report`、`--context-model`、`--repair-staff-overlaps` | 実験的 |
 
-- MIDI入力（実験的）は BEM-1 だけで、`--left`、`--split-midi N`、`--hand-model FILE`、`--auto-hands` のいずれかが必要です。出力は `.json` だけです。
+- MIDI入力（実験的）は BEM-1 と固定手BEM-2 に対応します。BEM-1では `--left`、`--split-midi N`、`--hand-model FILE`、`--auto-hands`、BEM-2では `--left` または `--split-midi N` が必要です。出力は `.json` だけです。
 - `--history-model` に渡せるのは、`train-history` で学習した指の移り方の統計、`evaluation/window_model.py` で学習した前後4音のネット、`evaluation/recurrent_model.py` で学習した曲全体の再帰型ネットです。
 - `--allow-reattack`、`--cross-weight`、`--adaptive-beam` は `--auto-hands` が必要です。`--adaptive-beam` と `--beam` は併用できません。
 - 譜表の重なりの修復（`--repair-staff-overlaps`）は譜表による割り当てでだけ使えます。`--left`、`--split-midi`、`--two-parts`、`--auto-hands`、`--classic`、MIDI入力とは併用できません。
@@ -86,7 +86,7 @@ MXLの入力は `META-INF/container.xml` の最初の rootfile を使います�
     bcno-apf input.mid output.json --split-midi 60
     bcno-apf left.mid left.json --left
 
-- PPQN の時間単位を使う SMF タイプ0/1 に対応します。拡張子 `.mid` または `.midi` で判定します。`--split-midi N`、`--left`、`--auto-hands` のいずれかが必要です。
+- PPQN の時間単位を使う SMF タイプ0/1 に対応します。拡張子 `.mid` または `.midi` で判定します。`--split-midi N`、`--left`、`--hand-model FILE`、`--auto-hands` のいずれかが必要です。
 - 出力はJSONで、tick単位の発音区間、PPQN、元のトラックとチャンネル、ベロシティ、手、指番号を含みます。制約を緩めた場合は `relaxation` も含みます。
 - テンポ変更はBEMのコストに反映します。ペダルとプログラムチェンジは無視します。`--beam`、`--bpm`、`--weights`、`--history-model`、`--strict`、`--relaxation-report`、`--repair-midi` も使えます。
 - すべてのトラックをピアノとして扱い、打楽器の音は拒否します（`--repair-midi` では捨てます）。ピアノだけのMIDIファイルを使ってください。ノートオンとノートオフは同じトラック・同じチャンネルで対になっている必要があります。
@@ -221,10 +221,12 @@ cargo run --release -- examples/repeat.musicxml old.musicxml --classic
 
 ```powershell
 cargo run --release -- input.musicxml output.musicxml --context-model model.bem2
+cargo run --release -- input.mid output.json --split-midi 60 --context-model model.bem2 --strict
 ```
 
-- 対応する入力は MusicXML/MXL の固定手推論です。既定の譜表割り当て、`--left`、`--split-midi N`、`--two-parts` に加えて `--beam N` と `--bpm N` を使えます。
-- 未対応の組み合わせはエラーになります。`--classic`、`--weights`、`--auto-hands`、`--allow-reattack`、`--cross-weight`、`--adaptive-beam`、MIDI入力は `--context-model` と併用できません。
+- MusicXML/MXLの固定手推論では既定の譜表割り当て、`--left`、`--split-midi N`、`--two-parts` を使えます。MIDIも固定手推論に対応し、両形式で `--beam N` と `--bpm N` を使えます。
+- 未対応の組み合わせはエラーになります。`--classic`、`--weights`、`--auto-hands`、`--allow-reattack`、`--cross-weight`、`--adaptive-beam`、`--repair-midi` は `--context-model` と併用できません。
+- MIDI は固定手（`--left` または `--split-midi N`）のみで、SMFの元のtick・PPQN・テンポ（`--bpm` による上書き可）を使い、JSONに元のtrack/channel/velocityを保持します。1〜1000 BPMの範囲外のテンポ（`--bpm` 指定時も）や、異なるtrack/channelにある同じ鍵の重なり・同時打鍵は拒否します。`--strict` では身体制約が解けないと失敗します。可変BEM-2のMIDIとMusicXMLの実曲精度・速度の比較は未検証です。
 - モデルファイルは UTF-8 のテキストです。1行目は `BEM-2-context-v1 BEM-1-semitone-v2 scale=100 ioi_ms=150`、2行目は特徴量9個の名前、続いて `single_normal`、`chord_normal`、`single_short`、`chord_short` の各文脈に0〜1000の整数重み9個を記録します。最大4096バイトで、ファイル全体を読み込む前に上限を検査します。
 - 文脈は和音か単音か、直前の打鍵からの間隔が150ms以下か（最初の打鍵は常にnormal）で決まります。
 - 入力は最大4096音です。既定の探索上限は遷移1000万回、層あたり状態10000、trace 100万行です。遷移上限はCPU時間やRSSの上限ではなく、検証・テンポ表・replay・メモリ確保は含みません。上限超過や実行不能時は理由とtickを報告します。

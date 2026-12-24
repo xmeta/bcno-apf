@@ -9,8 +9,8 @@ type Result<T> = std::result::Result<T, String>;
 const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts | --hand-model FILE] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps] [--strict | --relaxation-report FILE.json] [--history-model FILE]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} --context-model FILE [--left | --split-midi N | --two-parts] [--beam N] [--bpm N]
-  --context-model は BEM-2 文脈依存モデル（MusicXML/MXL の固定手のみ）。
-bcno-apf INPUT.{mid,midi} OUTPUT.json (--left | --split-midi N | --hand-model FILE) [--beam N] [--bpm N] [--weights FILE] [--strict | --relaxation-report FILE.json] [--history-model FILE] [--repair-midi]
+  --context-model は BEM-2 文脈依存モデル（MusicXML/MXL/MIDI の固定手のみ）。
+bcno-apf INPUT.{mid,midi} OUTPUT.json (--left | --split-midi N | --hand-model FILE) [--beam N] [--bpm N] [--weights FILE] [--context-model FILE] [--strict | --relaxation-report FILE.json] [--history-model FILE] [--repair-midi]
   MIDI 入力は実験的。指番号を JSON で出力する。
 bcno-apf midi-timeline INPUT.mid OUTPUT.json [--repair-midi]
   --repair-midi は同じ鍵の重なりや閉じていない音などを直し、直した件数を JSON の midi_repairs に書く。
@@ -319,8 +319,8 @@ pub fn run() -> Result<()> {
         if auto_hands {
             return Err("--context-model does not support --auto-hands".into());
         }
-        if midi::is_midi(&args[0]) {
-            return Err("--context-model supports MusicXML/MXL input only".into());
+        if model.repair_midi {
+            return Err("--context-model does not support --repair-midi".into());
         }
     }
     if auto_hands {

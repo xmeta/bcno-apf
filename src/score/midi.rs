@@ -308,6 +308,24 @@ pub(super) fn run(
         return Err("MIDI supports BEM only".into());
     }
     let (events, clock, repairs) = read_events(input, &model)?;
+    if model.context_model.is_some() {
+        // Contextual MIDI inference uses the same tempo range as MusicXML.
+        if clock.changes.values().any(|bpm| !(1.0..=1000.0).contains(bpm)) {
+            return Err("context MIDI tempo outside 1..1000 BPM".into());
+        }
+        // Strict SMF pairing is per track/channel. Reject overlapping copies
+        // of the same physical key across them instead of silently collapsing
+        // or shortening events before contextual inference.
+        let mut ends = BTreeMap::new();
+        for e in &events {
+            if ends
+                .insert(e.note.p, e.note.off)
+                .is_some_and(|end| end > e.note.on)
+            {
+                return Err("context MIDI overlapping copies of the same key".into());
+            }
+        }
+    }
     let mut report = super::RelaxationReport {
         divisions: clock.divisions,
         ..Default::default()
@@ -339,18 +357,26 @@ pub(super) fn run(
             continue;
         }
         let notes: Vec<_> = group.iter().map(|(_, n)| *n).collect();
-        let plan = bem::solve_history(
-            &notes,
-            &vec![None; notes.len()],
-            &clock,
-            width,
-            model.weights.unwrap_or(bem::DEFAULT),
-            model.relaxed,
-            model.history,
-        )
-        .map_err(|e| format!("MIDI hand {hand}: no fingering (or beam exhausted): {e}"))?;
-        report.add(hand, &notes, &plan.path, &plan.relaxed);
-        for ((e, _), f) in group.iter().zip(plan.path) {
+        let pins = vec![None; notes.len()];
+        let (path, relaxed) = if let Some(weights) = model.context_model {
+            bem::context::solve_with(&notes, &pins, &clock, width, weights, model.relaxed)
+                .map(|p| (p.path, p.relaxed))
+                .map_err(|e| format!("MIDI hand {hand}: BEM-2: {e}"))?
+        } else {
+            let plan = bem::solve_history(
+                &notes,
+                &pins,
+                &clock,
+                width,
+                model.weights.unwrap_or(bem::DEFAULT),
+                model.relaxed,
+                model.history,
+            )
+            .map_err(|e| format!("MIDI hand {hand}: no fingering (or beam exhausted): {e}"))?;
+            (plan.path, plan.relaxed)
+        };
+        report.add(hand, &notes, &path, &relaxed);
+        for ((e, _), f) in group.iter().zip(path) {
             rows.push((e.note.on,e.note.p,e.track,e.channel,format!(
                 r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}}}"#,
                 e.note.p,e.note.on,e.note.off,e.track,e.channel,e.velocity,if hand==0{"right"}else{"left"},f+1)));
