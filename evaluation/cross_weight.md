@@ -1,0 +1,83 @@
+# `--cross-weight` の既定値
+
+`--auto-hands` は、左右の手が交差する音の組（JSON の `inverted_key_pairs`）を `--cross-weight` の重みで減点します。既定値を0から20にした根拠です（#295）。2026-12-25 に、main 0022664 と、それに既定値の変更だけを加えたもののリリースビルドで測りました。手順は `cross_weight.py` です。
+
+どれも選んだ値を確かめる開発用の評価で、独立した試験ではありません。人の運指で確かめたのは1曲だけです。
+
+## 入力
+
+| 入力 | 由来と加工 | SHA-256 |
+|---|---|---|
+| score.mxl | Petzold のメヌエット ト長調 BWV Anh. 114（Audiveris による読み取り、32小節） | 94621c40…7c09840 |
+| midi.mid | 同じ曲の演奏 | a0f88e6b…0abafe3eb |
+| fingering_events.csv | 同じ演奏の手と指（215行） | 8698cc63…4b228546 |
+| music21-10.5.3-py3-none-any.whl | `pip download music21==10.5.3 --no-deps` | 55463b64…682ffcf |
+| 公開楽譜8曲 | wheel から `cross_weight.py music21` で作る。加工と各ファイルのハッシュは `MUSIC21` の表 | — |
+| 合成楽譜100曲 | `cross_weight.py synthetic OUT`（seed 1000〜1099、2〜8小節） | 連結 d1520bd0…cfbb2a |
+
+上の3つは提供を受けたデータで、出どころと権利が確かめられていないためリポジトリには含めません。CSV のうち25行は手か指の列が空で、指の名前（例: RRF）から補いました。同じ (onset, pitch, 手, 指) の行が1つあり、1行として数えました。
+
+公開楽譜の加工は次の2つです。装飾音（grace note）に未対応のため、H.186 とポロネーズ Op.1-2・1-3 は `<grace` を含む `<note>` を取り除きました（#297）。Handel と Liliuokalani は歌のパートを除き、ピアノのパートだけを残しました。
+
+## 人の運指との比較（1曲）
+
+```
+python evaluation/cross_weight.py events BINARY score.mxl fingering_events.csv
+python evaluation/cross_weight.py events BINARY midi.mid fingering_events.csv --extra="--repair-midi --adaptive-beam"
+```
+
+分母は CSV の214行（重複を除く）です。対応しなかった行は誤りとして数えます。楽譜の203音はすべて行と対応し、残りの11行は楽譜にない装飾音（B4 と C5 を交互に弾く音）でした。MIDI は出力のテンポ表で秒にし、音高ごとに時刻順で1対1に、20ミリ秒以内の行と対応させました。214音すべてが対応し、`--repair-midi` は重なった打鍵1件と重複1件を直しました。この曲では、上の段の音はすべて右手、下の段の音はすべて左手で弾かれていました。
+
+| 入力 | 重み | 手が一致 | 指が一致 | 左右が逆の組 |
+|---|---|---|---|---|
+| 楽譜 | 0 | 2/214 | 0/214 | 147 |
+| 楽譜 | 1, 5, 20, 100, 1000 | 201/214 | 133/214 | 0 |
+| MIDI | 0 | 0/214 | 0/214 | 229 |
+| MIDI | 1, 5, 20, 100, 1000 | 210/214 | 121/214 | 0 |
+
+重み0では、楽譜でも MIDI でも左右の手が曲全体で入れ替わりました。指は手が合ったうえで数えるので0になります。どの重みでも同じ214行で採点しました。
+
+この曲で重みが0のとき、入れ替えた手の基本コストは書かれた手より少しだけ低くなります（`--beam 128` で475と477）。探索の失敗ではなく、交差を減点しないと入れ替えのほうが安く見積もられます。一方、別に試した短い合成楽譜では、重み0・幅16の探索が入れ替えた手（基本コスト74）を選び、幅64では書かれた手（56）を選びました。探索の幅によって入れ替わることもあります。
+
+## main と変更後の比較
+
+```
+python evaluation/cross_weight.py music21 music21-10.5.3-py3-none-any.whl scores
+python evaluation/cross_weight.py synthetic synthetic
+python evaluation/cross_weight.py paired MAIN_BINARY BINARY --repeat 9 score.mxl "midi.mid::--repair-midi --adaptive-beam" scores/mozart_k545_movement1_exposition.mxl "scores/cpebach_h186.nograce.musicxml::--adaptive-beam" scores/schumann_clara_polonaise_op1n2.nograce.musicxml "scores/schumann_clara_polonaise_op1n3.nograce.musicxml::--repair-score" scores/schoenberg_opus19_movement2.mxl scores/handel_rinaldo_Lascia_chio_pianga.piano.musicxml scores/liliuokalani_aloha_oe.piano.musicxml scores/joplin_maple_leaf_rag.mxl "scores/joplin_maple_leaf_rag.mxl::--adaptive-beam"
+python evaluation/cross_weight.py paired MAIN_BINARY BINARY --repeat 5 synthetic/*.musicxml
+```
+
+`--cross-weight 0` を付けた変更後の出力は、111件すべてで main の既定の出力と同じバイト列でした（失敗した入力では同じエラー）。下の表は段と一致した音の数で、分母は楽譜の音の数です。段は記譜で、人の手の正解ではありません。時間は main と変更後を交互に9回ずつ走らせた中央値です。
+
+| 楽譜 | 音 | main（0） | 変更後（20） | main の時間 | 変更後の時間 |
+|---|---|---|---|---|---|
+| Petzold（score.mxl） | 203 | 2 | 201 | 22.5 ms | 23.2 ms |
+| Petzold（midi.mid、左右が逆の組） | — | 229 | 0 | 64.8 ms | 33.9 ms |
+| Mozart K.545 第1楽章 提示部 | 191 | 188 | 188 | 18.1 ms | 18.1 ms |
+| C. P. E. Bach H.186（`--adaptive-beam`） | 804 | 154 | 770 | 176.9 ms | 177.5 ms |
+| C. Schumann ポロネーズ Op.1-2 | 667 | 24 | 646 | 70.0 ms | 72.7 ms |
+| C. Schumann ポロネーズ Op.1-3（`--repair-score`） | 884 | 786 | 787 | 112.4 ms | 104.7 ms |
+| Schoenberg Op.19-2 | 92 | 38 | 46 | 17.6 ms | 14.0 ms |
+| Handel「私を泣かせてください」ピアノ | 453 | 35 | 417 | 105.8 ms | 104.3 ms |
+| Liliuokalani「アロハ・オエ」ピアノ | 265 | 241 | 241 | 41.4 ms | 42.6 ms |
+
+- Petzold と公開楽譜の9曲のうち、main では4曲（Petzold、H.186、Op.1-2、Handel）でほぼ全体の手が入れ替わり、変更後は0曲でした。変更後に一致が下がった曲はありません。
+- 合成楽譜100曲: main は1曲が探索で止まり、残る99曲のうち18曲で手が入れ替わりました（段との一致が半分未満）。変更後は100曲とも解け、入れ替わりは0曲でした。99曲の合計で段との一致は 2238 から 2713（2795音中）に増え、18曲で上がり、2曲で2音ずつ下がりました。
+- 時間（変更後÷main）は、合成楽譜で中央値 0.98（1曲ずつでは 0.62〜1.89、どれも数ミリ秒の曲です）、上の表の曲で 0.52〜1.04 でした（MIDI は幅32で解けるようになり短くなりました）。
+- Joplin「Maple Leaf Rag」はどちらでも解けませんでした。幅16では main が13小節目、変更後は1小節目で止まります。`--adaptive-beam` ではどちらも13小節目で止まります。
+
+比べられなかった公開楽譜です。
+
+- 装飾音を除いても解けなかった: ポロネーズ Op.1-4（1小節目で BeamExhausted）
+- 同じ鍵盤を両手で押さえる箇所がある: ポロネーズ Op.1-1
+- タイの読み込みで止まった（「タイが重複しています」など）: Beach、Schubert「菩提樹」、C. Schumann Op.17 第3楽章、R. Schumann「詩人の恋」第2曲・Op.48-2、Weber のクラリネット小協奏曲（いずれもピアノのパートを抜き出したもの）
+- タイの終わりの音がない: Schoenberg Op.19-6
+
+## 意図した手の交差
+
+20は書かれた交差も減点します。たとえば左手の G4 が右手の C4 より上で同時に鳴る楽譜では、既定では右手が両方を弾きます。交差を残したい音には `bcno-apf:hand-pin` を書きます。印のある音の手は重みによらず変わらず、コストには交差の数×重みが加わります（`tests/cross_weight_default.rs`）。
+
+## 結論
+
+既定を20にしました。0は曲全体の手の入れ替わりを防げず、1でも防げない曲がありました。5以上なら今回の入力ではどれも防げ、20は試した重みの中で最良か同点でした。100以上では、段をまたいで書かれた Op.1-3 で一致が少し下がりました。人の運指で確かめたのは1曲だけで、段との一致は正解ではありません。楽譜と演奏データはリポジトリに含めていません。
