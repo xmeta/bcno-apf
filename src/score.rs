@@ -295,8 +295,8 @@ pub fn run() -> Result<()> {
     if model.classic && (model.weights.is_some() || model.bpm.is_some()) {
         return Err("--classic は --weights や --bpm と併用できません".into());
     }
-    if !model.relaxed && (model.classic || auto_hands) {
-        return Err("--strict cannot be combined with --classic or --auto-hands".into());
+    if !model.relaxed && (model.classic || (auto_hands && !midi::is_midi(&args[0]))) {
+        return Err("--strict cannot be combined with --classic or MusicXML --auto-hands".into());
     }
     if report_file.is_some() && (!model.relaxed || model.classic || auto_hands) {
         return Err(
@@ -363,7 +363,9 @@ pub fn run() -> Result<()> {
     if model.release_legato && (!auto_hands || !midi::is_midi(&args[0])) {
         return Err("--release-legato requires MIDI --auto-hands".into());
     }
-    model.release_blocked = auto_hands && midi::is_midi(&args[0]) && !model.release_on_block;
+    // --strict keeps every held note to its end, as read.
+    model.release_blocked =
+        auto_hands && midi::is_midi(&args[0]) && !model.release_on_block && model.relaxed;
     if model.repair_midi && !midi::is_midi(&args[0]) {
         return Err("--repair-midi requires MIDI input".into());
     }
@@ -4206,6 +4208,12 @@ fn physical_hand_pins(
     Ok(pins)
 }
 
+// Held notes let go where they blocked an attack, and the widths tried to do so.
+struct Blocked {
+    releases: Vec<String>,
+    beams: Vec<usize>,
+}
+
 // Result of one joint search: its candidates, the width that solved it, and how it got there.
 struct JointSearch {
     paths: Vec<bem::joint::Candidate>,
@@ -4215,7 +4223,7 @@ struct JointSearch {
     releases: Vec<String>,
     // Held notes let go where they blocked an attack, when every search had
     // stopped and the search that may let them go solved it.
-    blocked: Option<Vec<String>>,
+    blocked: Option<Blocked>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4308,18 +4316,30 @@ fn search_joint(
                 let diverse = diverse_beam.map_or(String::new(), |w| {
                     format!(", then {w} keeping each way to hold the keys")
                 });
-                if matches!(e, bem::joint::Failure::BeamExhausted { .. }) && model.release_blocked {
-                    if let Some(found) = search_releasing(
-                        physical,
-                        fixed,
-                        hand_pins,
-                        clock,
-                        model,
-                        width,
-                        cross_weight,
-                        adaptive,
-                    ) {
-                        let (paths, w, blocked) = found;
+                if !(matches!(e, bem::joint::Failure::BeamExhausted { .. })
+                    && model.release_blocked)
+                {
+                    return Err(bem::SolveError {
+                        message: format!(
+                            "joint search: {e:?}; attempted beams {attempts:?}{diverse}"
+                        ),
+                        tick: e.tick(),
+                        ..bem::SolveError::default()
+                    });
+                }
+                let mut tried = vec![];
+                match search_releasing(
+                    physical,
+                    fixed,
+                    hand_pins,
+                    clock,
+                    model,
+                    width,
+                    cross_weight,
+                    adaptive,
+                    &mut tried,
+                ) {
+                    Ok((paths, w, blocked)) => {
                         // The width that kept each way to hold the keys did not solve it.
                         return Ok(JointSearch {
                             paths,
@@ -4327,27 +4347,23 @@ fn search_joint(
                             attempts,
                             diverse_beam: None,
                             releases,
-                            blocked: Some(blocked),
+                            blocked: Some(Blocked {
+                                releases: blocked,
+                                beams: tried,
+                            }),
+                        });
+                    }
+                    // The search that lets go of held notes stopped too: report where.
+                    Err(last) => {
+                        return Err(bem::SolveError {
+                            message: format!(
+                                "joint search: {e:?}; attempted beams {attempts:?}{diverse}, then {tried:?} letting go of held notes that block: {last:?}"
+                            ),
+                            tick: last.tick().or(e.tick()),
+                            ..bem::SolveError::default()
                         });
                     }
                 }
-                let released = if matches!(e, bem::joint::Failure::BeamExhausted { .. })
-                    && model.release_blocked
-                {
-                    format!(
-                        ", then {:?} letting go of held notes that block",
-                        releasing_widths(width, adaptive)
-                    )
-                } else {
-                    String::new()
-                };
-                return Err(bem::SolveError {
-                    message: format!(
-                        "joint search: {e:?}; attempted beams {attempts:?}{diverse}{released}"
-                    ),
-                    tick: e.tick(),
-                    ..bem::SolveError::default()
-                });
             }
         }
     }
@@ -4362,11 +4378,8 @@ fn search_joint(
     })
 }
 
-// The last resort of a MIDI joint search that every width left blocked: let go of
-// a held note where it blocks an attack of its hand, at a penalty for each. The
-// adaptive search tries 16 and then 64, a fixed width only itself, each with the
-// fixed width's budget. On success, the released notes end at those attacks in
-// `physical`.
+// Widths of the search that lets go of held notes: 16 and then 64 for the
+// adaptive search, a fixed width only itself.
 fn releasing_widths(width: usize, adaptive: bool) -> Vec<usize> {
     if adaptive {
         vec![16, 64]
@@ -4375,6 +4388,11 @@ fn releasing_widths(width: usize, adaptive: bool) -> Vec<usize> {
     }
 }
 
+// The last resort of a MIDI joint search that every width left blocked: let go of
+// a held note where it blocks an attack of its hand, at a penalty for each, with
+// the fixed width's budget at each width. Only BeamExhausted moves on to the next
+// width; any other stop is returned at once. `tried` gets each width begun. On
+// success, the released notes end at those attacks in `physical`.
 #[allow(clippy::too_many_arguments)]
 fn search_releasing(
     physical: &mut [Note],
@@ -4385,15 +4403,18 @@ fn search_releasing(
     width: usize,
     cross_weight: i64,
     adaptive: bool,
-) -> Option<(Vec<bem::joint::Candidate>, usize, Vec<String>)> {
+    tried: &mut Vec<usize>,
+) -> std::result::Result<(Vec<bem::joint::Candidate>, usize, Vec<String>), bem::joint::Failure> {
+    let mut last = bem::joint::Failure::Invalid;
     for w in releasing_widths(width, adaptive) {
+        tried.push(w);
         let limits = bem::joint::JointLimits {
             width: w,
             budget: model.joint_budget.unwrap_or(20_000_000),
             candidates: model.hand_candidates.unwrap_or(1),
             diverse: false,
         };
-        let r = bem::joint::joint_candidates_releasing(
+        match bem::joint::joint_candidates_releasing(
             physical,
             fixed,
             hand_pins,
@@ -4401,22 +4422,26 @@ fn search_releasing(
             model.weights.unwrap_or(bem::DEFAULT),
             cross_weight,
             limits,
-        );
-        let Ok((paths, found)) = r else {
-            continue;
-        };
-        let mut text = vec![];
-        for (i, at) in found {
-            let n = &mut physical[i];
-            text.push(format!(
-                r#"{{"pitch":{},"onset_tick":{},"previous_end_tick":{},"release_tick":{at}}}"#,
-                n.p, n.on, n.off
-            ));
-            n.off = at;
+        ) {
+            Ok((paths, found)) => {
+                let mut text = vec![];
+                for (i, at) in found {
+                    let n = &mut physical[i];
+                    text.push(format!(
+                        r#"{{"pitch":{},"onset_tick":{},"previous_end_tick":{},"release_tick":{at}}}"#,
+                        n.p, n.on, n.off
+                    ));
+                    n.off = at;
+                }
+                return Ok((paths, w, text));
+            }
+            // Only a blocked beam is worth a wider one; a resource or
+            // validation stop ends the search, as every other retry does.
+            Err(e @ bem::joint::Failure::BeamExhausted { .. }) => last = e,
+            Err(e) => return Err(e),
         }
-        return Some((paths, w, text));
     }
-    None
+    Err(last)
 }
 
 // Searches with --release-legato that may move notes to the other hand after the
@@ -4770,9 +4795,13 @@ fn solve_joint(
     if let Some(blocked) = blocked {
         eprintln!(
             "注意: 押さえたままの音が次の打鍵を妨げて探索が止まったため、{}音をその打鍵で離して解きました",
-            blocked.len()
+            blocked.releases.len()
         );
-        fields.push_str(&format!(r#""blocked_releases":[{}],"#, blocked.join(",")));
+        fields.push_str(&format!(
+            r#""blocked_releases":[{}],"blocked_release_beams":{:?},"#,
+            blocked.releases.join(","),
+            blocked.beams
+        ));
     }
     let cost = base + penalty;
     if let Some(w) = diverse_beam {
@@ -5940,6 +5969,114 @@ fn adaptive_beam_retries_keeping_holdings_after_the_widest_beam() {
 #[cfg(test)]
 const HANDS_HELD_APART: &str = r#"<score-partwise><part id="P"><measure number="1"><attributes><divisions>1</divisions><staves>2</staves></attributes><note><pitch><step>C</step><octave>8</octave></pitch><duration>2</duration><voice>1</voice><staff>1</staff></note><backup><duration>2</duration></backup><note><pitch><step>A</step><octave>0</octave></pitch><duration>2</duration><voice>2</voice><staff>2</staff></note><backup><duration>1</duration></backup><note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>3</voice><staff>2</staff></note></measure></part></score-partwise>"#;
 
+// Ten notes of C. P. E. Bach H.186 held 80 ms past their written ends, at 480
+// ticks a quarter: at tick 480 neither hand reaches what it must without letting go.
+#[cfg(test)]
+fn held_into_a_leap() -> Vec<Note> {
+    [
+        (53, 0, 240),
+        (56, 0, 317),
+        (85, 0, 137),
+        (83, 60, 317),
+        (81, 240, 377),
+        (53, 240, 557),
+        (61, 240, 557),
+        (80, 300, 557),
+        (85, 480, 677),
+        (45, 480, 1037),
+    ]
+    .map(|(p, on, off)| Note { p, on, off })
+    .to_vec()
+}
+
+#[test]
+fn letting_go_stops_at_a_resource_limit_and_names_the_widths_it_tried() {
+    let clock = bem::Clock {
+        divisions: 480,
+        ..bem::Clock::default()
+    };
+    let run = |model: &Model, hands: &[Option<usize>], adaptive| {
+        let mut notes = held_into_a_leap();
+        let mut tried = vec![];
+        let result = search_releasing(
+            &mut notes,
+            &[None; 10],
+            hands,
+            &clock,
+            model,
+            16,
+            20,
+            adaptive,
+            &mut tried,
+        );
+        (result.map(|(_, w, text)| (w, text.len())), tried, notes)
+    };
+    let free = [None; 10];
+    let (found, tried, notes) = run(&Model::default(), &free, true);
+    assert_eq!((found, tried), (Ok((16, 2)), vec![16]));
+    assert_eq!((notes[5].off, notes[6].off, notes[7].off), (480, 480, 557));
+    // Out of transitions at the first width: the next is not tried.
+    let short = Model {
+        joint_budget: Some(500),
+        ..Default::default()
+    };
+    let (found, tried, notes) = run(&short, &free, true);
+    assert!(
+        matches!(found, Err(bem::joint::Failure::TransitionLimit { .. })),
+        "{found:?}"
+    );
+    assert_eq!(tried, [16]);
+    assert_eq!(notes, held_into_a_leap());
+    // Blocked at every width, with 45 and 85 both pinned to the right hand.
+    let mut hands = free;
+    hands[8] = Some(0);
+    hands[9] = Some(0);
+    let (found, tried, _) = run(&Model::default(), &hands, true);
+    assert_eq!(
+        found,
+        Err(bem::joint::Failure::BeamExhausted {
+            tick: 480,
+            pitches: vec![45, 85]
+        })
+    );
+    assert_eq!(tried, [16, 64]);
+    let (_, tried, _) = run(&Model::default(), &hands, false);
+    assert_eq!(tried, [16]);
+}
+
+#[cfg(test)]
+fn midi_of(notes: &[Note]) -> Vec<u8> {
+    let mut events: Vec<_> = notes
+        .iter()
+        .flat_map(|n| {
+            [
+                (n.on, 1, 0x90u8, n.p as u8, 64u8),
+                (n.off, 0, 0x80, n.p as u8, 0),
+            ]
+        })
+        .collect();
+    events.sort();
+    let mut track = vec![];
+    let mut last = 0;
+    for (at, _, status, p, v) in events {
+        let mut delta = (at - last) as u32;
+        let mut bytes = vec![(delta & 0x7f) as u8];
+        delta >>= 7;
+        while delta > 0 {
+            bytes.insert(0, (delta & 0x7f) as u8 | 0x80);
+            delta >>= 7;
+        }
+        track.extend(bytes);
+        track.extend([status, p, v]);
+        last = at;
+    }
+    track.extend([0, 0xff, 0x2f, 0]);
+    let mut file = b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x01\xe0MTrk".to_vec();
+    file.extend((track.len() as u32).to_be_bytes());
+    file.extend(track);
+    file
+}
+
 #[test]
 fn a_retry_that_also_runs_out_names_every_beam_it_tried() {
     let run = |adaptive| {
@@ -6227,6 +6364,16 @@ fn playback_envelope(
     )
 }
 
+// The browser solves MIDI as the CLI does with --auto-hands and without --strict:
+// held notes that block every search are let go (#333).
+#[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
+fn browser_midi_model(model: Model) -> Model {
+    Model {
+        release_blocked: true,
+        ..model
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn browser_generate(
     input: &[u8],
@@ -6250,7 +6397,7 @@ pub(crate) fn browser_generate(
         if mode != 1 {
             return Err("MIDI requires automatic hands".into());
         }
-        return midi::browser_joint(input, model);
+        return midi::browser_joint(input, browser_midi_model(model));
     }
     let xml = match format {
         0 => std::str::from_utf8(input)

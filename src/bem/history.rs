@@ -17,7 +17,7 @@ pub const WEIGHT_FACTOR: i64 = 10;
 pub(super) const MAX_COST: i64 = 5000;
 // Steps are clamped to two octaves either way.
 const REACH: i32 = 24;
-pub(super) const STEPS: usize = 2 * REACH as usize + 1;
+pub(crate) const STEPS: usize = 2 * REACH as usize + 1;
 const PAIR: usize = 5 * 5 * 4 * STEPS;
 const TRIPLE: usize = 5 * 5 * 5 * STEPS;
 

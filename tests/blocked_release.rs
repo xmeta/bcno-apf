@@ -95,7 +95,17 @@ fn a_blocked_midi_search_lets_go_of_the_blocking_notes() {
         );
         // The width that kept each way to hold the keys did not solve it.
         assert!(!json.contains("diverse_beam"), "{json}");
+        assert!(json.contains(r#""blocked_release_beams":[16],"#), "{json}");
     }
+
+    // --strict keeps every held note and stops, as before.
+    let strict = root.join("strict.json");
+    let result = run(&input, &strict, &["--strict"]);
+    assert!(!result.status.success(), "{result:?}");
+    assert!(!strict.exists());
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("BeamExhausted { tick: 480"), "{stderr}");
+    assert!(!stderr.contains("letting go"), "{stderr}");
 
     // With the notes ending as written, nothing is let go and nothing is reported.
     let written: Vec<_> = HELD
@@ -139,4 +149,45 @@ fn release_legato_starts_from_the_released_search() {
     let json = fs::read_to_string(out).unwrap();
     assert!(json.contains(r#""legato_releases":[{"#), "{json}");
     assert!(json.contains(r#""legato_retry_failed":false"#), "{json}");
+}
+
+#[test]
+fn strict_auto_hands_needs_midi() {
+    let root = temp_root("strict");
+    let input = root.join("score.musicxml");
+    fs::write(&input, r#"<score-partwise><part id="P"><measure number="1"><attributes><divisions>1</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note></measure></part></score-partwise>"#).unwrap();
+    let result = run(&input, &root.join("out.json"), &["--strict"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr)
+        .contains("--strict cannot be combined with --classic or MusicXML --auto-hands"));
+}
+
+#[test]
+fn hand_candidates_keep_only_those_valid_with_the_releases() {
+    // A history model whose tables are all zero: BEM alone ranks the candidates.
+    let root = temp_root("candidates");
+    let zero = |n: usize| vec!["0"; n].join(" ");
+    let model = root.join("zero.model");
+    fs::write(
+        &model,
+        format!("BEM-1-history-v1\n{}\n{}\n", zero(4900), zero(6125)),
+    )
+    .unwrap();
+    let input = root.join("held.mid");
+    fs::write(&input, midi(&HELD)).unwrap();
+    let out = root.join("out.json");
+    let model = model.to_str().unwrap();
+    let result = run(
+        &input,
+        &out,
+        &["--history-model", model, "--hand-candidates", "8"],
+    );
+    assert!(result.status.success(), "{result:?}");
+    let json = fs::read_to_string(out).unwrap();
+    assert!(
+        json.contains(r#""blocked_releases":[{"pitch":53,"#),
+        "{json}"
+    );
+    assert!(json.contains(r#""selected_hand_candidate":1,"#), "{json}");
+    assert!(json.contains(r#""hand_candidate_scores":["#), "{json}");
 }
