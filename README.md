@@ -150,6 +150,7 @@ bcno-apf input.mid output.json --auto-hands --beam 64 --cross-weight 20 --repair
 - 指定時のJSONで、追加オプションを使わない場合の `hand_candidate_scores` は各候補の再計算コストに交差の減点（学習モデル単位に換算した `10 × cross_weight × inverted_key_pairs`）を加えた値です。`selected_hand_candidate` は最小値を取る最初の候補の番号（1始まり）です。これは運指の推定コストによる比較で、手の正解確率ではありません。
 - 学習モデル併用時のJSONでは、`assignment_cost` が初回の探索コスト、`refingering_cost` が左右の再計算コストの合計（学習モデルの単位、交差分を除く）、`cost` が最終運指のBEMと交差分の合計です。
 - MIDIで保持音のため探索が行き詰まる場合、`--release-on-block` を付けると最初の BeamExhausted の時刻をまたぐ全保持音をそこで離し、同じ幅で1度だけ再試行します。各試行は遷移1,000万回までです。`--adaptive-beam` とは併用できません。探索幅の不足でも起こり得るため、JSONの `early_releases` を確認してください。`end_tick` はMIDI読み込み後の値を残し、実際の離鍵は `physical_end_tick` に記録します。
+- 演奏のMIDIでは前の音を離す前に次の鍵盤を押すことが多く、押さえたままの指をまたぐ運指（親指くぐりなど）が選べなくなります。`--release-legato` を付けると、1回目に解いた手で、同じ手の次の打鍵を越えて鳴っている音をその打鍵で離し、もう一度解きます。終わりがどれかの音の打鍵の時刻と同じ音は、書かれた保持音とみなして離しません。離した音はJSONの `legato_releases` に記録し、実際の離鍵は `physical_end_tick` に書きます。同じ手の中で伸ばす音も離すことがあり、2回解くぶん時間もかかるため、既定では使いません。解き直しに失敗したときは、離さずに解いた結果を出します。MIDIの `--auto-hands` でだけ使えます。[評価の記録](evaluation/legato.md)を参照してください。
 
 - 一部の音だけ手を決めておきたい場合は、その音の `<technical>` に `<other-technical>bcno-apf:hand-pin=left</other-technical>`（右手なら `=right`）を書きます。印のある音はその手に固定し、印のない音は探索が手を選びます。印は楽譜の作者が書くもので、出力に付く `bcno-apf:hand=` とは別です。タイでつながる音は最初の音に書き、タイの続きや休符に書いた印はエラーにします。同じ時刻・同じ鍵の音に左右別々の手を書くとエラーです（`--repair-score` で分散和音をずらす前の、楽譜どおりの時刻で調べます）。指定した手では弾けない打鍵は、事前検査で小節と音名を示して拒否します。`--auto-hands` 以外では、この印はエラーになります。
 

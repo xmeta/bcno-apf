@@ -1,0 +1,115 @@
+"""Check `--release-legato` against the score's own fingering.
+
+    python evaluation/legato.py compare BINARY SCORE.{musicxml,mxl} ... [--overlap-ms 80]
+
+Each score is written as MIDI twice: as notated, and with every note held
+`--overlap-ms` longer (never past the next attack of its own key), as a legato
+performance would. The MIDI is fingered with `--auto-hands --adaptive-beam`, with
+and without `--release-legato`, and each output note is compared with the score's
+own `--auto-hands` output (same hand and finger at the same written onset and
+pitch). A score that the binary cannot finger is skipped; a MIDI file that fails
+counts all its notes as wrong. Results are in legato.md.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from fractions import Fraction
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cross_weight  # noqa: E402
+
+PPQN = 480  # ticks of a quarter note; the MIDI runs at 120 quarter notes a minute
+
+
+def varlen(value):
+    out = [value & 0x7F]
+    value >>= 7
+    while value:
+        out.insert(0, value & 0x7F | 0x80)
+        value >>= 7
+    return bytes(out)
+
+
+def midi(notes, overlap):
+    """Type 0 MIDI of (onset s, end s, pitch) at 120 BPM, each end `overlap` s later
+    but no later than the next onset of the same pitch."""
+    tick = lambda s: round(s * 2 * PPQN)
+    starts = {}
+    for on, _, p in notes:
+        starts.setdefault(p, []).append(tick(on))
+    events = []
+    for on, off, p in notes:
+        end = tick(off + overlap)
+        later = [t for t in starts[p] if t > tick(on)]
+        if later:
+            end = min(end, min(later))
+        events += [(tick(on), 1, 0x90, p, 64), (end, 0, 0x80, p, 0)]
+    track, last = bytearray(b"\x00\xff\x51\x03\x07\xa1\x20"), 0
+    for at, _, status, p, velocity in sorted(events):
+        track += varlen(at - last) + bytes([status, p, velocity])
+        last = at
+    track += b"\x00\xff\x2f\x00"
+    header = b"MThd" + (6).to_bytes(4, "big") + (0).to_bytes(2, "big") + (1).to_bytes(2, "big")
+    return header + PPQN.to_bytes(2, "big") + b"MTrk" + len(track).to_bytes(4, "big") + bytes(track)
+
+
+def run(binary, path, extra):
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "out.json")
+        result = subprocess.run([binary, path, out, "--auto-hands", *extra], capture_output=True, text=True)
+        return None if result.returncode else json.loads(Path(out).read_text())
+
+
+def fingers(output, unit):
+    return {(Fraction(n["onset_tick"], output[unit]), n["pitch"]): (n["hand"], n["finger"]) for n in output["notes"]}
+
+
+def compare(binary, paths, overlap_ms):
+    total = dict(scores=0, skipped=[], notes=0)
+    for name in ("notated", "legato"):
+        for flag in ("main", "release"):
+            total[f"{name}_{flag}"] = 0
+            total[f"{name}_{flag}_failed"] = 0
+    total["released"] = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for path in paths:
+            score = run(binary, path, [])
+            if score is None:
+                total["skipped"].append(Path(path).name)
+                continue
+            want = fingers(score, "divisions")
+            notes = [(on, off, p) for on, off, p, _, _ in cross_weight.read_score(path)]
+            total["scores"] += 1
+            total["notes"] += len(want)
+            for name, overlap in (("notated", 0.0), ("legato", overlap_ms / 1000)):
+                file = os.path.join(tmp, f"{name}.mid")
+                Path(file).write_bytes(midi(notes, overlap))
+                for flag, extra in (("main", []), ("release", ["--release-legato"])):
+                    output = run(binary, file, ["--adaptive-beam", *extra])
+                    if output is None:
+                        total[f"{name}_{flag}_failed"] += 1
+                        continue
+                    got = fingers(output, "ppqn")
+                    total[f"{name}_{flag}"] += sum(got.get(k) == v for k, v in want.items())
+                    if name == "legato" and flag == "release":
+                        total["released"] += len(output["legato_releases"])
+    return total
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    c = sub.add_parser("compare")
+    c.add_argument("binary")
+    c.add_argument("scores", nargs="+")
+    c.add_argument("--overlap-ms", type=float, default=80)
+    args = parser.parse_args(argv)
+    print(json.dumps(compare(args.binary, args.scores, args.overlap_ms), indent=1))
+
+
+if __name__ == "__main__":
+    main()

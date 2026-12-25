@@ -21,7 +21,7 @@ bcno-apf midi-timeline INPUT.mid OUTPUT.json [--repair-midi] [--tempo-map]
 bcno-apf compare-timeline INPUT.mid INPUT.{musicxml,mxl} (--left | --split-midi N)
   --repair-midi は同じ鍵の重なりや閉じていない音などを直し、直した件数を JSON の midi_repairs に書く。
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts | --repair-score] [--allow-reattack] [--cross-weight 0..1000 (既定20)] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000]
-bcno-apf INPUT.{mid,midi} OUTPUT.json --auto-hands [--repair-midi] [--release-on-block] [--allow-reattack] [--cross-weight 0..1000 (既定20)] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000]
+bcno-apf INPUT.{mid,midi} OUTPUT.json --auto-hands [--repair-midi] [--release-on-block] [--release-legato] [--allow-reattack] [--cross-weight 0..1000 (既定20)] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000]
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
 bcno-apf train-context OUTPUT.model [--budget TRANSITIONS] [--iterations COUNT] REF.xml [REF2.xml ...] [--next REF.xml ...]
@@ -271,6 +271,7 @@ pub fn run() -> Result<()> {
                 );
             }
             "--release-on-block" => model.release_on_block = true,
+            "--release-legato" => model.release_legato = true,
             "--repair-midi" => model.repair_midi = true,
             "--split-midi" => {
                 model.split = Some(
@@ -355,6 +356,9 @@ pub fn run() -> Result<()> {
     }
     if model.release_on_block && (!auto_hands || !midi::is_midi(&args[0]) || adaptive) {
         return Err("--release-on-block requires MIDI --auto-hands without --adaptive-beam".into());
+    }
+    if model.release_legato && (!auto_hands || !midi::is_midi(&args[0])) {
+        return Err("--release-legato requires MIDI --auto-hands".into());
     }
     if model.repair_midi && !midi::is_midi(&args[0]) {
         return Err("--repair-midi requires MIDI input".into());
@@ -1091,6 +1095,8 @@ struct Model {
     // Opt-in: normalize common malformed MIDI (#181). Default rejects it.
     repair_midi: bool,
     release_on_block: bool,
+    // Opt-in: release notes still held at the same hand's next attack (#316).
+    release_legato: bool,
     hand_candidates: Option<usize>,
     candidate_details: bool,
     repeat_weight: Option<i64>,
@@ -3275,6 +3281,34 @@ fn normalize_joint(notes: &[Note], pins: &[Option<usize>], reattack: bool) -> Re
     Ok((merged, fixed, mapping))
 }
 #[test]
+fn release_legato_releases_each_hand_at_its_next_attack() {
+    let note = |p, on, off| Note { p, on, off };
+    // Right hand: 64 is held 30 ticks into 65; 65 ends where the left hand's 50
+    // starts, as a written hold would, and is kept. Left hand: 48 is held into
+    // 50, past the right hand's 64 and 65, and is released at 50.
+    let mut notes = vec![
+        note(48, 0, 500),
+        note(50, 480, 960),
+        note(64, 0, 270),
+        note(65, 240, 480),
+        note(67, 480, 720),
+    ];
+    let path = [(1, 4), (1, 3), (0, 0), (0, 1), (0, 2)];
+    let releases = release_legato(&mut notes, &path);
+    assert_eq!(
+        releases,
+        [
+            r#"{"pitch":64,"onset_tick":0,"previous_end_tick":270,"release_tick":240}"#,
+            r#"{"pitch":48,"onset_tick":0,"previous_end_tick":500,"release_tick":480}"#,
+        ]
+    );
+    let ends: Vec<_> = notes.iter().map(|n| n.off).collect();
+    assert_eq!(ends, [480, 960, 240, 480, 720]);
+    // Nothing is held past the hand's next attack any more.
+    assert!(release_legato(&mut notes, &path).is_empty());
+}
+
+#[test]
 fn joint_normalization_contract() {
     let notes = [
         Note {
@@ -3580,38 +3614,26 @@ fn physical_hand_pins(
     Ok(pins)
 }
 
+// Result of one joint search: its candidates, the width that solved it, and how it got there.
+struct JointSearch {
+    paths: Vec<bem::joint::Candidate>,
+    width: usize,
+    attempts: Vec<usize>,
+    diverse_beam: Option<usize>,
+    releases: Vec<String>,
+}
+
 #[allow(clippy::too_many_arguments)]
-fn solve_joint(
-    notes: &[Note],
-    pins: &[Option<usize>],
-    hands: &[Option<usize>],
+fn search_joint(
+    physical: &mut [Note],
+    fixed: &[Option<usize>],
+    hand_pins: &[Option<usize>],
     clock: &bem::Clock,
     model: &Model,
     width: usize,
-    reattack: bool,
     cross_weight: i64,
     adaptive: bool,
-) -> std::result::Result<JointPlan, bem::SolveError> {
-    let (mut physical, fixed, map) = normalize_joint(notes, pins, reattack)?;
-    let hand_pins = physical_hand_pins(hands, &map, physical.len())?;
-    bem::joint::preflight_attacks_with_hands(
-        &physical,
-        &fixed,
-        &hand_pins,
-        clock,
-        model.weights.unwrap_or(bem::DEFAULT),
-    )
-    .map_err(|e| bem::SolveError {
-        message: format!("joint preflight: {e:?}"),
-        tick: e.tick(),
-        unsplittable: matches!(e, bem::joint::Failure::IntrinsicAttack { .. }),
-        pinned: e.tick().is_some_and(|tick| {
-            physical
-                .iter()
-                .zip(&hand_pins)
-                .any(|(n, pin)| n.on == tick && pin.is_some())
-        }),
-    })?;
+) -> std::result::Result<JointSearch, bem::SolveError> {
     let mut releases = Vec::new();
     // A beam that runs out once more keeps one state per set of held keys.
     // --release-on-block retries by releasing the held notes instead.
@@ -3652,9 +3674,9 @@ fn solve_joint(
             diverse,
         };
         match bem::joint::joint_candidates_with_hands(
-            &physical,
-            &fixed,
-            &hand_pins,
+            physical,
+            fixed,
+            hand_pins,
             clock,
             model.weights.unwrap_or(bem::DEFAULT),
             cross_weight,
@@ -3668,7 +3690,7 @@ fn solve_joint(
                 if model.release_on_block && attempts.len() == 1 =>
             {
                 // Only retry a blocked attack, never a resource or validation failure.
-                for n in &mut physical {
+                for n in physical.iter_mut() {
                     if n.on < tick && tick < n.off {
                         releases.push(format!(r#"{{"pitch":{},"onset_tick":{},"previous_end_tick":{},"release_tick":{tick}}}"#,n.p,n.on,n.off));
                         n.off = tick;
@@ -3700,6 +3722,133 @@ fn solve_joint(
         }
     }
     let (paths, width) = result.ok_or("joint search exhausted")?;
+    Ok(JointSearch {
+        paths,
+        width,
+        attempts,
+        diverse_beam,
+        releases,
+    })
+}
+
+// A performed note is often still held when the same hand plays its next note
+// (legato). Held keys block fingerings that pass a finger under or over them, so
+// with --release-legato a note that one hand still holds at that hand's next
+// attack is released there. A note that ends exactly where some note starts is
+// kept: that is how written holds look in MIDI made from a score. `path` gives
+// the hand of each physical note.
+fn release_legato(physical: &mut [Note], path: &[(usize, usize)]) -> Vec<String> {
+    let mut releases = Vec::new();
+    let mut all: Vec<i32> = physical.iter().map(|n| n.on).collect();
+    all.sort_unstable();
+    all.dedup();
+    for hand in 0..2 {
+        let mut onsets: Vec<i32> = physical
+            .iter()
+            .zip(path)
+            .filter(|(_, &(h, _))| h == hand)
+            .map(|(n, _)| n.on)
+            .collect();
+        onsets.sort_unstable();
+        onsets.dedup();
+        for (n, _) in physical
+            .iter_mut()
+            .zip(path)
+            .filter(|(_, &(h, _))| h == hand)
+        {
+            let next = onsets[onsets.partition_point(|&t| t <= n.on)..].first();
+            if let Some(&next) = next.filter(|&&t| n.off > t && all.binary_search(&n.off).is_err())
+            {
+                releases.push(format!(
+                    r#"{{"pitch":{},"onset_tick":{},"previous_end_tick":{},"release_tick":{next}}}"#,
+                    n.p, n.on, n.off
+                ));
+                n.off = next;
+            }
+        }
+    }
+    releases
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_joint(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    hands: &[Option<usize>],
+    clock: &bem::Clock,
+    model: &Model,
+    width: usize,
+    reattack: bool,
+    cross_weight: i64,
+    adaptive: bool,
+) -> std::result::Result<JointPlan, bem::SolveError> {
+    let (mut physical, fixed, map) = normalize_joint(notes, pins, reattack)?;
+    let hand_pins = physical_hand_pins(hands, &map, physical.len())?;
+    bem::joint::preflight_attacks_with_hands(
+        &physical,
+        &fixed,
+        &hand_pins,
+        clock,
+        model.weights.unwrap_or(bem::DEFAULT),
+    )
+    .map_err(|e| bem::SolveError {
+        message: format!("joint preflight: {e:?}"),
+        tick: e.tick(),
+        unsplittable: matches!(e, bem::joint::Failure::IntrinsicAttack { .. }),
+        pinned: e.tick().is_some_and(|tick| {
+            physical
+                .iter()
+                .zip(&hand_pins)
+                .any(|(n, pin)| n.on == tick && pin.is_some())
+        }),
+    })?;
+    let original = physical.clone();
+    let mut search = search_joint(
+        &mut physical,
+        &fixed,
+        &hand_pins,
+        clock,
+        model,
+        width,
+        cross_weight,
+        adaptive,
+    )?;
+    let mut legato = Vec::new();
+    if model.release_legato {
+        let mut released = original.clone();
+        legato = release_legato(&mut released, &search.paths[0].1);
+        if !legato.is_empty() {
+            match search_joint(
+                &mut released,
+                &fixed,
+                &hand_pins,
+                clock,
+                model,
+                width,
+                cross_weight,
+                adaptive,
+            ) {
+                Ok(again) => {
+                    physical = released;
+                    search = again;
+                }
+                Err(e) => {
+                    eprintln!(
+                        "注意: レガートの重なりを離した解き直しに失敗したため、離さずに解いた結果を出力します（{}）",
+                        e.message
+                    );
+                    legato.clear();
+                }
+            }
+        }
+    }
+    let JointSearch {
+        paths,
+        width,
+        attempts,
+        diverse_beam,
+        releases,
+    } = search;
     let mut fields = String::new();
     let mut scores = Vec::new();
     let mut details = CandidateDetails::default();
@@ -3786,6 +3935,15 @@ fn solve_joint(
             );
         }
         fields.push_str(&format!(r#""early_releases":[{}],"#, releases.join(",")));
+    }
+    if model.release_legato {
+        if !legato.is_empty() {
+            eprintln!(
+                "注意: レガートの重なりとして{}音を同じ手の次の打鍵で離し、解き直しました",
+                legato.len()
+            );
+        }
+        fields.push_str(&format!(r#""legato_releases":[{}],"#, legato.join(",")));
     }
     let cost = base + penalty;
     if let Some(w) = diverse_beam {
