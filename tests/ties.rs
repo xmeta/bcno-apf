@@ -246,6 +246,36 @@ fn a_tie_with_two_printed_fingers_names_both() {
 }
 
 #[test]
+fn tie_errors_spell_accidentals_and_tell_repeated_measures_apart() {
+    // A stop on C#4 with no start, in the second of two measures numbered 1.
+    let sharp = note("C", 4, 2, 1, "stop", false)
+        .replace("<step>C</step>", "<step>C</step><alter>1</alter>");
+    let first = note("C", 4, 4, 1, "", false);
+    let second = note("C", 4, 2, 1, "", false) + &sharp;
+    let xml = score(&[first, second]).replace(r#"<measure number="2">"#, r#"<measure number="1">"#);
+    let error = fails(&xml, &["--auto-hands"]);
+    assert!(
+        error.contains("小節 1（2番目の小節） の C#4: タイの開始音がありません"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_tie_with_two_printed_fingers_stops_with_fixed_hands_too() {
+    let fingered = |tie: &str, finger: i32| {
+        note("E", 4, 2, 1, tie, false).replace(
+            "<voice>",
+            &format!("<notations><technical><fingering>{finger}</fingering></technical></notations><voice>"),
+        )
+    };
+    let first = note("C", 4, 2, 1, "", false) + &fingered("start", 2);
+    let second = fingered("stop", 3) + &note("C", 4, 2, 1, "", false);
+    let error = fails(&score(&[first, second]), &[]);
+    let expected = "小節 2 の E4: タイの時刻または指番号が一致しません（タイでつながる音に、違う指番号 2 と 3 が書かれています）";
+    assert!(error.contains(expected), "{error}");
+}
+
+#[test]
 fn a_tie_stop_without_a_start_names_its_place() {
     let m = note("C", 4, 2, 1, "", false) + &note("F", 4, 2, 1, "stop", false);
     let error = fails(
