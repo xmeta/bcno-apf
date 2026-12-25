@@ -100,32 +100,55 @@ class SameReference(unittest.TestCase):
 
 FAKE = """#!/usr/bin/env python3
 import json, sys, pathlib
+name = pathlib.Path(sys.argv[0]).name
 count = pathlib.Path(sys.argv[0] + ".count")
 n = int(count.read_text()) if count.exists() else 0
 count.write_text(str(n + 1))
+with open(pathlib.Path(sys.argv[1]).with_name("runs.log"), "a") as log:
+    log.write(name + "\\n")
+if {fail}:
+    sys.stderr.write("stopped\\n")
+    sys.exit(1 + n % 2)
 weight = 0 if "--cross-weight" in sys.argv else {default}
 inverted = n if {drift} else 0
 pathlib.Path(sys.argv[2]).write_text(json.dumps(dict(cross_weight=weight, divisions=1, inverted_key_pairs=inverted, notes=[])))
 """
 
 
+@unittest.skipUnless(os.name == "posix", "the fake binaries are scripts with a shebang")
 class Paired(unittest.TestCase):
-    def binary(self, tmp, name, default, drift):
+    def binary(self, tmp, name, default=20, drift=False, fail=False):
         path = Path(tmp, name)
-        path.write_text(FAKE.format(default=default, drift=drift))
+        path.write_text(FAKE.format(default=default, drift=drift, fail=fail))
         path.chmod(0o755)
         return str(path)
 
-    def test_reports_whether_repeats_agree(self):
+    def run_pair(self, **new):
         with tempfile.TemporaryDirectory() as tmp:
             score = Path(tmp, "s.musicxml")
             score.write_text(SCORE)
-            base = self.binary(tmp, "base", 0, False)
-            steady = cross_weight.paired(base, self.binary(tmp, "new", 20, False), [str(score)], 3)[0]
-            drifting = cross_weight.paired(base, self.binary(tmp, "drift", 20, True), [str(score)], 3)[0]
+            row = cross_weight.paired(self.binary(tmp, "base", default=0), self.binary(tmp, "new", **new),
+                                      [str(score)], 3)[0]
+            return row, Path(tmp, "runs.log").read_text().split()
+
+    def test_reports_whether_repeats_agree(self):
+        steady, _ = self.run_pair()
+        drifting, _ = self.run_pair(drift=True)
         self.assertTrue(steady["zero_identical"])
         self.assertTrue(steady["repeat_consistent"])
         self.assertFalse(drifting["repeat_consistent"])
+
+    def test_exit_status_counts_even_with_the_same_error_text(self):
+        failing, _ = self.run_pair(fail=True)
+        self.assertEqual(failing["new"]["error"], "stopped")
+        self.assertFalse(failing["zero_identical"])
+        # The same text, but exit status 2 and then 1 again.
+        self.assertFalse(failing["repeat_consistent"])
+
+    def test_alternates_the_order(self):
+        _, runs = self.run_pair()
+        # Base, the new binary at weight 0, the new default; then AB, BA, AB.
+        self.assertEqual(runs, ["base", "new", "new", "base", "new", "new", "base", "base", "new"])
 
 
 class Synthetic(unittest.TestCase):
