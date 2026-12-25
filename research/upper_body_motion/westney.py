@@ -211,6 +211,8 @@ def summarise(rate, raw, generator, placement_step=1):
 def rounded(value):
     if isinstance(value, dict):
         return {key: rounded(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [rounded(item) for item in value]
     return round(float(value), 4) if isinstance(value, (float, np.floating)) else value
 
 
@@ -242,7 +244,7 @@ def main():
         },
         "takes": takes,
     }
-    options.output.write_text(json.dumps(rounded(report), indent=1) + "\n", encoding="utf-8")
+    options.output.write_text(json.dumps(rounded(report), indent=1, allow_nan=False) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
