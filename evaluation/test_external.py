@@ -1,5 +1,8 @@
 import unittest
 
+from contextlib import redirect_stderr, redirect_stdout
+import hashlib
+import io
 import json
 import os
 import subprocess
@@ -9,10 +12,85 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
+import external
 from external import (COMMITS, attempt, bcno, bootstrap, broken_limits, by_hand, check_audit, chirality_hmm,
                       evaluate, fraction, group_onsets,
                       verify_clone, verify_file, without_fingering)
 from pianovam import REVISION
+
+
+class ContextModelNameTests(unittest.TestCase):
+    def test_ambiguous_context_model_names_refused_before_io(self):
+        # Path labels only: no actual score, model or external corpus.
+        for paths in [
+            ("a/model.bem2", "b/model.bem2"),
+            ("a/model.bem2", "a/model.bem2"),
+            ("a/model.bem2", "b/model relaxed.bem2"),
+            ("b/model relaxed.bem2", "a/model.bem2"),
+            ("a/model.bem2", "ok/other.bem2", "b/model.bem2"),
+        ]:
+            argv = ["external.py", "unused", "unused", "unused", "unused"]
+            for path in paths:
+                argv.extend(("--context-model", path))
+            errors = io.StringIO()
+            with self.subTest(paths=paths), patch.object(sys, "argv", argv), \
+                 patch.object(Path, "read_text") as read_text, \
+                 patch.object(Path, "read_bytes") as read_bytes, \
+                 patch.object(Path, "open") as opened, \
+                 patch.object(external, "load") as load, \
+                 patch.object(external, "evaluate") as evaluate, \
+                 redirect_stderr(errors):
+                with self.assertRaises(SystemExit) as error:
+                    external.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("context model comparison names collide", errors.getvalue())
+                for call in (read_text, read_bytes, opened, load, evaluate):
+                    call.assert_not_called()
+
+    def test_unique_context_model_names_preserve_report_order_and_hashes(self):
+        # Run the actual CLI orchestration with opaque file bytes and a mocked
+        # corpus/evaluator; no musical material or trained models are used.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            audit = root/"audit.json"
+            audit.write_text(json.dumps({"counts": {"human_labelled": 0}}))
+            binary = root/"binary"
+            binary.write_bytes(b"opaque-binary")
+            models = [root/"alpha.bem2", root/"beta.bem2"]
+            for i, path in enumerate(models):
+                path.write_bytes(f"opaque-{i}".encode())
+            for count in range(3):
+                selected = models[:count]
+                output = root/f"result-{count}.json"
+                argv = ["external.py", str(root), str(audit), str(binary), str(output)]
+                for path in selected:
+                    argv.extend(("--context-model", str(path)))
+                with self.subTest(count=count), patch.object(sys, "argv", argv), \
+                     patch.object(external, "check_audit"), \
+                     patch.object(external, "load", return_value=[]), \
+                     patch.object(external, "bcno", side_effect=lambda *args: args) as bcno, \
+                     patch.object(external, "evaluate", return_value={}) as evaluate, \
+                     redirect_stdout(io.StringIO()):
+                    external.main()
+                expected = {
+                    "classic": (binary.resolve(), "--classic"),
+                    "BEM-1": (binary.resolve(), "--strict"),
+                    "BEM-1 relaxed": (binary.resolve(),),
+                }
+                for path in selected:
+                    expected["BEM-2 " + path.stem] = (
+                        binary.resolve(), "--strict", "--context-model", path.resolve())
+                    expected["BEM-2 " + path.stem + " relaxed"] = (
+                        binary.resolve(), "--context-model", path.resolve())
+                self.assertEqual(list(evaluate.call_args.args[1].items()), list(expected.items()))
+                self.assertEqual(bcno.call_count, len(expected))
+                report = json.loads(output.read_text())
+                expected_hashes = {path.stem: hashlib.sha256(path.read_bytes()).hexdigest()
+                                   for path in selected}
+                self.assertEqual(list(report["model_sha256"].items()), list(expected_hashes.items()))
+                self.assertEqual(report["binary_sha256"],
+                                 hashlib.sha256(binary.read_bytes()).hexdigest())
+                self.assertEqual(report["results"], {})
 
 
 class ExternalTests(unittest.TestCase):
