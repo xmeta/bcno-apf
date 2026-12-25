@@ -10,6 +10,13 @@ PianoPlayer and ArGNN are MIT). Python needs numpy and torch.
     python evaluation/external.py ROOT split-audit.json target/release/bcno-apf out.json \
       --context-model MODEL --pianoplayer CLONE --chirality CLONE --rule-weights w.json --argnn CLONE
 
+Repeat `--context-model` for multiple models. Reports use the file stem (the
+filename without its final extension) as the model identity, with strict and
+` relaxed` comparison labels. Use uniquely named model files whose generated
+labels do not collide, including names such as `model` and `model relaxed`.
+Ambiguous names are rejected before any corpus/model reads rather than silently
+overwriting a comparison. Existing unambiguous labels and report format remain unchanged.
+
 All 1,800 human labels (11 recordings) are the denominator; labels in failed or
 excluded windows count as incorrect. "Where BEM-1 solves" covers the five
 windows (900 labels) that BEM-1 solves. Intervals are paired bootstrap over the
