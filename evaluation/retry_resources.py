@@ -26,7 +26,10 @@ checks that both binaries are executable files, given by any path, and that ever
 score of `--scores` has its ROSTER SHA-256, that every input file exists and that
 there is at least one case. It takes the SHA-256 of the binaries and of every input
 before the first run and checks them again after the last; the record gives the
-hashes taken before. `--timeout` must be a positive number. A run still going after `--timeout`
+hashes taken before. The two checks show only that each file is the same at the
+end as at the start: a file changed during the runs and changed back before the
+last check goes unnoticed, so the files must be left alone while it measures.
+`--timeout` must be a positive number. A run still going after `--timeout`
 seconds (600) is killed and ends the measurement, as does a run the helper could
 not start, so that neither counts as a binary's failure.
 
