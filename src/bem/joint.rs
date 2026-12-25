@@ -352,9 +352,57 @@ fn diverse_beam_keeps_each_holding_before_cheaper_variants() {
     assert_eq!(kept(10), [0, 3, 4, 1, 2]);
 }
 
+#[cfg(test)]
+#[test]
+fn diverse_beam_does_not_count_a_repeated_holding_as_new() {
+    let note = |p| Some(Note { p, on: 0, off: 4 });
+    let hold = |finger: usize, last: i32| {
+        let mut s = JointState::default();
+        s.hands[0].held[finger] = note(64);
+        s.last = [last, 0];
+        s
+    };
+    // In cost order: E4 by the right fifth, the same holding with another
+    // history, then E4 by the right thumb.
+    let states = [hold(4, 1), hold(4, 2), hold(0, 1)];
+    let ranked: Vec<_> = (0..states.len()).collect();
+    let kept = |width| keep_holdings(&ranked, |i| &states[i], width);
+    // The thumb is a new way to hold E4, so it comes before the repeat.
+    assert_eq!(kept(2), [0, 2]);
+    assert_eq!(kept(3), [0, 2, 1]);
+}
+
+#[cfg(test)]
+#[test]
+fn diverse_beam_stops_once_each_set_of_keys_fills_it() {
+    let note = |p| Some(Note { p, on: 0, off: 4 });
+    let states: Vec<_> = (60..70)
+        .map(|p| {
+            let mut s = JointState::default();
+            s.hands[0].held[0] = note(p);
+            s
+        })
+        .collect();
+    let ranked: Vec<_> = (0..states.len()).collect();
+    let looked = std::cell::Cell::new(0);
+    let state = |i: usize| {
+        looked.set(looked.get().max(i + 1));
+        &states[i]
+    };
+    assert_eq!(keep_holdings(&ranked, state, 3), [0, 1, 2]);
+    // The rest of the layer is never read.
+    assert_eq!(looked.get(), 3);
+}
+
 // The beam in a diverse retry: from states in cost order, first the cheapest
 // state of each set of held keys, then of each way of holding them with fingers,
-// then the rest in cost order.
+// then the rest in cost order. Every state's two signatures are recorded before
+// it is placed, so a state that repeats an earlier one's fingers (differing only
+// in history) never counts as a new way of holding the keys.
+//
+// Work and memory stay within the layer: one pass over `ranked`, which stops
+// once the first tier alone fills the beam, and two sets of at most
+// `ranked.len()` signatures beside it.
 fn keep_holdings<'a>(
     ranked: &[usize],
     state: impl Fn(usize) -> &'a JointState,
@@ -364,14 +412,19 @@ fn keep_holdings<'a>(
     let mut fingers = std::collections::HashSet::new();
     let mut tiers: [Vec<usize>; 3] = Default::default();
     for &i in ranked {
-        let tier = if keys.insert(held_keys(state(i))) {
+        let new_keys = keys.insert(held_keys(state(i)));
+        let new_fingers = fingers.insert(held_fingers(state(i)));
+        let tier = if new_keys {
             0
-        } else if fingers.insert(held_fingers(state(i))) {
+        } else if new_fingers {
             1
         } else {
             2
         };
         tiers[tier].push(i);
+        if tiers[0].len() == width {
+            break;
+        }
     }
     let mut kept = tiers.concat();
     kept.truncate(width);

@@ -3614,6 +3614,7 @@ fn solve_joint(
     })?;
     let mut releases = Vec::new();
     // A beam that runs out once more keeps one state per set of held keys.
+    // --release-on-block retries by releasing the held notes instead.
     let widths = if model.release_on_block {
         vec![(width, false), (width, false)]
     } else if adaptive {
@@ -4648,6 +4649,18 @@ fn held_chord_under_run() -> String {
 /// holds E4 with other fingers only.
 #[cfg(test)]
 fn tie_into_chord() -> String {
+    tie_into(false)
+}
+
+/// As `tie_into_chord`, with E5 on top of the chord: only the thumb on the
+/// first E4 leaves fingers for the rest, and even a beam of 128 loses it.
+#[cfg(test)]
+fn tie_into_wide_chord() -> String {
+    tie_into(true)
+}
+
+#[cfg(test)]
+fn tie_into(wide: bool) -> String {
     let n = |step: &str, alter: i32, octave: i32, duration: i32, staff: i32, extra: &str| {
         let alter = if alter != 0 {
             format!("<alter>{alter}</alter>")
@@ -4662,7 +4675,15 @@ fn tie_into_chord() -> String {
         format!("<note>{chord}<pitch><step>{step}</step>{alter}<octave>{octave}</octave></pitch><duration>{duration}</duration>{tie}<voice>{staff}</voice><staff>{staff}</staff></note>")
     };
     let chord = |first: &str| {
-        n("E", 0, 4, 4, 1, first) + &n("A", 0, 4, 4, 1, "chord") + &n("C", 0, 5, 4, 1, "chord")
+        let top = if wide {
+            n("E", 0, 5, 4, 1, "chord")
+        } else {
+            String::new()
+        };
+        n("E", 0, 4, 4, 1, first)
+            + &n("A", 0, 4, 4, 1, "chord")
+            + &n("C", 0, 5, 4, 1, "chord")
+            + &top
     };
     let octave = |step: &str, alter: i32, duration: i32| {
         n(step, alter, 2, duration, 2, "") + &n(step, alter, 3, duration, 2, "chord")
@@ -4744,6 +4765,103 @@ fn exhausted_beam_retries_keeping_each_way_to_hold_the_keys() {
         "{adaptive}"
     );
     assert!(!adaptive.contains("diverse_beam"), "{adaptive}");
+}
+
+#[test]
+fn adaptive_beam_retries_keeping_holdings_after_the_widest_beam() {
+    let run = |width, adaptive| {
+        joint_output(
+            &tie_into_wide_chord(),
+            Model::default(),
+            width,
+            false,
+            false,
+            20,
+            adaptive,
+        )
+    };
+    // A plain beam of 128 loses the thumb on E4, so 128 alone retries too.
+    assert!(run(128, false).unwrap().contains(r#""diverse_beam":128,"#));
+    // --adaptive-beam widens to 128, then finds it with 16 kept by holdings.
+    let json = run(16, true).unwrap();
+    assert!(
+        json.contains(r#""attempted_beams":[16, 32, 64, 128],"#),
+        "{json}"
+    );
+    assert!(json.contains(r#""diverse_beam":16,"#), "{json}");
+}
+
+/// C8 and A0 held by the two hands while C4 is struck: no hand can reach it,
+/// though C4 alone is playable.
+#[cfg(test)]
+const HANDS_HELD_APART: &str = r#"<score-partwise><part id="P"><measure number="1"><attributes><divisions>1</divisions><staves>2</staves></attributes><note><pitch><step>C</step><octave>8</octave></pitch><duration>2</duration><voice>1</voice><staff>1</staff></note><backup><duration>2</duration></backup><note><pitch><step>A</step><octave>0</octave></pitch><duration>2</duration><voice>2</voice><staff>2</staff></note><backup><duration>1</duration></backup><note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>3</voice><staff>2</staff></note></measure></part></score-partwise>"#;
+
+#[test]
+fn a_retry_that_also_runs_out_names_every_beam_it_tried() {
+    let run = |adaptive| {
+        joint_output(
+            HANDS_HELD_APART,
+            Model::default(),
+            16,
+            false,
+            false,
+            20,
+            adaptive,
+        )
+        .unwrap_err()
+    };
+    let fixed = run(false);
+    assert!(
+        fixed.contains("BeamExhausted { tick: 1, pitches: [60] }; attempted beams [16], then 16 keeping each way to hold the keys"),
+        "{fixed}"
+    );
+    let adaptive = run(true);
+    assert!(
+        adaptive.contains(
+            "attempted beams [16, 32, 64, 128], then 16 keeping each way to hold the keys"
+        ),
+        "{adaptive}"
+    );
+}
+
+#[test]
+fn a_resource_limit_stops_the_search_without_a_retry() {
+    let run = |budget, adaptive| {
+        let model = Model {
+            joint_budget: Some(budget),
+            ..Default::default()
+        };
+        joint_output(
+            &tie_into_wide_chord(),
+            model,
+            16,
+            false,
+            false,
+            20,
+            adaptive,
+        )
+        .unwrap_err()
+    };
+    // Out of transitions on the first beam: nothing is retried.
+    let first = run(40_000, false);
+    assert!(
+        first.contains("TransitionLimit { tick: 12 }; attempted beams [16]")
+            && !first.contains("keeping"),
+        "{first}"
+    );
+    // The plain beam runs out of states, then the retry runs out of transitions.
+    let retry = run(60_000, false);
+    assert!(
+        retry.contains("TransitionLimit { tick: 20 }; attempted beams [16], then 16 keeping each way to hold the keys"),
+        "{retry}"
+    );
+    // --adaptive-beam stops at the beam that ran out of transitions.
+    let adaptive = run(80_000, true);
+    assert!(
+        adaptive.contains("TransitionLimit { tick: 12 }; attempted beams [16, 32]")
+            && !adaptive.contains("keeping"),
+        "{adaptive}"
+    );
 }
 
 #[test]
