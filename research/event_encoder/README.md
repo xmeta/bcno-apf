@@ -88,3 +88,21 @@ The earlier limitations and reproducibility status above describe the prototype 
 ### Real-passage optimization parity
 
 All 690 passages (202, 205, 111, 172 per fold) produced identical fingering sequences between de83e6f and a derived reference using per-note tempo integration, sequential windows and fresh per-window workspace. Both used identical packed checkpoints. Relation-table optimization was retained on both sides; this is not a comparison against the original historical binary. All 30 recording counts matched the earlier parallel evaluation.
+
+### Repeated CLI timing
+
+Five repetitions of four folds for both models, alternating order by repetition and fold, yielded identical per-recording counts across repetitions and no failures. Full-fold sums in seconds:
+
+- event: 48.304, 47.906, 48.244, 47.774, 47.651; median 47.906.
+- lstm+mixed: 52.724, 53.112, 54.217, 52.910, 51.701; median 52.910.
+
+Median paired speedup: 1.107x. The ensemble used its existing text container while Event used packed storage; this is an end-to-end configuration comparison, not an isolated encoder benchmark.
+
+### Matched packed-container timing
+
+Both models used packed float32 containers in a second five-repetition alternating-order experiment. All 40 fold-level recording counts matched the preceding experiment. Full-fold sums in seconds:
+
+- event: 46.838, 52.864, 47.392, 47.093, 45.798; median 47.093.
+- lstm+mixed: 47.443, 52.246, 47.902, 47.771, 46.489; median 47.771.
+
+Median paired speedup: 1.013x. Packed model size is about 1736229 bytes for Event versus 2448442 for the ensemble. This comparison includes CLI overhead and does not establish an isolated encoder speedup.
