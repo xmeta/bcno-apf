@@ -22,15 +22,15 @@ def validate_pe(data):
         raise ValueError("expected PE32+ executable")
 
 
-def main():
+def main(argv=None, root=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("model", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--revision", required=True)
-    a = parser.parse_args()
+    a = parser.parse_args(argv)
     if a.output.exists():
         parser.error("output already exists")
-    root = Path(__file__).resolve().parent.parent
+    root = root or Path(__file__).resolve().parent.parent
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
     if a.revision != head or not re.fullmatch("[0-9a-f]{40}", head):
         parser.error("revision must equal checkout HEAD")
@@ -40,6 +40,10 @@ def main():
     card = (root / "distribution/MODEL_CARD.md").read_text(encoding="utf-8")
     if hashlib.sha256(model).hexdigest() not in card:
         parser.error("model hash does not match model card")
+    build = {"rustc": subprocess.check_output(["rustc", "-vV"], cwd=root, text=True).strip(),
+             "cargo": subprocess.check_output(["cargo", "--version"], cwd=root, text=True).strip(),
+             "target": "x86_64-pc-windows-msvc", "profile": "release", "locked": True,
+             "provenance": "tracked-clean checkout; local Cargo configuration and environment may influence build"}
     with tempfile.TemporaryDirectory(prefix="bcno-clean-build-") as target:
         subprocess.run(["cargo", "build", "--release", "--locked", "--target",
                         "x86_64-pc-windows-msvc", "--target-dir", target], cwd=root, check=True)
@@ -53,7 +57,7 @@ def main():
     if hashes["models/event.packed"] not in files["MODEL_CARD.md"].decode("utf-8"):
         parser.error("model hash does not match model card")
     files["MANIFEST.json"] = (json.dumps({"target": "windows-x64", "source_revision": head,
-        "sha256": hashes}, sort_keys=True, indent=2) + "\n").encode()
+        "build": build, "sha256": hashes}, sort_keys=True, indent=2) + "\n").encode()
     files["SHA256SUMS.txt"] = "".join(hashlib.sha256(data).hexdigest() + "  " + name + "\n"
         for name, data in sorted(files.items())).encode("ascii")
     with zipfile.ZipFile(a.output, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
