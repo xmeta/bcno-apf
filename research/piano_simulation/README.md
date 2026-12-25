@@ -72,7 +72,7 @@ Related work: [MUSIC](https://arxiv.org/abs/2604.23886) (2026) plays pieces with
 - Finger inertia. MyoSim puts the centre of mass of every finger segment on the joint, gives each segment 1e-4 kg m² and each joint as much again: about seven times too much for a straight finger at the knuckle and hundreds of times for a fingertip. We use the masses and moments of inertia that [Wu et al. (2008)](https://doi.org/10.1016/j.jbiomech.2007.09.025) calculated from the measured dimensions of an index finger with its flesh.
   - *Taken from the paper:* mass and the three principal moments of inertia of each segment, about its centre of mass.
   - *Our approximations:* the centre of mass lies half-way along the segment; all four fingers get the index finger's values, although in the model the middle finger is 8% longer, the ring finger 3% and the little finger 13% shorter; every joint gets 5e-6 kg m² of armature to steady the numerics. At the knuckle that is 8% of the total, but at the end joint it is about ten times the segment's own inertia. [EXPERIMENTS.md](EXPERIMENTS.md) repeats the searches with a tenth, half and twice the armature and with fingers as heavy as their length suggests.
-  - The thumb is as in MyoSim. The whole body below still has the sluggish fingers.
+  - The thumb is as in MyoSim.
 - Joint damping. MyoSim uses 0.05 N m s/rad at every finger joint. Measured values are about 0.003 at the knuckle while tapping, and 0.0008 to 0.0018 relaxed. With 0.05 at the knuckles, the same excitations give a stroke at 0.16 instead of 0.20 m/s.
 - Passive joint stiffness. MyoSim has none. We add measured values for the fingers and the same for the thumb.
 - Neighbouring fingers. A share (0.1, assumed) of the excitation of the long finger muscles also reaches the next finger.
@@ -160,20 +160,21 @@ result = body.balance(q)                   # activations and support forces
 rows = Holder(body, q).hold(2.0)           # simulate; muscles alone keep the posture
 ```
 
-**How the load is shared.** `balance` minimises `|unbalanced|² + 0.001 (Σa² + Σ(f / 400 N)²)`, with activations `a` and forces `f` along the four edges of each contact's friction cone. So balance holds nearly, not exactly, and the support forces have a price of their own. The result is not the smallest possible muscle effort. The controller uses the same trade-off, with each equation weighed by inertia.
+**How the load is shared.** `balance` minimises `|unbalanced|² + 0.001 (Σa² + Σ(f / 400 N)²)`, with activations `a` and forces `f` along the four edges of each contact's friction cone. So balance holds nearly, not exactly, and the support forces have a price of their own. The result is not the smallest possible muscle effort. The controller weighs each equation by inertia and gives muscle activity a price 300 times higher. With the lower one, all muscles worked for small errors of the light fingers, and the index fingers folded while the body held still.
 
 **What moves.** Lumbar spine, shoulders, elbows, forearms, wrists, fingers, hips, knees and feet. The five lumbar joints share the bending in fixed proportions. Collarbone and shoulder blade follow the upper arm, so a free shrug is impossible. Chest, neck and head are one rigid piece.
 
-**What we changed**, both undone by `as_shipped=True`:
+**What we changed**, all undone by `as_shipped=True`:
 
 - *Segment masses.* MyoSim's head and neck are 2.8% of the body and the trunk 56%. We scale each segment to the measured shares for men, for example 6.9% and 43.5% ([de Leva 1996](https://ebm.ufabc.edu.br/wp-content/uploads/2013/12/Leva-1996.pdf), table 4). The total stays 84.3 kg. Centres of mass within segments stay as they are.
+- *Finger inertia.* The fingers other than the thumb get the published values of the single hand (see above), 3% more after the scaling of the hand.
 - *Overstretched abdominal muscles.* In plain standing, rectus abdominis and one external oblique bundle pull passively with 104% and 226% of their strength. The back muscles must fight this all the time. We remove the passive force of these four muscles.
 
 The upper thigh's contact shape is also 1.5 cm slimmer, because it hung below the pelvis shape and tipped the body off the bench.
 
 | Sitting still, hands at key height | Our settings | As shipped |
 | --- | ---: | ---: |
-| Sum of squared activations | 1.06 | 19.75 |
+| Sum of squared activations | 1.09 | 19.75 |
 | Mean / largest back muscle activation | 0.06 / 0.21 | 0.30 / 1.00 |
 | Weight carried by the feet | 24% | 21% |
 
@@ -183,13 +184,13 @@ As shipped, sitting needs the back at full strength, which cannot be right, so a
 | --- | --- |
 | Support forces against body weight | 826.64 N both |
 | Offset between the point of support and the centre of mass | below 0.001 mm |
-| Largest unbalanced force / joint torque | below 0.000001 N / 0.003 N m, in the thumb |
-| Weight of the balance term changed 10 times up and down, price of support 4 times | feet 24 to 25%, sum of squares 1.02 to 1.17, back mean 0.058 |
+| Largest unbalanced force / joint torque | below 0.000001 N / 0.004 N m |
+| Weight of the balance term changed 10 times up and down, price of support 4 times | feet 24 to 25%, sum of squares 1.04 to 1.23, back mean 0.059 |
 | Acceleration of the tied joints, including the part from their curvature | equals finite differences |
 | 5 N upward on each middle finger | bench and floor carry 10 N less |
-| Holding still for 2 s by muscles only | seat 666 N + feet 161 N; centre of mass within 0.4 cm. In the first second the feet carry only 40 N and the effort is 4.9 instead of 1.1 |
+| Holding still for 2 s by muscles only | seat 665 N + feet 162 N; centre of mass within 0.4 cm. In the first second the feet carry only 35 to 42 N and the effort is 4.7 to 4.9 instead of 1.1 |
 
-**Limits.** No comparison with people has been made. Seat and thigh are stiff simple shapes, not soft tissue. Some joints drift slowly while holding still (up to 0.10 rad after 2 s). Leaning the lumbar spine 0.2 rad forward raises the effort from 1.1 to 8.5; how much of that is real is unknown, because ligaments and the disc's own stiffness are missing. The controller knows the full state.
+**Limits.** No comparison with people has been made. Seat and thigh are stiff simple shapes, not soft tissue. Some joints drift slowly while holding still (end joints of the fingers by up to 0.23 rad after 2 s, the rest less). Leaning the lumbar spine 0.2 rad forward raises the effort from 1.1 to 8.6; how much of that is real is unknown, because ligaments and the disc's own stiffness are missing. The controller knows the full state.
 
 **Playing.** `BodyPiano` puts part of the keyboard in front of the body, which sits at its middle. Every key within four semitones of the hand's notes is there, black ones included, so wrong keys can sound. The player settles on the bench, then follows planned fingertip paths with 416 excitations.
 
@@ -205,22 +206,28 @@ Wanted speed 0.25 m/s; "2" to "5" are fingers, "1" the thumb. No wrong key sound
 
 | Task | Wanted onsets (s) | Played (s) | Speed (m/s) |
 | --- | --- | --- | --- |
-| Right G5, then left D3 (3, 3) | 0.300, 0.500 | 0.305, 0.505 | 0.23, 0.23 |
-| G5, then G6 with the same finger (3) | 0.250, 1.050 | 0.255, 1.054 | 0.22, 0.22 |
-| The same leap in 0.5 s | 0.250, 0.750 | 0.255, 0.757 | 0.22, 0.22 |
-| G5, then B flat 5 (black) with the same finger (3) | 0.250, 0.850 | 0.255, 0.852 | 0.22, 0.23 |
-| Third E flat 5 and G5 (2 on black, 4 on white) | 0.300 | 0.307, 0.294 | 0.21, 0.25 |
-| Trill E5, G5, E5 (2, 4, 2) | 0.300, 0.465, 0.630 | 0.308, 0.474, 0.623 | 0.19, 0.19, 0.18 |
-| C5 alone (thumb) | 0.300 | 0.315 | 0.18 |
-| C5 E5 G5 (1, 3, 5) in the right hand | 0.300 | 0.318, 0.298, 0.303 | 0.14, 0.27, 0.25 |
-| then C3 E3 G3 (5, 3, 1) in the left | 0.400 | 0.404, 0.398, 0.415 | 0.24, 0.27, 0.16 |
+| Right G5, then left D3 (3, 3) | 0.300, 0.500 | 0.298, 0.498 | 0.27, 0.27 |
+| G5, then G6 with the same finger (3) | 0.250, 1.050 | 0.248, 1.047 | 0.27, 0.27 |
+| G5, then B flat 5 (black) with the same finger (3) | 0.250, 0.850 | 0.248, 0.846 | 0.27, 0.26 |
+| Third E flat 5 and G5 (2 on black, 4 on white) | 0.300 | 0.297, 0.292 | 0.26, 0.30 |
+| Trill E5, G5, E5 (2, 4, 2) | 0.300, 0.465, 0.630 | 0.302, 0.465, 0.625 | 0.20, 0.25, 0.27 |
+| C5 alone (thumb) | 0.300 | 0.302 | 0.22 |
+| C5 E5 G5 (1, 3, 5) in the right hand | 0.300 | 0.306, 0.292, 0.295 | 0.19, 0.31, 0.26 |
+| then C3 E3 G3 (5, 3, 1) in the left | 0.400 | 0.397, 0.393, 0.405 | 0.25, 0.31, 0.22 |
 
-The thumb is the weak spot: 15 to 18 ms late and too slow. What made several fingers of one hand work:
+Two things failed. The leap from G5 to G6 in 0.5 s struck both keys (0.248 and 0.759 s, 0.27 and 0.19 m/s), but an idle finger then also sounded F6 softly (0.06 m/s). In a trill with fingers 3 and 5 on F5 and A5 the idle ring finger sounded the key between them.
 
-- Idle fingers and thumbs are held 25 mm higher, and the controller plans only with activations that a muscle can reach within the next interval.
+What made several fingers of one hand work:
+
+- Idle fingers and thumbs are held 8 mm higher. At the 25 mm used before, with the knuckle nearly straight, no set of muscle activations holds the fingers still; heavy fingers only hid that.
+- The controller plans with activations that a muscle can reach within five intervals of 2 ms, follows the plan 8 ms ahead of time and counts 30% of the key's inertia when a finger on a key is off its plan.
+- Muscle activity has a price of its own (see above). With less, all muscles strained to remove small errors that they cannot remove, and light fingers were flung aside.
+- The end joints of the fingers count as if they were 30 times heavier. No muscle moves them alone, and being light they would count most, so the rest of the finger was bent to serve them and curled up.
+- The finger lifts with its middle joint more than with the knuckle, and presses on the key bed with 0.5 N instead of 2 N, so it leaves the key about 50 ms sooner.
+- The springs of the finger joints rest in a slightly bent hand, as in the single hand, not in a straight one.
 - The arm hardly follows a stroke. When it did, the other fingers had to move against it, their knuckles bent back and their middle joints curled up.
 - What the muscles cannot supply is shared out so that the accelerations stay as right as possible, those of the fingertips above all (`Holder.excitation`).
-- The finger comes down on the key before it takes it along, and the plan includes the force to accelerate the key. With its hammer a key is heavier than a finger, and one that is hit in flight stops the finger. This also cured the wrong key in the fast leap.
+- The finger comes down on the key before it takes it along, and the plan includes the force to accelerate the key. With its hammer a key is heavier than a finger, and one that is hit in flight stops the finger.
 - Joint ranges hold while the hand is spread over its keys. In a hand whose thumb plays, the longer fingers reach further into the keys (`INTO_WITH_THUMB`, assumed).
 
 This shows that the model can play while it balances. It says nothing yet about good technique: which joints move is our choice (`FROM_THE_FINGER`, `FROM_THE_ARM`), the trunk only holds still, and holding idle fingers up costs effort that a pianist may not spend. Passing the thumb under has not been tried.
@@ -235,7 +242,7 @@ Performer(piano, piano.ready(), chord, 1.3, pedal=[Press(0.42, 0.95, move=0.12)]
 piano.pedal.events
 ```
 
-The triad is struck twice. The pedal passes the depth at which the dampers count as lifted at 0.435 s (wanted 0.420), after the first chord, and passes it again on its way up at 0.954 s (wanted 0.950), with the second one. No wrong key is struck. These are times of events, not sound: there are no strings, no dampers and no ringing in the model, so it cannot show whether the chords are heard as joined.
+The triad is struck twice. The pedal passes the depth at which the dampers count as lifted at 0.436 s (wanted 0.420), after the first chord, and passes it again on its way up at 0.957 s (wanted 0.950), with the second one. No wrong key is struck. These are times of events, not sound: there are no strings, no dampers and no ringing in the model, so it cannot show whether the chords are heard as joined.
 
 Depths and forces hold at the load point, `load_inset` behind the front end. The foot rests on the end itself, which moves further with less force; the plan converts both. The time at which the dampers come down again must lie within the simulated time; the foot may still be rising when the simulation ends. A press that ends later is refused, and so is a pedal that the foot cannot reach or would only meet beside its end.
 
@@ -248,7 +255,7 @@ Depths and forces hold at the load point, `load_inset` behind the front end. The
 
 The sources are a forum and a builder's web page, not a standard or a paper. Dampers are simply on or off; half pedal is not modelled, nor are sound, the soft pedal and the sostenuto pedal. The foot has no shoe, and since its contact shape is two rods with a gap, the end of the pedal is wider for the contact than it is drawn.
 
-Settling matters. Pulled back for ever to a computed posture that the bench does not quite allow, the model kept its hip flexors at 0.85 and spent almost three times the effort of sitting (5.0 instead of 1.8).
+Settling matters. Pulled back for ever to a computed posture that the bench does not quite allow, the model kept its hip flexors at 0.84 and spent almost three times the effort of sitting (4.9 instead of 1.8).
 
 With other jobs on the machine, set `OMP_NUM_THREADS=1`; the matrices are small and competing threads make it many times slower.
 

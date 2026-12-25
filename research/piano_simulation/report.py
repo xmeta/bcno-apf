@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from leap import START, played_well
+from leap import OVERLAP, START, played_well
 from repetition import TRIES
 from validate import REFERENCE
 
@@ -171,7 +171,11 @@ def leap_cell(rows):
         if found["effort"] is None:
             texts.append(f"out of reach ({found['reached']:.0%})")
         else:
-            texts.append(f"{found['effort']:.2f}" + ("" if found["feasible"] else f" (lacks {found['unmet_Nm']:.1f} N m)") + mark(r))
+            why = ""
+            if not found["feasible"]:
+                through = found["overlap_m"] > OVERLAP
+                why = f" (arm {1000 * found['overlap_m']:.0f} mm into the body)" if through else f" (lacks {found['unmet_Nm']:.1f} N m)"
+            texts.append(f"{found['effort']:.2f}" + why + mark(r))
     return " / ".join(dict.fromkeys(texts))
 
 

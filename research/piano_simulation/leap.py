@@ -33,12 +33,13 @@ WAYS = ("clamped", "held", "mobile")
 ARM = ("elbow_flexion", "elv_angle", "shoulder_elv", "shoulder_rot", "pro_sup")
 BUDGET, STEP = 120, 0.01
 UNMET, OVER = 1.0, 0.02                             # tolerances: N m, rad beyond a joint limit
+OVERLAP = 0.001                                     # m, how far two parts of the body may enter each other
 ROOT_N, ROOT_NM = 1.0, 1.0                          # what bench and floor may fail to carry: N, N m
 ONSET, SPEED_SHARE = 0.020, 0.2                     # a note is played well within these: s, share of SPEED
 
 
 REVISION = revision("body.py", "body_piano.py", "keys.py", "keyboard.py", "keyboard.json", "parameters.json", "control.py",
-                    "leap.py", budget=BUDGET)
+                    "model.py", "leap.py", budget=BUDGET)
 
 
 class Leap:
@@ -55,6 +56,12 @@ class Leap:
         joints = m.dof_jntid[b.free[6:]]
         self.positions, (self.low, self.high) = m.jnt_qposadr[joints], m.jnt_range[joints].T
         self.group = None
+
+    def overlap(self, data):
+        """How deep (m) the deepest contact between two parts of the body is."""
+        bodies = self.body.model.geom_bodyid[data.contact.geom]
+        own = (self.body.model.body_rootid[bodies] == self.body.model.body("Full Body").id).all(1)
+        return float(max(0.0, -data.contact.dist[own].min(initial=0.0)))
 
     def player(self, x, interval):
         """x: log2 weights of the arm joints, then trunk angles (rad) and their lead (0.1 s)."""
@@ -77,12 +84,13 @@ class Leap:
         angles = plan.path[:, self.positions]
         over = float(np.maximum(self.low - angles, angles - self.high).max())
         keep = ~self.trunk_rows if clamped else np.ones(len(b.free), bool)
-        activation, unmet, root, supports, com, start = [], [], [], [], [], None
-        for i in range(1, len(plan.times) - 1):
+        activation, unmet, root, supports, com, start, overlap = [], [], [], [], [], None, 0.0
+        for i in range(1, len(plan.times) - 1 - plan.lead):
             q = plan.path[i]
             d.qpos[:], d.qvel[:], d.ctrl[:] = q, b.tangent(q) @ plan.speed[i], 0
             b.look(q)
             A, need, weight = plan.equations(d, q, plan.speed[i], plan.acceleration[i], plan.push(i))
+            overlap = max(overlap, self.overlap(d))
             top = b.bounds(A[:, m.nu:], SUPPORT)
             if clamped:
                 A = A[:, :m.nu]
@@ -108,20 +116,22 @@ class Leap:
         force, moment = (float(v) for v in np.max(root, 0)) if root else (None, None)
         balanced = clamped or (force <= ROOT_N and moment <= ROOT_NM)
         return {
-            "effort": float(a.sum()), "unmet_Nm": max(unmet), "unmet_total": float(np.sum(unmet) * STEP), "over_rad": over,
+            "effort": float(a.sum()), "unmet_Nm": max(unmet), "unmet_total": float(np.sum(unmet) * STEP),
+            "over_rad": over, "overlap_m": overlap,
             "root_N": force, "root_Nm": moment,
             "effort_arms": float(a[:, self.group == "arms and hands"].sum()),
             "effort_trunk": float(a[:, self.group == "trunk and legs"].sum()),
             "com_travel_m": float(np.linalg.norm(np.ptp(np.array(com), 0))),
             "seat_N": np.ptp(np.array(supports)[:, 0]).item() if supports else None,
             "feet_N": np.ptp(np.array(supports)[:, 1]).item() if supports else None,
-            "feasible": max(unmet) <= UNMET and over <= OVER and balanced}
+            "feasible": max(unmet) <= UNMET and over <= OVER and overlap <= OVERLAP and balanced}
 
     def cost(self, x, clamped):
         r = self.judge(x, clamped)
         if r["effort"] is None:
             return 1e5 * (1 - r["reached"]) + 1e4, r
-        return r["effort"] + 50 * r["unmet_total"] + 1e3 * max(0.0, r["over_rad"] - OVER / 2), r
+        beyond = 1e3 * max(0.0, r["over_rad"] - OVER / 2) + 3e3 * max(0.0, r["overlap_m"] - OVERLAP / 2)
+        return r["effort"] + 50 * r["unmet_total"] + beyond, r
 
     def check(self, x):
         """Play the plan with the feedback controller; return the onsets."""

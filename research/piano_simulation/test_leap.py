@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from leap import FIRST, ROOT_N, ROOT_NM, START, Leap, played_well
+from leap import FIRST, OVERLAP, ROOT_N, ROOT_NM, START, Leap, played_well
 from leap_angles import angles, markers
 from runs import finished, revision
 
@@ -41,6 +41,14 @@ class LeapTest(unittest.TestCase):
         self.assertGreater(falling["root_N"], 100)          # most of the body's weight is missing
         self.assertGreater(falling["root_Nm"], ROOT_NM)
         self.assertTrue(leap.judge(still, clamped=True)["feasible"])        # held from outside, it needs neither
+
+    def test_arm_must_not_pass_through_the_body(self):
+        """Two octaves down, the right upper arm meets the ribs unless the trunk turns out of its way."""
+        leap = Leap(START - 24, 0.9)
+        still = np.zeros(5)
+        self.assertGreater(leap.judge(still)["overlap_m"], 5 * OVERLAP)
+        self.assertFalse(leap.judge(still)["feasible"])
+        self.assertEqual(leap.judge(np.append(still, [0, 0.12, 0.12, 0]))["overlap_m"], 0)
 
     def test_played_well(self):
         def record(*onsets):
