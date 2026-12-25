@@ -3895,11 +3895,19 @@ fn roll_chords(
                         .map(|pos| (pos as i64 * room as i64 / group.len() as i64) as i32)
                         .collect()
                 };
+                // The next later onset after each note, found in one pass
+                // from the end: every note but the last is let go there.
+                let mut next = vec![None; offsets.len()];
+                for pos in (0..offsets.len().saturating_sub(1)).rev() {
+                    next[pos] = if offsets[pos + 1] > offsets[pos] {
+                        Some(offsets[pos + 1])
+                    } else {
+                        next[pos + 1]
+                    };
+                }
                 for (pos, &i) in group.iter().enumerate() {
                     notes[i].on = on.checked_add(offsets[pos]).ok_or("曲が長すぎます")?;
-                    // Every note but the last is let go by the next onset.
-                    let next = offsets[pos + 1..].iter().find(|&&t| t > offsets[pos]);
-                    if let Some(&next) = next {
+                    if let Some(next) = next[pos] {
                         notes[i].off = notes[i].off.min(on + next);
                     }
                 }
@@ -4735,6 +4743,84 @@ fn a_roll_too_long_for_its_note_is_played_in_fewer_steps() {
     )
     .unwrap();
     assert!(!fits.contains("squeezed_rolls"), "{fits}");
+}
+
+/// Rolls one chord with `--repair-score`: the notes as (step, octave,
+/// duration), with the arpeggio mark on the first. Returns (pitch, onset,
+/// end) of each note as played, by pitch, and whether the roll was squeezed.
+#[cfg(test)]
+fn rolled(notes: &[(&str, i32, i32)], direction: &str) -> (Vec<(i32, i32, i32)>, bool) {
+    let body: String = notes
+        .iter()
+        .enumerate()
+        .map(|(i, (step, octave, duration))| {
+            let chord = if i > 0 { "<chord/>" } else { "" };
+            let mark = if i == 0 {
+                format!("<notations><arpeggiate{direction}/></notations>")
+            } else {
+                String::new()
+            };
+            format!("<note>{chord}<pitch><step>{step}</step><octave>{octave}</octave></pitch><duration>{duration}</duration>{mark}</note>")
+        })
+        .collect();
+    let xml = format!(
+        r#"<score-partwise><part><measure><attributes><divisions>8</divisions></attributes>{body}</measure></part></score-partwise>"#
+    );
+    let model = Model {
+        repair_score: true,
+        ..Default::default()
+    };
+    let out = joint_json(&xml, model, 16, false).unwrap();
+    let field = |row: &str, key: &str| -> i32 {
+        let v = row.split(key).nth(1).unwrap();
+        v[..v.find(|c: char| !c.is_ascii_digit()).unwrap()]
+            .parse()
+            .unwrap()
+    };
+    let mut rows: Vec<_> = out
+        .split(r#"{"xml_byte_offset":"#)
+        .skip(1)
+        .map(|row| {
+            (
+                field(row, r#""pitch":"#),
+                field(row, r#""physical_onset_tick":"#),
+                field(row, r#""physical_end_tick":"#),
+            )
+        })
+        .collect();
+    rows.sort();
+    (rows, out.contains(r#""squeezed_rolls":1"#))
+}
+
+#[test]
+fn a_squeezed_roll_follows_the_direction_and_the_shortest_note() {
+    // Rolled down in 2 ticks (the shortest note; the others last 8): the top
+    // two notes go at tick 0, the bottom one at tick 1.
+    let (rows, squeezed) = rolled(
+        &[("C", 4, 8), ("E", 4, 2), ("G", 4, 8)],
+        r#" direction="down""#,
+    );
+    assert!(squeezed);
+    assert_eq!(rows, [(60, 1, 8), (64, 0, 1), (67, 0, 1)]);
+}
+
+#[test]
+fn a_roll_with_one_tick_of_room_is_struck_at_once() {
+    let (rows, squeezed) = rolled(&[("C", 4, 1), ("E", 4, 1), ("G", 4, 1)], "");
+    assert!(squeezed);
+    assert_eq!(rows, [(60, 0, 1), (64, 0, 1), (67, 0, 1)]);
+}
+
+#[test]
+fn a_roll_squeezes_only_when_its_last_note_reaches_the_end() {
+    // One tick apart, three notes end their roll at tick 2: inside 3 ticks
+    // the steps stay; in 2 ticks the last would start at the end.
+    let (rows, squeezed) = rolled(&[("C", 4, 3), ("E", 4, 3), ("G", 4, 3)], "");
+    assert!(!squeezed);
+    assert_eq!(rows, [(60, 0, 1), (64, 1, 2), (67, 2, 3)]);
+    let (rows, squeezed) = rolled(&[("C", 4, 2), ("E", 4, 2), ("G", 4, 2)], "");
+    assert!(squeezed);
+    assert_eq!(rows, [(60, 0, 1), (64, 0, 1), (67, 1, 2)]);
 }
 
 #[test]
