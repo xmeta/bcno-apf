@@ -2258,6 +2258,23 @@ fn place_in(lists: &[&[Event<'_, '_>]], tick: i32) -> Option<String> {
     })
 }
 
+/// Distinct later onsets of finger overlaps, in order: where each one begins.
+fn overlap_ticks(overlaps: &[(i32, i32)]) -> Vec<i32> {
+    let mut ticks: Vec<i32> = overlaps.iter().map(|&(_, later)| later).collect();
+    ticks.sort_unstable();
+    ticks.dedup();
+    ticks
+}
+
+/// The note printed when the hands overlap by finger; `place` is empty for MIDI.
+fn overlap_notice(count: usize, place: &str) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "注意: 鍵の上下は正しいが、指で見ると左右の手が重なる組が{count}組あります{place}（JSON の finger_overlap_pairs）"
+        )
+    })
+}
+
 /// Puts the measure and notes in front of a joint (`--auto-hands`) failure.
 fn joint_located(hands: &[Vec<Event<'_, '_>>], error: bem::SolveError) -> String {
     let detail = &error.message;
@@ -2282,9 +2299,11 @@ struct MeasureIndex<'a, 'b> {
 }
 
 impl<'a, 'b> MeasureIndex<'a, 'b> {
-    fn new(events: &[Event<'a, 'b>]) -> Self {
-        let mut onsets: Vec<(i32, Node<'a, 'b>)> = events
+    /// Over one or several hands, as `place_in` looks across them.
+    fn of(lists: &[&[Event<'a, 'b>]]) -> Self {
+        let mut onsets: Vec<(i32, Node<'a, 'b>)> = lists
             .iter()
+            .flat_map(|events| events.iter())
             .filter_map(|e| {
                 let measure = e.xml.ancestors().find(|n| n.has_tag_name("measure"))?;
                 Some((e.note.on, measure))
@@ -2309,7 +2328,16 @@ fn measures(
     ranges: impl IntoIterator<Item = (i32, i32)>,
     limit: usize,
 ) -> String {
-    let index = MeasureIndex::new(events);
+    measures_in(&[events], ranges, limit)
+}
+
+/// Like `measures`, over several hands.
+fn measures_in(
+    lists: &[&[Event<'_, '_>]],
+    ranges: impl IntoIterator<Item = (i32, i32)>,
+    limit: usize,
+) -> String {
+    let index = MeasureIndex::of(lists);
     let mut seen = std::collections::HashSet::new();
     let mut found = Vec::new();
     for (from, to) in ranges {
@@ -4036,6 +4064,7 @@ fn joint_output(
         path,
         mut fields,
         details,
+        overlaps,
     } = solve_joint(
         played.as_deref().unwrap_or(&notes),
         &pins,
@@ -4076,9 +4105,23 @@ fn joint_output(
     if ties.notes > 0 {
         fields.push_str(&format!(r#","unended_ties":{}"#, ties.notes));
     }
-    for notice in [grace_notice(&skipped), unended_tie_notice(&ties)]
-        .into_iter()
-        .flatten()
+    let place = if overlaps.is_empty() {
+        String::new()
+    } else {
+        let lists: Vec<&[Event]> = hands.iter().map(Vec::as_slice).collect();
+        measures_in(
+            &lists,
+            overlap_ticks(&overlaps).into_iter().map(|t| (t, t)),
+            8,
+        )
+    };
+    for notice in [
+        grace_notice(&skipped),
+        unended_tie_notice(&ties),
+        overlap_notice(overlaps.len(), &place),
+    ]
+    .into_iter()
+    .flatten()
     {
         eprintln!("{notice}");
     }
@@ -4164,6 +4207,9 @@ struct JointPlan {
     path: Vec<(usize, usize)>,
     fields: String,
     details: CandidateDetails,
+    // Onsets (earlier, later attack) of left and right notes whose hands overlap
+    // by finger though their keys are in order (#313).
+    overlaps: Vec<(i32, i32)>,
 }
 
 #[derive(Default)]
@@ -4804,11 +4850,13 @@ fn solve_joint(
         ));
     }
     let cost = base + penalty;
+    let overlaps =
+        bem::joint::finger_overlaps(&physical, &path).ok_or("invalid joint diagnostic")?;
     if let Some(w) = diverse_beam {
         fields.push_str(&format!(r#""diverse_beam":{w},"#));
     }
     fields.push_str(&format!(
-        r#""schema":"joint-attack-v1","status":"feasible","beam":{},"attempted_beams":{:?},"reattack":{},"cost":{},"cross_weight":{},"base_bem_cost":{},"divisions":{},"default_bpm":120,"override_bpm":{},"tempo_changes":[{}],"weights":{:?},"physical_attacks":{},"inverted_key_pairs":{}"#,
+        r#""schema":"joint-attack-v1","status":"feasible","beam":{},"attempted_beams":{:?},"reattack":{},"cost":{},"cross_weight":{},"base_bem_cost":{},"divisions":{},"default_bpm":120,"override_bpm":{},"tempo_changes":[{}],"weights":{:?},"physical_attacks":{},"inverted_key_pairs":{},"finger_overlap_pairs":{},"finger_overlap_ticks":{:?}"#,
         width,
         attempts,
         reattack,
@@ -4828,6 +4876,8 @@ fn solve_joint(
         model.weights.unwrap_or(bem::DEFAULT),
         physical.len(),
         inversions,
+        overlaps.len(),
+        overlap_ticks(&overlaps),
     ));
     Ok(JointPlan {
         physical,
@@ -4835,6 +4885,7 @@ fn solve_joint(
         path,
         fields,
         details,
+        overlaps,
     })
 }
 #[test]
@@ -5304,6 +5355,15 @@ fn classic_beam_failure_is_not_definitive() {
 }
 
 #[test]
+fn overlap_notice_names_count_and_measures() {
+    assert_eq!(overlap_notice(0, "：小節 3"), None);
+    assert_eq!(
+        overlap_notice(2, "：小節 3, 5").as_deref(),
+        Some("注意: 鍵の上下は正しいが、指で見ると左右の手が重なる組が2組あります：小節 3, 5（JSON の finger_overlap_pairs）")
+    );
+    assert_eq!(overlap_ticks(&[(0, 4), (2, 4), (0, 2)]), [2, 4]);
+}
+#[test]
 fn relaxation_notice_lists_measures() {
     let events: Vec<Event> = Vec::new();
     assert_eq!(measures(&events, [(0, 4)], 10), "");
@@ -5427,7 +5487,7 @@ fn measure_index_matches_linear_lookup() {
     let doc = parse_xml(xml).unwrap();
     let mut clock = bem::Clock::default();
     let hands = extract(&doc, false, &mut clock, None).unwrap();
-    let index = MeasureIndex::new(&hands[0]);
+    let index = MeasureIndex::of(&[&hands[0]]);
     for tick in -1..10 {
         assert_eq!(
             index.at(tick),
@@ -5923,6 +5983,10 @@ fn exhausted_beam_retries_keeping_each_way_to_hold_the_keys() {
                 .collect::<Vec<_>>()
         );
         assert!(json.contains(r#""inverted_key_pairs":0,"#), "{json}");
+        assert!(
+            json.contains(r#""finger_overlap_pairs":0,"finger_overlap_ticks":[]"#),
+            "{json}"
+        );
     }
     // Beams of 1 and 128 find it as they are, so nothing is retried or reported.
     for width in [1, 128] {
