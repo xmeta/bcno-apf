@@ -166,7 +166,7 @@ bcno-apf input.mid output.json --auto-hands --beam 64 --cross-weight 20 --repair
 - JSONには divisions、楽譜のテンポ変更、既定と上書きのBPM、重み、物理的な打鍵数、各行の元の終了tickと物理的な終了tickを含みます。両手の幾何的な衝突は検査せず、人の運指との一致も保証しません。
 - MusicXML/MXLでも出力できます。譜表と声部はそのままで、指番号と独自の other-technical マーカー（`bcno-apf:hand=left/right`）を追加します。楽譜ソフトでのマーカーの表示は保証しません。再実行には元の楽譜を使ってください。BCNOの手のマーカーが既にある楽譜は、XML出力では拒否します。
 - JSONの診断値 `inverted_key_pairs` は、重なって押さえている音の組のうち、左手の鍵盤が右手の鍵盤より高いものを数えます（半開区間）。解剖学的な衝突の検出ではなく、`cross_weight` が0のときはコストにもなりません。
-- `--cross-weight N`（0〜1000の整数、既定20）でこの組を減点します。JSONのコストは `base_bem_cost + cross_weight * inverted_key_pairs` です。0にすると減点しませんが、曲全体で左右の手が入れ替わることがあります。既定の20は、人の運指つきの1曲と公開楽譜5曲で選んだ値です（[evaluation/cross_weight.md](evaluation/cross_weight.md)）。意図した手の交差も減点される場合があります。
+- `--cross-weight N`（0〜1000の整数、既定20）でこの組を減点します。JSONのコストは `base_bem_cost + cross_weight * inverted_key_pairs` です。0にすると減点しませんが、曲全体で左右の手が入れ替わることがあります。既定の20は、人の運指つきの1曲、公開楽譜8曲、合成楽譜100曲で確かめた値です（[evaluation/cross_weight.md](evaluation/cross_weight.md)）。書かれた手の交差も減点するので、交差を残したい音には上の `bcno-apf:hand-pin` で手を指定します。
 - ビーム探索の失敗は、BeamExhausted（tickと元のMIDI音高）、TransitionLimit、StateLimit、TraceLimit（tick）を区別して報告します。BeamExhausted は大域的に解がないことの証明ではありません。
 - `--adaptive-beam`（`--auto-hands` が必要で、`--beam` とは併用不可）は、BeamExhausted のときだけ幅16、32、64、128で試し直します。各試行は遷移500万回、合計2,000万回までで、資源の上限に達したらすぐ止めます。JSONには試した幅と成功した幅を記録します。厳密なソルバーではありません。
 - 探索の前に、同時打鍵だけで解けないものを見つけ、tickとMIDI音高を報告して拒否します。この事前検査を通ることは必要条件にすぎず、保持音や遷移は見ていません。適応的な試行は固定幅より試行ごとの上限が小さく、幅を広げても成功や品質が単調に良くなるとは限りません。遷移の上限はCPU時間やRSSの上限ではありません。
