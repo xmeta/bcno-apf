@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 import subprocess, tempfile, shutil, unittest, os
 ROOT=Path(__file__).resolve().parent
 class Launchers(unittest.TestCase):
@@ -11,6 +11,24 @@ class Launchers(unittest.TestCase):
             cmd=['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(base/'finger.ps1')]
             for args in ([],['input','output'],['input','output','--history-model','other']):
                 self.assertNotEqual(subprocess.run(cmd+args,cwd=tmp,capture_output=True).returncode,0)
+    def test_windows_forwarding(self):
+        if os.name != 'nt': self.skipTest('Windows only')
+        with tempfile.TemporaryDirectory(prefix='launcher test ') as tmp:
+            base=Path(tmp)/'package space'
+            base.mkdir()
+            shutil.copyfile(ROOT/'finger.ps1',base/'finger.ps1')
+            (base/'models').mkdir()
+            (base/'models/event.packed').touch()
+            src=Path(tmp)/'stub.rs'
+            src.write_text('fn main(){for a in std::env::args().skip(1){println!("{}",a);}std::process::exit(17);}')
+            subprocess.run(['rustc',str(src),'-o',str(base/'bcno-apf.exe')],check=True)
+            cmd=['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(base/'finger.ps1')]
+            result=subprocess.run(cmd+['input space','output space'],cwd=tmp,capture_output=True,text=True)
+            self.assertEqual(result.returncode,17)
+            self.assertEqual(result.stdout.splitlines(),['input space','output space','--history-model',str(base/'models/event.packed')])
+            result=subprocess.run(cmd+['input','output','--history-model','other'],cwd=tmp,capture_output=True)
+            self.assertNotEqual(result.returncode,17)
+            self.assertIn(b'Use bcno-apf.exe directly',result.stderr)
     def test_posix(self):
         if os.name=='nt': self.skipTest('POSIX only')
         with tempfile.TemporaryDirectory(prefix='launcher test ') as tmp:
