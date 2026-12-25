@@ -8,6 +8,9 @@ mod mxl;
 mod timeline_compare;
 
 type Result<T> = std::result::Result<T, String>;
+// --auto-hands cost of each inverted key pair when --cross-weight is not given.
+// At 0 both hands can swap over a whole piece; see evaluation/cross_weight.md.
+const DEFAULT_CROSS_WEIGHT: i64 = 20;
 const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts | --hand-model FILE] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps] [--strict | --relaxation-report FILE.json] [--history-model FILE]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} --context-model FILE [--left | --split-midi N | --two-parts] [--beam N] [--bpm N]
@@ -17,8 +20,8 @@ bcno-apf INPUT.{mid,midi} OUTPUT.json (--left | --split-midi N | --hand-model FI
 bcno-apf midi-timeline INPUT.mid OUTPUT.json [--repair-midi] [--tempo-map]
 bcno-apf compare-timeline INPUT.mid INPUT.{musicxml,mxl} (--left | --split-midi N)
   --repair-midi は同じ鍵の重なりや閉じていない音などを直し、直した件数を JSON の midi_repairs に書く。
-bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts | --repair-score] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000]
-bcno-apf INPUT.{mid,midi} OUTPUT.json --auto-hands [--repair-midi] [--release-on-block] [--allow-reattack] [--cross-weight 0..1000] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000]
+bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts | --repair-score] [--allow-reattack] [--cross-weight 0..1000 (既定20)] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000]
+bcno-apf INPUT.{mid,midi} OUTPUT.json --auto-hands [--repair-midi] [--release-on-block] [--allow-reattack] [--cross-weight 0..1000 (既定20)] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000]
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
 bcno-apf train-context OUTPUT.model [--budget TRANSITIONS] [--iterations COUNT] REF.xml [REF2.xml ...] [--next REF.xml ...]
@@ -392,7 +395,7 @@ pub fn run() -> Result<()> {
                 model,
                 width.unwrap_or(16),
                 reattack,
-                cross_weight.unwrap_or(0),
+                cross_weight.unwrap_or(DEFAULT_CROSS_WEIGHT),
                 adaptive,
             );
         }
@@ -410,7 +413,7 @@ pub fn run() -> Result<()> {
                 width.unwrap_or(16),
                 reattack,
                 true,
-                cross_weight.unwrap_or(0),
+                cross_weight.unwrap_or(DEFAULT_CROSS_WEIGHT),
                 adaptive,
             )?;
             return mxl::write(&args[1], &output);
@@ -421,7 +424,7 @@ pub fn run() -> Result<()> {
             width.unwrap_or(16),
             reattack,
             false,
-            cross_weight.unwrap_or(0),
+            cross_weight.unwrap_or(DEFAULT_CROSS_WEIGHT),
             adaptive,
         )?;
         let mut file = fs::File::create_new(&args[1]).map_err(|e| e.to_string())?;
