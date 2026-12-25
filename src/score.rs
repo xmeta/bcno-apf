@@ -713,6 +713,42 @@ struct Played<'a, 'b> {
     start: bool,
 }
 
+/// Where a note is, for error messages: `小節 3 の E4`, or the measure alone
+/// when the note has no spelling.
+fn note_place(note: Node) -> String {
+    let measure = note
+        .ancestors()
+        .find(|m| m.has_tag_name("measure"))
+        .map_or_else(|| "?".to_string(), measure_label);
+    match spelled(note) {
+        Some(name) => format!("小節 {measure} の {name}"),
+        None => format!("小節 {measure}"),
+    }
+}
+
+/// Why a tie stop at `on` with `fixed` cannot continue `before`, if it cannot:
+/// a gap or an overlap in time, or two different printed fingers.
+fn tie_mismatch(before: &Event, on: i32, fixed: Option<usize>) -> Option<String> {
+    let end = before.note.off;
+    if end < on {
+        Some(
+            "前の音が終わってから、タイの終わりの音が始まります。1パートの楽譜なら、--auto-hands --repair-score で2つの音として読めます"
+                .into(),
+        )
+    } else if end > on {
+        Some("前の音が鳴っている間に、タイの終わりの音が始まります".into())
+    } else {
+        match (before.fixed, fixed) {
+            (Some(a), Some(b)) if a != b => Some(format!(
+                "タイでつながる音に、違う指番号 {} と {} が書かれています",
+                a + 1,
+                b + 1
+            )),
+            _ => None,
+        }
+    }
+}
+
 /// Joins tied notes into one event per attack. Notes are taken in time
 /// order, the tie ends at each time before the attacks, so a tie may go on in
 /// a voice that the score writes later. The events keep the score order of
@@ -758,7 +794,9 @@ fn join_ties<'a, 'b>(
         }
         let mut continuation = None;
         if stop {
-            let open = ties.get_mut(&(hand, p)).ok_or("タイの開始音がありません")?;
+            let open = ties
+                .get_mut(&(hand, p))
+                .ok_or_else(|| format!("{}: タイの開始音がありません", note_place(n)))?;
             let at = tie_start_for(open, events, on, voice.as_deref());
             let (id, source, _) = open.remove(at);
             if open.is_empty() {
@@ -775,9 +813,11 @@ fn join_ties<'a, 'b>(
                         report.remove.push(mark.range());
                     }
                 }
-            } else if e.note.off != on || (fixed.is_some() && e.fixed.is_some() && fixed != e.fixed)
-            {
-                return Err("タイの時刻または指番号が一致しません".into());
+            } else if let Some(why) = tie_mismatch(e, on, fixed) {
+                return Err(format!(
+                    "{}: タイの時刻または指番号が一致しません（{why}）",
+                    note_place(n)
+                ));
             } else {
                 continuation = Some(id);
             }
@@ -809,7 +849,10 @@ fn join_ties<'a, 'b>(
                 // as an untied note.
                 let (old, source, _) = open[at];
                 if events[old].1.note.off > on {
-                    return Err("タイが重複しています".into());
+                    return Err(format!(
+                        "{}: タイが重複しています（同じ声部のタイの音が鳴っている間に、もう一度タイを始めています）",
+                        note_place(n)
+                    ));
                 }
                 open.remove(at);
                 events[old].1.unended_tie = Some(source);
@@ -3211,7 +3254,7 @@ mod tests {
             simple(&(grace("C", "<tie type=\"start\"/>") + &note("C", "<tie type=\"stop\"/>")));
         assert_eq!(
             annotate(&xml, false, None).unwrap_err(),
-            "タイの開始音がありません"
+            "小節 1 の C4: タイの開始音がありません"
         );
     }
     #[test]
@@ -3938,11 +3981,19 @@ fn roll_chords(
                         .map(|pos| (pos as i64 * room as i64 / group.len() as i64) as i32)
                         .collect()
                 };
+                // The next later onset after each note, found in one pass
+                // from the end: every note but the last is let go there.
+                let mut next = vec![None; offsets.len()];
+                for pos in (0..offsets.len().saturating_sub(1)).rev() {
+                    next[pos] = if offsets[pos + 1] > offsets[pos] {
+                        Some(offsets[pos + 1])
+                    } else {
+                        next[pos + 1]
+                    };
+                }
                 for (pos, &i) in group.iter().enumerate() {
                     notes[i].on = on.checked_add(offsets[pos]).ok_or("曲が長すぎます")?;
-                    // Every note but the last is let go by the next onset.
-                    let next = offsets[pos + 1..].iter().find(|&&t| t > offsets[pos]);
-                    if let Some(&next) = next {
+                    if let Some(next) = next[pos] {
                         notes[i].off = notes[i].off.min(on + next);
                     }
                 }
@@ -4778,6 +4829,84 @@ fn a_roll_too_long_for_its_note_is_played_in_fewer_steps() {
     )
     .unwrap();
     assert!(!fits.contains("squeezed_rolls"), "{fits}");
+}
+
+/// Rolls one chord with `--repair-score`: the notes as (step, octave,
+/// duration), with the arpeggio mark on the first. Returns (pitch, onset,
+/// end) of each note as played, by pitch, and whether the roll was squeezed.
+#[cfg(test)]
+fn rolled(notes: &[(&str, i32, i32)], direction: &str) -> (Vec<(i32, i32, i32)>, bool) {
+    let body: String = notes
+        .iter()
+        .enumerate()
+        .map(|(i, (step, octave, duration))| {
+            let chord = if i > 0 { "<chord/>" } else { "" };
+            let mark = if i == 0 {
+                format!("<notations><arpeggiate{direction}/></notations>")
+            } else {
+                String::new()
+            };
+            format!("<note>{chord}<pitch><step>{step}</step><octave>{octave}</octave></pitch><duration>{duration}</duration>{mark}</note>")
+        })
+        .collect();
+    let xml = format!(
+        r#"<score-partwise><part><measure><attributes><divisions>8</divisions></attributes>{body}</measure></part></score-partwise>"#
+    );
+    let model = Model {
+        repair_score: true,
+        ..Default::default()
+    };
+    let out = joint_json(&xml, model, 16, false).unwrap();
+    let field = |row: &str, key: &str| -> i32 {
+        let v = row.split(key).nth(1).unwrap();
+        v[..v.find(|c: char| !c.is_ascii_digit()).unwrap()]
+            .parse()
+            .unwrap()
+    };
+    let mut rows: Vec<_> = out
+        .split(r#"{"xml_byte_offset":"#)
+        .skip(1)
+        .map(|row| {
+            (
+                field(row, r#""pitch":"#),
+                field(row, r#""physical_onset_tick":"#),
+                field(row, r#""physical_end_tick":"#),
+            )
+        })
+        .collect();
+    rows.sort();
+    (rows, out.contains(r#""squeezed_rolls":1"#))
+}
+
+#[test]
+fn a_squeezed_roll_follows_the_direction_and_the_shortest_note() {
+    // Rolled down in 2 ticks (the shortest note; the others last 8): the top
+    // two notes go at tick 0, the bottom one at tick 1.
+    let (rows, squeezed) = rolled(
+        &[("C", 4, 8), ("E", 4, 2), ("G", 4, 8)],
+        r#" direction="down""#,
+    );
+    assert!(squeezed);
+    assert_eq!(rows, [(60, 1, 8), (64, 0, 1), (67, 0, 1)]);
+}
+
+#[test]
+fn a_roll_with_one_tick_of_room_is_struck_at_once() {
+    let (rows, squeezed) = rolled(&[("C", 4, 1), ("E", 4, 1), ("G", 4, 1)], "");
+    assert!(squeezed);
+    assert_eq!(rows, [(60, 0, 1), (64, 0, 1), (67, 0, 1)]);
+}
+
+#[test]
+fn a_roll_squeezes_only_when_its_last_note_reaches_the_end() {
+    // One tick apart, three notes end their roll at tick 2: inside 3 ticks
+    // the steps stay; in 2 ticks the last would start at the end.
+    let (rows, squeezed) = rolled(&[("C", 4, 3), ("E", 4, 3), ("G", 4, 3)], "");
+    assert!(!squeezed);
+    assert_eq!(rows, [(60, 0, 1), (64, 1, 2), (67, 2, 3)]);
+    let (rows, squeezed) = rolled(&[("C", 4, 2), ("E", 4, 2), ("G", 4, 2)], "");
+    assert!(squeezed);
+    assert_eq!(rows, [(60, 0, 1), (64, 0, 1), (67, 1, 2)]);
 }
 
 #[test]

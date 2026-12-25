@@ -140,8 +140,9 @@ fn a_second_tie_over_a_sounding_note_is_still_an_error() {
     fs::write(&input, score(&[m, second])).unwrap();
     let r = bcno(&input, &root.join("out.json"), &["--auto-hands"]);
     assert!(!r.status.success());
+    let expected = "小節 1 の E4: タイが重複しています（同じ声部のタイの音が鳴っている間に、もう一度タイを始めています）";
     assert!(
-        String::from_utf8_lossy(&r.stderr).contains("タイが重複しています"),
+        String::from_utf8_lossy(&r.stderr).contains(expected),
         "{}",
         String::from_utf8_lossy(&r.stderr)
     );
@@ -215,13 +216,76 @@ fn a_tie_stop_after_a_gap_or_inside_the_note_is_an_error() {
     let inside = note("E", 4, 2, 1, "start", false)
         + "<backup><duration>1</duration></backup>"
         + &note("E", 4, 3, 2, "stop", false);
-    for m in [gap, inside] {
-        let error = fails(&score(&[m]), &["--auto-hands"]);
-        assert!(
-            error.contains("タイの時刻または指番号が一致しません"),
-            "{error}"
-        );
+    let why = [
+        "前の音が終わってから、タイの終わりの音が始まります。1パートの楽譜なら、--auto-hands --repair-score で2つの音として読めます",
+        "前の音が鳴っている間に、タイの終わりの音が始まります",
+    ];
+    for (m, why) in [gap, inside].into_iter().zip(why) {
+        // Both hand modes stop with the place and the reason.
+        for extra in [&[][..], &["--auto-hands"][..]] {
+            let error = fails(&score(std::slice::from_ref(&m)), extra);
+            let expected = format!("小節 1 の E4: タイの時刻または指番号が一致しません（{why}）");
+            assert!(error.contains(&expected), "{error}");
+        }
     }
+}
+
+#[test]
+fn a_tie_with_two_printed_fingers_names_both() {
+    let fingered = |step: &str, tie: &str, finger: i32| {
+        note(step, 4, 2, 1, tie, false).replace(
+            "<voice>",
+            &format!("<notations><technical><fingering>{finger}</fingering></technical></notations><voice>"),
+        )
+    };
+    let first = note("C", 4, 2, 1, "", false) + &fingered("E", "start", 2);
+    let second = fingered("E", "stop", 3) + &note("C", 4, 2, 1, "", false);
+    let error = fails(&score(&[first, second]), &["--auto-hands"]);
+    let expected = "小節 2 の E4: タイの時刻または指番号が一致しません（タイでつながる音に、違う指番号 2 と 3 が書かれています）";
+    assert!(error.contains(expected), "{error}");
+}
+
+#[test]
+fn tie_errors_spell_accidentals_and_tell_repeated_measures_apart() {
+    // A stop on C#4 with no start, in the second of two measures numbered 1.
+    let sharp = note("C", 4, 2, 1, "stop", false)
+        .replace("<step>C</step>", "<step>C</step><alter>1</alter>");
+    let first = note("C", 4, 4, 1, "", false);
+    let second = note("C", 4, 2, 1, "", false) + &sharp;
+    let xml = score(&[first, second]).replace(r#"<measure number="2">"#, r#"<measure number="1">"#);
+    let error = fails(&xml, &["--auto-hands"]);
+    assert!(
+        error.contains("小節 1（2番目の小節） の C#4: タイの開始音がありません"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_tie_with_two_printed_fingers_stops_with_fixed_hands_too() {
+    let fingered = |tie: &str, finger: i32| {
+        note("E", 4, 2, 1, tie, false).replace(
+            "<voice>",
+            &format!("<notations><technical><fingering>{finger}</fingering></technical></notations><voice>"),
+        )
+    };
+    let first = note("C", 4, 2, 1, "", false) + &fingered("start", 2);
+    let second = fingered("stop", 3) + &note("C", 4, 2, 1, "", false);
+    let error = fails(&score(&[first, second]), &[]);
+    let expected = "小節 2 の E4: タイの時刻または指番号が一致しません（タイでつながる音に、違う指番号 2 と 3 が書かれています）";
+    assert!(error.contains(expected), "{error}");
+}
+
+#[test]
+fn a_tie_stop_without_a_start_names_its_place() {
+    let m = note("C", 4, 2, 1, "", false) + &note("F", 4, 2, 1, "stop", false);
+    let error = fails(
+        &score(&[note("C", 4, 4, 1, "", false), m]),
+        &["--auto-hands"],
+    );
+    assert!(
+        error.contains("小節 2 の F4: タイの開始音がありません"),
+        "{error}"
+    );
 }
 
 /// Written end tick of the row whose note starts at `offset` in the score
@@ -302,7 +366,8 @@ fn repair_score_splits_a_tie_with_a_gap_but_not_one_over_a_sounding_note() {
         + &note("E", 4, 3, 2, "stop", false);
     let error = fails(&score(&[inside]), &["--auto-hands", "--repair-score"]);
     assert!(
-        error.contains("タイの時刻または指番号が一致しません"),
+        error
+            .contains("小節 1 の E4: タイの時刻または指番号が一致しません（前の音が鳴っている間に"),
         "{error}"
     );
 }

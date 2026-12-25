@@ -18,6 +18,13 @@ def main():
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.on("response", lambda r: errors.append(f"{r.status} {r.url}") if r.status >= 400 else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            assert page.locator("h1").inner_text() == "ピアノ自動運指生成"
+            assert page.locator("#run").inner_text() == "運指を生成"
+            page.locator("#run").click()
+            assert page.locator("#status").inner_text() == "4 MiB以下の空でないファイルを選択してください"
+            assert page.locator('label[for="file"]').inner_text() == "楽譜ファイル（最大4 MiB）"
+            assert "??" not in page.locator("body").inner_text()
             page.goto(f"http://127.0.0.1:{server.server_port}/ivory/")
             page.wait_for_function("!!window.ivory", timeout=120000)
             for mode in ("0", "1"):
