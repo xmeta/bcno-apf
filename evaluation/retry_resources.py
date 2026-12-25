@@ -23,7 +23,10 @@ same binary, and the first runs of the two binaries with each other.
 
 It runs on Linux only (elsewhere `ru_maxrss` is not in KiB). Before any run it
 checks that both binaries are executable files, given by any path, and that every
-score of `--scores` has its ROSTER SHA-256. A run still going after `--timeout`
+score of `--scores` has its ROSTER SHA-256, that every input file exists and that
+there is at least one case. It takes the SHA-256 of the binaries and of every input
+before the first run and checks them again after the last; the record gives the
+hashes taken before. `--timeout` must be a positive number. A run still going after `--timeout`
 seconds (600) is killed and ends the measurement, as does a run the helper could
 not start, so that neither counts as a binary's failure.
 
@@ -36,6 +39,7 @@ import argparse
 import hashlib
 import io
 import json
+import math
 import os
 import platform
 import signal
@@ -261,23 +265,48 @@ def check_scores(score_dir):
             raise Stop(f"{path}: missing or not the file that `corpus` writes")
 
 
+def fingerprints(paths):
+    """SHA-256 of each file, to check that none changes during the measurement."""
+    return {path: digest(path) for path in paths}
+
+
+def check_unchanged(before):
+    for path, expected in before.items():
+        if not Path(path).is_file() or digest(path) != expected:
+            raise Stop(f"{path}: changed during the measurement")
+
+
 def measure(before, after, out, score_dir, synthetic_dir, private, repeat, timeout=None):
     if sys.platform != "linux":
         raise Stop("ru_maxrss is in KiB only on Linux; this measurement runs there only")
+    if timeout is not None and not (math.isfinite(timeout) and timeout > 0):
+        raise Stop(f"--timeout must be a positive number of seconds, not {timeout}")
     before, after = executable(before), executable(after)
     if score_dir:
         check_scores(score_dir)
+    if synthetic_dir and not any(Path(synthetic_dir).glob("*.musicxml")):
+        raise Stop(f"{synthetic_dir}: no MusicXML files")
+    runs = cases(score_dir, synthetic_dir, private)
+    if not runs:
+        raise Stop("no cases: give --scores, --synthetic or --private")
+    for path, _, _ in runs:
+        if not Path(path).is_file():
+            raise Stop(f"{path}: no such input file")
+    # Taken before any run and checked again after the last, so that the
+    # record describes the files that were actually run.
+    files = fingerprints(sorted({before, after, *(path for path, _, _ in runs)}))
     rows = []
     with tempfile.TemporaryDirectory() as tmp:
         helper = build_helper(tmp)
         floor = once(helper, "/bin/true", "-", "")[2] if Path("/bin/true").exists() else None
-        for path, options, public in cases(score_dir, synthetic_dir, private):
+        for path, options, public in runs:
             rows.append(measure_case(helper, before, after, path, options, repeat, timeout))
             if public:
-                rows[-1]["sha256"] = digest(path)
+                rows[-1]["sha256"] = files[path]
+    check_unchanged(files)
     record = dict(machine=machine(), repeat=repeat, timeout_s=timeout, rss_unit="KiB (ru_maxrss on Linux)",
                   rss_floor_kib=floor,
-                  before=digest(before), after=digest(after), cases=rows)
+                  before=files[before], after=files[after], cases=rows)
     # One case per line, so that a new measurement shows as a readable diff.
     head = json.dumps({k: v for k, v in record.items() if k != "cases"}, ensure_ascii=False)
     lines = ",\n".join(json.dumps(row, ensure_ascii=False) for row in rows)

@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,7 +36,7 @@ if [ "{name}" = after ]; then printf 'b' > "$2"; else printf 'a' > "$2"; fi
 """
 
 
-@unittest.skipUnless(os.name == "posix" and shutil.which("cc"), "needs a POSIX shell and cc")
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("cc"), "needs Linux and cc")
 class Measure(unittest.TestCase):
     def test_alternates_the_order_and_compares_the_output(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -65,7 +66,7 @@ class Measure(unittest.TestCase):
         self.assertGreaterEqual(seconds, 0)
 
 
-@unittest.skipUnless(os.name == "posix" and shutil.which("cc"), "needs a POSIX shell and cc")
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("cc"), "needs Linux and cc")
 class Stops(unittest.TestCase):
     def fake(self, tmp, body):
         path = Path(tmp, "fake")
@@ -94,20 +95,57 @@ class Stops(unittest.TestCase):
             quick = self.fake(tmp, "true")
             missing = str(Path(tmp, "missing"))
             out = str(Path(tmp, "out.json"))
+            data = str(Path(tmp, "x"))
+            Path(data).write_text("")
             with self.assertRaises(retry_resources.Stop):
-                retry_resources.measure(missing, quick, out, None, None, [], 1)
+                retry_resources.measure(missing, quick, out, None, None, [data + "::"], 1)
             # A relative path is found from the current directory.
+            cwd = os.getcwd()
             os.chdir(tmp)
             try:
-                retry_resources.measure("fake", "./fake", out, None, None, [str(Path(tmp, "x")) + "::"], 1)
+                retry_resources.measure("fake", "./fake", out, None, None, [data + "::"], 1)
             finally:
-                os.chdir(Path(__file__).resolve().parent)
-            self.assertEqual(json.loads(Path(out).read_text())["cases"][0]["input"], "x")
+                os.chdir(cwd)
+            record = json.loads(Path(out).read_text())
+            self.assertEqual(record["cases"][0]["input"], "x")
+            self.assertEqual(record["before"], record["after"])
             # The scores must be the files that `corpus` writes.
             with self.assertRaises(retry_resources.Stop) as stop:
                 retry_resources.measure(quick, quick, out, tmp, None, [], 1)
         self.assertIn("not the file", str(stop.exception))
 
+    def test_inputs_and_timeout_are_checked_first(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            quick = self.fake(tmp, "true")
+            out = str(Path(tmp, "out.json"))
+            data = str(Path(tmp, "x"))
+            Path(data).write_text("")
+            for private, timeout, words in (([str(Path(tmp, "gone")) + "::"], 10, "no such input"),
+                                            ([], 10, "no cases"),
+                                            ([data + "::"], 0, "positive"),
+                                            ([data + "::"], -1, "positive"),
+                                            ([data + "::"], float("nan"), "positive"),
+                                            ([data + "::"], float("inf"), "positive")):
+                with self.assertRaises(retry_resources.Stop) as stop:
+                    retry_resources.measure(quick, quick, out, None, None, private, 1, timeout)
+                self.assertIn(words, str(stop.exception))
+            empty = Path(tmp, "synthetic")
+            empty.mkdir()
+            with self.assertRaises(retry_resources.Stop):
+                retry_resources.measure(quick, quick, out, None, str(empty), [], 1)
+            self.assertFalse(Path(out).exists())
+
+    def test_a_file_that_changes_during_the_measurement_is_caught(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "x")
+            path.write_text("a")
+            files = retry_resources.fingerprints([str(path)])
+            retry_resources.check_unchanged(files)
+            path.write_text("b")
+            with self.assertRaises(retry_resources.Stop):
+                retry_resources.check_unchanged(files)
+
+    @unittest.skipUnless(sys.platform == "linux", "checks the Linux path by pretending to be elsewhere")
     def test_runs_on_linux_only(self):
         with mock.patch.object(retry_resources.sys, "platform", "darwin"):
             with self.assertRaises(retry_resources.Stop):
