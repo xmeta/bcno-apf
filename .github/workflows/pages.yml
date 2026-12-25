@@ -1,0 +1,44 @@
+name: Browser application
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: cargo build --release --locked --target wasm32-unknown-unknown
+      - name: Fetch published checkpoint
+        run: curl --fail --location --retry 3 https://github.com/xmeta/bcno-apf/releases/download/v0.2.0-event-preview/bcno-apf-windows-x64.zip -o release.zip
+      - run: python3 web/stage.py release.zip target/wasm32-unknown-unknown/release/bcno-apf.wasm site
+      - run: node web/smoke.mjs site/event.packed
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          path: site
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
