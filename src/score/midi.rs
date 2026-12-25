@@ -470,7 +470,8 @@ pub(super) fn run(
             .collect::<Vec<_>>();
         rows.sort();
         let text = format!(
-            r#"{{"ppqn":{},{}"notes":[{}]}}"#,
+            r#"{{{}"ppqn":{},{}"notes":[{}]}}"#,
+            span_model_field(),
             clock.divisions,
             if model.repair_midi {
                 format!(r#""midi_repairs":{},"#, repairs.json())
@@ -545,7 +546,8 @@ pub(super) fn run(
     let mut file = fs::File::create_new(output).map_err(|e| e.to_string())?;
     writeln!(
         file,
-        r#"{{"ppqn":{},{}{}"notes":[{}]}}"#,
+        r#"{{{}"ppqn":{},{}{}"notes":[{}]}}"#,
+        span_model_field(),
         clock.divisions,
         if model.repair_midi {
             format!(r#""midi_repairs":{},"#, repairs.json())

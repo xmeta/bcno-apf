@@ -397,7 +397,7 @@ pub fn run() -> Result<()> {
     {
         return Err("--span-model の balliauw-* は、半音の表で作った --classic、--context-model、--weights、--repair-learned-hands と併用できません".into());
     }
-    bem::set_span_model(span_model);
+    bem::init_span_model(span_model)?;
     if model.context_model.is_some() {
         if model.classic {
             return Err("--context-model cannot be combined with --classic".into());
@@ -1694,6 +1694,17 @@ fn simultaneous_same_key_normalization() {
 // Starts the XML comment that lists broken limits inside a MusicXML output.
 const RELAXATION_MARK: &str = "bcno-apf-relaxation-v1";
 
+/// `"span_model":"balliauw-small",` for a table other than the default, which
+/// outputs leave unnamed as before.
+fn span_model_field() -> String {
+    let model = bem::span_model();
+    if model == bem::SpanModel::default() {
+        String::new()
+    } else {
+        format!(r#""span_model":"{}","#, model.name())
+    }
+}
+
 /// The JSON field for how far a grip goes past the practical span, named by
 /// the unit of the span table in use.
 fn excess_field() -> &'static str {
@@ -1885,7 +1896,8 @@ impl RelaxationReport {
 
     fn fields(&self) -> String {
         format!(
-            r#""ticks_per_quarter":{},"released":[{}],"stretched":[{}]"#,
+            r#"{}"ticks_per_quarter":{},"released":[{}],"stretched":[{}]"#,
+            span_model_field(),
             self.divisions,
             self.released.join(","),
             self.stretched.join(",")
@@ -4712,6 +4724,7 @@ fn solve_joint(
     if let Some(w) = diverse_beam {
         fields.push_str(&format!(r#""diverse_beam":{w},"#));
     }
+    fields.push_str(&span_model_field());
     fields.push_str(&format!(
         r#""schema":"joint-attack-v1","status":"feasible","beam":{},"attempted_beams":{:?},"reattack":{},"cost":{},"cross_weight":{},"base_bem_cost":{},"divisions":{},"default_bpm":120,"override_bpm":{},"tempo_changes":[{}],"weights":{:?},"physical_attacks":{},"inverted_key_pairs":{}"#,
         width,

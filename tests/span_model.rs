@@ -110,6 +110,10 @@ fn both_hands_together_keep_the_grip_within_the_small_hand() {
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
     let json = fs::read_to_string(&out).unwrap();
     fs::remove_dir_all(&root).unwrap();
+    assert!(
+        json.contains(r#""span_model":"balliauw-small","schema":"joint-attack-v1""#),
+        "{json}"
+    );
     let hand = |pitch: i32| {
         let row = json.split(&format!(r#""pitch":{pitch},"#)).nth(1).unwrap();
         let hand = row.split(r#""hand":""#).nth(1).unwrap();
@@ -135,4 +139,67 @@ fn unknown_tables_and_semitone_models_are_refused() {
     // too wide for --classic, which never relaxes, but the flag is accepted).
     let r = run_with(&["--span-model", "parncutt", "--classic"]);
     assert!(!r.stderr.contains("--span-model"), "{}", r.stderr);
+}
+
+// The same grip as MIDI: C3, C4 and D#5 struck together for a quarter note.
+fn wide_midi() -> Vec<u8> {
+    let mut track = vec![];
+    for p in [48u8, 60, 75] {
+        track.extend([0, 0x90, p, 64]);
+    }
+    track.extend([0x83, 0x60, 0x80, 48, 0, 0, 0x80, 60, 0, 0, 0x80, 75, 0]);
+    track.extend([0, 0xff, 0x2f, 0]);
+    let mut file = b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x01\xe0MTrk".to_vec();
+    file.extend((track.len() as u32).to_be_bytes());
+    file.extend(track);
+    file
+}
+
+/// Runs `args` on the MIDI grip; returns success, stderr and the JSON.
+fn run_midi(args: &[&str]) -> (bool, String, String) {
+    let root = temp_root();
+    let input = root.join("in.mid");
+    fs::write(&input, wide_midi()).unwrap();
+    let out = root.join("out.json");
+    let r = Command::new(env!("CARGO_BIN_EXE_bcno-apf"))
+        .arg(&input)
+        .arg(&out)
+        .args(args)
+        .output()
+        .unwrap();
+    let json = fs::read_to_string(&out).unwrap_or_default();
+    fs::remove_dir_all(&root).unwrap();
+    (
+        r.status.success(),
+        String::from_utf8_lossy(&r.stderr).into_owned(),
+        json,
+    )
+}
+
+#[test]
+fn outputs_name_a_table_other_than_the_default() {
+    let named = r#""span_model":"balliauw-small""#;
+    // The relaxation report, and the record at the head of the written score.
+    let r = run(&["--span-model", "balliauw-small"]);
+    assert!(r.report.contains(named), "{}", r.report);
+    assert!(!run(&[]).report.contains("span_model"));
+    // MIDI with the hands split at a key: the JSON and its relaxation record.
+    let (ok, stderr, json) = run_midi(&["--split-midi", "55", "--span-model", "balliauw-small"]);
+    assert!(ok, "{stderr}");
+    assert!(json.starts_with(&format!("{{{named},")), "{json}");
+    assert!(json.contains(r#""excess_keys":3"#), "{json}");
+    let (ok, stderr, json) = run_midi(&["--split-midi", "55"]);
+    assert!(ok, "{stderr}");
+    assert!(!json.contains("span_model"), "{json}");
+    assert!(
+        json.contains(r#""excess_semitones""#) || !json.contains("excess"),
+        "{json}"
+    );
+    // Both hands together, from MIDI and from the score.
+    let (ok, stderr, json) = run_midi(&["--auto-hands", "--span-model", "balliauw-small"]);
+    assert!(ok, "{stderr}");
+    assert!(json.contains(named), "{json}");
+    let (ok, stderr, json) = run_midi(&["--auto-hands"]);
+    assert!(ok, "{stderr}");
+    assert!(!json.contains("span_model"), "{json}");
 }

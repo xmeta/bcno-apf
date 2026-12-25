@@ -34,7 +34,9 @@ const SPANS: [[i32; 6]; 10] = [
     [1, 1, 3, 4, 5, 7],
     [1, 1, 1, 2, 3, 5],
 ];
-// Balliauw, Herremans, Palhazi Cuervo and Sörensen (2017), tables 1, 9 and 10:
+// Balliauw, Herremans, Palhazi Cuervo and Sörensen (2017), "A variable
+// neighborhood search algorithm to generate piano fingerings for polyphonic
+// sheet music", ITOR, doi:10.1111/itor.12211, tables 1, 9 and 10:
 // the same rows and columns in 14-key units of x(p), for a large, medium and
 // small right hand. As in SPANS, the negative minima of thumb pairs are raised
 // to 1, because a grip never crosses fingers inside one attack.
@@ -126,23 +128,40 @@ impl SpanModel {
             to - from
         }
     }
+
+    /// The name `--span-model` takes for this table.
+    pub fn name(self) -> &'static str {
+        Self::NAMES
+            .iter()
+            .find_map(|&(n, m)| (m == self).then_some(n))
+            .expect("every model is named")
+    }
 }
 
-// The model of the whole process. It is set once, before any solving, by the
-// command line; everything else reads the default.
-static SPAN_MODEL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+// The table of the whole process. It is chosen at most once: the first read
+// fixes the default, and a later choice of another table is refused, so every
+// distance and limit of every solve in the process comes from one table.
+static SPAN_MODEL: std::sync::OnceLock<SpanModel> = std::sync::OnceLock::new();
 
-/// Choose the span table for every later solve in this process.
-pub fn set_span_model(model: SpanModel) {
-    let i = SpanModel::NAMES
-        .iter()
-        .position(|&(_, m)| m == model)
-        .expect("every model is named");
-    SPAN_MODEL.store(i as u8, std::sync::atomic::Ordering::Relaxed);
+/// Choose the span table for the whole process, before any solve. Choosing the
+/// table already in use is a no-op; choosing another one after the first
+/// choice or the first solve is an error.
+pub(crate) fn init_span_model(model: SpanModel) -> Result<(), String> {
+    let chosen = *SPAN_MODEL.get_or_init(|| model);
+    if chosen == model {
+        Ok(())
+    } else {
+        Err(format!(
+            "指の開きの表は {} に決まっているので、{} には変えられません",
+            chosen.name(),
+            model.name()
+        ))
+    }
 }
 
-pub fn span_model() -> SpanModel {
-    SpanModel::NAMES[SPAN_MODEL.load(std::sync::atomic::Ordering::Relaxed) as usize].1
+/// The span table of this process; the default once anything has read it.
+pub(crate) fn span_model() -> SpanModel {
+    *SPAN_MODEL.get_or_init(SpanModel::default)
 }
 
 // Distance from one held pitch to another in the current model's unit.
@@ -1729,6 +1748,29 @@ mod tests {
                 assert_eq!(span_in(model, i, j, row[5] + 1), None);
                 assert_eq!(open_span_in(model, i, j, row[5] + 3).1, 3);
             }
+        }
+    }
+
+    #[test]
+    fn the_span_table_is_chosen_once_per_process() {
+        // Other tests read the table, which fixes the default; nothing in the
+        // tests chooses another, so the default stays whatever runs first.
+        assert_eq!(init_span_model(SpanModel::Parncutt), Ok(()));
+        assert_eq!(span_model(), SpanModel::Parncutt);
+        for (_, other) in &SpanModel::NAMES[1..] {
+            assert!(init_span_model(*other).is_err());
+        }
+        assert_eq!(span_model(), SpanModel::Parncutt);
+        // Threads all see the one table.
+        let seen: Vec<_> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..4)
+                .map(|_| s.spawn(|| (span_model(), init_span_model(SpanModel::BalliauwSmall))))
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for (model, refused) in seen {
+            assert_eq!(model, SpanModel::Parncutt);
+            assert!(refused.is_err());
         }
     }
 
