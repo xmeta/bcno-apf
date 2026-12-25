@@ -34,6 +34,141 @@ const SPANS: [[i32; 6]; 10] = [
     [1, 1, 3, 4, 5, 7],
     [1, 1, 1, 2, 3, 5],
 ];
+// Balliauw, Herremans, Palhazi Cuervo and Sörensen (2017), "A variable
+// neighborhood search algorithm to generate piano fingerings for polyphonic
+// sheet music", ITOR, doi:10.1111/itor.12211, tables 1, 9 and 10:
+// the same rows and columns in 14-key units of x(p), for a large, medium and
+// small right hand. As in SPANS, the negative minima of thumb pairs are raised
+// to 1, because a grip never crosses fingers inside one attack.
+const BALLIAUW_LARGE: [[i32; 6]; 10] = [
+    [1, 1, 1, 6, 9, 11],
+    [1, 1, 3, 9, 13, 15],
+    [1, 1, 5, 11, 14, 16],
+    [1, 1, 7, 12, 16, 18],
+    [1, 1, 1, 2, 5, 7],
+    [1, 1, 3, 4, 6, 8],
+    [2, 2, 5, 6, 10, 12],
+    [1, 1, 1, 2, 2, 4],
+    [1, 1, 3, 4, 6, 8],
+    [1, 1, 1, 2, 4, 6],
+];
+const BALLIAUW_MEDIUM: [[i32; 6]; 10] = [
+    [1, 1, 1, 5, 8, 10],
+    [1, 1, 3, 9, 12, 14],
+    [1, 1, 5, 11, 13, 15],
+    [1, 1, 7, 12, 14, 16],
+    [1, 1, 1, 2, 5, 7],
+    [1, 1, 3, 4, 6, 8],
+    [2, 2, 5, 6, 10, 12],
+    [1, 1, 1, 2, 2, 4],
+    [1, 1, 3, 4, 6, 8],
+    [1, 1, 1, 2, 4, 6],
+];
+const BALLIAUW_SMALL: [[i32; 6]; 10] = [
+    [1, 1, 1, 3, 8, 10],
+    [1, 1, 3, 6, 10, 12],
+    [1, 1, 5, 8, 11, 13],
+    [1, 1, 7, 10, 12, 14],
+    [1, 1, 1, 2, 4, 6],
+    [1, 1, 3, 4, 6, 8],
+    [2, 2, 5, 6, 8, 10],
+    [1, 1, 1, 2, 2, 4],
+    [1, 1, 3, 4, 6, 8],
+    [1, 1, 1, 2, 4, 6],
+];
+
+/// Which table limits the span between two fingers of one hand, and in which
+/// unit distances are measured.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpanModel {
+    /// Parncutt et al. (1997), in semitones. The default.
+    #[default]
+    Parncutt,
+    /// Balliauw et al. (2017), in 14-key units, for a large right hand.
+    BalliauwLarge,
+    /// Balliauw et al. (2017), in 14-key units, for a medium right hand.
+    BalliauwMedium,
+    /// Balliauw et al. (2017), in 14-key units, for a small right hand.
+    BalliauwSmall,
+}
+
+impl SpanModel {
+    pub const NAMES: [(&'static str, SpanModel); 4] = [
+        ("parncutt", SpanModel::Parncutt),
+        ("balliauw-large", SpanModel::BalliauwLarge),
+        ("balliauw-medium", SpanModel::BalliauwMedium),
+        ("balliauw-small", SpanModel::BalliauwSmall),
+    ];
+
+    pub fn parse(name: &str) -> Option<SpanModel> {
+        Self::NAMES
+            .iter()
+            .find_map(|&(n, m)| (n == name).then_some(m))
+    }
+
+    /// The unit of span distances and of their excess in relaxation reports.
+    pub fn in_keys(self) -> bool {
+        self != SpanModel::Parncutt
+    }
+
+    fn table(self) -> &'static [[i32; 6]; 10] {
+        match self {
+            SpanModel::Parncutt => &SPANS,
+            SpanModel::BalliauwLarge => &BALLIAUW_LARGE,
+            SpanModel::BalliauwMedium => &BALLIAUW_MEDIUM,
+            SpanModel::BalliauwSmall => &BALLIAUW_SMALL,
+        }
+    }
+
+    // Signed distance from one pitch to another in this model's unit.
+    fn gap(self, from: i32, to: i32) -> i32 {
+        if self.in_keys() {
+            x(to) - x(from)
+        } else {
+            to - from
+        }
+    }
+
+    /// The name `--span-model` takes for this table.
+    pub fn name(self) -> &'static str {
+        Self::NAMES
+            .iter()
+            .find_map(|&(n, m)| (m == self).then_some(n))
+            .expect("every model is named")
+    }
+}
+
+// The table of the whole process. It is chosen at most once: the first read
+// fixes the default, and a later choice of another table is refused, so every
+// distance and limit of every solve in the process comes from one table.
+static SPAN_MODEL: std::sync::OnceLock<SpanModel> = std::sync::OnceLock::new();
+
+/// Choose the span table for the whole process, before any solve. Choosing the
+/// table already in use is a no-op; choosing another one after the first
+/// choice or the first solve is an error.
+pub(crate) fn init_span_model(model: SpanModel) -> Result<(), String> {
+    let chosen = *SPAN_MODEL.get_or_init(|| model);
+    if chosen == model {
+        Ok(())
+    } else {
+        Err(format!(
+            "指の開きの表は {} に決まっているので、{} には変えられません",
+            chosen.name(),
+            model.name()
+        ))
+    }
+}
+
+/// The span table of this process; the default once anything has read it.
+pub(crate) fn span_model() -> SpanModel {
+    *SPAN_MODEL.get_or_init(SpanModel::default)
+}
+
+// Distance from one held pitch to another in the current model's unit.
+fn gap(from: i32, to: i32) -> i32 {
+    span_model().gap(from, to)
+}
+
 /// Practical minimum distance in semitones from the thumb up to finger `f`
 /// (0 = thumb): how far below `f` the thumb is at least, with the hand at its
 /// most compressed.
@@ -45,12 +180,18 @@ pub(crate) fn thumb_min_distance(f: usize) -> i32 {
     }
 }
 fn span(i: usize, j: usize, d: i32) -> Option<i64> {
-    let (strain, excess) = open_span(i, j, d);
+    span_in(span_model(), i, j, d)
+}
+fn span_in(model: SpanModel, i: usize, j: usize, d: i32) -> Option<i64> {
+    let (strain, excess) = open_span_in(model, i, j, d);
     (excess == 0).then_some(strain)
 }
-// Strain extended past the practical limits, and semitones beyond them.
+// Strain extended past the practical limits, and units beyond them.
 fn open_span(i: usize, j: usize, d: i32) -> (i64, i64) {
-    let [min, cmin, lo, hi, cmax, max] = SPANS[[0, 4, 7, 9][i] + j - i - 1];
+    open_span_in(span_model(), i, j, d)
+}
+fn open_span_in(model: SpanModel, i: usize, j: usize, d: i32) -> (i64, i64) {
+    let [min, cmin, lo, hi, cmax, max] = model.table()[[0, 4, 7, 9][i] + j - i - 1];
     let strain = (d - d.clamp(lo, hi)).pow(2) + 3 * (d - d.clamp(cmin, cmax)).pow(2);
     (strain.into(), (d - d.clamp(min, max)).abs().into())
 }
@@ -313,7 +454,7 @@ impl Attack<'_> {
         for (&n, f) in self.notes.iter().zip(fs) {
             for (j, h) in held.iter_mut().enumerate() {
                 let blocked = h.is_some_and(|v| {
-                    let d = n.p - v.p;
+                    let d = gap(v.p, n.p);
                     j == f || if j < f { span(j, f, d) } else { span(f, j, -d) }.is_none()
                 });
                 if blocked {
@@ -363,7 +504,7 @@ impl Attack<'_> {
             }
             for (j, h) in held.iter().enumerate() {
                 if let Some(v) = h {
-                    let d = n.p - v.p;
+                    let d = gap(v.p, n.p);
                     strain += if j < f {
                         span(j, f, d).ok_or(AttackRejection::PairGeometry)?
                     } else {
@@ -473,7 +614,7 @@ fn valid(notes: &[Note], pins: &[Option<usize>], path: &[usize]) -> bool {
         }
         active.retain(|(v, _)| v.off > n.on);
         for &(v, j) in &active {
-            let d = n.p - v.p;
+            let d = gap(v.p, n.p);
             if d * (f as i32 - j as i32) <= 0 || span(f.min(j), f.max(j), d.abs()).is_none() {
                 return false;
             }
@@ -521,7 +662,7 @@ fn relaxations(notes: &[Note], pins: &[Option<usize>], path: &[usize]) -> Option
             if *end <= n.on {
                 continue;
             }
-            let rise = (n.p - v.p) * (f as i32 - g as i32).signum();
+            let rise = gap(v.p, n.p) * (f as i32 - g as i32).signum();
             let excess = (f != g).then(|| open_span(f.min(g), f.max(g), rise).1);
             if v.on == n.on {
                 // Notes of one attack are sorted by pitch and need rising fingers.
@@ -1554,6 +1695,136 @@ mod tests {
             assert!(span(i, j, expected[5]).is_some());
             assert_eq!(span(i, j, expected[5] + 1), None);
         }
+    }
+
+    #[test]
+    fn balliauw_tables_match_the_paper() {
+        // Balliauw et al. (2017) tables 1, 10 and 9 (large, medium and small
+        // right hands) as printed, signed, in 14-key units: MinPrac, MinComf,
+        // MinRel, MaxRel, MaxComf, MaxPrac for 1-2, 1-3, 1-4, 1-5, 2-3, 2-4,
+        // 2-5, 3-4, 3-5 and 4-5.
+        let common = [
+            [1, 1, 1, 2, 5, 7],
+            [1, 1, 3, 4, 6, 8],
+            [2, 2, 5, 6, 10, 12],
+            [1, 1, 1, 2, 2, 4],
+            [1, 1, 3, 4, 6, 8],
+            [1, 1, 1, 2, 4, 6],
+        ];
+        let thumb = |rows: [[i32; 6]; 4], rest: [[i32; 6]; 6]| {
+            let mut all = rows.to_vec();
+            all.extend(rest);
+            all
+        };
+        let large = thumb(
+            [
+                [-10, -8, 1, 6, 9, 11],
+                [-8, -6, 3, 9, 13, 15],
+                [-6, -4, 5, 11, 14, 16],
+                [-2, 0, 7, 12, 16, 18],
+            ],
+            common,
+        );
+        let medium = thumb(
+            [
+                [-8, -6, 1, 5, 8, 10],
+                [-7, -5, 3, 9, 12, 14],
+                [-5, -3, 5, 11, 13, 15],
+                [-2, 0, 7, 12, 14, 16],
+            ],
+            common,
+        );
+        let mut small_rest = common;
+        small_rest[0] = [1, 1, 1, 2, 4, 6];
+        small_rest[2] = [2, 2, 5, 6, 8, 10];
+        let small = thumb(
+            [
+                [-7, -5, 1, 3, 8, 10],
+                [-6, -4, 3, 6, 10, 12],
+                [-4, -2, 5, 8, 11, 13],
+                [-2, 0, 7, 10, 12, 14],
+            ],
+            small_rest,
+        );
+        for (model, printed) in [
+            (SpanModel::BalliauwLarge, large),
+            (SpanModel::BalliauwMedium, medium),
+            (SpanModel::BalliauwSmall, small),
+        ] {
+            for (row, printed) in model.table().iter().zip(&printed) {
+                // As in SPANS, minima below 1 are raised to 1: one attack's
+                // fingers and keys rise together.
+                assert_eq!(*row, printed.map(|v| v.max(1)), "{model:?}");
+            }
+            let pairs = [
+                (0, 1),
+                (0, 2),
+                (0, 3),
+                (0, 4),
+                (1, 2),
+                (1, 3),
+                (1, 4),
+                (2, 3),
+                (2, 4),
+                (3, 4),
+            ];
+            for (&(i, j), row) in pairs.iter().zip(model.table()) {
+                assert_eq!(span_in(model, i, j, row[0] - 1), None);
+                assert!(span_in(model, i, j, row[0]).is_some());
+                assert!(span_in(model, i, j, row[5]).is_some());
+                assert_eq!(span_in(model, i, j, row[5] + 1), None);
+                assert_eq!(open_span_in(model, i, j, row[5] + 3).1, 3);
+            }
+        }
+    }
+
+    #[test]
+    fn the_span_table_is_chosen_once_per_process() {
+        // Other tests read the table, which fixes the default; nothing in the
+        // tests chooses another, so the default stays whatever runs first.
+        assert_eq!(init_span_model(SpanModel::Parncutt), Ok(()));
+        assert_eq!(span_model(), SpanModel::Parncutt);
+        for (_, other) in &SpanModel::NAMES[1..] {
+            assert!(init_span_model(*other).is_err());
+        }
+        assert_eq!(span_model(), SpanModel::Parncutt);
+        // Threads all see the one table.
+        let seen: Vec<_> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..4)
+                .map(|_| s.spawn(|| (span_model(), init_span_model(SpanModel::BalliauwSmall))))
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for (model, refused) in seen {
+            assert_eq!(model, SpanModel::Parncutt);
+            assert!(refused.is_err());
+        }
+    }
+
+    #[test]
+    fn balliauw_spans_are_measured_in_keys() {
+        // C4 to D#5 is 15 semitones (Parncutt's 1-5 maximum) and 17 keys.
+        assert_eq!(SpanModel::Parncutt.gap(60, 75), 15);
+        assert_eq!(SpanModel::BalliauwSmall.gap(60, 75), 17);
+        assert!(span_in(SpanModel::Parncutt, 0, 4, 15).is_some());
+        assert!(span_in(SpanModel::BalliauwLarge, 0, 4, 17).is_some());
+        assert_eq!(open_span_in(SpanModel::BalliauwMedium, 0, 4, 17).1, 1);
+        assert_eq!(open_span_in(SpanModel::BalliauwSmall, 0, 4, 17).1, 3);
+        // The left hand is solved on pitches reflected around D; key distances
+        // keep their size under that reflection.
+        for a in 21..=108 {
+            for b in a..=108 {
+                assert_eq!(
+                    SpanModel::BalliauwLarge.gap(a, b),
+                    SpanModel::BalliauwLarge.gap(124 - b, 124 - a)
+                );
+            }
+        }
+        for (name, model) in SpanModel::NAMES {
+            assert_eq!(SpanModel::parse(name), Some(model));
+        }
+        assert_eq!(SpanModel::parse("balliauw"), None);
+        assert_eq!(SpanModel::default(), SpanModel::Parncutt);
     }
 
     #[test]
