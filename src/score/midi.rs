@@ -319,6 +319,29 @@ pub(super) fn joint(
         return Err("MIDI output must be JSON".into());
     }
     let (events, clock, repairs) = read_events(input, &model)?;
+    let json = joint_events(
+        events,
+        clock,
+        repairs,
+        model,
+        width,
+        reattack,
+        cross_weight,
+        adaptive,
+    )?;
+    write_new_atomic(output, json.as_bytes())
+}
+
+fn joint_events(
+    events: Vec<Event>,
+    clock: bem::Clock,
+    repairs: Repairs,
+    model: Model,
+    width: usize,
+    reattack: bool,
+    cross_weight: i64,
+    adaptive: bool,
+) -> Result<String> {
     let notes: Vec<_> = events.iter().map(|e| e.note).collect();
     let JointPlan {
         physical,
@@ -352,7 +375,7 @@ pub(super) fn joint(
         r#"{{{fields},"ppqn":{},{repair}"notes":[{rows}]}}"#,
         clock.divisions
     );
-    write_new_atomic(output, json.as_bytes())
+    Ok(json)
 }
 
 // Keep one shared MIDI output representation for old and opt-in inference.
@@ -1271,4 +1294,22 @@ mod repair_tests {
         assert_eq!(strict_clock.changes, repaired_clock.changes);
         assert_eq!(repairs, Repairs::default());
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn browser_joint(bytes: &[u8], model: Model) -> Result<String> {
+    let (events, clock, repairs) = parse(bytes, false)?;
+    if events.len() > 4096 {
+        return Err("Browser limit: 4096 attacks".into());
+    }
+    joint_events(
+        events,
+        clock,
+        repairs,
+        model,
+        16,
+        false,
+        DEFAULT_CROSS_WEIGHT,
+        false,
+    )
 }

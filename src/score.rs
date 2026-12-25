@@ -5036,3 +5036,53 @@ fn pins_hold_with_history_adaptive_and_score_output() {
     // Running again on that output is refused, as for any marked output.
     assert!(joint_output(&xml, Model::default(), 16, false, true, 0, false).is_err());
 }
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn browser_generate(
+    input: &[u8],
+    format: u32,
+    mode: u32,
+    history: &'static bem::history::Learned,
+) -> Result<String> {
+    if input.len() > 4 * 1024 * 1024 {
+        return Err("Browser input exceeds 4 MiB".into());
+    }
+    let model = Model {
+        history: Some(history),
+        relaxed: true,
+        two_parts: mode == 2,
+        ..Default::default()
+    };
+    if format == 2 {
+        if mode != 1 {
+            return Err("MIDI requires automatic hands".into());
+        }
+        return midi::browser_joint(input, model);
+    }
+    let xml = match format {
+        0 => std::str::from_utf8(input)
+            .map_err(|e| e.to_string())?
+            .to_owned(),
+        1 => mxl::browser_decode(input)?,
+        _ => return Err("Unknown input format".into()),
+    };
+    if xml.len() > 8 * 1024 * 1024 {
+        return Err("Browser XML exceeds 8 MiB".into());
+    }
+    let doc = parse_xml(&xml)?;
+    if doc.descendants().filter(|n| n.has_tag_name("note")).count() > 4096 {
+        return Err("Browser limit: 4096 note elements".into());
+    }
+    match mode {
+        0 | 2 => generate(
+            &xml,
+            false,
+            Some(16),
+            model,
+            &mut RelaxationReport::default(),
+        )
+        .map(|v| v.0),
+        1 => joint_output(&xml, model, 16, false, true, DEFAULT_CROSS_WEIGHT, false),
+        _ => Err("Unknown hand mode".into()),
+    }
+}
