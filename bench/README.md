@@ -53,7 +53,11 @@ directory, appends `bench/real_driver.rs` to `src/main.rs`, and builds with
 `BCNO_GIT_COMMIT` set to the resolved full revision. `WORKTREE` labels include
 `-worktree` and `-dirty` when tracked files differ. The raw CSV records that
 revision, input file names/SHA-256/sizes, OS, CPU, rustc, cargo and Python
-versions on every row. The revision tested for the results below is
+versions on every row. New runs probe `rustc --version` and `cargo --version`
+from the copied build directory with the same environment as `cargo build`;
+these are command version probes, not proof of the compiler actually invoked
+by Cargo when compiler overrides, wrappers or custom configuration are used.
+The revision tested for the results below is
 `67a24b525582d41d2e2d1b3af0f41d2a03aef4f1` (main including #76); the full 172-row raw evidence,
 including exact per-hand paths and costs, is in `bench/real_results.csv`.
 
