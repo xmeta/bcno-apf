@@ -77,6 +77,77 @@ class Comparison(unittest.TestCase):
                     load_manifest(manifest, development=True)
                 parse.assert_not_called()
 
+    def test_prediction_digests_identify_exact_scored_bytes(self):
+        # Opaque metadata strings, not musical notes or predictions.
+        # Keep the actual comparison/bootstrap orchestration; substitute the
+        # corpus and parser/evaluator with abstract score inputs.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base, candidate = root/"base", root/"candidate"
+            base.mkdir()
+            candidate.mkdir()
+            tests = {"A": [], "B": []}
+            files = [folder/(piece + ".txt") for piece in tests
+                     for folder in (base, candidate)]
+            initial = [b"\xef\xbb\xbfopaque-a\r\n", b"opaque-b\r",
+                       b"opaque-c\n", b"opaque-d"]
+            raw_by_file = dict(zip(files, initial))
+            for path, raw in raw_by_file.items():
+                path.write_bytes(raw)
+            parsed = []
+            def parse_prediction(text, path):
+                parsed.append((path, text))
+                return [path.name], [text]
+            def read_prediction(path):
+                return parse_prediction(path.read_text(encoding="utf-8-sig"), path)
+            def evaluate_prediction(keys, labels, frozen):
+                # Different opaque inputs deliberately have equal scores.
+                return {"general": 0.5}
+            with patch("compare.load_manifest", return_value=("abstract", "manifest", tests)), \
+                 patch("compare.freeze_references", return_value=(None, [])), \
+                 patch("compare.read", side_effect=read_prediction) as read, \
+                 patch("compare.parse", side_effect=parse_prediction), \
+                 patch("compare.evaluate_rows", side_effect=evaluate_prediction):
+                normal = compare(root/"unused", base, candidate, trials=10)
+                normal_parsed = parsed[:]
+                self.assertEqual(read.call_count, 4)
+                parsed.clear()
+                read.reset_mock()
+                fixed = compare(root/"unused", base, candidate, trials=10, prediction_digests=True)
+                read.assert_not_called()
+                self.assertEqual(parsed, normal_parsed)
+                expected = {piece: {
+                    role: hashlib.sha256(raw_by_file[folder/(piece + ".txt")]).hexdigest()
+                    for role, folder in (("baseline", base), ("candidate", candidate))}
+                    for piece in tests}
+                self.assertEqual(fixed.pop("prediction_sha256"), expected)
+                self.assertEqual(json.dumps(fixed), json.dumps(normal))
+
+                # Replace content after each parse begins. The report still
+                # binds the bytes already in memory, not a later file read.
+                def replace_after_parse(text, path):
+                    path.write_bytes(b"changed")
+                    return parse_prediction(text, path)
+                with patch("compare.parse", side_effect=replace_after_parse):
+                    changed = compare(root/"unused", base, candidate, trials=10,
+                                      prediction_digests=True)
+                self.assertEqual(changed.pop("prediction_sha256"), expected)
+                self.assertEqual(json.dumps(changed), json.dumps(normal))
+                later = compare(root/"unused", base, candidate, trials=10, prediction_digests=True)
+                self.assertNotEqual(later.pop("prediction_sha256"), expected)
+                self.assertEqual(json.dumps(later), json.dumps(normal))
+
+                files[0].unlink()
+                with self.assertRaises(FileNotFoundError):
+                    compare(root/"unused", base, candidate, prediction_digests=True)
+                files[0].write_bytes(b"\xff")
+                with self.assertRaises(UnicodeDecodeError):
+                    compare(root/"unused", base, candidate, prediction_digests=True)
+                files[0].write_bytes(b"invalid")
+                with patch("compare.parse", side_effect=ValueError("invalid opaque prediction")):
+                    with self.assertRaisesRegex(ValueError, "invalid opaque prediction"):
+                        compare(root/"unused", base, candidate, prediction_digests=True)
+
     def test_paired_and_frozen(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
