@@ -169,6 +169,16 @@ fn gap(from: i32, to: i32) -> i32 {
     span_model().gap(from, to)
 }
 
+/// Practical minimum distance in semitones from the thumb up to finger `f`
+/// (0 = thumb): how far below `f` the thumb is at least, with the hand at its
+/// most compressed.
+pub(crate) fn thumb_min_distance(f: usize) -> i32 {
+    if f == 0 {
+        0
+    } else {
+        SPANS[f - 1][0]
+    }
+}
 fn span(i: usize, j: usize, d: i32) -> Option<i64> {
     span_in(span_model(), i, j, d)
 }

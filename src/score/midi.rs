@@ -346,6 +346,7 @@ fn joint_events(
         path,
         fields,
         details,
+        overlaps,
     } = solve_joint(
         &notes,
         &vec![None; notes.len()],
@@ -358,6 +359,9 @@ fn joint_events(
         adaptive,
     )
     .map_err(|e| e.message)?;
+    if let Some(notice) = overlap_notice(overlaps.len(), "") {
+        eprintln!("{notice}");
+    }
     let rows = events.iter().zip(map).map(|(e,j)| {
         let (h,f)=path[j];
         format!(r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"physical_end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}{}}}"#,
