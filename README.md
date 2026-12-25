@@ -197,7 +197,7 @@ python evaluation/candidate_diagnostics.py result.json timeline.json fingering_e
 bcno-apf input.mxl output.mxl --auto-hands --repair-score --allow-reattack --beam 64 --cross-weight 20 --history-model model.recurrent --hand-candidates 8 --repeat-hand-weight 250
 ```
 
-`--repair-score` は1パートのMusicXML/MXLでだけ使えます。開始音の終了より後にタイの終了音が始まる場合は別の打鍵として扱い、出力譜では該当するタイの両端を取り除きます。アルペジオ記号のある和音は、四分音符の1/24を切り捨てた間隔（最低1 tick）で順に打鍵し、最後の音以外は次の打鍵までに離すと仮定します。既定は上行、下行指定にも従います。記譜上の音価は変えません。修正件数は標準エラーと出力譜のコメント、JSONでは `score_repairs` に記録します。JSONの `physical_onset_tick` と `physical_end_tick` が探索に用いた時刻です。
+`--repair-score` は1パートのMusicXML/MXLでだけ使えます。開始音の終了より後にタイの終了音が始まる場合は別の打鍵として扱い、出力譜では該当するタイの両端を取り除きます。アルペジオ記号のある和音は、四分音符の1/24を切り捨てた間隔（最低1 tick）で順に打鍵し、最後の音以外は次の打鍵までに離すと仮定します。既定は上行、下行指定にも従います。その間隔でずらすと和音の一番短い音の終わりを越える場合は、和音からその終わりまでの tick に音を順に割り振り、同じ tick になった隣り合う音は一緒に打鍵したとみなします（たとえば4 tick の8分音符の7音は、2, 2, 2, 1音ずつ）。この縮めた和音の数は `score_repairs` の `squeezed_rolls` に書きます。記譜上の音価は変えません。修正件数は標準エラーと出力譜のコメント、JSONでは `score_repairs` に記録します。JSONの `physical_onset_tick` と `physical_end_tick` が探索に用いた時刻です。
 
 ### 譜表の重なりの修復
 
