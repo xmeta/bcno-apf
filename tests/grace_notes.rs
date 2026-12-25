@@ -45,7 +45,8 @@ fn every_output_reports_the_grace_note() {
     assert!(String::from_utf8_lossy(&result.stderr).contains(NOTICE));
     assert!(String::from_utf8_lossy(&result.stdout).contains("指番号を2個追加しました"));
     let mxl = root.join("out.mxl");
-    bcno(&[&input, &mxl], &[]);
+    let result = bcno(&[&input, &mxl], &[]);
+    assert!(String::from_utf8_lossy(&result.stderr).contains(NOTICE));
     let again = root.join("again.musicxml");
     let result = bcno(&[&mxl, &again], &["--auto-hands"]);
     assert!(String::from_utf8_lossy(&result.stderr).contains(NOTICE));

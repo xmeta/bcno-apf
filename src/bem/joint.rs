@@ -301,6 +301,88 @@ fn exhaustive_hand_and_finger_cost() {
     );
 }
 
+// Which keys each hand holds, without fingers or timing.
+fn held_keys(state: &JointState) -> [[Option<i32>; 5]; 2] {
+    state.hands.map(|h| {
+        let mut keys = h.held.map(|n| n.map(|n| n.p));
+        keys.sort_unstable();
+        keys
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn held_keys_ignore_fingers() {
+    let note = |p| Some(Note { p, on: 0, off: 4 });
+    let mut a = JointState::default();
+    let mut b = JointState::default();
+    a.hands[0].held[0] = note(60);
+    a.hands[0].held[2] = note(64);
+    b.hands[0].held[1] = note(64);
+    b.hands[0].held[4] = note(60);
+    assert_eq!(held_keys(&a), held_keys(&b));
+    b.hands[1].held[0] = note(60);
+    assert_ne!(held_keys(&a), held_keys(&b));
+}
+
+#[cfg(test)]
+#[test]
+fn diverse_beam_keeps_each_holding_before_cheaper_variants() {
+    let note = |p| Some(Note { p, on: 0, off: 4 });
+    let hold = |hand: usize, finger: usize, p| {
+        let mut s = JointState::default();
+        s.hands[hand].held[finger] = note(p);
+        s
+    };
+    // In cost order: E4 by the right fifth, fourth and third finger, C4 by the
+    // right fifth, then E4 by the left thumb.
+    let states = [
+        hold(0, 4, 64),
+        hold(0, 3, 64),
+        hold(0, 2, 64),
+        hold(0, 4, 60),
+        hold(1, 0, 64),
+    ];
+    let ranked: Vec<_> = (0..states.len()).collect();
+    let kept = |width| keep_holdings(&ranked, |i| &states[i], width);
+    // One state per set of held keys comes first, whatever its cost.
+    assert_eq!(kept(3), [0, 3, 4]);
+    // Then one per way of holding the keys with fingers.
+    assert_eq!(kept(4), [0, 3, 4, 1]);
+    assert_eq!(kept(10), [0, 3, 4, 1, 2]);
+}
+
+// The beam in a diverse retry: from states in cost order, first the cheapest
+// state of each set of held keys, then of each way of holding them with fingers,
+// then the rest in cost order.
+fn keep_holdings<'a>(
+    ranked: &[usize],
+    state: impl Fn(usize) -> &'a JointState,
+    width: usize,
+) -> Vec<usize> {
+    let mut keys = std::collections::HashSet::new();
+    let mut fingers = std::collections::HashSet::new();
+    let mut tiers: [Vec<usize>; 3] = Default::default();
+    for &i in ranked {
+        let tier = if keys.insert(held_keys(state(i))) {
+            0
+        } else if fingers.insert(held_fingers(state(i))) {
+            1
+        } else {
+            2
+        };
+        tiers[tier].push(i);
+    }
+    let mut kept = tiers.concat();
+    kept.truncate(width);
+    kept
+}
+
+// Which finger of each hand holds which key.
+fn held_fingers(state: &JointState) -> [[Option<i32>; 5]; 2] {
+    state.hands.map(|h| h.held.map(|n| n.map(|n| n.p)))
+}
+
 // Bounded exact event DP, independent hand costs, same semantics as oracle.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 struct JointState {
@@ -377,6 +459,7 @@ fn event_dp_bounds(
             beam: None,
             cross_weight: 0,
             limit: 1,
+            diverse: false,
         },
     )
     .map(|mut paths| paths.remove(0))
@@ -489,6 +572,10 @@ struct SearchOptions<'a> {
     beam: Option<usize>,
     cross_weight: i64,
     limit: usize,
+    // Keep the cheapest state of each set of held keys before filling the beam
+    // by cost, so that finger variants of one way to hold the keys cannot crowd
+    // out every other way.
+    diverse: bool,
 }
 
 fn search_with_incumbent(
@@ -506,6 +593,7 @@ fn search_with_incumbent(
         beam,
         cross_weight,
         limit,
+        diverse,
     } = options;
     if cross_weight != 0 && upper.is_some() {
         return Err(Failure::Invalid);
@@ -699,7 +787,10 @@ fn search_with_incumbent(
             // Select using the original insertion index as a unique tie-break.
             let mut ranked: Vec<_> = (0..dest.len()).collect();
             let key = |&i: &usize| (dest[i].1, i);
-            if ranked.len() > width {
+            if diverse && ranked.len() > width {
+                ranked.sort_unstable_by_key(key);
+                ranked = keep_holdings(&ranked, |i| &dest[i].0, width);
+            } else if ranked.len() > width {
                 ranked.select_nth_unstable_by_key(width, key);
                 ranked.truncate(width);
             }
@@ -1465,6 +1556,7 @@ fn physical_anytime(
             beam: None,
             cross_weight: 0,
             limit: 1,
+            diverse: false,
         },
     )
     .map(|mut paths| paths.remove(0))
@@ -1762,6 +1854,7 @@ pub(crate) fn joint_beam_cross(
         width,
         budget,
         candidates: 1,
+        diverse: false,
     };
     joint_candidates(notes, pins, clock, weights, cross_weight, limits)
         .map(|mut paths| paths.remove(0))
@@ -1775,6 +1868,7 @@ pub(crate) struct JointLimits {
     pub(crate) width: usize,
     pub(crate) budget: usize,
     pub(crate) candidates: usize,
+    pub(crate) diverse: bool,
 }
 
 pub(crate) fn joint_candidates(
@@ -1804,6 +1898,7 @@ pub(crate) fn joint_candidates_with_hands(
         width,
         budget,
         candidates: limit,
+        diverse,
     } = limits;
     if !(1..=MAX_CANDIDATES).contains(&limit) || !(0..=1000).contains(&cross_weight) {
         return Err(Failure::Invalid);
@@ -1826,6 +1921,7 @@ pub(crate) fn joint_candidates_with_hands(
             beam: Some(width),
             cross_weight,
             limit,
+            diverse,
         },
     )?;
     for (c, path) in &paths {
@@ -1859,6 +1955,7 @@ fn distinct_histories_survive_state_merges() {
             width: 128,
             budget: 100_000,
             candidates: k,
+            diverse: false,
         };
         joint_candidates(&notes, &pins, &clock, DEFAULT, 20, limits).unwrap()
     };
@@ -1893,6 +1990,7 @@ fn distinct_histories_survive_state_merges() {
                 width: 128,
                 budget: 1,
                 candidates: 8,
+                diverse: false,
             },
         ),
         Err(Failure::TransitionLimit { tick: 0 })
@@ -2225,6 +2323,7 @@ fn hand_pins_restrict_joint_splits() {
         width: 16,
         budget: 1_000_000,
         candidates: 1,
+        diverse: false,
     };
     let free = joint_candidates(&notes, &pins, &clock, DEFAULT, 0, limits).unwrap();
     assert_eq!(free[0].1[0].0, 0);
