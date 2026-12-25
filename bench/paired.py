@@ -13,12 +13,18 @@ from pathlib import Path
 from real import copy_revision, read_line
 
 
+def native_text_bytes(text):
+    """Match write_text(encoding="utf8") native newline translation."""
+    return text.replace("\n", os.linesep).encode("utf8")
+
+
 def build(root, sha, driver):
     root.mkdir(parents=True)
     copy_revision(root, sha)
     main = root / "src/main.rs"
-    main.write_text(main.read_text(encoding="utf8").replace("fn main()", "fn cli()")
-                    + driver, encoding="utf8")
+    prefix = native_text_bytes(main.read_text(encoding="utf8").replace("fn main()", "fn cli()"))
+    # The same immutable bytes are appended to both builds and hashed below.
+    main.write_bytes(prefix + driver)
     env = os.environ.copy()
     env["BCNO_GIT_COMMIT"] = sha
     sp.run(["cargo", "build", "--release", "--locked", "--offline",
@@ -75,14 +81,19 @@ def sample(exe, model, kind, n, timeout=60.0):
     return protocol([str(exe), model, str(kind), str(n)], n, timeout, peak_wset)
 
 
-FIELDS = ["sha", "model", "kind", "notes", "trial", "us", "peak_bytes",
-          "cost", "path_sha256"]
+FIELDS_V1 = ["sha", "model", "kind", "notes", "trial", "us", "peak_bytes",
+             "cost", "path_sha256"]
+FIELDS = FIELDS_V1 + ["build_role", "driver_sha256"]
 
 
-def write_results(builds, output, timeout, sampler=sample):
+def write_results(builds, output, timeout, sampler=sample, *, driver_sha256,
+                  csv_format="v2"):
     """Publish complete paired evidence only; retain the previous CSV on failure."""
     if len(builds) != 2:
         raise ValueError("paired comparison needs exactly two builds")
+    if csv_format not in ("v1", "v2"):
+        raise ValueError("unknown CSV format")
+    labeled = list(zip(("base", "candidate"), builds))
     output = Path(output)
     pending = None
     try:
@@ -92,20 +103,23 @@ def write_results(builds, output, timeout, sampler=sample):
         ) as out:
             pending = Path(out.name)
             w = csv.writer(out)
-            w.writerow(FIELDS)
+            w.writerow(FIELDS if csv_format == "v2" else FIELDS_V1)
             for model in ["bem", "classic"]:
                 for kind in range(6):
                     for n in [1000, 10000]:
                         ref = None
                         for trial in range(5):
-                            for sha, exe in builds[::1 if trial % 2 == 0 else -1]:
+                            for role, (sha, exe) in labeled[::1 if trial % 2 == 0 else -1]:
                                 us, peak, cost, path = sampler(exe, model, kind, n, timeout)
                                 if ref is None:
                                     ref = cost, path
                                 if ref != (cost, path):
                                     raise RuntimeError(f"mismatch: {model}, {kind}, {n}, {sha}")
-                                w.writerow([sha, model, kind, n, trial, us, peak, cost,
-                                            hashlib.sha256(path).hexdigest()])
+                                row = [sha, model, kind, n, trial, us, peak, cost,
+                                       hashlib.sha256(path).hexdigest()]
+                                if csv_format == "v2":
+                                    row += [role, driver_sha256]
+                                w.writerow(row)
             out.flush()
             os.fsync(out.fileno())
         os.replace(pending, output)
@@ -121,16 +135,20 @@ def main():
     parser.add_argument("--timeout", type=float, default=60.0,
                         help="seconds for each complete driver sample")
     parser.add_argument("--output", type=Path, default=Path("bench/results.csv"))
+    parser.add_argument("--csv-format", choices=("v1", "v2"), default="v2",
+                        help="v2 adds build role and driver SHA-256; v1 preserves old columns")
     args = parser.parse_args()
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("--timeout must be finite and positive")
     shas = [sp.check_output(["git", "rev-parse", "--verify", "--end-of-options", s + "^{commit}"], text=True).strip()
             for s in (args.base, args.candidate)]
-    driver = Path("bench/driver.rs").read_text(encoding="utf8")
+    driver = native_text_bytes(Path("bench/driver.rs").read_text(encoding="utf8"))
+    driver_sha256 = hashlib.sha256(driver).hexdigest()
     with tempfile.TemporaryDirectory() as tmp:
         # Equal revisions are a valid repeatability comparison; separate build dirs.
         builds = [(s, build(Path(tmp) / str(i), s, driver)) for i, s in enumerate(shas)]
-        write_results(builds, args.output, args.timeout)
+        write_results(builds, args.output, args.timeout,
+                      driver_sha256=driver_sha256, csv_format=args.csv_format)
 
 
 if __name__ == "__main__":
