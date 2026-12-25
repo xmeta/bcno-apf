@@ -4055,12 +4055,16 @@ fn joint_output(
     if ties.notes > 0 {
         fields.push_str(&format!(r#","unended_ties":{}"#, ties.notes));
     }
-    let lists: Vec<&[Event]> = hands.iter().map(Vec::as_slice).collect();
-    let place = measures_in(
-        &lists,
-        overlap_ticks(&overlaps).into_iter().map(|t| (t, t)),
-        8,
-    );
+    let place = if overlaps.is_empty() {
+        String::new()
+    } else {
+        let lists: Vec<&[Event]> = hands.iter().map(Vec::as_slice).collect();
+        measures_in(
+            &lists,
+            overlap_ticks(&overlaps).into_iter().map(|t| (t, t)),
+            8,
+        )
+    };
     for notice in [
         grace_notice(&skipped),
         unended_tie_notice(&ties),
