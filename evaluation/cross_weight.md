@@ -84,8 +84,24 @@ python evaluation/cross_weight.py paired MAIN_BINARY BINARY --repeat 5 synthetic
 
 ## 追記: 押さえ方ごとの試し直しにかかる資源（#307）
 
-探索が止まったときの試し直し（#302、#303）で増える時間とメモリを、2026-12-25 に #303 の前（94883cf）と後（b223fa1）のリリースビルドで測りました。入力は music21 10.5.3 のコーパスから取り出した公開楽譜23ファイル（上の8曲のほか、上の「比べられなかった公開楽譜」の曲と、その装飾音を除いたもの。上の8曲以外は `MUSIC21` の表にありません）、合成楽譜100曲、score.mxl、midi.mid です。各ファイルを既定、`--adaptive-beam`、`--cross-weight 0`、`--beam 64`（合成楽譜は既定と `--cross-weight 0` だけ、midi.mid は `--repair-midi` を付けて3通り）で、合計299件走らせました。ピーク RSS は各プロセスの `ru_maxrss` です。
+探索が止まったときの試し直し（#302、#303）で増える時間とメモリを、#303 の前（94883cf）と後（b223fa1）のリリースビルドで、同じ実行を並べて測りました。手順は `retry_resources.py`、1件ずつの結果は `retry_resources.json` です。
 
-- 前に解けていた232件は、後でも JSON、終了状態、標準エラーがバイト単位で同じでした。ピーク RSS の比（後÷前）は中央値1.00、最大1.013です。
-- 試し直して新しく解けた18件のピーク RSS は16〜17MB、時間は5回の中央値で6〜607ミリ秒でした（最大は Maple Leaf Rag の `--beam 64`）。
-- 試し直しても解けなかった49件では、時間の増加は多くて約9ミリ秒（midi.mid の `--cross-weight 0` で13.5から22.4ミリ秒）、ピーク RSS は17MB以下でした。
+```
+python evaluation/retry_resources.py corpus music21-10.5.3-py3-none-any.whl scores
+python evaluation/cross_weight.py synthetic synthetic
+python evaluation/retry_resources.py measure BEFORE AFTER evaluation/retry_resources.json --scores scores --synthetic synthetic --private "score.mxl::" --private "score.mxl::--adaptive-beam" --private "score.mxl::--cross-weight 0" --private "score.mxl::--beam 64" --private "midi.mid::--repair-midi" --private "midi.mid::--repair-midi --adaptive-beam" --private "midi.mid::--repair-midi --cross-weight 0" --repeat 5
+```
+
+- **入力:** `retry_resources.py` の `ROSTER` にある公開楽譜23ファイル（music21 10.5.3 のコーパスから。上の8曲のほか、比べられなかった曲と、その装飾音を除いたもの。加工と各ファイルの SHA-256 は表のとおり）を、既定、`--adaptive-beam`、`--cross-weight 0`、`--beam 64` で。合成楽譜100曲を既定と `--cross-weight 0` で。score.mxl を4通り、midi.mid を3通り。合計299件です。score.mxl と midi.mid のハッシュは結果に書かず、非公開の記録に残しています。
+- **測り方:** 各件を5回ずつ、前と後を交互の順（偶数回目は前が先）に走らせました。1回ずつ小さな C の補助プログラムから起動し、単調時計で時間を、`wait4` の `ru_maxrss`（Linux では KiB）でピークメモリを測りました。Python から直接起動すると Python 自身のメモリが含まれるためです。この起動のしかたで `/bin/true` を測ると 1,312 KiB でした。時間は5回の中央値、ピーク RSS は5回の最大です。
+- **計算機:** Linux 6.18（x86_64、glibc 2.39）、Intel Xeon 2.30GHz の4コア、Python 3.13。2026-12-25 に測りました。
+
+結果です。299件とも、5回の終了状態、出力、標準エラーは1回目と同じでした。
+
+| 件 | 数 | 結果 |
+|---|---|---|
+| 前に解けていた | 232 | 出力（JSON、終了状態、標準エラー）は232件ともバイト単位で同じ。時間の比（後÷前）は中央値1.001（0.78〜1.31）、ピーク RSS の比は中央値1.007（0.93〜1.05） |
+| 試し直して新しく解けた | 18 | 時間は5〜563ミリ秒（最大は Maple Leaf Rag の `--beam 64`）、ピーク RSS は5,280〜12,492 KiB |
+| 前も後も解けない | 49 | 時間の差（後−前）は−2.5〜13.3ミリ秒、ピーク RSS は4,492〜15,624 KiB |
+
+時間の比の幅は、数ミリ秒で終わる実行が多いためのばらつきです。どれも、測った入力での値で、上限の保証ではありません。
