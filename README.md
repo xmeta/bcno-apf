@@ -2,6 +2,8 @@
 
 Rust製のコマンドラインツールです。MusicXML（非圧縮または圧縮MXL）に、親指を1、小指を5とする指番号を追加します。MIDI入力（指番号をJSONで出力）と両手の自動割り当ても実験的に使えます。出力譜を楽譜ソフトで開き、実際に弾いて調整してください。
 
+日ごとの変更は[変更履歴](CHANGELOG.md)にまとめています。
+
 ## 試す
 
 RustとCargoがある環境で、プロジェクト直下から実行します。
@@ -26,7 +28,7 @@ cargo run --release -- examples/scale.musicxml scale-fingered.musicxml
 | 両手の同時割り当て（`--auto-hands`） | MusicXML、MXL、MIDI | JSON、MusicXML、MXL（MIDI入力はJSONのみ） | 音ごとに両手から選ぶ（`--two-parts` 可） | `--left`、`--split-midi`、`--classic`、`--strict`、`--relaxation-report`、`--context-model`、`--repair-staff-overlaps` | 実験的 |
 
 - MIDI入力（実験的）は BEM-1 と固定手BEM-2 に対応します。BEM-1では `--left`、`--split-midi N`、`--hand-model FILE`、`--auto-hands`、BEM-2では `--left` または `--split-midi N` が必要です。出力は `.json` だけです。
-- `--history-model` に渡せるのは、`train-history` で学習した指の移り方の統計、`evaluation/window_model.py` で学習した前後4音のネット、`evaluation/recurrent_model.py` で学習した曲全体の再帰型ネット、`evaluation/encoder_study.py` で学習した2種類のネットの平均です。
+- `--history-model` に渡せるのは、`train-history` で学習した指の移り方の統計、`evaluation/window_model.py` で学習した前後4音のネット、`evaluation/recurrent_model.py` で学習した曲全体の再帰型ネット、`evaluation/encoder_study.py` で学習した2種類のネットの平均、`research/event_encoder/export_event.py` で書き出した打鍵のまとまりを見るネット（EventV1。単独でもほかのネットとの平均でも使えます。学習済みの重みは公開していません）です。
 - `--allow-reattack`、`--cross-weight`、`--adaptive-beam` は `--auto-hands` が必要です。`--adaptive-beam` と `--beam` は併用できません。
 - 譜表の重なりの修復（`--repair-staff-overlaps`）は譜表による割り当てでだけ使えます。`--left`、`--split-midi`、`--two-parts`、`--auto-hands`、`--classic`、MIDI入力とは併用できません。
 - MusicXML の出力は、出力ファイル名が `.mxl` で終わると圧縮MXL、それ以外では非圧縮で書き出します。MusicXML/MXL入力での `--auto-hands` は `.json` ならJSON、`.musicxml`・`.xml`・`.mxl` なら楽譜を書き出します。既存ファイルは上書きしません。
@@ -171,7 +173,7 @@ bcno-apf input.mid output.json --auto-hands --beam 64 --cross-weight 20 --repair
 - ビーム探索の失敗は、BeamExhausted（tickと元のMIDI音高）、TransitionLimit、StateLimit、TraceLimit（tick）を区別して報告します。BeamExhausted は大域的に解がないことの証明ではありません。
 - 探索の幅いっぱいが、同じ鍵盤を同じ手で押さえる状態の指違いで埋まると、別の手や別の指で押さえる状態が捨てられて BeamExhausted になることがあります。そのときは同じ幅で、もう一度だけ試します。この試し直しでは、手ごとに押さえている鍵盤の組が同じ状態のうち最も安いものを先に1つずつ残し、次に押さえている指まで同じ状態のうち最も安いものを1つずつ、最後に残りを費用の順に残します。これで解けたときは JSON の `diverse_beam` にその幅を書きます。止まった探索にだけ使うので、試し直さずに解ける楽譜の出力は変わりません。試し直しは BeamExhausted のときだけで、遷移や状態の上限で止まったときは試し直しません。固定幅では試し直しにも遷移2,000万回を使うので、合計の上限は4,000万回になります。試し直しでは各段の状態を費用の順に並べ、押さえている鍵盤と指の組を覚えておくので、その段の状態の数に比例する計算とメモリが加わります。`--release-on-block` を付けたときはこの試し直しをせず、保持音を離してから通常の探索で1度だけ試し直します。
 - `--adaptive-beam`（`--auto-hands` が必要で、`--beam` とは併用不可）は、BeamExhausted のときだけ幅16、32、64、128で試し直し、それでも止まれば上の試し直しを幅16で行います。各試行は遷移500万回（最後の試し直しだけは2,000万回）、合計4,000万回までで、資源の上限に達したらすぐ止めます。JSONには試した幅と成功した幅を記録します。厳密なソルバーではありません。
-- 探索の前に、同時打鍵だけで解けないものを見つけ、tickとMIDI音高を報告して拒否します。この事前検査を通ることは必要条件にすぎず、保持音や遷移は見ていません。適応的な試行は固定幅より試行ごとの上限が小さく、幅を広げても成功や品質が単調に良くなるとは限りません。遷移の上限はCPU時間やRSSの上限ではありません。
+- 探索の前に、同時打鍵だけで解けないものを見つけて拒否します。MusicXML/MXLでは小節と音名、詳細にtickとMIDI音高を示します（[解けないときと注意の表示](#解けないときと注意の表示)）。この事前検査を通ることは必要条件にすぎず、保持音や遷移は見ていません。適応的な試行は固定幅より試行ごとの上限が小さく、幅を広げても成功や品質が単調に良くなるとは限りません。遷移の上限はCPU時間やRSSの上限ではありません。
 
 #### 候補の比較と診断（実験的）
 
@@ -228,6 +230,30 @@ cargo run --release -- examples/repeat.musicxml old.musicxml --classic
 
 - BEM-1 は同時打鍵と保持音の指の開きを、Parncutt の実用範囲と**半音**（MIDI音高の差）で比べます。手首の位置と移動のコストに使う鍵盤の座標 x(p) は1オクターブ14位置の別の尺度で、半音のしきい値と比べてはいけません。表の値は Parncutt（1997）の表1の正の距離で、2–5 の行は公表値 2/2/5/6/8/10 に従います。これらはモデルの仮定で、個人の手の大きさで確かめた上限ではありません。
 - MusicXML/MXLの処理では、同じ手に割り当てた同じ音高の同時の音を1回の物理的な打鍵として扱い、最も遅い離鍵まで押さえます。選んだ指は元の各音に書き込み、既存の指番号が食い違う場合は拒否します。発音時刻の違う重なり、両手にまたがる重複、学習とMIDIでの正規化はこの規則の対象外です。
+
+### 解けないときと注意の表示
+
+MusicXML/MXLの入力では、止まった位置や緩めた位置を、楽譜に書かれた小節番号と音名で標準エラーに表示します。音名は同時に打つ音を低い順に、楽譜の綴りのまま（C#1、Eb5 など）並べます。同じ番号の小節が複数ある場合は、`3（4番目の小節）` のようにパートの先頭から数えた位置を添えます。次は、右手で G4 と E6 を同時に打つ小節2を含む楽譜での表示です。
+
+```text
+$ bcno-apf wide.musicxml out.musicxml
+注意: 右手は手の制約を満たす運指がないため、制約を緩めました（早めに離す音 0、開きの超過 6半音：小節 2）
+
+$ bcno-apf wide.musicxml out.musicxml --strict
+エラー: 右手: 小節 2 の G4, E6 で止まりました。詳細: hand=right: tick=8, model pitches=[67, 88], ...
+
+$ bcno-apf wide.musicxml out.musicxml --classic --beam 2
+エラー: 右手の運指が見つかりません（探索幅 2 では 小節 2 の G4, E6 で解けなくなります。幅を広げるか外すと解ける場合があります）。音の重なり、指番号、探索幅を確認してください
+
+$ bcno-apf wide.musicxml out.json --auto-hands
+エラー: 両手: 小節 2 の C3, G4, E6 で止まりました。左右どちらにどう分けても、この打鍵は手の制約を満たせません。詳細: joint preflight: IntrinsicAttack { tick: 8, pitches: [48, 67, 88] }
+```
+
+- 緩めた位置は、早めに離す音と開きの超過のそれぞれ10か所までで、残りは「ほか N 箇所」と数だけ示します。早めに離す音は、その音の始まりの小節と、同じ指で次に打つ小節が違う場合に `小節 1→2` のように示します。
+- 「詳細:」より後は探索の内部の情報で、`tick` は divisions 単位の時刻、`model pitches` はMIDI音高です（左手は `124 - 音高` で反転した値）。
+- `--classic` では、探索が失敗したあとに楽譜の前から何音までなら解けるかを調べて位置を探します。調べる量には上限があり、超えると `小節 3〜5 のどこか` のように範囲で示します。探索幅を付けた場合の位置は、その幅で止まった位置で、楽譜が弾けないことの証明ではありません。
+- 装飾音を含む楽譜では、`注意: 装飾音1個には指番号を付けていません（小節 2）` のように数と小節（最初の8小節まで）を示します。
+- MIDI入力には小節がないため、位置は詳細の `tick`（MIDIの時間単位）とMIDI音高で示します（例: `エラー: MIDI hand 0: no fingering (or beam exhausted): tick=0, model pitches=[67, 88], ...`）。緩めた場合の注意にも小節は付きません。
 
 ## BEM-2 文脈依存モデル（実験的）
 
