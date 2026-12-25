@@ -800,6 +800,25 @@ mod tests {
                 all.extend(dense(2 * width, OUTPUTS));
                 (format!("lstm {width} 2 0"), all)
             }
+            "event-v1" => {
+                let mut all = dense(INPUTS, width);
+                all.extend([PLACES, INTERVALS, GAPS, HELD].map(|n| n * heads));
+                for radius in [4, 2] {
+                    all.extend([width; 2]);
+                    all.extend([dense(width, 3 * width), dense(width, width)].concat());
+                    all.extend([width; 2]);
+                    all.extend(dense(width, 2 * width));
+                    all.extend([(2 * radius + 1) * width, width, width, width]);
+                    all.extend(dense(width, width));
+                    all.extend([width; 2]);
+                    all.extend([dense(width, 2 * width), dense(2 * width, width)].concat());
+                }
+                all.extend(dense(width, 1));
+                all.extend(dense(2 * width, width));
+                all.extend([width; 2]);
+                all.extend(dense(width, OUTPUTS));
+                (format!("event-v1 {width} {heads} 0"), all)
+            }
             _ => {
                 let mut all = dense(INPUTS + OTHERS, width);
                 all.extend([PLACES, INTERVALS, GAPS, HELD].map(|n| n * heads));
@@ -981,6 +1000,81 @@ mod tests {
             });
             println!("both, {size} notes: {used} of {counted} bytes");
             assert!(used <= counted);
+        }
+    }
+
+    #[test]
+    fn event_memory_stays_within_count() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "bem::networks::tests::event_memory_alone",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        println!("{}", String::from_utf8_lossy(&output.stdout));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    #[ignore = "isolated allocator measurement"]
+    fn event_memory_alone() {
+        use crate::allocations::peak_of_all;
+        let fixture = include_str!("event_full_fixture.txt");
+        let pair = vec!["0"; PAIR].join(" ");
+        let triple = vec!["0"; TRIPLE].join(" ");
+        let text = format!(
+            "event-v1 12 3 0\n{}\n{pair}\n{triple}",
+            fixture.lines().take(58).collect::<Vec<_>>().join("\n")
+        );
+        let network = Network::decode(&mut text.lines().map(Line::Text)).unwrap();
+        let clock = Clock {
+            divisions: 480,
+            ..Clock::default()
+        };
+        for size in [1, 129, 257, 1024, 5000] {
+            let notes = spread(size);
+            let pins = vec![None; notes.len()];
+            let counted = network.needs(notes.len()).unwrap().0;
+            for workers in [1, MAX_THREADS] {
+                let used = peak_of_all(|| {
+                    costs(
+                        &network
+                            .marginals(&notes, &[], &pins, &clock, workers)
+                            .unwrap(),
+                    )
+                    .unwrap();
+                });
+                println!("event {size} notes, {workers} workers: {used} of {counted} bytes");
+                assert!(used <= counted);
+            }
+        }
+        for (width, heads) in [(128, 8), (512, 16)] {
+            let lines = sized_lines("event-v1", width, heads);
+            let network = Network::decode(&mut lines.iter().map(|l| Line::Text(l))).unwrap();
+            for size in [129, 257, 1024] {
+                let notes = spread(size);
+                let pins = vec![None; notes.len()];
+                let counted = network.needs(notes.len()).unwrap().0;
+                let used = peak_of_all(|| {
+                    costs(
+                        &network
+                            .marginals(&notes, &[], &pins, &clock, MAX_THREADS)
+                            .unwrap(),
+                    )
+                    .unwrap();
+                });
+                println!(
+                    "event width {width}, heads {heads}, {size} notes: {used} of {counted} bytes"
+                );
+                assert!(used <= counted);
+            }
         }
     }
 

@@ -32,6 +32,8 @@ def network_file(model):
     e = model.encoder
     width = e.inner.out_features
     heads = e.rel.place.weight.shape[1]
+    if e.inner.in_features != 98 or not 1 <= width <= 512 or not 1 <= heads <= 16 or width % heads:
+        raise ValueError("unsupported EventV1 dimensions")
     pair = model.pair + model.near[:, :, None, :]
     triple = model.triple + model.any
     if pair.numel() != 9800 or triple.numel() != 6125:
