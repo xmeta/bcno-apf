@@ -61,6 +61,7 @@ class BodyPiano(SeatedBody, KeyMechanics):
             raise ValueError("a place needs side r or l and a finger from 1 to 5")
         self.keyboard = keyboard or KeyboardGeometry()
         self.places, self.p, keys = tuple(places), resolve(overrides), set()
+        self.aside = np.zeros(len(self.places))      # m, how far right of its key's middle each place goes down
         for side in {p.side for p in places}:
             notes = [p.note for p in places if p.side == side]
             if not self.keyboard.lowest <= min(notes) <= max(notes) <= self.keyboard.highest:
@@ -114,7 +115,7 @@ class BodyPiano(SeatedBody, KeyMechanics):
             thumb = any(p.side == place.side and p.finger == 1 for p in self.places)
             into = self.INTO_WITH_THUMB[place.finger] if thumb else self.INTO_WHITE
         into += self.keyboard.front(note)
-        return np.array([self.key_x(note), self.key_front - into, self.key_height + self.keyboard.height(note, into)])
+        return np.array([self.key_x(note) - self.aside[i], self.key_front - into, self.key_height + self.keyboard.height(note, into)])
 
     def start(self, q, activation):
         """Rest in posture q with the keys up."""
@@ -127,8 +128,12 @@ class BodyPiano(SeatedBody, KeyMechanics):
             self.pedal.events = []
         mujoco.mj_forward(self.model, d)
 
-    def ready(self, reach=0.46, height=None, **posture):
+    def ready(self, reach=0.46, height=None, level=True, aim=False, **posture):
         """Sit with every playing finger over its first key and settle.
+
+        level: the hands keep the tilt they have when each finger has a white key of its own. Without it
+        they may roll and pitch, which spreads the tips further. aim: put the tips back over their keys
+        while the body settles. A hand that is spread wide drifts off them otherwise.
 
         Returns joint positions and activations. Thumbs and fingers that play nothing are held
         CLEAR above the others, or they would press keys too.
@@ -143,7 +148,7 @@ class BodyPiano(SeatedBody, KeyMechanics):
             raise ValueError(f"the posture misses its contacts by {1000 * miss:.0f} mm")
         goal = np.array([self.spot(i) for i in first]) + [0, 0, above]
         if len(first) > len({self.places[i].side for i in first}) or any(self.places[i].finger != 3 for i in first):
-            q = self.reach(q, first, goal, self.give(TO_THE_KEYS), level=True)
+            q = self.reach(q, first, goal, self.give(TO_THE_KEYS), level=level)
             if q is None:
                 raise ValueError("the fingers do not reach their first keys together")
         q = self._raise_idle(q, goal[:, 2].max())
@@ -152,7 +157,7 @@ class BodyPiano(SeatedBody, KeyMechanics):
             if q is None:
                 raise ValueError("the right foot does not reach the pedal")
         self.start(q, self.balance(q)["activation"])
-        holder = Holder(self, q, interval=0.002, effort=Performer.EFFORT)
+        holder = (Aimer if aim else Holder)(self, q, interval=0.002, effort=Performer.EFFORT)
         holder.kp, holder.kd = self.gains()          # as while playing
         return holder.settle()
 
@@ -672,3 +677,24 @@ class Performer(Holder):
                 b.step(u)
             rows.append((b.data.time, *b.key_depth(), (b.data.act ** 2).sum()))
         return np.array(rows)
+
+
+class Aimer(Holder):
+    """Settles with the playing fingertips over their first keys."""
+
+    TIPS, points = Performer.TIPS, Performer.points
+
+    def __init__(self, body, q, **settings):
+        self.first = body.first_places()
+        super().__init__(body, q, **settings)
+        self.goal = np.array([body.spot(i) for i in self.first]) + [0, 0, Performer.LIFT]
+
+    def settle(self, rounds=4, seconds=0.25):
+        b = self.body
+        for _ in range(rounds):
+            self.hold(seconds, record=seconds)
+            now = b.data.qpos.copy()
+            aimed = b.reach(now, self.first, self.goal, b.give(TO_THE_KEYS))
+            self.q = now if aimed is None else aimed
+        self.com = b.data.subtree_com[0].copy()
+        return now, b.data.act.copy()

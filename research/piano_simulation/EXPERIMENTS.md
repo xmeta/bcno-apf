@@ -9,7 +9,8 @@ python study.py sizes runs/sizes.jsonl          # 68 searches, about 1 h
 python transfer.py                              # after report.py, about 1.5 min
 python choice.py runs/choice.jsonl              # 12 searches, about 1 h
 python leap.py runs/leap.jsonl                  # 48 searches, about 45 min
-python report.py runs                           # tables below, and repetition.json, choice.json and leap.json in reference/
+python chord.py runs/chord.jsonl                # 55 cases, about 25 min
+python report.py runs                           # tables below, and repetition.json, choice.json, leap.json and chord.json in reference/
 python leap_angles.py runs/leap.jsonl
 ```
 
@@ -44,7 +45,7 @@ Two seeds each; one entry where they agree. Brackets name every limit that a pla
 - the balance of the whole body on bench and floor is off by at most 1 N and 1 N m (the possible plans stay below 0.001), and
 - no contact between two parts of the body is deeper than 1 mm. This sees only the pairs of simple shapes for which MuJoCo computes contacts here: upper arms and forearms with the torso and with each other, forearms with the legs, and leg with leg. A hand, for instance, may pass through the trunk unnoticed. Plans are looked at every 10 ms.
 
-The controller then played the plans of the free body. It may stray from a plan, so the performance is judged by itself, from every time step (1 ms) of the simulation:
+The controller then played the plans of the free body. It may stray from a plan, so the performance is judged by itself, from every state of the simulation, 1 ms apart, the first and the last included:
 
 | To key | Time (s) | Trunk | Plan possible | Notes | Into the body (mm) | Beyond a joint limit (rad) | Accepted |
 | ---: | ---: | --- | --- | :---: | ---: | ---: | --- |
@@ -70,7 +71,7 @@ The controller then played the plans of the free body. It may stray from a plan,
 | 108 | 0.9 | mobile | yes | ~ | 0.0 | 0.01 | no |
 | 108 | 0.9 | mobile | yes | ✗ | 0.0 | 0.01 | no |
 
-One line where both seeds agree. *Notes*: ✓ both keys once, no other, each within 20 ms and with a key speed within 20% of 0.25 m/s; ~ only the right keys, but too late, too early or too softly; ✗ other keys too. They say nothing about the body. *Into the body* is the deepest contact as defined above (limit 1 mm). *Beyond a joint limit* is the worst of all joints (limit 0.05 rad as for the repeated notes, more than for plans because the limits of the simulated joints are springs). "!" marks what is over a limit. *Accepted* needs all of it: a possible plan, the right notes and a body within its limits.
+One line where both seeds agree. *Notes*: ✓ both keys once, no other, each within 20 ms and with a key speed within 20% of 0.25 m/s; ~ only the right keys, but too late, too early or too softly; ✗ other keys too. They say nothing about the body. *Into the body* is the deepest contact as defined above (limit 1 mm). *Beyond a joint limit* is the worst of the joints that move by themselves; those that follow another one, such as each of the five lumbar joints, are not looked at one by one (limit 0.05 rad as for the repeated notes, more than for plans because the limits of the simulated joints are springs). "!" marks what is over a limit. *Accepted* needs all of it: a possible plan, the right notes and a body within its limits.
 
 Of 24 performances, 15 came from possible plans, 11 had the right notes, and 9 are accepted: all eight one-octave leaps, and one of two seeds two octaves up in 0.9 s. The other two with the right notes came from impossible plans, and in one of them the arm was also 1.2 mm in the body. The effort of a plan that is not accepted is not the effort of a leap as wanted.
 
@@ -93,6 +94,90 @@ What follows holds for this model, these nine numbers per plan and 120 plans per
 So the plans stay within the size of movement seen in one pianist, and lean to the side the hand goes to. This is a check of plausibility, not a validation: a pianist's whole piece is set beside a single leap, the pieces were different, and expressive movement is in one and not in the other. The markers were not used to tune anything.
 
 Limits: the bench does not move and the pelvis cannot be planned, only one finger plays, the other arm hangs at its keys, the search has nine numbers and the shape of the path is fixed, so a pianist's leap may be cheaper. Efforts are those of the plans, not of the performances.
+
+## Chords with every set of fingers
+
+The whole body plays six chords of the right hand with every set of fingers that does not cross: 55 cases. Nothing tells the model which fingers people use, and no set is preferred. All notes should sound at 0.3 s with a key speed of 0.25 m/s, and the keys should come up at 0.48 s.
+
+Every set starts four times: with the usual tilt of the hand or with a tilt that gives way to spread the fingers further, each at two depths in the keys. From each start it is played eight times. After each try the wanted onset, speed and time to go up of every finger are corrected by what its key did, and a finger that sounded a neighbour of its key goes down 3 mm further from it. A start ends early if the hand cannot get to its keys or stay over them.
+
+A try counts if it has all notes once and no other, each within 5 ms and 10% of the wanted speed, if the keys come up within 50 ms of each other, and if no joint of the arm goes more than 0.05 rad beyond its range. Only tries that count are compared, so the effort is that of nearly the same notes. Arm effort is the sum of squared activations of the 50 muscles that act most on the right arm and hand, in seconds, over 0.65 s. The other columns belong to the try with the least arm effort. That try was repeated with half the time step; "same" means the same notes within 20 ms and 20%.
+
+| Chord | Fingers | Tries that count | Arm effort, least to most | Whole-body effort | Muscle work + / − (J) | Finer time step |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| C E G | 1-3-5 | 9 of 32 | 0.13 to 0.22 | 1.55 | 0.45 / 0.39 | same |
+| C E G | 1-2-5 | 17 of 32 | 0.14 to 0.21 | 1.57 | 0.47 / 0.40 | same |
+| C E G | 1-4-5 | 7 of 23 | 0.20 to 0.23 | 1.70 | 0.50 / 0.48 | same |
+| C E G | 1-2-3 | 3 of 16 | 0.22 to 0.26 | 1.72 | 0.62 / 0.55 | same |
+| C E G | 2-3-5 | 2 of 26 | 0.30 to 0.34 | 1.45 | 0.55 / 0.41 | differs |
+| C E G | 1-3-4 | 1 of 16 | 0.31 | 1.71 | 0.53 / 0.45 | same |
+| C E G | 2-4-5 | 1 of 32 | 0.40 | 1.74 | 1.06 / 0.84 | differs |
+| C E G | 2-3-4 | 8 of 16 | 0.53 to 0.59 | 2.03 | 0.63 / 0.52 | same |
+| C E G | 1-2-4 | 0 of 16 | – (extra notes, speed) | | | |
+| C E G | 3-4-5 | 0 of 16 | – (extra notes, time, speed, release) | | | |
+| E G C | 1-3-5 | 7 of 16 | 0.74 to 0.89 | 1.89 | 0.76 / 0.60 | same |
+| E G C | 1-2-5 | 1 of 16 | 1.01 | 2.30 | 1.00 / 0.77 | same |
+| E G C | 1-2-3 | 0 of 9 | – (extra notes, time) | | | |
+| E G C | 1-2-4 | 0 of 16 | – (speed) | | | |
+| E G C | 1-3-4 | 0 of 16 | – (speed, joint limit) | | | |
+| E G C | 1-4-5 | 0 of 16 | – (time, speed) | | | |
+| E G C | 2-3-4 | 0 of 0 | – (out of reach) | | | |
+| E G C | 2-3-5 | 0 of 0 | – (out of reach) | | | |
+| E G C | 2-4-5 | 0 of 1 | – (missed notes, extra notes, time, speed) | | | |
+| E G C | 3-4-5 | 0 of 5 | – (extra notes, time, speed) | | | |
+| G C E | 1-2-3 | 1 of 16 | 0.29 | 2.10 | 0.57 / 0.57 | same |
+| G C E | 1-3-4 | 9 of 16 | 0.30 to 0.34 | 1.93 | 0.52 / 0.43 | same |
+| G C E | 1-2-4 | 12 of 32 | 0.41 to 0.68 | 2.11 | 0.52 / 0.44 | same |
+| G C E | 1-2-5 | 2 of 25 | 1.03 to 1.08 | 2.29 | 1.02 / 0.86 | same |
+| G C E | 1-3-5 | 0 of 32 | – (release) | | | |
+| G C E | 1-4-5 | 0 of 16 | – (speed) | | | |
+| G C E | 2-3-4 | 0 of 5 | – (missed notes, extra notes, time, speed) | | | |
+| G C E | 2-3-5 | 0 of 2 | – (extra notes, time, speed, release) | | | |
+| G C E | 2-4-5 | 0 of 9 | – (time, speed) | | | |
+| G C E | 3-4-5 | 0 of 2 | – (extra notes, time, speed) | | | |
+| D F# A | 1-3-5 | 16 of 32 | 0.13 to 0.24 | 1.72 | 0.41 / 0.39 | same |
+| D F# A | 1-4-5 | 12 of 32 | 0.17 to 0.35 | 1.78 | 0.43 / 0.41 | same |
+| D F# A | 1-2-5 | 7 of 32 | 0.21 to 0.38 | 1.94 | 0.51 / 0.49 | same |
+| D F# A | 2-3-4 | 1 of 16 | 0.24 | 2.08 | 0.47 / 0.42 | differs |
+| D F# A | 2-4-5 | 3 of 18 | 0.49 to 1.33 | 2.65 | 0.68 / 0.60 | same |
+| D F# A | 1-2-3 | 0 of 32 | – (speed) | | | |
+| D F# A | 1-2-4 | 0 of 32 | – (time, speed) | | | |
+| D F# A | 1-3-4 | 0 of 32 | – (time, speed) | | | |
+| D F# A | 2-3-5 | 0 of 16 | – (speed, release) | | | |
+| D F# A | 3-4-5 | 0 of 15 | – (missed notes) | | | |
+| C E G Bb | 1-2-3-4 | 1 of 16 | 0.97 | 2.39 | 1.08 / 1.11 | same |
+| C E G Bb | 1-2-3-5 | 0 of 9 | – (extra notes, time, speed) | | | |
+| C E G Bb | 1-2-4-5 | 0 of 16 | – (extra notes) | | | |
+| C E G Bb | 1-3-4-5 | 0 of 16 | – (extra notes, speed) | | | |
+| C E G Bb | 2-3-4-5 | 0 of 0 | – (out of reach) | | | |
+| C C | 1-2 | 0 of 0 | – (out of reach) | | | |
+| C C | 1-3 | 0 of 0 | – (out of reach) | | | |
+| C C | 1-4 | 0 of 1 | – (missed notes, extra notes, time, speed, joint limit) | | | |
+| C C | 1-5 | 0 of 1 | – (extra notes, time, speed, release, joint limit) | | | |
+| C C | 2-3 | 0 of 0 | – (out of reach) | | | |
+| C C | 2-4 | 0 of 0 | – (out of reach) | | | |
+| C C | 2-5 | 0 of 0 | – (out of reach) | | | |
+| C C | 3-4 | 0 of 0 | – (out of reach) | | | |
+| C C | 3-5 | 0 of 0 | – (out of reach) | | | |
+| C C | 4-5 | 0 of 0 | – (out of reach) | | | |
+
+"–": no try counted; in brackets, what was wrong in the closest one.
+
+Next to a teaching page ([Piano Guide Lessons](https://pianoguidelessons.com/?p=4136)), looked up after the searches were done and not used to tune anything:
+
+| Chord | Taught | The model |
+| --- | --- | --- |
+| C E G, root position | 1-3-5 | 1-3-5 takes least, 1-2-5 nearly the same |
+| E G C, first inversion | 1-2-5 | 1-2-5 is one of two sets that work, but 1-3-5 takes less |
+| G C E, second inversion | 1-3-5 | 1-3-5 never counted: the thumb stayed too soft. 1-2-3 and 1-3-4 take least |
+| D F# A, root position | 1-3-5 | 1-3-5 takes least |
+
+- **In root position the taught fingers came out cheapest**, with a white and with a black middle note. The lead over the next set (0.13 against 0.14 and 0.17) is smaller than the spread between tries with the same fingers (0.13 to 0.24), so the order of the first two or three sets is not certain. That sets without the thumb cost two to four times as much is clearer.
+- **In the inversions they did not.** This is a disagreement, not a finding about people. In the tries we looked at, the model's thumb often played too softly or lay across the next key, and that decided which sets counted at all.
+- **Wide chords fail.** The seventh chord counted once in 57 tries, with 1-2-3-4 and at several times the effort of a triad; the set most players would use, 1-2-3-5, sounded a wrong note every time. The octave was never played. The hand can be put on it with 1 and 5, but then wrist, thumb and little finger are at the ends of their ranges, and the muscles lacked up to 86 N m to play from there. Pianists play octaves all the time, so this is a fault of the hand model, its joint ranges or the controller.
+- **What was wrong is mostly the controller's affair.** Two sets for C E G and one for D F# A passed with one time step and not with half of it. "No try counted" means that 32 tries of this kind did not find a way, not that there is none.
+
+Limits: one loudness, one tempo, chords from rest, one hand at one place for each chord, no pedal, and each key is reached at one of two depths. The inversions lie further right than the root position, so the efforts of different chords should not be compared. Together 791 performances, 1.4 hours on one core. An earlier round was thrown away: it judged when the keys came up but did not correct it, and asked for 20 ms instead of 50. With 20 ms the same sets lead in all five chords that were played, but 2-3-5 and 2-4-5 drop out for C E G.
 
 ## Repeated notes with one and with several fingers
 

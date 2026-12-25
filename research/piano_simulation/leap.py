@@ -68,7 +68,7 @@ class Leap:
         """
         bodies = self.body.model.geom_bodyid[data.contact.geom]
         own = (self.body.model.body_rootid[bodies] == self.body.model.body("Full Body").id).all(1)
-        return float(max(0.0, -data.contact.dist[own].min(initial=0.0)))
+        return float(-data.contact.dist[own].min(initial=0.0))          # not a number stays that
 
     def player(self, x, interval):
         """x: log2 weights of the arm joints, then trunk angles (rad) and their lead (0.1 s)."""
@@ -141,24 +141,37 @@ class Leap:
 
     def check(self, x):
         """Play the plan with the feedback controller. Returns the onsets, and how far the body went beyond its
-        joint limits and into itself at any time step."""
+        joint limits and into itself in any state from the first to the last.
+
+        Watched are the joints that move by themselves. Those that follow another joint, such as the five of the
+        lumbar spine, are not looked at one by one.
+        """
         b, player = self.body, self.player(np.asarray(x), 0.002)
-        step, worst = b.step, {"over_rad": 0.0, "over_joint": None, "overlap_m": 0.0}
+        step, over, overlap = b.step, np.zeros(len(self.positions)), 0.0
+
+        def look(data):
+            nonlocal over, overlap
+            angles = data.qpos[self.positions]
+            over = np.maximum(over, np.maximum(self.low - angles, angles - self.high))
+            overlap = float(np.maximum(overlap, self.overlap(data)))
 
         def watched(excitation):
             events = step(excitation)
-            angles = b.data.qpos[self.positions]
-            beyond = np.maximum(self.low - angles, angles - self.high)
-            if beyond.max() > worst["over_rad"]:
-                worst.update(over_rad=float(beyond.max()), over_joint=b.names[6 + int(beyond.argmax())])
-            worst["overlap_m"] = max(worst["overlap_m"], self.overlap(b.data))
+            look(b.data)            # new angles, but the contacts of the state before the step
             return events
 
+        b.start(*self.ready)
+        look(b.data)
         b.step = watched
         try:
             rows = player.play()
         finally:
             b.step = step
+        mujoco.mj_forward(b.model, b.data)                  # contacts of the last state
+        look(b.data)
+        worst = {"over_rad": float(over.max()), "over_joint": b.names[6 + int(over.argmax())], "overlap_m": overlap}
+        if not np.isfinite([worst["over_rad"], overlap]).all():
+            raise FloatingPointError("the body could not be measured")
         return {"onsets": [[b.keys[e.key], round(e.time, 4), round(e.velocity, 3)] for e in b.events if e.kind == "onset"],
                 "effort": float(rows[:, -1].sum() * 0.002), "unmet_Nm": player.unmet, **worst}
 
