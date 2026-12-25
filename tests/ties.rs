@@ -223,3 +223,44 @@ fn a_tie_stop_after_a_gap_or_inside_the_note_is_an_error() {
         );
     }
 }
+
+#[test]
+fn two_voices_end_ties_on_one_key_at_the_same_time() {
+    // Both voices tie E4 from beat 1 into beat 2; each stop ends its own tie.
+    let m = note("E", 4, 1, 1, "start", false)
+        + &note("E", 4, 1, 1, "stop", false)
+        + "<forward><duration>2</duration></forward>"
+        + "<backup><duration>4</duration></backup>"
+        + &note("E", 4, 1, 2, "start", false)
+        + &note("E", 4, 1, 2, "stop", false)
+        + "<forward><duration>2</duration></forward>";
+    let (_, stderr, json) = run(&score(&[m]));
+    assert!(stderr.iter().all(String::is_empty), "{stderr:?}");
+    assert_eq!(onsets(&json, 64), [(0, 2), (0, 2)], "{json}");
+}
+
+#[test]
+fn repair_score_splits_a_tie_with_a_gap_but_not_one_over_a_sounding_note() {
+    // A beat of silence between the tied notes: --repair-score plays them as two.
+    let gap = note("E", 4, 1, 1, "start", false)
+        + "<forward><duration>1</duration></forward>"
+        + &note("E", 4, 2, 1, "stop", false);
+    let root = temp_root();
+    let input = root.join("in.musicxml");
+    fs::write(&input, score(&[gap])).unwrap();
+    let out = root.join("out.json");
+    let r = bcno(&input, &out, &["--auto-hands", "--repair-score"]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let json = fs::read_to_string(&out).unwrap();
+    fs::remove_dir_all(&root).unwrap();
+    assert_eq!(onsets(&json, 64), [(0, 1), (2, 4)], "{json}");
+    // A stop while the tied note still sounds stays an error.
+    let inside = note("E", 4, 2, 1, "start", false)
+        + "<backup><duration>1</duration></backup>"
+        + &note("E", 4, 3, 2, "stop", false);
+    let error = fails(&score(&[inside]), &["--auto-hands", "--repair-score"]);
+    assert!(
+        error.contains("タイの時刻または指番号が一致しません"),
+        "{error}"
+    );
+}
