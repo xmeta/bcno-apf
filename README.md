@@ -233,26 +233,26 @@ cargo run --release -- examples/repeat.musicxml old.musicxml --classic
 
 ### 解けないときと注意の表示
 
-MusicXML/MXLの入力では、止まった位置や緩めた位置を、楽譜に書かれた小節番号と音名で標準エラーに表示します。音名は同時に打つ音を低い順に、楽譜の綴りのまま（C#1、Eb5 など）並べます。同じ番号の小節が複数ある場合は、`3（4番目の小節）` のようにパートの先頭から数えた位置を添えます。次は、右手で G4 と E6 を同時に打つ小節2を含む楽譜での表示です。
+MusicXML/MXLの入力では、止まった位置や緩めた位置を、楽譜に書かれた小節番号と音名で標準エラーに表示します。音名は同時に打つ音を低い順に、楽譜の綴りのまま（C#1、Eb5 など）並べます。同じ番号の小節が複数ある場合は、`3（4番目の小節）` のようにパートの先頭から数えた位置を添えます。次は、右手で G4 と E6 を同時に打つ小節2を含むサンプル `examples/wide.musicxml` での表示です。既存の出力ファイルは上書きしないので、コマンドごとに別の出力名にしています。これらの表示は `tests/readme_diagnostics.rs` で確かめています。
 
 ```text
-$ bcno-apf wide.musicxml out.musicxml
+$ bcno-apf examples/wide.musicxml wide-relaxed.musicxml
 注意: 右手は手の制約を満たす運指がないため、制約を緩めました（早めに離す音 0、開きの超過 6半音：小節 2）
 
-$ bcno-apf wide.musicxml out.musicxml --strict
+$ bcno-apf examples/wide.musicxml wide-strict.musicxml --strict
 エラー: 右手: 小節 2 の G4, E6 で止まりました。詳細: hand=right: tick=8, model pitches=[67, 88], ...
 
-$ bcno-apf wide.musicxml out.musicxml --classic --beam 2
+$ bcno-apf examples/wide.musicxml wide-classic.musicxml --classic --beam 2
 エラー: 右手の運指が見つかりません（探索幅 2 では 小節 2 の G4, E6 で解けなくなります。幅を広げるか外すと解ける場合があります）。音の重なり、指番号、探索幅を確認してください
 
-$ bcno-apf wide.musicxml out.json --auto-hands
+$ bcno-apf examples/wide.musicxml wide-hands.json --auto-hands
 エラー: 両手: 小節 2 の C3, G4, E6 で止まりました。左右どちらにどう分けても、この打鍵は手の制約を満たせません。詳細: joint preflight: IntrinsicAttack { tick: 8, pitches: [48, 67, 88] }
 ```
 
 - 緩めた位置は、早めに離す音と開きの超過のそれぞれ10か所までで、残りは「ほか N 箇所」と数だけ示します。早めに離す音は、その音の始まりの小節と、同じ指で次に打つ小節が違う場合に `小節 1→2` のように示します。
 - 「詳細:」より後は探索の内部の情報で、`tick` は divisions 単位の時刻、`model pitches` はMIDI音高です（左手は `124 - 音高` で反転した値）。
 - `--classic` では、探索が失敗したあとに楽譜の前から何音までなら解けるかを調べて位置を探します。調べる量には上限があり、超えると `小節 3〜5 のどこか` のように範囲で示します。探索幅を付けた場合の位置は、その幅で止まった位置で、楽譜が弾けないことの証明ではありません。
-- 装飾音を含む楽譜では、`注意: 装飾音1個には指番号を付けていません（小節 2）` のように数と小節（最初の8小節まで）を示します。
+- 装飾音を含む楽譜では、`注意: 装飾音1個には指番号を付けていません（小節 2）` のように数と小節（最初の8小節まで）を示します。装飾音に新しく指番号は付けず、書かれている指番号はそのまま残します。
 - MIDI入力には小節がないため、位置は詳細の `tick`（MIDIの時間単位）とMIDI音高で示します（例: `エラー: MIDI hand 0: no fingering (or beam exhausted): tick=0, model pitches=[67, 88], ...`）。緩めた場合の注意にも小節は付きません。
 
 ## BEM-2 文脈依存モデル（実験的）
