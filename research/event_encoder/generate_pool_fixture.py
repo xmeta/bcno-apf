@@ -1,4 +1,5 @@
 from pathlib import Path
+import numpy as np
 import torch
 torch.manual_seed(42)
 cases=[]
@@ -13,7 +14,8 @@ for n,width in [(1,3),(7,5),(256,8)]:
     z=torch.zeros(size,width).scatter_add_(0,idx[:,None].expand(-1,width),x*w[:,None])
     den=torch.zeros(size).scatter_add_(0,idx,w)
     z/=den[:,None].clamp_min(1e-8)
-    def floats(t):return '['+','.join(f'{float(v):.9e}f32' for v in t.flatten())+']'
+    # The shortest decimal that reads back as the same f32 (clippy::excessive_precision).
+    def floats(t):return '['+','.join(f'{np.float32(float(v))!s}f32' for v in t.flatten())+']'
     def ints(t):return '['+','.join(str(int(v)) for v in t.flatten())+']'
     cases.append(f'''    {{
         let (z, ids, _) = event_pool(&{floats(x)}, {width}, &{floats(on)}, &{floats(off)}, &{ints(pitch)}, &{floats(w)}).unwrap();

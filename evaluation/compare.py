@@ -107,16 +107,33 @@ def freeze_references(piece, refs, reference_digests=None):
     return first, frozen
 
 
-def compare(manifest, base, candidate, seed=42, trials=10000):
+def compare(manifest, base, candidate, seed=42, trials=10000, *, prediction_digests=False):
     reference_digests = {}
     dataset, digest, tests = load_manifest(manifest, reference_digests=reference_digests)
     rows = {}
+    if not prediction_digests:
+        for piece, refs in tests.items():
+            # Keep only one piece's verified parsed references, shared by both models.
+            _, frozen = freeze_references(piece, refs, reference_digests)
+            rows[piece] = [evaluate_rows(*read(folder / (piece + ".txt")), frozen)
+                           for folder in (base, candidate)]
+        return dict(dataset=dataset, manifest_sha256=digest, **bootstrap(rows, seed, trials))
+
+    prediction_sha256 = {}
     for piece, refs in tests.items():
-        # Keep only one piece's verified parsed references, shared by both models.
         _, frozen = freeze_references(piece, refs, reference_digests)
-        rows[piece] = [evaluate_rows(*read(folder / (piece + ".txt")), frozen)
-                       for folder in (base, candidate)]
-    return dict(dataset=dataset, manifest_sha256=digest, **bootstrap(rows, seed, trials))
+        rows[piece], prediction_sha256[piece] = [], {}
+        for role, folder in (("baseline", base), ("candidate", candidate)):
+            path = folder / (piece + ".txt")
+            raw = path.read_bytes()
+            prediction_sha256[piece][role] = hashlib.sha256(raw).hexdigest()
+            # Match read_text(encoding="utf-8-sig") universal newlines while
+            # parsing exactly the bytes whose digest was just recorded.
+            decoded = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+            rows[piece].append(evaluate_rows(*parse(decoded, path), frozen))
+    result = dict(dataset=dataset, manifest_sha256=digest, **bootstrap(rows, seed, trials))
+    result["prediction_sha256"] = prediction_sha256
+    return result
 
 
 def bootstrap(rows, seed=42, trials=10000):
@@ -155,6 +172,9 @@ if __name__ == "__main__":
                                    "neither grouping nor absence proves composition identity "
                                    "or disjointness.")}, indent=2))
         sys.exit(0)
+    if len(sys.argv) == 5 and sys.argv[1] == "--prediction-digests":
+        print(json.dumps(compare(*map(Path, sys.argv[2:]), prediction_digests=True), indent=2))
+        sys.exit(0)
     if len(sys.argv) != 4:
-        sys.exit("usage: compare.py MANIFEST BASE_DIR CANDIDATE_DIR | --audit-aliases MANIFEST")
+        sys.exit("usage: compare.py [--prediction-digests] MANIFEST BASE_DIR CANDIDATE_DIR | --audit-aliases MANIFEST")
     print(json.dumps(compare(*map(Path, sys.argv[1:])), indent=2))

@@ -35,6 +35,14 @@ accuracy, training split, or pianist preference.
 
     python evaluation/compare.py split.json baseline/ candidate/ > result.json
 
+For input provenance, explicitly add `--prediction-digests` before the three
+paths. This adds `prediction_sha256` keyed by piece ID and `baseline`/`candidate`,
+computed from the same exact file bytes read once and parsed for that comparison
+(including original BOM/newline bytes). Different predictions with equal scores
+remain distinguishable. It does not copy predictions, authenticate their origin,
+prove a model produced them, or change the scores/intervals; the default report
+and comparison path remain unchanged.
+
 Example manifest structure (supply actual hashes and at least two test pieces):
 
     {"version":1, "dataset":"name-and-version", "pieces":[
