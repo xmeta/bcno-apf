@@ -3235,9 +3235,35 @@ mod tests {
     }
 }
 
+/// A key struck again while the other attack on it still sounds. One key
+/// cannot be held by both hands, so the joint search stops here unless
+/// `--allow-reattack` releases the earlier attack.
+fn overlapping_key(n: Note) -> bem::SolveError {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    let name = format!(
+        "{}{}",
+        NAMES[n.p.rem_euclid(12) as usize],
+        n.p.div_euclid(12) - 1
+    );
+    bem::SolveError {
+        message: format!(
+            "同じ鍵 {name}（MIDI {}、tick {}）を、前の音が鳴っている間にもう一度弾いています。鍵を押さえたまま弾き直すことはできません。--allow-reattack を付けると、前の音をこの時刻で離して弾き直します",
+            n.p, n.on
+        ),
+        tick: Some(n.on),
+        ..bem::SolveError::default()
+    }
+}
+
 // Physical attacks for opt-in joint hand assignment. Mapping follows input order.
 // Reattack shortening is explicit; original notation is never edited here.
-fn normalize_joint(notes: &[Note], pins: &[Option<usize>], reattack: bool) -> Result<Normalized> {
+fn normalize_joint(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    reattack: bool,
+) -> std::result::Result<Normalized, bem::SolveError> {
     if notes.len() != pins.len()
         || notes
             .iter()
@@ -3263,7 +3289,7 @@ fn normalize_joint(notes: &[Note], pins: &[Option<usize>], reattack: bool) -> Re
         } else {
             if let Some(last) = merged.last_mut().filter(|v| v.p == n.p && v.off > n.on) {
                 if !reattack {
-                    return Err(format!("overlapping key {} at tick {}", n.p, n.on));
+                    return Err(overlapping_key(n));
                 }
                 last.off = n.on;
             }
@@ -3414,7 +3440,7 @@ fn joint_output(
     } else {
         // Check same-key pins at the notated onsets, before a repair can
         // stagger a chord's onsets.
-        let (merged, _, map) = normalize_joint(&notes, &pins, true)?;
+        let (merged, _, map) = normalize_joint(&notes, &pins, true).map_err(|e| e.message)?;
         physical_hand_pins(&hand_pins, &map, merged.len()).map_err(|e| e.message)?;
     }
     let mut played = None;
@@ -4245,6 +4271,18 @@ fn joint_failure_names_measure_and_both_hands_notes() {
         error.starts_with("両手: 小節 9 の C2, F2, C3, E4, G4, C5, E6, C7, E7, G7, C8 で止まりました。左右どちらにどう分けても、この打鍵は手の制約を満たせません。詳細: joint preflight: IntrinsicAttack"),
         "{error}"
     );
+}
+
+#[test]
+fn joint_overlapping_key_names_measure_and_reattack() {
+    // A held C4 is struck again by another voice before it ends.
+    let xml = r#"<score-partwise><part id="P"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>E</step><octave>4</octave></pitch><duration>16</duration></note></measure><measure number="3"><note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration></note><backup><duration>16</duration></backup><note><rest/><duration>4</duration><voice>2</voice></note><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>2</voice></note><note><rest/><duration>8</duration><voice>2</voice></note></measure></part></score-partwise>"#;
+    let error = joint_json(xml, Model::default(), 16, false).unwrap_err();
+    assert_eq!(
+        error,
+        "両手: 小節 3 の C4 で止まりました。詳細: 同じ鍵 C4（MIDI 60、tick 20）を、前の音が鳴っている間にもう一度弾いています。鍵を押さえたまま弾き直すことはできません。--allow-reattack を付けると、前の音をこの時刻で離して弾き直します"
+    );
+    assert!(joint_json(xml, Model::default(), 16, true).is_ok());
 }
 
 #[test]
