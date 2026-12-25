@@ -329,6 +329,7 @@ pub(super) fn joint(
     } = solve_joint(
         &notes,
         &vec![None; notes.len()],
+        &[],
         &clock,
         &model,
         width,

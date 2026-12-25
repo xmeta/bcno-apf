@@ -150,6 +150,16 @@ bcno-apf input.mid output.json --auto-hands --beam 64 --cross-weight 20 --repair
 - 学習モデル併用時のJSONでは、`assignment_cost` が初回の探索コスト、`refingering_cost` が左右の再計算コストの合計（学習モデルの単位、交差分を除く）、`cost` が最終運指のBEMと交差分の合計です。
 - MIDIで保持音のため探索が行き詰まる場合、`--release-on-block` を付けると最初の BeamExhausted の時刻をまたぐ全保持音をそこで離し、同じ幅で1度だけ再試行します。各試行は遷移1,000万回までです。`--adaptive-beam` とは併用できません。探索幅の不足でも起こり得るため、JSONの `early_releases` を確認してください。`end_tick` はMIDI読み込み後の値を残し、実際の離鍵は `physical_end_tick` に記録します。
 
+- 一部の音だけ手を決めておきたい場合は、その音の `<technical>` に `<other-technical>bcno-apf:hand-pin=left</other-technical>`（右手なら `=right`）を書きます。印のある音はその手に固定し、印のない音は探索が手を選びます。印は楽譜の作者が書くもので、出力に付く `bcno-apf:hand=` とは別です。タイでつながる音は、最初の音に書いてください。同じ時刻・同じ鍵の音に左右別々の手を書くとエラーです。指定した手では弾けない打鍵は、事前検査で小節と音名を示して拒否します。`--auto-hands` 以外では、この印はエラーになります。
+
+```xml
+<note>
+  <pitch><step>C</step><octave>4</octave></pitch>
+  <duration>4</duration>
+  <notations><technical><other-technical>bcno-apf:hand-pin=left</other-technical></technical></notations>
+</note>
+```
+
 - JSONで書き出す場合、元の楽譜は変えません。両手を動的に割り当てます。`--two-parts` と併用した場合も同じで、2パート用の読み込みを選ぶだけで手は固定しません。既存の指番号は制約として残りますが、手は固定しません。
 - 既定のビーム幅は16（1〜128）です。正規化した打鍵は4096個まで、遷移の試行は2,000万回までで、状態数と trace にも上限があります。予算切れは解がないことの証明ではありません。厳密な最適解ではなく、ヒューリスティックです。
 - 同時に同じ鍵盤を打つ音は1回の物理的な打鍵として扱います。発音時刻の違う音が同じ鍵盤で重なる場合は拒否します。`--allow-reattack` を付けると、先の音の物理的な押さえを短くすることを明示的に許します。記譜は変えません。タイはつなぎ、JSONの各行はタイの続きではなく打鍵の音を表します。バイトオフセットは復号したUTF-8のMusicXML文字列（MXLでは取り出したルートの楽譜）に対するもので、ZIP内のオフセットではありません。
