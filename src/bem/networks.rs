@@ -64,6 +64,7 @@ struct Network {
 enum Body {
     Lstm(Sizes, Member),
     Mixed(Mixed),
+    Event(EventV1),
 }
 
 /// Blocks of attention, convolution and two dense layers. Attention also sees
@@ -566,6 +567,7 @@ impl Network {
             // A dense layer, four tables, a norm and a dense layer; four norms,
             // six dense layers and the kernel of a block.
             ("mixed", &[_, layers, _]) => (10, layers, 22),
+            ("event-v1", &[_, _]) => (58, 0, 0),
             _ => return None,
         };
         if layers > MAX_LAYERS {
@@ -587,6 +589,9 @@ impl Network {
             ("mixed", &[width, layers, heads]) => {
                 Body::Mixed(Mixed::decode(lines, [width, layers, heads], inputs)?)
             }
+            ("event-v1", &[width, heads]) => {
+                Body::Event(EventV1::decode(lines, width, heads, inputs)?)
+            }
             _ => return None,
         };
         let network = Self {
@@ -603,6 +608,7 @@ impl Network {
         match &self.body {
             Body::Lstm(sizes, _) => sizes.needs(notes),
             Body::Mixed(m) => m.needs(Self::inputs(self.beside), notes),
+            Body::Event(m) => m.needs(notes),
         }
     }
 
@@ -629,6 +635,11 @@ impl Network {
             Body::Lstm(sizes, member) => member.score(&x, sizes, &mut scores, threads > 1)?,
             Body::Mixed(m) if !notes.is_empty() => m.score(&x, notes, &ms, &mut scores, threads),
             Body::Mixed(_) => {}
+            Body::Event(m) => {
+                scores = m
+                    .score_events(&x, notes, clock, threads)
+                    .ok_or_else(|| String::from("invalid event encoder input or output"))?;
+            }
         }
         Chain::new(&scores, 1, [&self.pair, &self.triple], notes, pins)?.marginals()
     }
@@ -1027,6 +1038,119 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires private checkpoint fixtures"]
+    fn event_checkpoint_parity() {
+        let root = std::env::var("BCNO_EVENT_PARITY_DIR").unwrap();
+        for i in 0..4 {
+            let payload =
+                std::fs::read_to_string(format!("{root}/fastgraph.{i}.event-payload")).unwrap();
+            let model =
+                EventV1::decode(&mut payload.lines().map(Line::Text), 128, 8, INPUTS).unwrap();
+            let fixture = std::fs::read_to_string(format!("{root}/parity.{i}.txt")).unwrap();
+            let mut lines = fixture.lines().map(|s| {
+                s.split_whitespace()
+                    .map(|v| v.parse::<f32>().unwrap())
+                    .collect::<Vec<_>>()
+            });
+            let x = lines.next().unwrap();
+            let on = lines.next().unwrap();
+            let off = lines.next().unwrap();
+            let pitch = lines
+                .next()
+                .unwrap()
+                .into_iter()
+                .map(|v| v as i32)
+                .collect::<Vec<_>>();
+            let expected = lines.next().unwrap();
+            let expected_logits = lines.next().unwrap();
+            assert!(lines.next().is_none());
+            let h = model.encode(&x, &on, &off, &pitch).unwrap();
+            let mut logits = vec![0.; on.len() * OUTPUTS];
+            model.model.output.apply(rows(&h, 128), &mut logits);
+            for (name, actual, reference) in [
+                ("encoder", h, expected),
+                ("logits", logits, expected_logits),
+            ] {
+                assert_eq!(actual.len(), reference.len());
+                let error = actual
+                    .iter()
+                    .zip(reference)
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0_f32, f32::max);
+                println!("checkpoint {i} {name}: {error:.9e}");
+                assert!(error < 0.0002);
+            }
+        }
+    }
+
+    #[test]
+    fn event_production_network_contract() {
+        let fixture = include_str!("event_full_fixture.txt");
+        let legacy = lines("mixed");
+        let mut payload = vec!["event-v1 12 3 0"];
+        payload.extend(fixture.lines().take(58));
+        payload.extend(legacy[legacy.len() - 2..].iter().map(|s| s.as_str()));
+        assert_eq!(Network::lines(payload[0]), Some(60));
+        let network = Network::decode(&mut payload.iter().map(|s| Line::Text(s))).unwrap();
+        assert!(matches!(&network.body, Body::Event(_)));
+        let clock = Clock {
+            divisions: 1000,
+            changes: Default::default(),
+            override_bpm: None,
+        };
+        let notes = (0..257)
+            .map(|i| Note {
+                p: 60 + (i % 5),
+                on: i * 100,
+                off: i * 100 + 80,
+            })
+            .collect::<Vec<_>>();
+        let probabilities = network
+            .marginals(&notes, &[], &vec![None; notes.len()], &clock, 1)
+            .unwrap();
+        assert_eq!(probabilities.len(), notes.len());
+        for row in probabilities {
+            assert!(row.iter().all(|p| p.is_finite() && *p >= 0.));
+            assert!((row.iter().sum::<f64>() - 1.).abs() < 1e-6);
+        }
+        assert!(network.needs(notes.len()).is_some());
+        assert!(
+            Network::decode(&mut payload[..payload.len() - 1].iter().map(|s| Line::Text(s)))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn event_full_torch_parity() {
+        let mut lines = include_str!("event_full_fixture.txt").lines();
+        let model =
+            EventV1::decode(&mut lines.by_ref().take(58).map(Line::Text), 12, 3, INPUTS).unwrap();
+        let parse = |s: &str| {
+            s.split_whitespace()
+                .map(|v| v.parse::<f32>().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let x = parse(lines.next().unwrap());
+        let on = parse(lines.next().unwrap());
+        let off = parse(lines.next().unwrap());
+        let pitch = parse(lines.next().unwrap())
+            .into_iter()
+            .map(|v| v as i32)
+            .collect::<Vec<_>>();
+        let expected = parse(lines.next().unwrap());
+        assert!(lines.next().is_none());
+        let actual = model.encode(&x, &on, &off, &pitch).unwrap();
+        assert_eq!(actual.len(), expected.len());
+        let error = actual
+            .iter()
+            .zip(expected)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0_f32, f32::max);
+        println!("event encoder max absolute error: {error:.9e}");
+        assert!(error < 0.0002, "max absolute error {error}");
+    }
+
+    #[test]
     fn event_v1_payload_contract() {
         let all = lines("mixed");
         let width = 12;
@@ -1114,6 +1238,7 @@ mod tests {
             &on,
             &off,
             &pitch,
+            &mut Room::default(),
         )
         .unwrap();
         assert_eq!(found.len(), 7 * width);
@@ -1282,8 +1407,332 @@ mod tests {
         assert_eq!(&x[3 * BESIDE..], &[0.; BESIDE]);
     }
 }
-/// Version-one event encoder payload, initially used by parity tests.
+/// Convert score ticks to unclamped seconds relative to the first attack.
 #[cfg(test)]
+fn event_seconds(clock: &Clock, origin: i32, tick: i32) -> Option<f32> {
+    if tick < origin || clock.divisions <= 0 {
+        return None;
+    }
+    let mut bpm = clock.override_bpm.unwrap_or_else(|| {
+        clock
+            .changes
+            .range(..=origin)
+            .next_back()
+            .map_or(120., |(_, v)| *v)
+    });
+    let mut pos = origin;
+    let mut elapsed = 0.;
+    for (&at, &next) in clock.changes.range(origin..tick) {
+        if !bpm.is_finite() || bpm <= 0. {
+            return None;
+        }
+        elapsed += (i64::from(at) - i64::from(pos)) as f64 / bpm;
+        pos = at;
+        bpm = clock.override_bpm.unwrap_or(next);
+    }
+    if !bpm.is_finite() || bpm <= 0. {
+        return None;
+    }
+    elapsed += (i64::from(tick) - i64::from(pos)) as f64 / bpm;
+    let seconds = (elapsed * 60. / f64::from(clock.divisions)) as f32;
+    seconds.is_finite().then_some(seconds)
+}
+
+/// Integrate tempo once in sorted endpoint order, preserving the reference
+/// summation order at tempo boundaries (not at note endpoints).
+fn event_times(clock: &Clock, notes: &[Note]) -> Option<(Vec<f32>, Vec<f32>)> {
+    if notes.is_empty() {
+        return Some((Vec::new(), Vec::new()));
+    }
+    if clock.divisions <= 0 {
+        return None;
+    }
+    let origin = notes[0].on;
+    // A constant tempo needs neither endpoint sorting nor a tempo sweep.
+    // Keep the same division and multiplication order as the reference.
+    if clock.override_bpm.is_some() || clock.changes.range(origin..).next().is_none() {
+        let bpm = clock.override_bpm.unwrap_or_else(|| {
+            clock
+                .changes
+                .range(..=origin)
+                .next_back()
+                .map_or(120., |(_, v)| *v)
+        });
+        if !bpm.is_finite() || bpm <= 0. {
+            return None;
+        }
+        let convert = |tick: i32| {
+            if tick < origin {
+                return None;
+            }
+            let seconds = ((i64::from(tick) - i64::from(origin)) as f64 / bpm * 60.
+                / f64::from(clock.divisions)) as f32;
+            seconds.is_finite().then_some(seconds)
+        };
+        let mut on = Vec::with_capacity(notes.len());
+        let mut off = Vec::with_capacity(notes.len());
+        for n in notes {
+            on.push(convert(n.on)?);
+            off.push(convert(n.off)?);
+        }
+        return Some((on, off));
+    }
+
+    // A small tempo table avoids sorting endpoints. Preserve the exact
+    // reference accumulation order, including changes at the origin.
+    let small: Vec<_> = clock.changes.range(origin..).take(9).collect();
+    if small.len() <= 8 {
+        let initial = clock
+            .changes
+            .range(..=origin)
+            .next_back()
+            .map_or(120., |(_, v)| *v);
+        let convert = |tick: i32| {
+            if tick < origin {
+                return None;
+            }
+            let mut bpm = initial;
+            let mut pos = origin;
+            let mut elapsed = 0.;
+            for &(&at, &next) in &small {
+                if at >= tick {
+                    break;
+                }
+                if !bpm.is_finite() || bpm <= 0. {
+                    return None;
+                }
+                elapsed += (i64::from(at) - i64::from(pos)) as f64 / bpm;
+                pos = at;
+                bpm = next;
+            }
+            if !bpm.is_finite() || bpm <= 0. {
+                return None;
+            }
+            elapsed += (i64::from(tick) - i64::from(pos)) as f64 / bpm;
+            let seconds = (elapsed * 60. / f64::from(clock.divisions)) as f32;
+            seconds.is_finite().then_some(seconds)
+        };
+        let mut on = Vec::with_capacity(notes.len());
+        let mut off = Vec::with_capacity(notes.len());
+        for n in notes {
+            on.push(convert(n.on)?);
+            off.push(convert(n.off)?);
+        }
+        return Some((on, off));
+    }
+    let mut endpoints: Vec<_> = notes
+        .iter()
+        .enumerate()
+        .flat_map(|(i, n)| [(n.on, i, false), (n.off, i, true)])
+        .collect();
+    endpoints.sort_unstable();
+    let mut on = vec![0.; notes.len()];
+    let mut off = vec![0.; notes.len()];
+    let mut bpm = clock.override_bpm.unwrap_or_else(|| {
+        clock
+            .changes
+            .range(..=origin)
+            .next_back()
+            .map_or(120., |(_, v)| *v)
+    });
+    let mut changes = clock.changes.range(origin..).peekable();
+    let mut pos = origin;
+    let mut elapsed = 0.;
+    for (tick, i, end) in endpoints {
+        if tick < origin {
+            return None;
+        }
+        while let Some(&(&at, &next)) = changes.peek() {
+            if at >= tick {
+                break;
+            }
+            if !bpm.is_finite() || bpm <= 0. {
+                return None;
+            }
+            elapsed += (i64::from(at) - i64::from(pos)) as f64 / bpm;
+            pos = at;
+            bpm = clock.override_bpm.unwrap_or(next);
+            changes.next();
+        }
+        if !bpm.is_finite() || bpm <= 0. {
+            return None;
+        }
+        let seconds = ((elapsed + (i64::from(tick) - i64::from(pos)) as f64 / bpm) * 60.
+            / f64::from(clock.divisions)) as f32;
+        if !seconds.is_finite() {
+            return None;
+        }
+        if end {
+            off[i] = seconds;
+        } else {
+            on[i] = seconds;
+        }
+    }
+    Some((on, off))
+}
+
+#[test]
+fn event_times_match_reference() {
+    let notes: Vec<_> = (0..513)
+        .map(|i| Note {
+            p: 60 + i % 12,
+            on: 100 + i * 37,
+            off: 101 + i * 37 + (i % 17) * 101,
+        })
+        .collect();
+    for override_bpm in [None, Some(91.3), Some(f64::NAN)] {
+        let clock = Clock {
+            divisions: 960,
+            changes: (0..200)
+                .map(|i| (100 + i * 113, 43.7 + f64::from(i % 31)))
+                .collect(),
+            override_bpm,
+        };
+        let expected_on = notes
+            .iter()
+            .map(|n| event_seconds(&clock, notes[0].on, n.on))
+            .collect::<Option<Vec<_>>>();
+        let expected_off = notes
+            .iter()
+            .map(|n| event_seconds(&clock, notes[0].on, n.off))
+            .collect::<Option<Vec<_>>>();
+        assert_eq!(event_times(&clock, &notes), expected_on.zip(expected_off));
+    }
+}
+
+#[test]
+fn event_seconds_contract() {
+    let mut clock = Clock {
+        divisions: 1000,
+        changes: [(1000, 60.)].into(),
+        override_bpm: None,
+    };
+    assert_eq!(event_seconds(&clock, 0, 0), Some(0.));
+    assert_eq!(event_seconds(&clock, 0, 1000), Some(0.5));
+    assert_eq!(event_seconds(&clock, 0, 2000), Some(1.5));
+    assert_eq!(event_seconds(&clock, 0, 101000), Some(100.5));
+    assert_eq!(event_seconds(&clock, 1000, 1001), Some(0.001));
+    assert_eq!(event_seconds(&clock, 1, 0), None);
+    clock.override_bpm = Some(240.);
+    assert_eq!(event_seconds(&clock, 0, 2000), Some(0.5));
+    clock.override_bpm = Some(f64::NAN);
+    assert_eq!(event_seconds(&clock, 0, 2000), None);
+}
+
+/// Score overlapping windows with the same central crop as the Python model.
+impl EventV1 {
+    // Conservative sequential workspace and work bounds, including both blocks.
+    fn needs(&self, notes: usize) -> Option<(usize, u64)> {
+        let w = self.model.width;
+        let h = self.model.heads;
+        let (base, work) = self.model.needs(self.inputs, notes)?;
+        let extra = 4usize
+            .checked_mul(WINDOW)?
+            .checked_mul(32 * w + (h + 2) * WINDOW)?;
+        let per_note = 12usize + 4 * OUTPUTS + 2 * std::mem::size_of::<(i32, usize, bool)>();
+        let memory = base
+            .checked_add(extra.checked_mul(MAX_THREADS)?)?
+            .checked_add(notes.checked_mul(per_note)?)?;
+        let read = notes.checked_mul(2)?.checked_add(WINDOW)? as u64;
+        let extra_work = (32 * w * w + 8 * WINDOW * w + 16 * h * WINDOW) as u64;
+        Some((memory, work.checked_add(read.checked_mul(extra_work)?)?))
+    }
+    fn score_events(
+        &self,
+        x: &[f32],
+        notes: &[Note],
+        clock: &Clock,
+        threads: usize,
+    ) -> Option<Vec<[f32; OUTPUTS]>> {
+        let n = notes.len();
+        if x.len() != n.checked_mul(self.inputs)? {
+            return None;
+        }
+        if n == 0 {
+            return Some(Vec::new());
+        }
+        let (on, off) = event_times(clock, notes)?;
+        let pitch = notes.iter().map(|v| v.p).collect::<Vec<_>>();
+        let mut scores = vec![[0.; OUTPUTS]; n];
+        let threads = threads.min(MAX_THREADS).min(n.div_ceil(STRIDE)).max(1);
+        let windows = Mutex::new(scores.chunks_mut(STRIDE).enumerate());
+        let work = || -> Option<()> {
+            let mut room = Room::default();
+            loop {
+                let next = windows.lock().unwrap_or_else(|e| e.into_inner()).next();
+                let Some((i, out)) = next else { break };
+                let start = i * STRIDE;
+                let end = start + out.len();
+                let lo = start.saturating_sub(MARGIN);
+                let hi = (end + MARGIN).min(n);
+                let h = self.encode_with_room(
+                    &x[lo * self.inputs..hi * self.inputs],
+                    &on[lo..hi],
+                    &off[lo..hi],
+                    &pitch[lo..hi],
+                    &mut room,
+                )?;
+                let w = self.model.width;
+                self.model.output.apply(
+                    rows(&h[(start - lo) * w..(end - lo) * w], w),
+                    out.as_flattened_mut(),
+                );
+            }
+            Some(())
+        };
+        if threads == 1 {
+            work()?;
+        } else {
+            std::thread::scope(|scope| {
+                let workers: Vec<_> = (1..threads).map(|_| scope.spawn(work)).collect();
+                let mut ok = work().is_some();
+                for worker in workers {
+                    ok &= worker.join().ok().flatten().is_some();
+                }
+                ok.then_some(())
+            })?;
+        }
+        scores
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite())
+            .then_some(scores)
+    }
+}
+
+#[test]
+fn event_window_score_contract() {
+    let mut lines = include_str!("event_full_fixture.txt").lines();
+    let model =
+        EventV1::decode(&mut lines.by_ref().take(58).map(Line::Text), 12, 3, INPUTS).unwrap();
+    let clock = Clock {
+        divisions: 1000,
+        changes: Default::default(),
+        override_bpm: None,
+    };
+    for n in [0, 1, 127, 128, 129, 255, 256, 257, 513] {
+        let notes = (0..n)
+            .map(|i| Note {
+                p: 60 + (i % 12) as i32,
+                on: (i / 3 * 100) as i32,
+                off: (i / 3 * 100 + 150) as i32,
+            })
+            .collect::<Vec<_>>();
+        let x = vec![0.; n * INPUTS];
+        let scores = model.score_events(&x, &notes, &clock, 1).unwrap();
+        for workers in [2, 4, MAX_THREADS] {
+            assert_eq!(
+                scores,
+                model.score_events(&x, &notes, &clock, workers).unwrap()
+            );
+        }
+        assert_eq!(scores.len(), n);
+        assert!(scores.iter().flatten().all(|v| v.is_finite()));
+    }
+}
+
+/// Version-one event encoder payload, initially used by parity tests.
+#[derive(Clone, Debug, PartialEq)]
 struct EventV1 {
     model: Mixed,
     local: Block,
@@ -1292,7 +1741,6 @@ struct EventV1 {
     inputs: usize,
 }
 
-#[cfg(test)]
 impl EventV1 {
     fn decode<'a>(
         lines: &mut impl Iterator<Item = Line<'a>>,
@@ -1347,7 +1795,19 @@ impl EventV1 {
         })
     }
 
+    #[cfg(test)]
     fn encode(&self, x: &[f32], on: &[f32], off: &[f32], pitch: &[i32]) -> Option<Vec<f32>> {
+        self.encode_with_room(x, on, off, pitch, &mut Room::default())
+    }
+
+    fn encode_with_room(
+        &self,
+        x: &[f32],
+        on: &[f32],
+        off: &[f32],
+        pitch: &[i32],
+        room: &mut Room,
+    ) -> Option<Vec<f32>> {
         event_encode(
             &self.model,
             &self.local,
@@ -1358,12 +1818,12 @@ impl EventV1 {
             on,
             off,
             pitch,
+            room,
         )
     }
 }
 
 /// Compose the event encoder using existing block kernels, for parity testing.
-#[cfg(test)]
 fn event_encode(
     model: &Mixed,
     local: &Block,
@@ -1374,6 +1834,7 @@ fn event_encode(
     on: &[f32],
     off: &[f32],
     pitch: &[i32],
+    room: &mut Room,
 ) -> Option<Vec<f32>> {
     let n = on.len();
     let width = model.width;
@@ -1393,12 +1854,11 @@ fn event_encode(
     if n == 0 {
         return Some(Vec::new());
     }
-    let mut room = Room::default();
     let mut h = vec![0.; n * width];
     model.inner.apply(rows(x, inputs), &mut h);
     h.iter_mut().for_each(|v| *v = v.max(0.));
-    local.convolve(&mut h, width, 0..n, 0..n, &mut room);
-    local.mix(&mut h, &mut room);
+    local.convolve(&mut h, width, 0..n, 0..n, room);
+    local.mix(&mut h, room);
     let mut weights = vec![0.; n];
     pool.apply(rows(&h, width), &mut weights);
     weights
@@ -1413,18 +1873,17 @@ fn event_encode(
         width,
         heads: model.heads,
     };
-    block.attend(&mut z, &bias, size, 0..m, &mut room);
-    block.convolve(&mut z, width, 0..m, 0..m, &mut room);
-    block.mix(&mut z, &mut room);
+    block.attend(&mut z, &bias, size, 0..m, room);
+    block.convolve(&mut z, width, 0..m, 0..m, room);
+    block.mix(&mut z, room);
     event_fuse(&h, &z, &ids, width, fusion, &model.norm)
 }
 
 /// Reference event relation biases, using the prototype's float32 time units.
-#[cfg(test)]
 fn event_relations(model: &Mixed, events: &[(f32, f32, i32)]) -> Vec<f32> {
     let n = events.len();
-    let mut bias = Vec::with_capacity(model.heads * n * n);
-    for h in 0..model.heads {
+    let mut bias = vec![0.; model.heads * n * n];
+    {
         for (i, &(on, off, pitch)) in events.iter().enumerate() {
             for (j, &(other_on, other_off, other_pitch)) in events.iter().enumerate() {
                 let delta = other_on - on;
@@ -1439,12 +1898,12 @@ fn event_relations(model: &Mixed, events: &[(f32, f32, i32)]) -> Vec<f32> {
                     as usize;
                 let interval = ((other_pitch - pitch).clamp(-WIDEST, WIDEST) + WIDEST) as usize;
                 let held = 2 * usize::from(other_off > on) + usize::from(off > other_on);
-                bias.push(
-                    model.place[h * PLACES + place]
+                for h in 0..model.heads {
+                    bias[(h * n + i) * n + j] = model.place[h * PLACES + place]
                         + model.interval[h * INTERVALS + interval]
                         + model.gap[h * GAPS + gap]
-                        + model.held[h * HELD + held],
-                );
+                        + model.held[h * HELD + held];
+                }
             }
         }
     }
@@ -1452,7 +1911,6 @@ fn event_relations(model: &Mixed, events: &[(f32, f32, i32)]) -> Vec<f32> {
 }
 
 /// Reference gated fusion of local note and gathered event features.
-#[cfg(test)]
 fn event_fuse(
     local: &[f32],
     coarse: &[f32],
@@ -1488,7 +1946,6 @@ fn event_fuse(
 
 /// Reference event pooling for the event encoder (issue #259).
 /// Inputs are one unpadded window, in onset order.
-#[cfg(test)]
 fn event_pool(
     x: &[f32],
     width: usize,
@@ -1597,4 +2054,99 @@ fn event_fusion_matches_reference() {
         assert!((a - b).abs() < 1e-5, "{a} {b}");
     }
     assert!(event_fuse(&[1., 2.], &[2., 4.], &[1], 2, &gate, &norm).is_none());
+}
+
+#[test]
+fn event_container_packed_contract() {
+    use super::history::{pack_model, Learned};
+    let fixture = include_str!("event_full_fixture.txt");
+    let payload: Vec<_> = fixture.lines().take(58).collect();
+    assert_eq!(payload.len(), 58);
+    let pair = vec!["0"; PAIR].join(" ");
+    let triple = vec!["0"; TRIPLE].join(" ");
+    let section = format!("event-v1 12 3 0\n{}\n{pair}\n{triple}", payload.join("\n"));
+    let text = format!("{FORMAT}\n1\n{section}");
+    let original = Learned::decode(text.as_bytes()).unwrap();
+    let packed = pack_model(&text).unwrap();
+    let decoded = Learned::decode(&packed).unwrap();
+    assert_eq!(format!("{original:?}"), format!("{decoded:?}"));
+    assert!(packed.len() < text.len());
+    assert!(Learned::decode(format!("{FORMAT}\n{section}").as_bytes()).is_none());
+    assert!(Learned::decode(&packed[..packed.len() - 1]).is_none());
+}
+
+#[test]
+#[ignore = "timing experiment"]
+fn event_time_benchmark() {
+    use std::hint::black_box;
+    use std::time::Instant;
+    for changes in [0, 1, 2, 4, 8, 100, 1000] {
+        let notes: Vec<_> = (0..4096)
+            .map(|i| Note {
+                p: 60 + i % 12,
+                on: i * 37,
+                off: i * 37 + 100 + i % 17,
+            })
+            .collect();
+        let clock = Clock {
+            divisions: 960,
+            changes: (0..changes)
+                .map(|i| (i * 113, 43.7 + f64::from(i % 31)))
+                .collect(),
+            override_bpm: None,
+        };
+        let reference = || {
+            notes
+                .iter()
+                .map(|n| {
+                    (
+                        event_seconds(&clock, 0, n.on).unwrap(),
+                        event_seconds(&clock, 0, n.off).unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let expected = reference();
+        let (on, off) = event_times(&clock, &notes).unwrap();
+        assert!(expected.iter().copied().eq(on.into_iter().zip(off)));
+        let mut old = Vec::new();
+        let mut new = Vec::new();
+        for _ in 0..11 {
+            let t = Instant::now();
+            black_box(reference());
+            old.push(t.elapsed().as_secs_f64());
+            let t = Instant::now();
+            black_box(event_times(&clock, &notes).unwrap());
+            new.push(t.elapsed().as_secs_f64());
+        }
+        old.sort_by(f64::total_cmp);
+        new.sort_by(f64::total_cmp);
+        println!(
+            "changes={changes} old_us={:.3} new_us={:.3} speedup={:.3}",
+            old[5] * 1e6,
+            new[5] * 1e6,
+            old[5] / new[5]
+        );
+    }
+}
+
+#[test]
+fn event_reused_room_matches_fresh() {
+    let mut lines = include_str!("event_full_fixture.txt").lines();
+    let model =
+        EventV1::decode(&mut lines.by_ref().take(58).map(Line::Text), 12, 3, INPUTS).unwrap();
+    let mut room = Room::default();
+    for (k, n) in [256, 1, 129, 7, 255, 0, 256, 64].into_iter().enumerate() {
+        let x: Vec<_> = (0..n * INPUTS)
+            .map(|i| ((i * 17 + k * 31) % 101) as f32 / 50. - 1.)
+            .collect();
+        let on: Vec<_> = (0..n).map(|i| (i / (k % 4 + 1)) as f32 * 0.125).collect();
+        let off: Vec<_> = on.iter().map(|t| t + 0.25).collect();
+        let pitch: Vec<_> = (0..n).map(|i| 48 + (i % 36) as i32).collect();
+        let fresh = model.encode(&x, &on, &off, &pitch).unwrap();
+        let reused = model
+            .encode_with_room(&x, &on, &off, &pitch, &mut room)
+            .unwrap();
+        assert_eq!(fresh, reused, "window {k}, length {n}");
+    }
 }

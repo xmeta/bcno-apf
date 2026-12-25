@@ -26,3 +26,19 @@ def payload(model):
     assert len(rows) == 58
     assert all(torch.isfinite(r).all() for r in rows)
     return "\n".join(" ".join(format(float(v), ".9g") for v in r.detach().cpu().reshape(-1)) for r in rows)+"\n"
+
+def network_file(model):
+    """Export a complete single-network container, including CRF transitions."""
+    e = model.encoder
+    width = e.inner.out_features
+    heads = e.rel.place.weight.shape[1]
+    pair = model.pair + model.near[:, :, None, :]
+    triple = model.triple + model.any
+    if pair.numel() != 9800 or triple.numel() != 6125:
+        raise ValueError("invalid chain table dimensions")
+    def line(t):
+        if not torch.isfinite(t).all():
+            raise ValueError("nonfinite chain weights")
+        return " ".join(format(float(v), ".9g") for v in t.detach().cpu().reshape(-1))
+    return (f"BEM-1-networks-v1\n1\nevent-v1 {width} {heads} 0\n"
+            + payload(model) + line(pair) + "\n" + line(triple) + "\n")
