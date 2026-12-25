@@ -124,7 +124,7 @@ def reach(sim, finger, drop, posture=None, iterations=200, start=None, aside=Fal
 class MuscleTracker:
     """Turns wanted joint angles, speeds and accelerations into excitations."""
 
-    def __init__(self, sim, interval=0.002, stiffness=2500.0, damping=80.0, effort=1.0, ahead=5):
+    def __init__(self, sim, interval=0.002, stiffness=5000.0, damping=113.0, effort=1.0, ahead=5):
         """ahead: number of intervals in which the muscles may reach what is wanted. More is calmer."""
         self.sim, self.interval, self.effort = sim, interval, effort
         self.kp, self.kd, self.ahead = stiffness, damping, ahead
@@ -193,9 +193,11 @@ class Player:
     """Follows a list of strokes on key 0 and records the excitations it used."""
 
     def __init__(self, sim, strokes, rest_lift=0.008, hold_force=0.5, lead=0.012, bottom=0.0005,
-                 idle_care=1.0, bend=6.0, press=0.3, **tracker):
+                 idle_care=1.0, bend=6.0, press=0.5, end_care=0.3, **tracker):
         """bottom: how far below the key bed (m) a pressing finger aims; bend: see reach;
-        press: share of the key's inertia that counts when a finger on the key is off its plan."""
+        press: share of the key's inertia that counts when a finger on the key is off its plan;
+        end_care: how much the end joints count. No muscle moves them alone, and being light they
+        would otherwise count most, so that the rest of the finger is bent to serve them."""
         self.sim, self.strokes = sim, sorted(strokes, key=lambda s: s.onset)
         if any(s.speed <= 0 or s.lift <= -sim.p["rearm_depth"] or s.up <= 0 or s.hold < 0 for s in self.strokes):
             raise ValueError("invalid stroke")
@@ -209,6 +211,9 @@ class Player:
             for body in FINGER_BODIES[f] + (("firstmc_r",) if f == 1 else ()):
                 own = sim.model.jnt_bodyid[sim.hand_dofs] == sim.model.body(body).id
                 self.tracker.care[own] = idle_care
+        for i, name in enumerate(self.names):
+            if name.startswith("md"):
+                self.tracker.care[i] *= end_care
         # Joint angles of each finger on a grid of tip depths, for interpolation.
         self.grid = np.linspace(-max(0.012, rest_lift), sim.p["key_travel"] + max(bottom, 0.0005), 7)
         self.angles = {}

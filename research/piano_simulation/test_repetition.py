@@ -33,6 +33,7 @@ class RepetitionTest(unittest.TestCase):
     def test_rollout_is_repeatable_and_replay_agrees(self):
         condition = Condition((3,), 0.3, 0.25)
         x = np.zeros(len(parameters(condition)))
+        x[parameters(condition).index("log_stiffness")] = -1.8      # 5000 / s2; stiffer plans need the controller
         first, second = (rollout(build(condition), condition, x) for _ in range(2))
         self.assertEqual(first["cost"], second["cost"])
         self.assertGreater(first["effort"]["positive_work"], 0)

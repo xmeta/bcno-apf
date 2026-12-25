@@ -31,6 +31,10 @@ ABLATIONS = {
     "damped forearm": {"changes": ("damped_forearm",)},
     "damped wrist": {"changes": ("damped_wrist",)},
     "MyoSim finger inertia": {"changes": ("heavy_fingers",)},
+    "a tenth of the joint armature": {"changes": ("tenth_armature",)},
+    "half the joint armature": {"changes": ("half_armature",)},
+    "twice the joint armature": {"changes": ("double_armature",)},
+    "each finger as heavy as its length": {"changes": ("fingers_by_length",)},
     "hammer stays on key": {"overrides": {"key_mass_after_letoff": 0.208}},
     "MyoSim joint damping": {"overrides": {
         "finger_mcp_damping": 0.05, "finger_pip_damping": 0.05, "finger_dip_damping": 0.05}},
@@ -54,12 +58,17 @@ def ablations():
 
 
 def sizes():
-    """Smaller and larger hands. Women's right-hand span is 0.89 of men's in Boyle et al. 2015 (473 pianists)."""
-    for seed in (0, 1):
+    """Smaller and larger hands. Women's right-hand span is 0.89 of men's in Boyle et al. 2015 (473 pianists).
+
+    The middle finger alone gets five seeds, to tell a difference between sizes from the error of the search.
+    """
+    for seed in range(5):
         for ioi in (0.1, 0.15, 0.2, 0.3):
-            for size in (0.9, 1.1):
-                for fingers in ((3,), (2, 3)):
-                    yield "sizes", Condition(fingers, ioi, 0.25, size=size), BUDGET, seed
+            for size in (0.9, 1.0, 1.1):
+                if size != 1 or seed > 1:       # the first two at size 1 are in the grid
+                    yield "sizes", Condition((3,), ioi, 0.25, size=size), BUDGET, seed
+                if size != 1 and seed < 2:
+                    yield "sizes", Condition((2, 3), ioi, 0.25, size=size), BUDGET, seed
 
 
 def key(name, condition, seed):

@@ -8,7 +8,7 @@ import mujoco
 import numpy as np
 
 from control import MuscleTracker, Player, Stroke, moment_arms, muscle_lines, share_load, smooth
-from model import DEFAULTS, PARAMETERS, POSTURE, ROBOPIANIST_KEY, Event, PianoHand, resolve
+from model import DEFAULTS, FINGER_ARMATURE, PARAMETERS, POSTURE, ROBOPIANIST_KEY, Event, PianoHand, resolve
 from score import Note, Tolerance, evaluate
 import validate
 
@@ -186,7 +186,7 @@ class Running(unittest.TestCase):
         self.assertTrue((a != c).any())
 
     def test_energy_balance_and_time_step(self):
-        found = {dt: PianoHand(timestep=dt, aim=(2,)) for dt in (0.0005, 0.001)}
+        found = {dt: PianoHand(timestep=dt, aim=(2,)) for dt in (0.00025, 0.0005, 0.001)}
         residual, onset = {}, {}
         for dt, sim in found.items():
             replay(sim)
@@ -197,7 +197,8 @@ class Running(unittest.TestCase):
         self.assertLess(residual[0.001], 0.02 * moved)
         self.assertLess(residual[0.0005], 0.7 * residual[0.001])
         self.assertAlmostEqual(onset[0.001].time, onset[0.0005].time, delta=0.002)
-        self.assertAlmostEqual(onset[0.001].velocity, onset[0.0005].velocity, delta=0.01)      # 0.2049, 0.1982; 0.1976 at 0.25 ms
+        self.assertAlmostEqual(onset[0.001].velocity, onset[0.0005].velocity, delta=0.005)
+        self.assertAlmostEqual(onset[0.0005].velocity, onset[0.00025].velocity, delta=0.005)
 
     def test_hammer_events_keep_speed_or_momentum(self):
         """Let-off keeps the key's speed; re-arming keeps its angular momentum. A finger is on the key."""
@@ -298,9 +299,12 @@ class Control(unittest.TestCase):
 
 
 class Repeat(unittest.TestCase):
-    def test_the_key_limits_how_fast_notes_repeat(self):
-        self.assertAlmostEqual(validate.fastest_repeat(0.25), 0.0687, delta=0.0005)
-        self.assertGreater(validate.fastest_repeat(0.15), validate.fastest_repeat(0.25))
+    def test_a_push_makes_the_key_return_sooner(self):
+        free, pushed = validate.rearm_time(0.25), validate.rearm_time(0.25, force=10.0, push=0.004)
+        self.assertGreater(free, 0.055)
+        self.assertLess(pushed, 0.050)
+        # The time step does not decide this.
+        self.assertAlmostEqual(pushed, validate.rearm_time(0.25, force=10.0, push=0.004, timestep=0.00005), delta=0.001)
 
 
 class Size(unittest.TestCase):
@@ -312,7 +316,7 @@ class Size(unittest.TestCase):
         mujoco.mj_fullM(m, d, mass)
         knuckle = mass[(m.joint("mcp2_flexion_r").dofadr[0],) * 2]
         # Straight index finger of Wu et al. 2008: 0.56e-4 kg m2; MyoSim has 4.1e-4.
-        self.assertTrue(0.3e-4 < knuckle < 0.7e-4, knuckle)
+        self.assertAlmostEqual(knuckle, 0.56e-4 + FINGER_ARMATURE, delta=0.06e-4)
 
     def test_scaling_laws(self):
         def measures(sim):

@@ -21,7 +21,7 @@ except ImportError:     # Windows
     resource = None
 
 from control import Player, Stroke, moment_arms, muscle_lines
-from model import (DEFAULTS, FINGERS, PARAMETERS, POSTURE, ROBOPIANIST_KEY, TIP_BODIES, PianoHand,
+from model import (FINGERS, PARAMETERS, POSTURE, ROBOPIANIST_KEY, TIP_BODIES, PianoHand,
                    events_as_dicts, lowest_tip)
 
 REFERENCE = Path(__file__).resolve().parent / "reference"
@@ -155,21 +155,30 @@ def strongest_press(sim, finger):
     return float(result.x[-1]) if result.success else None
 
 
-def fastest_repeat(speed, tolerance=0.2, dt=1e-5):
-    """Shortest time (s) between two notes on one key by a finger that can push with any force but not pull.
+def rearm_time(speed, force=0.0, push=0.0, timestep=0.0001):
+    """Time (s) from let-off at a given speed until the key can sound again.
 
-    The key leaves let-off at up to (1 + tolerance) * speed, runs to the key bed, rises by itself to where
-    it can sound again, and goes back to let-off no faster than that. No finger pattern can be quicker.
+    A downward force (N) acts on the key front for `push` s after let-off, as from a finger that then
+    leaves the key. The key bed is a stiff spring with damping, so a short hard push makes the key
+    return sooner. These are measured cases, not a shortest possible time.
     """
-    p, limit = DEFAULTS, speed * (1 + tolerance)
-    x, v, t = p["letoff_depth"], limit, 0.0
-    while x > p["rearm_depth"]:
-        force = p["balance_force"] + p["balance_rise"] * x / p["key_travel"] + p["key_damping"] * v + p["key_friction"] * np.sign(v)
-        v -= force / p["key_mass_after_letoff"] * dt
-        x, t = x + v * dt, t + dt
-        if x >= p["key_travel"] and v > 0:
-            x, v = p["key_travel"], 0.0
-    return t + (p["letoff_depth"] - p["rearm_depth"]) / limit
+    sim = PianoHand(timestep=timestep, aim=(2,))
+    sim.reset()
+    p, d, dof = sim.p, sim.data, sim.key_dofs[0]
+    d.qpos[dof], d.qvel[dof] = np.arcsin(p["letoff_depth"] / p["key_length"]), speed / p["key_length"]
+    sim.coupled[0] = False
+    sim._set_key_inertia()
+    with NoTouch(sim):
+        while d.time < 0.2 and not sim.events:
+            d.qfrc_applied[dof] = force * p["key_length"] if d.time < push else 0.0
+            sim.step(np.zeros(sim.model.nu))
+    return sim.events[0].time if sim.events else None
+
+
+def rearm_table(speeds=(0.2, 0.25, 0.3), forces=(1.0, 3.0, 10.0, 30.0), pushes=(0.002, 0.004, 0.008)):
+    rows = [{"speed": v, "force_N": 0.0, "push_s": 0.0, "rearm_s": rearm_time(v)} for v in speeds]
+    return rows + [{"speed": v, "force_N": f, "push_s": t, "rearm_s": rearm_time(v, f, t)}
+                   for v in speeds for f in forces for t in pushes]
 
 
 def fixture(sim, fingers=(2, 2, 2), interval=0.3, **tracker):
@@ -244,6 +253,7 @@ def main():
         "key_touch_weight": static_key_grams(sim),
         "key_return": key_return_time(sim),
         "key_return_robopianist_values": key_return_time(PianoHand(ROBOPIANIST_KEY, aim=(2,))),
+        "key_rearm": rearm_table(),
         "strongest_press_N": {str(f): strongest_press(sim, f) for f in FINGERS},
     }
     rows = one_stroke_rows()

@@ -26,11 +26,13 @@ FINGER_BODIES = {
     4: ("4proxph_r", "midph4_r", "distph4_r"),
     5: ("5proxph_r", "midph5_r", "distph5_r"),
 }
-# Mass (kg) and moment of inertia across the length (kg m2) of the proximal, middle and distal segment
-# of an index finger with its flesh: Wu et al. 2008, doi:10.1016/j.jbiomech.2007.09.025, table 1. Used for
-# fingers 2 to 5. MyoSim gives each segment 1e-4 kg m2 and each joint as much again, which makes a
-# straight finger seven times too sluggish at the knuckle and a fingertip hundreds of times.
-FINGER_SEGMENTS = ((0.0155, 2.86e-6), (0.00679, 4.84e-7), (0.00391, 1.90e-7))
+# Mass (kg) and principal moments of inertia (kg m2) about the centre of mass of the proximal, middle
+# and distal segment of an index finger with its flesh: about the axis of bending, across it, and along
+# the segment. Wu et al. 2008, doi:10.1016/j.jbiomech.2007.09.025, table 1, calculated there from measured
+# dimensions. Used for fingers 2 to 5. MyoSim puts every centre of mass on the joint and gives each segment
+# 1e-4 kg m2 and each joint as much again: seven times too much for a straight finger at the knuckle.
+FINGER_SEGMENTS = ((0.0155, (2.83e-6, 2.86e-6, 6.48e-7)), (0.00679, (4.51e-7, 4.84e-7, 2.32e-7)),
+                   (0.00391, (1.70e-7, 1.90e-7, 1.04e-7)))
 FINGER_ARMATURE = 5e-6      # kg m2, an assumption: only steadies the numerics
 # The upper arm is lifted sideways by this angle (rad). With the elbow fixed, the
 # forearm then needs less pronation for a level palm. Past about 1.1 rad of
@@ -115,15 +117,33 @@ def _resize(spec, size):
             setattr(muscle, name, values)
 
 
+def set_finger_inertia(model, side="r", size=1.0, armature=FINGER_ARMATURE, stretch=None):
+    """Give fingers 2 to 5 of a compiled model the masses above, half-way along each segment.
+
+    stretch: {finger: length relative to the index finger's}, for segments that grow with it in every
+    direction; by default all four fingers are as heavy as the index finger. Call mj_setConst afterwards.
+    """
+    m = model
+    for finger in (2, 3, 4, 5):
+        k = size * (stretch or {}).get(finger, 1.0)
+        bodies = [m.body(name.removesuffix("r") + side).id for name in FINGER_BODIES[finger]]
+        tip = m.site(TIP_SITES[finger].removesuffix("r") + side).pos
+        for body, end, (mass, inertia) in zip(bodies, (m.body_pos[bodies[1]], m.body_pos[bodies[2]], tip), FINGER_SEGMENTS):
+            joints = range(m.body_jntadr[body], m.body_jntadr[body] + m.body_jntnum[body])
+            bend = next(m.jnt_axis[j] for j in joints if "flexion" in m.joint(j).name)
+            along = end / np.linalg.norm(end)
+            across = np.cross(along, bend)
+            across /= np.linalg.norm(across)
+            axes = np.column_stack([np.cross(across, along), across, along])
+            m.body_mass[body], m.body_inertia[body] = mass * k ** 3, np.array(inertia) * k ** 5
+            m.body_ipos[body] = end / 2
+            mujoco.mju_mat2Quat(m.body_iquat[body], axes.ravel())
+            for joint in joints:
+                m.dof_armature[m.jnt_dofadr[joint]] = armature * size ** 5
+
+
 def _hand_spec(p, size=1.0):
     spec = _myohand().copy()
-    for finger in (2, 3, 4, 5):
-        for name, (mass, inertia) in zip(FINGER_BODIES[finger], FINGER_SEGMENTS):
-            body = spec.body(name)
-            body.mass, body.inertia, body.explicitinertial = mass, [inertia] * 3, True
-            body.fullinertia = [math.nan, 0, 0, 0, 0, 0]
-            for joint in body.joints:
-                joint.armature = FINGER_ARMATURE
     if size != 1:
         _resize(spec, size)
     for pair in list(spec.pairs):
@@ -201,6 +221,8 @@ class PianoHand(KeyMechanics):
         spec.option.impratio = 10
         self.model = m = _compile(spec)
         self.data = mujoco.MjData(m)
+        set_finger_inertia(m, size=size)
+        mujoco.mj_setConst(m, self.data)
 
         self.muscles = [m.actuator(i).name for i in range(m.nu)]
         if any(m.actuator_dyntype[i] != mujoco.mjtDyn.mjDYN_MUSCLE for i in range(m.nu)):

@@ -16,7 +16,8 @@ import mujoco
 import numpy as np
 
 from control import Player, Stroke, moment_arms
-from model import FINGER_BODIES, FINGERS, POSTURE, PianoHand
+from model import (FINGER_ARMATURE, FINGER_BODIES, FINGERS, POSTURE, TIP_SITES, PianoHand,
+                   set_finger_inertia)
 
 WARMUP, SCORED = 2, 4
 CONTROL_S = 0.002       # s between commands to the muscles
@@ -94,15 +95,31 @@ class Recorder:
 
 
 def heavy_fingers(sim):
-    """Give fingers 2 to 5 the inertia that MyoSim has."""
+    """Give fingers 2 to 5 the inertia that MyoSim has, with every centre of mass on the joint."""
     m = sim.model
     for finger in (2, 3, 4, 5):
         for body in FINGER_BODIES[finger]:
             m.body_inertia[m.body(body).id] = 1e-4 * sim.size ** 5
+            m.body_ipos[m.body(body).id] = 0
     for name in FINGER_JOINTS:
         m.dof_armature[m.joint(name).dofadr[0]] = 1e-4 * sim.size ** 5
-    mujoco.mj_setConst(m, mujoco.MjData(m))
-    sim.reset()
+
+
+def own_length(sim):
+    """How long each finger is in this model, relative to the index finger."""
+    m = sim.model
+    length = {f: sum(np.linalg.norm(end) for end in (*(m.body(b).pos for b in FINGER_BODIES[f][1:]), m.site(TIP_SITES[f]).pos))
+              for f in (2, 3, 4, 5)}
+    return {f: value / length[2] for f, value in length.items()}
+
+
+INERTIA = {
+    "heavy_fingers": heavy_fingers,
+    "tenth_armature": lambda sim: set_finger_inertia(sim.model, size=sim.size, armature=FINGER_ARMATURE / 10),
+    "half_armature": lambda sim: set_finger_inertia(sim.model, size=sim.size, armature=FINGER_ARMATURE / 2),
+    "double_armature": lambda sim: set_finger_inertia(sim.model, size=sim.size, armature=2 * FINGER_ARMATURE),
+    "fingers_by_length": lambda sim: set_finger_inertia(sim.model, size=sim.size, stretch=own_length(sim)),
+}
 
 
 def build(condition, timestep=0.001):
@@ -116,8 +133,10 @@ def build(condition, timestep=0.001):
         elif change == "damped_wrist":
             for name in ("flexion_r", "deviation_r"):
                 m.dof_damping[m.joint(name).dofadr[0]] = 100.0
-        elif change == "heavy_fingers":
-            heavy_fingers(sim)
+        elif change in INERTIA:
+            INERTIA[change](sim)
+            mujoco.mj_setConst(m, mujoco.MjData(m))
+            sim.reset()
         else:
             raise ValueError(f"unknown change: {change}")
     return sim

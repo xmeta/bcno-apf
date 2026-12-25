@@ -116,6 +116,14 @@ def leaps(results):
     return sorted(rows, key=lambda r: (r["note"], r["seconds"], order[r["way"]], r["seed"]))
 
 
+def spread(seeds, measure="activation", scale=1000):
+    """Median and range over the seeds that found a plan; how many did."""
+    values = sorted(s[measure] * scale for s in seeds if s["feasible"])
+    if not values:
+        return f"– (0 of {len(seeds)})"
+    return f"{np.median(values):.0f} [{values[0]:.0f}, {values[-1]:.0f}] ({len(values)} of {len(seeds)})"
+
+
 def size_table(rows):
     """Activation per note (s x 1000) of smaller and larger hands next to the normal one."""
     rows = [r for r in rows if r["name"] in ("grid", "sizes") and r["speed"] == 0.25]
@@ -126,7 +134,11 @@ def size_table(rows):
     print("| IOI (ms) | " + " | ".join(f"{label(f)}, size {size}" for f in ((3,), (2, 3)) for size in sizes) + " |")
     print("| ---: |" + " ---: |" * 2 * len(sizes))
     for ioi in intervals:
-        cells = {(tuple(r["fingers"]), r["size"]): cell(r, "activation", 1000) for r in rows if r["ioi"] == ioi}
+        seeds = {}
+        for r in rows:
+            if r["ioi"] == ioi:
+                seeds.setdefault((tuple(r["fingers"]), r["size"]), []).extend(r["seeds"])
+        cells = {k: spread(v) for k, v in seeds.items()}
         print(f"| {ioi * 1000:.0f} | " + " | ".join(cells[f, size] for f in ((3,), (2, 3)) for size in sizes) + " |")
     print()
 
