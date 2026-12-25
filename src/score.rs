@@ -3423,6 +3423,24 @@ fn legato_rounds_settle_reassign_pin_and_fail() {
     assert_eq!(o.failed.as_deref(), Some("stopped"));
     assert!(o.solved.is_none() && o.releases.is_empty());
 
+    // A search that lets a released note go earlier still, as --release-on-block
+    // does at a blocked attack: the note ends before its release, which holds.
+    let o = legato_rounds(&notes, &a, |released, _| {
+        released[2].off = 200;
+        Ok(fake_search(&a))
+    });
+    let (released, again) = o.solved.unwrap();
+    let release = &o.releases[0];
+    assert_eq!(
+        (release.note, release.release, released[2].off),
+        (2, 240, 200)
+    );
+    assert!(legato_releases_hold(
+        &released,
+        &again.paths[0].1,
+        &o.releases
+    ));
+
     // Nothing held past a hand's next attack: no search at all.
     let o = legato_rounds(&short, &apart, |_, _| unreachable!());
     assert_eq!(o.searches, 0);
@@ -4080,6 +4098,9 @@ fn legato_releases_hold(
     path: &[(usize, usize)],
     releases: &[LegatoRelease],
 ) -> bool {
+    if releases.is_empty() {
+        return true;
+    }
     let onsets = hand_onsets(physical, path);
     releases.iter().all(|r| {
         let n = physical[r.note];
@@ -4291,7 +4312,7 @@ fn solve_joint(
     }
     let (path, seed_cost, base, total, rank, inversions, penalty) =
         best.ok_or("empty joint beam")?;
-    if !legato_releases_hold(&physical, &path, &legato.releases) {
+    if model.release_legato && !legato_releases_hold(&physical, &path, &legato.releases) {
         return Err("internal: a legato release does not match the selected hands".into());
     }
     if model.history.is_some() {
