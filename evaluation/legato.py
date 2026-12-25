@@ -1,6 +1,8 @@
 """Check `--release-legato` against the score's own fingering.
 
     python evaluation/legato.py compare BINARY SCORE.{musicxml,mxl} ... [--overlap-ms 80] [--base BASE_BINARY]
+    python evaluation/legato.py write OUTDIR SCORE.{musicxml,mxl} ... [--overlap-ms 80]
+    python evaluation/legato.py same BASE_BINARY BINARY "INPUT::OPTIONS" ...
 
 Each score is written as MIDI twice: as notated, and with every note held
 `--overlap-ms` longer (never past the next attack of its own key), as a legato
@@ -13,6 +15,12 @@ BASE_BINARY when it is given, such as a build of main, and BINARY otherwise; the
 output names both binaries by SHA-256. `*_matched` counts the score's notes found in the
 MIDI output at all, and `*_repeated` notes whose onset and pitch were already
 seen (they are left out, not compared). Results are in legato.md.
+
+`write` saves both MIDI files of each score in OUTDIR, as STEM.notated.mid and
+STEM.legato.mid (STEM is the name up to its first dot). `same` runs both binaries
+on each input with its options (nothing is added, not even `--auto-hands`) and
+counts the inputs whose exit status, standard error and output bytes are equal;
+each other input is listed.
 """
 import argparse
 import hashlib
@@ -129,6 +137,45 @@ def compare(binary, paths, overlap_ms, base=None):
     return total
 
 
+def write(out, paths, overlap_ms):
+    """Both MIDI files of each score in `out`; returns their paths."""
+    written = []
+    for path in paths:
+        notes = [(on, off, p) for on, off, p, _, _ in cross_weight.read_score(path)]
+        stem = Path(path).name.split(".")[0]
+        for name, overlap in (("notated", 0.0), ("legato", overlap_ms / 1000)):
+            file = Path(out, f"{stem}.{name}.mid")
+            if file.exists():
+                raise SystemExit(f"{file}: already exists")
+            file.write_bytes(midi(notes, overlap))
+            written.append(str(file))
+    return written
+
+
+def same(base, binary, cases):
+    """Inputs on which both binaries agree in exit status, stderr and output bytes."""
+    def once(program, path, extra):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "out.json")
+            result = subprocess.run([program, path, out, *extra], capture_output=True)
+            data = Path(out).read_bytes() if os.path.exists(out) else None
+            return result.returncode, result.stderr, data
+
+    total = dict(base=digest(base), binary=digest(binary), cases=0, same=0,
+                 base_failed=0, binary_failed=0, different=[])
+    for case in cases:
+        path, _, extra = case.partition("::")
+        old, new = once(base, path, extra.split()), once(binary, path, extra.split())
+        total["cases"] += 1
+        total["base_failed"] += old[0] != 0
+        total["binary_failed"] += new[0] != 0
+        if old == new:
+            total["same"] += 1
+        else:
+            total["different"].append(dict(input=path, args=extra, base_status=old[0], status=new[0]))
+    return total
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -137,8 +184,21 @@ def main(argv=None):
     c.add_argument("scores", nargs="+")
     c.add_argument("--overlap-ms", type=float, default=80)
     c.add_argument("--base")
+    w = sub.add_parser("write")
+    w.add_argument("out")
+    w.add_argument("scores", nargs="+")
+    w.add_argument("--overlap-ms", type=float, default=80)
+    m = sub.add_parser("same")
+    m.add_argument("base")
+    m.add_argument("binary")
+    m.add_argument("cases", nargs="+")
     args = parser.parse_args(argv)
-    print(json.dumps(compare(args.binary, args.scores, args.overlap_ms, args.base), indent=1))
+    if args.command == "write":
+        print("\n".join(write(args.out, args.scores, args.overlap_ms)))
+    elif args.command == "same":
+        print(json.dumps(same(args.base, args.binary, args.cases), ensure_ascii=False, indent=1))
+    else:
+        print(json.dumps(compare(args.binary, args.scores, args.overlap_ms, args.base), indent=1))
 
 
 if __name__ == "__main__":

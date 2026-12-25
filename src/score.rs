@@ -363,6 +363,7 @@ pub fn run() -> Result<()> {
     if model.release_legato && (!auto_hands || !midi::is_midi(&args[0])) {
         return Err("--release-legato requires MIDI --auto-hands".into());
     }
+    model.release_blocked = auto_hands && midi::is_midi(&args[0]) && !model.release_on_block;
     if model.repair_midi && !midi::is_midi(&args[0]) {
         return Err("--repair-midi requires MIDI input".into());
     }
@@ -1220,6 +1221,9 @@ struct Model {
     release_on_block: bool,
     // Opt-in: release notes still held at the same hand's next attack (#316).
     release_legato: bool,
+    // MIDI with --auto-hands: where every search is blocked by held keys, let go of
+    // the held notes that block an attack, as a performer would (#333).
+    release_blocked: bool,
     hand_candidates: Option<usize>,
     candidate_details: bool,
     repeat_weight: Option<i64>,
@@ -3542,6 +3546,7 @@ fn fake_search(path: &[(usize, usize)]) -> JointSearch {
         attempts: vec![16],
         diverse_beam: None,
         releases: vec![],
+        blocked: None,
     }
 }
 
@@ -4096,6 +4101,9 @@ struct JointSearch {
     attempts: Vec<usize>,
     diverse_beam: Option<usize>,
     releases: Vec<String>,
+    // Held notes let go where they blocked an attack, when every search had
+    // stopped and the search that may let them go solved it.
+    blocked: Option<Vec<String>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4188,8 +4196,43 @@ fn search_joint(
                 let diverse = diverse_beam.map_or(String::new(), |w| {
                     format!(", then {w} keeping each way to hold the keys")
                 });
+                if matches!(e, bem::joint::Failure::BeamExhausted { .. }) && model.release_blocked {
+                    if let Some(found) = search_releasing(
+                        physical,
+                        fixed,
+                        hand_pins,
+                        clock,
+                        model,
+                        width,
+                        cross_weight,
+                        adaptive,
+                    ) {
+                        let (paths, w, blocked) = found;
+                        // The width that kept each way to hold the keys did not solve it.
+                        return Ok(JointSearch {
+                            paths,
+                            width: w,
+                            attempts,
+                            diverse_beam: None,
+                            releases,
+                            blocked: Some(blocked),
+                        });
+                    }
+                }
+                let released = if matches!(e, bem::joint::Failure::BeamExhausted { .. })
+                    && model.release_blocked
+                {
+                    format!(
+                        ", then {:?} letting go of held notes that block",
+                        releasing_widths(width, adaptive)
+                    )
+                } else {
+                    String::new()
+                };
                 return Err(bem::SolveError {
-                    message: format!("joint search: {e:?}; attempted beams {attempts:?}{diverse}"),
+                    message: format!(
+                        "joint search: {e:?}; attempted beams {attempts:?}{diverse}{released}"
+                    ),
                     tick: e.tick(),
                     ..bem::SolveError::default()
                 });
@@ -4203,7 +4246,65 @@ fn search_joint(
         attempts,
         diverse_beam,
         releases,
+        blocked: None,
     })
+}
+
+// The last resort of a MIDI joint search that every width left blocked: let go of
+// a held note where it blocks an attack of its hand, at a penalty for each. The
+// adaptive search tries 16 and then 64, a fixed width only itself, each with the
+// fixed width's budget. On success, the released notes end at those attacks in
+// `physical`.
+fn releasing_widths(width: usize, adaptive: bool) -> Vec<usize> {
+    if adaptive {
+        vec![16, 64]
+    } else {
+        vec![width]
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search_releasing(
+    physical: &mut [Note],
+    fixed: &[Option<usize>],
+    hand_pins: &[Option<usize>],
+    clock: &bem::Clock,
+    model: &Model,
+    width: usize,
+    cross_weight: i64,
+    adaptive: bool,
+) -> Option<(Vec<bem::joint::Candidate>, usize, Vec<String>)> {
+    for w in releasing_widths(width, adaptive) {
+        let limits = bem::joint::JointLimits {
+            width: w,
+            budget: model.joint_budget.unwrap_or(20_000_000),
+            candidates: model.hand_candidates.unwrap_or(1),
+            diverse: false,
+        };
+        let r = bem::joint::joint_candidates_releasing(
+            physical,
+            fixed,
+            hand_pins,
+            clock,
+            model.weights.unwrap_or(bem::DEFAULT),
+            cross_weight,
+            limits,
+        );
+        let Ok((paths, found)) = r else {
+            continue;
+        };
+        let mut text = vec![];
+        for (i, at) in found {
+            let n = &mut physical[i];
+            text.push(format!(
+                r#"{{"pitch":{},"onset_tick":{},"previous_end_tick":{},"release_tick":{at}}}"#,
+                n.p, n.on, n.off
+            ));
+            n.off = at;
+        }
+        return Some((paths, w, text));
+    }
+    None
 }
 
 // Searches with --release-legato that may move notes to the other hand after the
@@ -4446,6 +4547,7 @@ fn solve_joint(
         attempts,
         diverse_beam,
         releases,
+        blocked,
     } = search;
     let mut fields = String::new();
     let mut scores = Vec::new();
@@ -4552,6 +4654,13 @@ fn solve_joint(
             legato.pinned,
             legato.failed.is_some()
         ));
+    }
+    if let Some(blocked) = blocked {
+        eprintln!(
+            "注意: 押さえたままの音が次の打鍵を妨げて探索が止まったため、{}音をその打鍵で離して解きました",
+            blocked.len()
+        );
+        fields.push_str(&format!(r#""blocked_releases":[{}],"#, blocked.join(",")));
     }
     let cost = base + penalty;
     if let Some(w) = diverse_beam {

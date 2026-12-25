@@ -513,6 +513,7 @@ fn event_dp_bounds(
             cross_weight: 0,
             limit: 1,
             diverse: false,
+            release: false,
         },
     )
     .map(|mut paths| paths.remove(0))
@@ -629,9 +630,27 @@ struct SearchOptions<'a> {
     // by cost, so that finger variants of one way to hold the keys cannot crowd
     // out every other way.
     diverse: bool,
+    // Let go of held notes that block an attack, at a penalty for each, instead of
+    // dropping the fingering.
+    release: bool,
 }
 
 fn search_with_incumbent(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+    options: SearchOptions<'_>,
+) -> Result<Vec<Candidate>, Failure> {
+    // Separate code for releases keeps the usual search as fast as before.
+    if options.release {
+        search_impl::<true>(notes, pins, clock, weights, options)
+    } else {
+        search_impl::<false>(notes, pins, clock, weights, options)
+    }
+}
+
+fn search_impl<const RELEASE: bool>(
     notes: &[Note],
     pins: &[Option<usize>],
     clock: &Clock,
@@ -647,6 +666,7 @@ fn search_with_incumbent(
         cross_weight,
         limit,
         diverse,
+        ..
     } = options;
     if cross_weight != 0 && upper.is_some() {
         return Err(Failure::Invalid);
@@ -744,6 +764,7 @@ fn search_with_incumbent(
                         let mut state = *old;
                         let mut value = *score;
                         let mut feasible = true;
+                        let mut released = [0u8; 2];
                         for (h, (idx, fs)) in [(ri, r), (li, l)].into_iter().enumerate() {
                             let result = *cached[h][idx].get_or_insert_with(|| {
                                 if ns[h].is_empty() {
@@ -753,21 +774,37 @@ fn search_with_incumbent(
                                             *held = None;
                                         }
                                     }
-                                    Some((hand, 0))
+                                    Some((hand, 0, 0))
                                 } else {
-                                    Attack {
+                                    let attack = Attack {
                                         notes: &ns[h],
                                         ms: ms[h],
                                         next,
+                                    };
+                                    if RELEASE {
+                                        attack.advance_released(old.hands[h], fs).map(
+                                            |(hand, phi, released)| {
+                                                let counts = [released.count_ones().into(), 0];
+                                                (
+                                                    hand,
+                                                    cost(phi, weights)
+                                                        + relaxed_cost(RELAXATION, weights, counts),
+                                                    released,
+                                                )
+                                            },
+                                        )
+                                    } else {
+                                        attack
+                                            .advance(old.hands[h], fs)
+                                            .map(|(hand, phi)| (hand, cost(phi, weights), 0))
                                     }
-                                    .advance(old.hands[h], fs)
-                                    .map(|(hand, phi)| (hand, cost(phi, weights)))
                                 }
                             });
-                            let Some((hand, c)) = result else {
+                            let Some((hand, c, bits)) = result else {
                                 feasible = false;
                                 break;
                             };
+                            released[h] = bits;
                             state.hands[h] = hand;
                             if !ns[h].is_empty() {
                                 state.last[h] = on;
@@ -777,7 +814,20 @@ fn search_with_incumbent(
                         if !feasible {
                             continue;
                         }
-                        value += cross;
+                        if RELEASE && cross_weight != 0 && released != [0, 0] {
+                            // A note let go here crosses nothing at this attack.
+                            let mut kept = *old;
+                            for (hand, bits) in kept.hands.iter_mut().zip(released) {
+                                for (j, held) in hand.held.iter_mut().enumerate() {
+                                    if bits >> j & 1 == 1 {
+                                        *held = None;
+                                    }
+                                }
+                            }
+                            value += cross_weight * new_inversions(&kept, &ns);
+                        } else {
+                            value += cross;
+                        }
 
                         if upper
                             .as_ref()
@@ -1610,6 +1660,7 @@ fn physical_anytime(
             cross_weight: 0,
             limit: 1,
             diverse: false,
+            release: false,
         },
     )
     .map(|mut paths| paths.remove(0))
@@ -1946,6 +1997,60 @@ pub(crate) fn joint_candidates_with_hands(
     cross_weight: i64,
     limits: JointLimits,
 ) -> Result<Vec<Candidate>, Failure> {
+    candidates_impl(
+        notes,
+        pins,
+        hands,
+        clock,
+        weights,
+        cross_weight,
+        limits,
+        false,
+    )
+    .map(|(paths, _)| paths)
+}
+
+/// A held note let go early: its index and the onset of the attack it ends at.
+pub(crate) type Release = (usize, i32);
+
+/// `joint_candidates_with_hands` that may let go of a held note where it blocks an
+/// attack of its hand, at the penalty of an early release in the fixed-hand
+/// search for each. Returns the candidates with the release of each such note
+/// (its index and the attack's onset); the costs are those of the notes ended
+/// there, without the penalty. The releases are those of the cheapest candidate,
+/// and only the candidates that are valid with them are kept.
+pub(crate) fn joint_candidates_releasing(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    hands: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+    cross_weight: i64,
+    limits: JointLimits,
+) -> Result<(Vec<Candidate>, Vec<Release>), Failure> {
+    candidates_impl(
+        notes,
+        pins,
+        hands,
+        clock,
+        weights,
+        cross_weight,
+        limits,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn candidates_impl(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    hands: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+    cross_weight: i64,
+    limits: JointLimits,
+    release: bool,
+) -> Result<(Vec<Candidate>, Vec<Release>), Failure> {
     validate_hands(notes, hands)?;
     let JointLimits {
         width,
@@ -1961,7 +2066,7 @@ pub(crate) fn joint_candidates_with_hands(
         return Err(Failure::Budget);
     }
     validate_shared_keys(notes)?;
-    let paths = search_with_incumbent(
+    let mut paths = search_with_incumbent(
         notes,
         pins,
         clock,
@@ -1975,8 +2080,38 @@ pub(crate) fn joint_candidates_with_hands(
             cross_weight,
             limit,
             diverse,
+            release,
         },
     )?;
+    let mut releases = vec![];
+    let mut ended = notes.to_vec();
+    if release {
+        let (_, first) = paths.first().ok_or(Failure::Invalid)?;
+        releases = blocking_releases(notes, first).ok_or(Failure::Invalid)?;
+        for &(i, at) in &releases {
+            ended[i].off = at;
+        }
+        let penalty = relaxed_cost(RELAXATION, weights, [releases.len() as i64, 0]);
+        let mut kept = vec![];
+        for (rank, (c, path)) in paths.into_iter().enumerate() {
+            // Another candidate is kept only if it is valid with these releases.
+            let Some(base) = replay_joint(&ended, pins, &path, clock, weights) else {
+                if rank == 0 {
+                    return Err(Failure::Invalid);
+                }
+                continue;
+            };
+            let crossed = inverted_pairs(&ended, &path).ok_or(Failure::Invalid)? as i64;
+            let total = base + cross_weight * crossed;
+            if rank == 0 && total + penalty != c {
+                return Err(Failure::Invalid);
+            }
+            kept.push((total, path));
+        }
+        // Stable: equal costs keep the search's order.
+        kept.sort_by_key(|(c, _)| *c);
+        paths = kept;
+    }
     for (c, path) in &paths {
         let pinned = path
             .iter()
@@ -1985,16 +2120,71 @@ pub(crate) fn joint_candidates_with_hands(
         if !pinned {
             return Err(Failure::Invalid);
         }
-        if replay_joint(notes, pins, path, clock, weights)
-            .zip(inverted_pairs(notes, path))
+        if replay_joint(&ended, pins, path, clock, weights)
+            .zip(inverted_pairs(&ended, path))
             .map(|(base, n)| base + cross_weight * n as i64)
             != Some(*c)
         {
             return Err(Failure::Invalid);
         }
     }
-    Ok(paths)
+    Ok((paths, releases))
 }
+
+/// The held notes that `path` lets go of where they block an attack of their
+/// hand, as the joint search with releases does: each note's index and the onset
+/// of that attack, in the order of the notes. None if `path` does not fit `notes`.
+fn blocking_releases(notes: &[Note], path: &[(usize, usize)]) -> Option<Vec<Release>> {
+    if notes.len() != path.len() || path.iter().any(|&(h, f)| h > 1 || f > 4) {
+        return None;
+    }
+    let mut releases = vec![];
+    for hand in 0..2 {
+        let group = hand_notes(notes, path, hand);
+        let mut held: [Option<usize>; 5] = [None; 5];
+        let mut start = 0;
+        while start < group.len() {
+            let on = group[start].1.on;
+            let end = start + group[start..].partition_point(|(_, n)| n.on == on);
+            if end - start > 5 {
+                return None;
+            }
+            for h in &mut held {
+                if h.is_some_and(|k| group[k].1.off <= on) {
+                    *h = None;
+                }
+            }
+            let mut fingers = [0; 5];
+            for (slot, (i, _)) in fingers.iter_mut().zip(&group[start..end]) {
+                *slot = path[*i].1;
+            }
+            let ns: Vec<_> = group[start..end].iter().map(|(_, n)| *n).collect();
+            let mut keys = [None; 5];
+            for (key, k) in keys.iter_mut().zip(held) {
+                *key = k.map(|k| group[k].1);
+            }
+            let attack = Attack {
+                notes: &ns,
+                ms: 0,
+                next: i32::MAX,
+            };
+            let released = attack.release_blocking(&mut keys, fingers);
+            for (j, h) in held.iter_mut().enumerate() {
+                if released >> j & 1 == 1 {
+                    let k = h.take()?;
+                    releases.push((group[k].0, on));
+                }
+            }
+            for (k, &f) in (start..end).zip(&fingers) {
+                held[f] = Some(k);
+            }
+            start = end;
+        }
+    }
+    releases.sort_unstable();
+    Some(releases)
+}
+
 #[test]
 fn distinct_histories_survive_state_merges() {
     // A final two-hand chord erases differences in both hands' previous
@@ -2088,6 +2278,105 @@ fn joint_beam_long_replay() {
         joint_beam(&notes, &pins, &clock, DEFAULT, 16, 1),
         Err(Failure::TransitionLimit { tick: 0 })
     );
+}
+
+// Ten notes of C. P. E. Bach H.186 held 80 ms longer, as in a legato performance:
+// at tick 480 the left hand still holds 53 and 61 and the right 80 while 45 and 85
+// are struck. Held, no split reaches both.
+#[cfg(test)]
+fn held_into_a_leap() -> Vec<Note> {
+    [
+        (53, 0, 240),
+        (56, 0, 317),
+        (85, 0, 137),
+        (83, 60, 317),
+        (81, 240, 377),
+        (53, 240, 557),
+        (61, 240, 557),
+        (80, 300, 557),
+        (85, 480, 677),
+        (45, 480, 1037),
+    ]
+    .map(|(p, on, off)| Note { p, on, off })
+    .to_vec()
+}
+
+#[test]
+fn releasing_lets_go_only_of_the_notes_that_block() {
+    let notes = held_into_a_leap();
+    let pins = vec![None; notes.len()];
+    let clock = Clock {
+        divisions: 480,
+        ..Clock::default()
+    };
+    let limits = |diverse| JointLimits {
+        width: 16,
+        budget: 20_000_000,
+        candidates: 1,
+        diverse,
+    };
+    for diverse in [false, true] {
+        assert_eq!(
+            joint_candidates_with_hands(&notes, &pins, &[], &clock, DEFAULT, 20, limits(diverse)),
+            Err(Failure::BeamExhausted {
+                tick: 480,
+                pitches: vec![45, 85]
+            })
+        );
+    }
+    let (paths, releases) =
+        joint_candidates_releasing(&notes, &pins, &[], &clock, DEFAULT, 20, limits(false)).unwrap();
+    let (cost, path) = &paths[0];
+    // The left hand lets go of 53 and 61 to reach 45; the right keeps 80 under 85.
+    assert_eq!(releases, [(5, 480), (6, 480)]);
+    assert_eq!(
+        path.iter().map(|&(h, _)| h).collect::<Vec<_>>(),
+        [1, 1, 0, 0, 0, 1, 1, 0, 0, 1]
+    );
+    assert_eq!(blocking_releases(&notes, path), Some(releases.clone()));
+    // The cost is that of the notes ended there, without the penalty.
+    let mut ended = notes.clone();
+    for &(i, at) in &releases {
+        ended[i].off = at;
+    }
+    let crossed = inverted_pairs(&ended, path).unwrap() as i64;
+    assert_eq!(
+        Some(*cost),
+        replay_joint(&ended, &pins, path, &clock, DEFAULT).map(|c| c + 20 * crossed)
+    );
+    // With them ended there, the usual search needs no release.
+    assert!(
+        joint_candidates_with_hands(&ended, &pins, &[], &clock, DEFAULT, 20, limits(false)).is_ok()
+    );
+    assert_eq!(blocking_releases(&ended, path), Some(vec![]));
+    // Pins still bind, here at the cost of a crossing and one more release.
+    let mut hands = vec![None; notes.len()];
+    hands[9] = Some(0);
+    let (pinned, more) =
+        joint_candidates_releasing(&notes, &pins, &hands, &clock, DEFAULT, 20, limits(false))
+            .unwrap();
+    assert_eq!(pinned[0].1[9].0, 0);
+    assert_eq!(more, [(5, 480), (6, 480), (7, 480)]);
+    // A path that does not fit the notes has no releases.
+    assert_eq!(blocking_releases(&notes, &path[1..]), None);
+}
+
+#[test]
+fn releasing_never_widens_one_attack() {
+    // A chord wider than one hand can stretch is not made playable by letting go.
+    let notes = [(40, 0, 100), (60, 0, 100), (61, 0, 100)].map(|(p, on, off)| Note { p, on, off });
+    let pins = [Some(0), Some(4), None];
+    let hands = [Some(1), Some(1), Some(1)];
+    let limits = JointLimits {
+        width: 16,
+        budget: 1_000_000,
+        candidates: 1,
+        diverse: false,
+    };
+    assert!(matches!(
+        joint_candidates_releasing(&notes, &pins, &hands, &Clock::default(), DEFAULT, 0, limits),
+        Err(Failure::BeamExhausted { tick: 0, .. })
+    ));
 }
 
 #[test]
