@@ -21,7 +21,11 @@ jobs:
       - name: Fetch published checkpoint
         run: curl --fail --location --retry 3 https://github.com/xmeta/bcno-apf/releases/download/v0.2.0-event-preview/bcno-apf-windows-x64.zip -o release.zip
       - run: python3 web/stage.py release.zip target/wasm32-unknown-unknown/release/bcno-apf.wasm site
-      - run: node web/smoke.mjs site/event.packed
+      - run: cargo build --release --locked
+      - run: node web/smoke.mjs site/event.packed target/release/bcno-apf
+      - run: python3 -m pip install playwright==1.51.0
+      - run: python3 -m playwright install --with-deps chromium
+      - run: python3 web/browser_test.py site
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:

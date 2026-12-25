@@ -9,7 +9,20 @@ ROOT = Path(__file__).resolve().parent.parent
 ARCHIVE_SHA = "28603450b46bfeca6e3a3dcd943bc4b6e458f0b2821ab3a0d8666f7efee94122"
 MODEL_SHA = "0aa648ea820c1fcb93a0d01a03798d96fccc70c2e3402b5c8d3005b67e1710d0"
 
+def verify_assets(root):
+    expected = {}
+    for line in (root / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
+        digest, name = line.split("  ", 1)
+        if name in expected:
+            raise ValueError("Duplicate asset: " + name)
+        expected[name] = digest
+    actual = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+              for p in root.rglob("*") if p.is_file() and p != root / "SHA256SUMS.txt"}
+    if actual != expected:
+        raise ValueError("IVORY asset manifest mismatch")
+
 def stage(archive, wasm, output):
+    verify_assets(ROOT / "web/ivory")
     if hashlib.sha256(archive.read_bytes()).hexdigest() != ARCHIVE_SHA:
         raise ValueError("Release archive checksum mismatch")
     with zipfile.ZipFile(archive) as z:

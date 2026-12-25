@@ -1191,6 +1191,8 @@ fn annotate(input: &str, left: bool, width: Option<usize>) -> Result<(String, us
 
 #[derive(Default)]
 struct Model {
+    #[cfg(target_arch = "wasm32")]
+    browser_playback: bool,
     two_parts: bool,
     classic: bool,
     split: Option<i32>,
@@ -1701,6 +1703,12 @@ mod relaxation_fingerprint_tests {
 /// Every place where the output breaks the hand limits, in written pitches.
 #[derive(Default)]
 struct RelaxationReport {
+    #[cfg(target_arch = "wasm32")]
+    playback: Option<Vec<(Note, usize, usize)>>,
+    #[cfg(target_arch = "wasm32")]
+    playback_clock: Option<bem::Clock>,
+    #[cfg(target_arch = "wasm32")]
+    playback_releases: std::collections::BTreeMap<(usize, usize), i32>,
     divisions: i32,
     released: Vec<String>,
     stretched: Vec<String>,
@@ -1734,6 +1742,11 @@ impl RelaxationReport {
             match *item {
                 bem::Relaxed::Released { note, tick } => {
                     early += 1;
+                    #[cfg(target_arch = "wasm32")]
+                    if self.playback.is_some() {
+                        self.playback_releases.insert((hand, note), tick);
+                    }
+
                     let n = notes[note];
                     self.released.push(format!(
                         r#"{{"hand":"{name}","pitch":{},"finger":{},"onset_tick":{},"written_end_tick":{},"release_tick":{tick}}}"#,
@@ -1851,6 +1864,10 @@ fn generate(
     // MusicXML without an explicit divisions element defaults to 1 quarter note/unit.
     clock.divisions = clock.divisions.max(1);
     report.divisions = clock.divisions;
+    #[cfg(target_arch = "wasm32")]
+    if report.playback.is_some() {
+        report.playback_clock = Some(clock.clone());
+    }
     if model.learned_repair_budget.is_some() {
         learned_repair::mode(model.hands.is_some(), !model.relaxed, width)?;
     }
@@ -1936,6 +1953,19 @@ fn generate(
                 ["右手", "左手"][hand]
             )
         })?;
+        #[cfg(target_arch = "wasm32")]
+        if let Some(playback) = &mut report.playback {
+            for (index, (n, &finger)) in notes.iter().zip(&path).enumerate() {
+                let mut n = *n;
+                if let Some(&tick) = report.playback_releases.get(&(hand, index)) {
+                    n.off = n.off.min(tick);
+                }
+                if hand == 1 {
+                    n.p = 124 - n.p;
+                }
+                playback.push((n, hand, finger));
+            }
+        }
         let mark = match model.hands {
             Some(_) => hand_mark(hand),
             None => String::new(),
@@ -3712,6 +3742,18 @@ fn joint_output(
         }
         out.push_str(&input[last..]);
         parse_xml(&out)?;
+        #[cfg(target_arch = "wasm32")]
+        if model.browser_playback {
+            return Ok(playback_envelope(
+                &out,
+                &clock,
+                physical
+                    .iter()
+                    .copied()
+                    .zip(path.iter().copied())
+                    .map(|(n, (h, f))| (n, h, f)),
+            ));
+        }
         return Ok(out);
     }
     let mut rows = vec![];
@@ -5250,6 +5292,52 @@ fn pins_hold_with_history_adaptive_and_score_output() {
 }
 
 #[cfg(target_arch = "wasm32")]
+fn playback_envelope(
+    xml: &str,
+    clock: &bem::Clock,
+    notes: impl Iterator<Item = (Note, usize, usize)>,
+) -> String {
+    use std::fmt::Write;
+    let mut escaped = String::new();
+    for c in xml.chars() {
+        match c {
+            '"' => escaped.push_str("\\\""),
+            '\\' => escaped.push_str("\\\\"),
+            c if c <= '\u{1f}' => {
+                write!(escaped, "\\u{:04x}", c as u32).unwrap();
+            }
+            c => escaped.push(c),
+        }
+    }
+    let rows = notes
+        .map(|(n, h, f)| {
+            format!(
+                r#"{{"pitch":{},"onset_tick":{},"physical_end_tick":{},"hand":"{}","finger":{}}}"#,
+                n.p,
+                n.on,
+                n.off,
+                ["right", "left"][h],
+                f + 1
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let changes = clock
+        .changes
+        .iter()
+        .map(|(t, b)| format!("[{t},{b}]"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let bpm = clock
+        .override_bpm
+        .map_or("null".to_owned(), |b| b.to_string());
+    format!(
+        r#"{{"xml":"{escaped}","plan":{{"schema":"joint-attack-v1","status":"feasible","divisions":{},"default_bpm":120,"override_bpm":{bpm},"tempo_changes":[{changes}],"notes":[{rows}]}}}}"#,
+        clock.divisions.max(1)
+    )
+}
+
+#[cfg(target_arch = "wasm32")]
 pub(crate) fn browser_generate(
     input: &[u8],
     format: u32,
@@ -5259,7 +5347,10 @@ pub(crate) fn browser_generate(
     if input.len() > 4 * 1024 * 1024 {
         return Err("Browser input exceeds 4 MiB".into());
     }
+    let playback = mode & 256 != 0;
+    let mode = mode & !256;
     let model = Model {
+        browser_playback: playback,
         history: Some(history),
         relaxed: true,
         two_parts: mode == 2,
@@ -5286,14 +5377,25 @@ pub(crate) fn browser_generate(
         return Err("Browser limit: 4096 note elements".into());
     }
     match mode {
-        0 | 2 => generate(
-            &xml,
-            false,
-            Some(16),
-            model,
-            &mut RelaxationReport::default(),
-        )
-        .map(|v| v.0),
+        0 | 2 => {
+            let mut report = RelaxationReport::default();
+            if playback {
+                report.playback = Some(Vec::new());
+            }
+            let (xml, _) = generate(&xml, false, Some(16), model, &mut report)?;
+            if playback {
+                Ok(playback_envelope(
+                    &xml,
+                    report
+                        .playback_clock
+                        .as_ref()
+                        .ok_or("Missing playback clock")?,
+                    report.playback.unwrap_or_default().into_iter(),
+                ))
+            } else {
+                Ok(xml)
+            }
+        }
         1 => joint_output(&xml, model, 16, false, true, DEFAULT_CROSS_WEIGHT, false),
         _ => Err("Unknown hand mode".into()),
     }

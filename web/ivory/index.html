@@ -43,7 +43,6 @@ for(let i=0;i<pp.count;i++){const p=V().fromBufferAttribute(pp,i);g.scene.localT
 m.geometry.attributes.color.needsUpdate=true;
 const cuffMat=new T.MeshStandardMaterial({color:0x202127,roughness:.94});const cuff=new T.Mesh(new T.CylinderGeometry(.037,.043,.19,48,8,true),cuffMat);cuff.rotation.x=Math.PI/2;cuff.position.set(0,-.004,.142);cuff.castShadow=true;cuff.receiveShadow=true;group.add(cuff);scene.add(group);group.position.set(side==='left'?-.12:.12,.065,.16);hands.push({group,g,bones,by,skinMat:handMat,mesh:m,laceOverlay,laceAccessories,rest:bones.map(b=>b.quaternion.clone()),tips:fingers.map(f=>by('_'+f+'_4'))});}
 let notes=[],duration=0,t=0,playing=false,anchor=0,base=0,ac,next=0,voices=[];
-function parse(xml){const d=new DOMParser().parseFromString(xml,'application/xml');if(d.querySelector('parsererror')||d.documentElement.localName!=='score-partwise')throw Error('score-partwise required');const ns=[],tempos=[{q:0,bpm:120}];const val=(e,s,f='')=>e.querySelector(s)?.textContent??f;for(const [pi,part] of [...d.querySelectorAll('score-partwise > part')].entries()){let pos=0,div=1;const ties=new Map();for(const measure of part.querySelectorAll('measure')){let q=pos,last=q,max=q;for(const e of measure.children){const tag=e.localName;if(tag==='attributes')div=+val(e,'divisions',div);if(tag==='backup'||tag==='forward')q+=(tag==='backup'?-1:1)*+val(e,'duration',0)/div;if(tag==='direction'){let bpm=+(e.querySelector('sound')?.getAttribute('tempo')||val(e,'per-minute',0));if(bpm>0)tempos.push({q:q+ +val(e,'offset',0)/div,bpm});}if(tag!=='note')continue;let len=+val(e,'duration',0)/div,ch=!!e.querySelector('chord'),start=ch?last:q;if(!ch){last=q;q+=len}max=Math.max(max,q,start+len);if(e.querySelector('rest,grace')||!len)continue;let p=12*(+val(e,'pitch > octave')+1)+({C:0,D:2,E:4,F:5,G:7,A:9,B:11}[val(e,'pitch > step')])+ +val(e,'pitch > alter',0);if(!keys.has(p))continue;const n={q:start,end:start+len,p,h:val(e,'staff')==='2'||pi===1?0:val(e,'staff')==='1'?1:p<60?0:1,f:+val(e,'technical > fingering',0)};const key=val(e,'voice','1')+':'+p;const stop=e.querySelector('tie[type=stop],tied[type=stop]'),begin=e.querySelector('tie[type=start],tied[type=start]');const prev=ties.get(key);if(stop&&prev&&Math.abs(prev.end-start)<1e-7){prev.end=n.end;if(!begin)ties.delete(key);}else{ns.push(n);if(begin)ties.set(key,n);}}pos=max;}}tempos.sort((a,b)=>a.q-b.q);function sec(q){let s=0,last=0,bpm=120;for(const a of tempos){if(a.q>q)break;s+=(a.q-last)*60/bpm;last=a.q;bpm=a.bpm}return s+(q-last)*60/bpm}return ns.map(n=>({...n,t:sec(n.q),e:sec(n.end)})).sort((a,b)=>a.t-b.t);}
 let pending=null,loadVersion=0,savedResult=null;
 function cancelInference(){
  ++loadVersion;
@@ -71,9 +70,11 @@ async function load(source,name){
  if(!buf.byteLength||buf.byteLength>4194304)throw Error('Input limit: 4 MiB');
  const format=/\.midi?$/i.test(name)?2:/\.mxl$/i.test(name)?1:/\.(xml|musicxml)$/i.test(name)?0:-1;
  if(format<0)throw Error('Unsupported format');
- const result=await annotate(buf,format,format===2?1:Number($('handMode').value));
+ const raw=await annotate(buf,format,format===2?1:256+Number($('handMode').value));
  if(version!==loadVersion)return;
- if(format===2)window.ivory.loadJoint(JSON.parse(result));else notes=parse(result);
+ const payload=JSON.parse(raw);
+ const result=format===2?raw:payload.xml;
+ window.ivory.loadJoint(format===2?payload:payload.plan);
  if(!notes.length||notes.some(n=>!Number.isInteger(n.f)||n.f<1||n.f>5))throw Error('Missing fingering');
  piece.textContent=name;duration=notes.reduce((m,n)=>Math.max(m,n.e),0);t=0;playing=false;
  $('seek').max=duration;$('status').textContent=name+' / '+notes.length+' notes';
@@ -85,7 +86,7 @@ async function load(source,name){
 $('cancelInference').onclick=()=>{cancelInference();$('status').textContent='Cancelled';};
 $('saveResult').onclick=()=>{if(!savedResult)return;const url=URL.createObjectURL(new Blob([savedResult.result],{type:savedResult.name.endsWith('.json')?'application/json':'application/xml'}));const a=document.createElement('a');a.href=url;a.download=savedResult.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 $('demo').onclick=()=>load(async()=>{const r=await fetch('ivory-demo.musicxml');if(!r.ok)throw Error('Demo unavailable');return r.arrayBuffer()},'ivory-demo.musicxml');
-$('file').onchange=e=>{const f=e.target.files[0];if(f)load(()=>f.arrayBuffer(),f.name)};
+$('file').onchange=e=>{const f=e.target.files[0];if(f)load(()=>{if(!f.size||f.size>4194304)throw Error('Input limit: 4 MiB');return f.arrayBuffer()},f.name)};
 let synth=null;
 function sound(n){synth?.play(n,+$('speed').value);}
 function stop(){playing=false;synth?.stopAll();}
