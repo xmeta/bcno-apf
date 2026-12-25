@@ -697,6 +697,53 @@ fn hand_mark(hand: usize) -> String {
     format!("<other-technical>bcno-apf:hand={name}</other-technical>")
 }
 
+/// Text of the mark that fixes a note's hand for `--auto-hands`, as
+/// `<other-technical>bcno-apf:hand-pin=left</other-technical>` (or `=right`).
+/// Unlike the output mark `bcno-apf:hand=`, the score's author writes it.
+const HAND_PIN: &str = "bcno-apf:hand-pin=";
+
+/// The hand a note is pinned to (0 right, 1 left), if it carries a hand pin.
+fn hand_pin(note: Node<'_, '_>) -> Result<Option<usize>> {
+    let mut marks = note.descendants().filter_map(|n| {
+        n.has_tag_name("other-technical")
+            .then(|| n.text())
+            .flatten()
+            .and_then(|t| t.trim().strip_prefix(HAND_PIN))
+    });
+    let Some(value) = marks.next() else {
+        return Ok(None);
+    };
+    if marks.next().is_some() {
+        return Err("一音に複数の手の指定（bcno-apf:hand-pin）があります".into());
+    }
+    match value.trim() {
+        "right" => Ok(Some(0)),
+        "left" => Ok(Some(1)),
+        _ => Err("手の指定は bcno-apf:hand-pin=left または =right で書いてください".into()),
+    }
+}
+
+/// Every hand pin in the score must sit on a note that starts an attack:
+/// a pin on a tie continuation or a rest would otherwise be dropped silently.
+fn check_hand_pin_marks(doc: &Document<'_>, attacks: &[Node<'_, '_>]) -> Result<()> {
+    let starts: std::collections::HashSet<usize> =
+        attacks.iter().map(|n| n.range().start).collect();
+    for mark in doc.descendants().filter(|n| {
+        n.has_tag_name("other-technical")
+            && n.text().is_some_and(|t| t.trim().starts_with(HAND_PIN))
+    }) {
+        let note = mark.ancestors().find(|n| n.has_tag_name("note"));
+        if let Some(note) = note.filter(|n| !starts.contains(&n.range().start)) {
+            hand_pin(note)?;
+            return Err("手の指定（bcno-apf:hand-pin）は、タイの続きや休符ではなく打鍵する音に書いてください".into());
+        }
+        if note.is_none() {
+            return Err("手の指定（bcno-apf:hand-pin）は音の中に書いてください".into());
+        }
+    }
+    Ok(())
+}
+
 fn is_hand_mark(node: Node<'_, '_>) -> bool {
     node.has_tag_name("other-technical")
         && node.text().is_some_and(|t| t.starts_with("bcno-apf:hand="))
@@ -1646,6 +1693,12 @@ fn generate(
     report: &mut RelaxationReport,
 ) -> Result<(String, usize)> {
     let doc = parse_xml(input)?;
+    if doc.descendants().any(|n| {
+        n.has_tag_name("other-technical")
+            && n.text().is_some_and(|t| t.trim().starts_with(HAND_PIN))
+    }) {
+        return Err("手の指定（bcno-apf:hand-pin）は --auto-hands でのみ使えます".into());
+    }
     let mut clock = bem::Clock {
         override_bpm: if model.classic { Some(120.) } else { model.bpm },
         ..Default::default()
@@ -1902,10 +1955,12 @@ fn joint_located(hands: &[Vec<Event<'_, '_>>], error: bem::SolveError) -> String
     let Some(place) = error.tick.and_then(|tick| place_in(&lists, tick)) else {
         return detail.clone();
     };
-    let hint = if error.unsplittable {
-        "左右どちらにどう分けても、この打鍵は手の制約を満たせません。"
-    } else {
-        ""
+    let hint = match (error.unsplittable, error.pinned) {
+        (true, false) => "左右どちらにどう分けても、この打鍵は手の制約を満たせません。",
+        (true, true) => {
+            "手の指定（bcno-apf:hand-pin）を守る分け方では、この打鍵は手の制約を満たせません。"
+        }
+        _ => "",
     };
     format!("両手: {place} で止まりました。{hint}詳細: {detail}")
 }
@@ -3183,6 +3238,7 @@ fn joint_output(
     };
     let mut notes = vec![];
     let mut pins = vec![];
+    let mut hand_pins = vec![];
     let mut offsets = vec![];
     let mut nodes = vec![];
     for (h, events) in hands.iter().enumerate() {
@@ -3193,9 +3249,20 @@ fn joint_output(
             }
             notes.push(n);
             pins.push(e.fixed);
+            hand_pins.push(hand_pin(e.xml)?);
             offsets.push(e.xml.range().start);
             nodes.push(e.xml);
         }
+    }
+    check_hand_pin_marks(&doc, &nodes)?;
+    if hand_pins.iter().all(Option::is_none) {
+        // No pins: keep the search's unpinned path.
+        hand_pins.clear();
+    } else {
+        // Check same-key pins at the notated onsets, before a repair can
+        // stagger a chord's onsets.
+        let (merged, _, map) = normalize_joint(&notes, &pins, true)?;
+        physical_hand_pins(&hand_pins, &map, merged.len()).map_err(|e| e.message)?;
     }
     let mut played = None;
     if model.repair_score {
@@ -3212,6 +3279,7 @@ fn joint_output(
     } = solve_joint(
         played.as_deref().unwrap_or(&notes),
         &pins,
+        &hand_pins,
         &clock,
         &model,
         width,
@@ -3329,10 +3397,34 @@ fn candidate_field(details: &CandidateDetails, j: usize) -> String {
     fields
 }
 
+/// Hand pins of the merged physical attacks: a merged attack takes the pin of
+/// any of its source notes, and sources pinned to different hands conflict.
+fn physical_hand_pins(
+    hands: &[Option<usize>],
+    map: &[usize],
+    len: usize,
+) -> std::result::Result<Vec<Option<usize>>, bem::SolveError> {
+    let mut pins = vec![None; if hands.is_empty() { 0 } else { len }];
+    for (&hand, &j) in hands.iter().zip(map) {
+        let Some(hand) = hand else { continue };
+        match pins[j] {
+            Some(old) if old != hand => {
+                return Err(
+                    "同じ時刻の同じ鍵に、左右別々の手が指定されています（bcno-apf:hand-pin）"
+                        .into(),
+                );
+            }
+            _ => pins[j] = Some(hand),
+        }
+    }
+    Ok(pins)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn solve_joint(
     notes: &[Note],
     pins: &[Option<usize>],
+    hands: &[Option<usize>],
     clock: &bem::Clock,
     model: &Model,
     width: usize,
@@ -3341,9 +3433,11 @@ fn solve_joint(
     adaptive: bool,
 ) -> std::result::Result<JointPlan, bem::SolveError> {
     let (mut physical, fixed, map) = normalize_joint(notes, pins, reattack)?;
-    bem::joint::preflight_attacks(
+    let hand_pins = physical_hand_pins(hands, &map, physical.len())?;
+    bem::joint::preflight_attacks_with_hands(
         &physical,
         &fixed,
+        &hand_pins,
         clock,
         model.weights.unwrap_or(bem::DEFAULT),
     )
@@ -3351,6 +3445,12 @@ fn solve_joint(
         message: format!("joint preflight: {e:?}"),
         tick: e.tick(),
         unsplittable: matches!(e, bem::joint::Failure::IntrinsicAttack { .. }),
+        pinned: e.tick().is_some_and(|tick| {
+            physical
+                .iter()
+                .zip(&hand_pins)
+                .any(|(n, pin)| n.on == tick && pin.is_some())
+        }),
     })?;
     let mut releases = Vec::new();
     let widths = if model.release_on_block {
@@ -3375,9 +3475,10 @@ fn solve_joint(
             }),
             candidates: model.hand_candidates.unwrap_or(1),
         };
-        match bem::joint::joint_candidates(
+        match bem::joint::joint_candidates_with_hands(
             &physical,
             &fixed,
+            &hand_pins,
             clock,
             model.weights.unwrap_or(bem::DEFAULT),
             cross_weight,
@@ -4094,6 +4195,7 @@ fn joint_failure_tick_comes_from_the_search() {
     let error = match solve_joint(
         &notes,
         &pins,
+        &[],
         &clock,
         &Model::default(),
         16,
@@ -4129,6 +4231,7 @@ fn joint_hint_and_position_come_only_from_typed_fields() {
         message: "joint preflight: IntrinsicAttack { tick: 4, pitches: [25, 75] }".into(),
         tick: Some(4),
         unsplittable,
+        pinned: false,
     };
     assert!(joint_located(&hands, error(true)).contains("左右どちらにどう分けても"));
     assert!(!joint_located(&hands, error(false)).contains("左右どちらにどう分けても"));
@@ -4167,8 +4270,8 @@ fn joint_beam_exhaustion_reports_its_attack() {
         ..Default::default()
     };
     let model = Model::default();
-    assert!(solve_joint(&notes, &pins, &clock, &model, 128, false, 0, false).is_ok());
-    let Err(error) = solve_joint(&notes, &pins, &clock, &model, 1, false, 0, false) else {
+    assert!(solve_joint(&notes, &pins, &[], &clock, &model, 128, false, 0, false).is_ok());
+    let Err(error) = solve_joint(&notes, &pins, &[], &clock, &model, 1, false, 0, false) else {
         panic!("a beam of 1 must run out here");
     };
     assert!(error.message.contains("BeamExhausted"), "{}", error.message);
@@ -4235,4 +4338,227 @@ fn context_limit_stops_carry_their_attack_tick() {
         };
         assert_eq!(error.tick(), Some(4), "{limits:?}: {error}");
     }
+}
+
+#[cfg(test)]
+fn pinned_note(step: &str, octave: i32, chord: bool, pin: Option<&str>) -> String {
+    let chord = if chord { "<chord/>" } else { "" };
+    let pin = pin.map_or(String::new(), |hand| {
+        format!("<notations><technical><other-technical>{HAND_PIN}{hand}</other-technical></technical></notations>")
+    });
+    format!("<note>{chord}<pitch><step>{step}</step><octave>{octave}</octave></pitch><duration>4</duration>{pin}</note>")
+}
+
+#[cfg(test)]
+fn one_measure(notes: &str) -> String {
+    format!(
+        r#"<score-partwise><part id="P"><measure number="3"><attributes><divisions>4</divisions></attributes>{notes}</measure></part></score-partwise>"#
+    )
+}
+
+#[cfg(test)]
+fn joint_hands(json: &str) -> Vec<(i64, String)> {
+    let rows = json.split(r#""notes":["#).nth(1).unwrap();
+    rows.split("},{")
+        .map(|row| {
+            let field = |key: &str| {
+                let rest = &row[row.find(&format!(r#""{key}":"#)).unwrap() + key.len() + 3..];
+                rest.split([',', '}'])
+                    .next()
+                    .unwrap()
+                    .trim_matches('"')
+                    .to_string()
+            };
+            (field("pitch").parse().unwrap(), field("hand"))
+        })
+        .collect()
+}
+
+#[test]
+fn hand_pin_parses_only_the_pin_mark() {
+    let doc = |xml: String| xml;
+    for (pin, expected) in [
+        (None, Ok(None)),
+        (Some("left"), Ok(Some(1))),
+        (Some("right"), Ok(Some(0))),
+    ] {
+        let xml = doc(pinned_note("C", 4, false, pin));
+        let parsed = parse_xml(&xml).unwrap();
+        assert_eq!(hand_pin(parsed.root_element()), expected, "{pin:?}");
+    }
+    // The output mark is not a pin; a bad value and two pins are errors.
+    let output = "<note><notations><technical><other-technical>bcno-apf:hand=left</other-technical></technical></notations></note>";
+    assert_eq!(
+        hand_pin(parse_xml(output).unwrap().root_element()),
+        Ok(None)
+    );
+    let bad = pinned_note("C", 4, false, Some("both"));
+    assert!(hand_pin(parse_xml(&bad).unwrap().root_element()).is_err());
+    let two = format!("<note><notations><technical><other-technical>{HAND_PIN}left</other-technical><other-technical>{HAND_PIN}right</other-technical></technical></notations></note>");
+    assert!(hand_pin(parse_xml(&two).unwrap().root_element()).is_err());
+}
+
+#[test]
+fn auto_hands_keeps_pinned_hands() {
+    // Without a pin the search gives C4 to the right hand; a pin moves it.
+    let notes = |pin| {
+        one_measure(
+            &[
+                pinned_note("C", 4, false, pin),
+                pinned_note("E", 4, false, None),
+                pinned_note("G", 4, false, None),
+            ]
+            .concat(),
+        )
+    };
+    let free = joint_json(&notes(None), Model::default(), 16, false).unwrap();
+    assert_eq!(joint_hands(&free)[0], (60, "right".into()));
+    let pinned = joint_json(&notes(Some("left")), Model::default(), 16, false).unwrap();
+    assert_eq!(joint_hands(&pinned)[0], (60, "left".into()));
+    // Other modes reject the pin instead of ignoring it.
+    let error = generate_quiet(&notes(Some("left")), false, None, Model::default()).unwrap_err();
+    assert!(error.contains("--auto-hands でのみ"), "{error}");
+}
+
+#[test]
+fn pinned_hands_that_cannot_play_name_the_pin() {
+    // C1 and D5 fit only when split; pinning both to the right hand cannot.
+    let chord = |pin| {
+        one_measure(
+            &[
+                pinned_note("C", 1, false, pin),
+                pinned_note("D", 5, true, pin),
+            ]
+            .concat(),
+        )
+    };
+    assert!(joint_json(&chord(None), Model::default(), 16, false).is_ok());
+    let error = joint_json(&chord(Some("right")), Model::default(), 16, false).unwrap_err();
+    assert!(
+        error.starts_with(
+            "両手: 小節 3 の C1, D5 で止まりました。手の指定（bcno-apf:hand-pin）を守る分け方では"
+        ),
+        "{error}"
+    );
+    // The same key at the same time, pinned to both hands, conflicts.
+    let both = one_measure(
+        &[
+            pinned_note("C", 4, false, Some("left")),
+            "<backup><duration>4</duration></backup>".to_string(),
+            pinned_note("C", 4, false, Some("right")),
+        ]
+        .concat(),
+    );
+    let error = joint_json(&both, Model::default(), 16, false).unwrap_err();
+    assert!(error.contains("左右別々の手が指定"), "{error}");
+}
+
+#[cfg(test)]
+fn tied_pin_score(start_pin: Option<&str>, stop_pin: Option<&str>) -> String {
+    let pin = |hand: Option<&str>| {
+        hand.map_or(String::new(), |hand| {
+            format!("<other-technical>{HAND_PIN}{hand}</other-technical>")
+        })
+    };
+    format!(
+        r#"<score-partwise><part id="P"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><tie type="start"/><notations><tied type="start"/><technical>{}</technical></notations></note></measure><measure number="2"><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><tie type="stop"/><notations><tied type="stop"/><technical>{}</technical></notations></note><note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration></note></measure></part></score-partwise>"#,
+        pin(start_pin),
+        pin(stop_pin)
+    )
+}
+
+#[test]
+fn hand_pins_off_attacks_are_rejected() {
+    // A pin on the first note of a tie applies; on its continuation it would
+    // be dropped, so any pin there, valid or not, is an error.
+    let ok = joint_json(
+        &tied_pin_score(Some("left"), None),
+        Model::default(),
+        16,
+        false,
+    )
+    .unwrap();
+    assert_eq!(joint_hands(&ok)[0], (60, "left".into()));
+    for stop in ["left", "right", "both"] {
+        let error = joint_json(
+            &tied_pin_score(Some("left"), Some(stop)),
+            Model::default(),
+            16,
+            false,
+        )
+        .unwrap_err();
+        assert!(error.contains("bcno-apf:hand-pin"), "{stop}: {error}");
+    }
+    // A pin on a rest is also an error.
+    let rest = one_measure(&format!(
+        "<note><rest/><duration>4</duration><notations><technical><other-technical>{HAND_PIN}left</other-technical></technical></notations></note>{}",
+        pinned_note("C", 4, false, None)
+    ));
+    let error = joint_json(&rest, Model::default(), 16, false).unwrap_err();
+    assert!(error.contains("打鍵する音に書いて"), "{error}");
+}
+
+#[test]
+fn conflicting_pins_are_found_before_chord_rolls() {
+    // Two voices strike C4 together with opposite pins; one C4 is in a chord
+    // rolled downward, which --repair-score delays. The conflict is still
+    // found at the notated onset.
+    let arpeggio = r#"<notations><arpeggiate direction="down"/></notations>"#;
+    let xml = one_measure(&format!(
+        "<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>{arpeggio}<notations><technical><other-technical>{HAND_PIN}left</other-technical></technical></notations></note>{}<backup><duration>4</duration></backup>{}",
+        pinned_note("E", 4, true, None),
+        pinned_note("C", 4, false, Some("right"))
+    ));
+    let model = Model {
+        repair_score: true,
+        ..Model::default()
+    };
+    let error = joint_json(&xml, model, 16, false).unwrap_err();
+    assert!(error.contains("左右別々の手が指定"), "{error}");
+}
+
+#[test]
+fn pins_hold_with_history_adaptive_and_score_output() {
+    let notes = one_measure(
+        &[
+            pinned_note("C", 4, false, Some("left")),
+            pinned_note("E", 4, false, None),
+            pinned_note("G", 4, false, None),
+            pinned_note("C", 5, false, None),
+        ]
+        .concat(),
+    );
+    // Learned refingering keeps the searched hands.
+    let line: Vec<Note> = [60, 62, 64, 65, 67, 65, 64, 62, 60]
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| Note {
+            p,
+            on: i as i32,
+            off: i as i32 + 1,
+        })
+        .collect();
+    let mut counts = bem::history::Counts::default();
+    counts
+        .add(&line, &[0, 1, 2, 3, 4, 3, 2, 1, 0].map(Some))
+        .unwrap();
+    let learned: &'static bem::history::Learned = Box::leak(Box::new(
+        bem::history::Learned::History(counts.fit().unwrap()),
+    ));
+    let model = Model {
+        history: Some(learned),
+        ..Model::default()
+    };
+    let json = joint_json(&notes, model, 16, false).unwrap();
+    assert_eq!(joint_hands(&json)[0], (60, "left".into()));
+    // The adaptive beam keeps them.
+    let json = joint_output(&notes, Model::default(), 16, false, false, 0, true).unwrap();
+    assert_eq!(joint_hands(&json)[0], (60, "left".into()));
+    // Score output keeps the author's pin beside the hand it wrote.
+    let xml = joint_output(&notes, Model::default(), 16, false, true, 0, false).unwrap();
+    let first = &xml[..xml.find("</note>").unwrap()];
+    assert!(first.contains(&format!("{HAND_PIN}left")), "{first}");
+    assert!(first.contains("bcno-apf:hand=left"), "{first}");
+    // Running again on that output is refused, as for any marked output.
+    assert!(joint_output(&xml, Model::default(), 16, false, true, 0, false).is_err());
 }

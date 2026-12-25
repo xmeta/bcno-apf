@@ -28,6 +28,18 @@ impl Failure {
     }
 }
 
+/// Whether the hand split `mask` of the notes `ids` (bit j set: left hand)
+/// respects the notes' hand pins. Empty `hands` pins nothing.
+fn split_allowed(mask: usize, ids: &[usize], hands: &[Option<usize>]) -> bool {
+    ids.iter().enumerate().all(|(j, &i)| {
+        hands
+            .get(i)
+            .copied()
+            .flatten()
+            .is_none_or(|h| h == (mask >> j) & 1)
+    })
+}
+
 fn oracle(
     notes: &[Note],
     pins: &[Option<usize>],
@@ -358,6 +370,7 @@ fn event_dp_bounds(
         clock,
         weights,
         SearchOptions {
+            hands: &[],
             budget,
             upper: upper.as_ref(),
             lower,
@@ -468,6 +481,8 @@ fn prefix_capacity(limit: usize, width: usize, onsets: usize) -> usize {
 
 /// How one exact or beam search runs: its budget, bounds, beam and kept candidates.
 struct SearchOptions<'a> {
+    // Hand pin per note (0 right, 1 left); empty pins nothing.
+    hands: &'a [Option<usize>],
     budget: usize,
     upper: Option<&'a (i64, Vec<(usize, usize)>)>,
     lower: bool,
@@ -484,6 +499,7 @@ fn search_with_incumbent(
     options: SearchOptions<'_>,
 ) -> Result<Vec<Candidate>, Failure> {
     let SearchOptions {
+        hands,
         budget,
         upper,
         lower,
@@ -511,7 +527,7 @@ fn search_with_incumbent(
         while end > 0 {
             let on = notes[order[end - 1]].on;
             let start = order[..end].partition_point(|&i| notes[i].on < on);
-            let bound = attack_lower_bound(notes, pins, &order[start..end], weights)
+            let bound = attack_lower_bound(notes, pins, hands, &order[start..end], weights)
                 .ok_or(Failure::Infeasible)?;
             suffix[start] = suffix[end] + bound;
             end = start;
@@ -541,6 +557,9 @@ fn search_with_incumbent(
         let mut index =
             HashMap::<JointState, usize, std::hash::BuildHasherDefault<StateHasher>>::default();
         for mask in 0..(1usize << ids.len()) {
+            if !hands.is_empty() && !split_allowed(mask, ids, hands) {
+                continue;
+            }
             let mut groups = [Vec::new(), Vec::new()];
             for (j, &i) in ids.iter().enumerate() {
                 let h = (mask >> j) & 1;
@@ -1040,6 +1059,14 @@ fn validate_joint_input(
     Ok(())
 }
 
+fn validate_hands(notes: &[Note], hands: &[Option<usize>]) -> Result<(), Failure> {
+    let sized = hands.is_empty() || hands.len() == notes.len();
+    if !sized || hands.iter().flatten().any(|&h| h > 1) {
+        return Err(Failure::Invalid);
+    }
+    Ok(())
+}
+
 fn validate_shared_keys(notes: &[Note]) -> Result<(), Failure> {
     let mut order: Vec<_> = notes.iter().collect();
     order.sort_by_key(|n| (n.p, n.on, n.off));
@@ -1431,6 +1458,7 @@ fn physical_anytime(
         clock,
         weights,
         SearchOptions {
+            hands: &[],
             budget,
             upper: upper.as_ref(),
             lower: false,
@@ -1559,6 +1587,7 @@ fn long_incumbent_contract() {
 fn attack_lower_bound(
     notes: &[Note],
     pins: &[Option<usize>],
+    hands: &[Option<usize>],
     ids: &[usize],
     weights: Features,
 ) -> Option<i64> {
@@ -1567,6 +1596,9 @@ fn attack_lower_bound(
     }
     let mut best = None;
     for mask in 0..(1usize << ids.len()) {
+        if !hands.is_empty() && !split_allowed(mask, ids, hands) {
+            continue;
+        }
         let mut groups = [vec![], vec![]];
         for (j, &i) in ids.iter().enumerate() {
             let h = (mask >> j) & 1;
@@ -1645,8 +1677,8 @@ fn intrinsic_bound_is_admissible() {
             let actual = event_dp_bounds(&notes, &pins, &clock, weights, 1_000_000, true, true);
             assert_eq!(actual.as_ref().map(|v| v.0), expected.as_ref().map(|v| v.0));
             if let Ok((c, path)) = actual {
-                let lb = attack_lower_bound(&notes, &pins, &[0, 1], weights).unwrap()
-                    + attack_lower_bound(&notes, &pins, &[2, 3], weights).unwrap();
+                let lb = attack_lower_bound(&notes, &pins, &[], &[0, 1], weights).unwrap()
+                    + attack_lower_bound(&notes, &pins, &[], &[2, 3], weights).unwrap();
                 assert!(lb <= c);
                 assert_eq!(replay_joint(&notes, &pins, &path, &clock, weights), Some(c));
             }
@@ -1753,6 +1785,21 @@ pub(crate) fn joint_candidates(
     cross_weight: i64,
     limits: JointLimits,
 ) -> Result<Vec<Candidate>, Failure> {
+    joint_candidates_with_hands(notes, pins, &[], clock, weights, cross_weight, limits)
+}
+
+/// `joint_candidates` where `hands[i]`, when set, fixes note `i` to the right
+/// (0) or left (1) hand. Empty `hands` pins nothing.
+pub(crate) fn joint_candidates_with_hands(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    hands: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+    cross_weight: i64,
+    limits: JointLimits,
+) -> Result<Vec<Candidate>, Failure> {
+    validate_hands(notes, hands)?;
     let JointLimits {
         width,
         budget,
@@ -1772,6 +1819,7 @@ pub(crate) fn joint_candidates(
         clock,
         weights,
         SearchOptions {
+            hands,
             budget,
             upper: None,
             lower: false,
@@ -1781,6 +1829,13 @@ pub(crate) fn joint_candidates(
         },
     )?;
     for (c, path) in &paths {
+        let pinned = path
+            .iter()
+            .enumerate()
+            .all(|(i, &(h, _))| hands.get(i).copied().flatten().is_none_or(|p| p == h));
+        if !pinned {
+            return Err(Failure::Invalid);
+        }
         if replay_joint(notes, pins, path, clock, weights)
             .zip(inverted_pairs(notes, path))
             .map(|(base, n)| base + cross_weight * n as i64)
@@ -1896,7 +1951,7 @@ fn wide_final_chord_intrinsic_infeasibility() {
         .collect();
     let pins = vec![None; notes.len()];
     let ids: Vec<_> = (0..notes.len()).collect();
-    assert_eq!(attack_lower_bound(&notes, &pins, &ids, DEFAULT), None);
+    assert_eq!(attack_lower_bound(&notes, &pins, &[], &ids, DEFAULT), None);
     assert_eq!(
         oracle(&notes, &pins, &clock, DEFAULT, 128),
         Err(Failure::Infeasible)
@@ -2046,7 +2101,19 @@ pub(crate) fn preflight_attacks(
     clock: &Clock,
     weights: Features,
 ) -> Result<(), Failure> {
+    preflight_attacks_with_hands(notes, pins, &[], clock, weights)
+}
+
+/// `preflight_attacks` that only tries hand splits respecting `hands`.
+pub(crate) fn preflight_attacks_with_hands(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    hands: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+) -> Result<(), Failure> {
     validate_joint_input(notes, pins, clock, weights)?;
+    validate_hands(notes, hands)?;
     if notes.len() > 4096 {
         return Err(Failure::Budget);
     }
@@ -2060,10 +2127,13 @@ pub(crate) fn preflight_attacks(
         let end = start + order[start..].partition_point(|&i| notes[i].on == tick);
         let ids = &order[start..end];
         // Single notes always admit a valid finger under validated inputs.
-        let signature: Vec<_> = ids.iter().map(|&i| (notes[i].p, pins[i])).collect();
+        let signature: Vec<_> = ids
+            .iter()
+            .map(|&i| (notes[i].p, pins[i], hands.get(i).copied().flatten()))
+            .collect();
         if ids.len() > 1
             && cache.insert(signature)
-            && attack_lower_bound(notes, pins, ids, [0; 9]).is_none()
+            && attack_lower_bound(notes, pins, hands, ids, [0; 9]).is_none()
         {
             return Err(Failure::IntrinsicAttack {
                 tick,
@@ -2141,4 +2211,43 @@ fn preflight_matches_exhaustive_single_attacks() {
             "seed {seed}"
         );
     }
+}
+
+#[test]
+fn hand_pins_restrict_joint_splits() {
+    let clock = Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    let notes = [(60, 0), (64, 4), (67, 8)].map(|(p, on)| Note { p, on, off: on + 4 });
+    let pins = [None; 3];
+    let limits = JointLimits {
+        width: 16,
+        budget: 1_000_000,
+        candidates: 1,
+    };
+    let free = joint_candidates(&notes, &pins, &clock, DEFAULT, 0, limits).unwrap();
+    assert_eq!(free[0].1[0].0, 0);
+    let hands = [Some(1), None, None];
+    let pinned =
+        joint_candidates_with_hands(&notes, &pins, &hands, &clock, DEFAULT, 0, limits).unwrap();
+    assert_eq!(pinned[0].1[0].0, 1);
+    // Pins may only be empty or one per note, each 0 or 1.
+    for bad in [&[Some(1)][..], &[Some(2), None, None][..]] {
+        assert_eq!(
+            joint_candidates_with_hands(&notes, &pins, bad, &clock, DEFAULT, 0, limits),
+            Err(Failure::Invalid)
+        );
+        assert_eq!(
+            preflight_attacks_with_hands(&notes, &pins, bad, &clock, DEFAULT),
+            Err(Failure::Invalid)
+        );
+    }
+    // A wide chord passes the preflight only when its split is free.
+    let chord = [(24, 0), (74, 0)].map(|(p, on)| Note { p, on, off: on + 4 });
+    assert!(preflight_attacks(&chord, &[None; 2], &clock, DEFAULT).is_ok());
+    assert!(matches!(
+        preflight_attacks_with_hands(&chord, &[None; 2], &[Some(0), Some(0)], &clock, DEFAULT),
+        Err(Failure::IntrinsicAttack { tick: 0, .. })
+    ));
 }

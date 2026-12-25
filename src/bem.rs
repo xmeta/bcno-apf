@@ -765,6 +765,9 @@ pub struct SolveError {
     /// The attack at `tick` fails for every split between the hands
     /// (joint preflight), not because of earlier choices or a limit.
     pub unsplittable: bool,
+    /// With `unsplittable`: only splits that keep the attack's hand pins
+    /// were tried, so another split might still play it.
+    pub pinned: bool,
 }
 
 impl std::fmt::Display for SolveError {
