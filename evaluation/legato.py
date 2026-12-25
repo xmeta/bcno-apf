@@ -1,18 +1,21 @@
 """Check `--release-legato` against the score's own fingering.
 
-    python evaluation/legato.py compare BINARY SCORE.{musicxml,mxl} ... [--overlap-ms 80]
+    python evaluation/legato.py compare BINARY SCORE.{musicxml,mxl} ... [--overlap-ms 80] [--base BASE_BINARY]
 
 Each score is written as MIDI twice: as notated, and with every note held
 `--overlap-ms` longer (never past the next attack of its own key), as a legato
 performance would. The MIDI is fingered with `--auto-hands --adaptive-beam`, with
 and without `--release-legato`, and each output note is compared with the score's
-own `--auto-hands` output (same hand and finger at the same written onset and
+own `--auto-hands` output from BINARY (same hand and finger at the same written onset and
 pitch). A score that the binary cannot finger is skipped; a MIDI file that fails
-counts all its notes as wrong. `*_matched` counts the score's notes found in the
+counts all its notes as wrong. The runs without `--release-legato` (`*_main`) use
+BASE_BINARY when it is given, such as a build of main, and BINARY otherwise; the
+output names both binaries by SHA-256. `*_matched` counts the score's notes found in the
 MIDI output at all, and `*_repeated` notes whose onset and pitch were already
 seen (they are left out, not compared). Results are in legato.md.
 """
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -85,8 +88,14 @@ def fingers(output, unit):
     return found, repeated
 
 
-def compare(binary, paths, overlap_ms):
-    total = dict(scores=0, skipped=[], notes=0, score_repeated=0)
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def compare(binary, paths, overlap_ms, base=None):
+    base = base or binary
+    total = dict(binary=digest(binary), base=digest(base), overlap_ms=overlap_ms,
+                 scores=0, skipped=[], notes=0, score_repeated=0)
     for name in ("notated", "legato"):
         for flag in ("main", "release"):
             for part in ("", "_failed", "_matched", "_repeated"):
@@ -106,8 +115,8 @@ def compare(binary, paths, overlap_ms):
             for name, overlap in (("notated", 0.0), ("legato", overlap_ms / 1000)):
                 file = os.path.join(tmp, f"{name}.mid")
                 Path(file).write_bytes(midi(notes, overlap))
-                for flag, extra in (("main", []), ("release", ["--release-legato"])):
-                    output = run(binary, file, ["--adaptive-beam", *extra])
+                for flag, program, extra in (("main", base, []), ("release", binary, ["--release-legato"])):
+                    output = run(program, file, ["--adaptive-beam", *extra])
                     if output is None:
                         total[f"{name}_{flag}_failed"] += 1
                         continue
@@ -127,8 +136,9 @@ def main(argv=None):
     c.add_argument("binary")
     c.add_argument("scores", nargs="+")
     c.add_argument("--overlap-ms", type=float, default=80)
+    c.add_argument("--base")
     args = parser.parse_args(argv)
-    print(json.dumps(compare(args.binary, args.scores, args.overlap_ms), indent=1))
+    print(json.dumps(compare(args.binary, args.scores, args.overlap_ms, args.base), indent=1))
 
 
 if __name__ == "__main__":
