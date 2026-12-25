@@ -758,10 +758,13 @@ fn solve_learned(
 
 /// Why a solve failed, and the onset tick of the attack where the search
 /// stopped when it stopped at one. `message` is what `solve_history` returns.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SolveError {
     pub message: String,
     pub tick: Option<i32>,
+    /// The attack at `tick` fails for every split between the hands
+    /// (joint preflight), not because of earlier choices or a limit.
+    pub unsplittable: bool,
 }
 
 impl std::fmt::Display for SolveError {
@@ -775,6 +778,7 @@ impl From<SearchFailure> for SolveError {
         Self {
             message: failure.to_string(),
             tick: failure.tick(),
+            ..Self::default()
         }
     }
 }
@@ -789,7 +793,7 @@ impl From<String> for SolveError {
     fn from(message: String) -> Self {
         Self {
             message,
-            tick: None,
+            ..Self::default()
         }
     }
 }
@@ -852,6 +856,7 @@ pub fn solve_history_located(
             SolveError {
                 message: "monophonic search or path validation failed".to_string(),
                 tick: e.tick(),
+                ..SolveError::default()
             }
         });
     }
