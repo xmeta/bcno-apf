@@ -447,7 +447,7 @@ pub fn run() -> Result<()> {
     if let Some(diagnostic) = report.learned_repair {
         eprintln!("{}", diagnostic.line());
     }
-    if let Some(notice) = report.graces.as_deref() {
+    for notice in [&report.graces, &report.ties].into_iter().flatten() {
         eprintln!("{notice}");
     }
     println!("指番号を{count}個追加しました → {}", args[1]);
@@ -506,6 +506,9 @@ struct Event<'a, 'b> {
     voice: Option<String>,
     // Set when repair moves this event to the other hand.
     moved: bool,
+    // The note that starts a tie on this event that the score never ends;
+    // the event is then read as untied there.
+    unended_tie: Option<Node<'a, 'b>>,
 }
 
 fn read_part<'a, 'b>(
@@ -518,7 +521,9 @@ fn read_part<'a, 'b>(
     mut repairs: Option<&mut ScoreRepairs>,
 ) -> Result<[Vec<Event<'a, 'b>>; 2]> {
     let mut hands: [Vec<Event>; 2] = [vec![], vec![]];
-    let mut ties = HashMap::<(usize, i32), (usize, Node)>::new();
+    // Open ties by hand and key: the event, the note that starts the tie and
+    // its voice. Two voices may hold ties on one key at different times.
+    let mut ties = HashMap::<(usize, i32), Vec<(usize, Node, Option<String>)>>::new();
     let mut end: i32 = 0;
     let mut divisions = None;
     for measure in part.children().filter(|m| m.has_tag_name("measure")) {
@@ -601,6 +606,12 @@ fn read_part<'a, 'b>(
                 previous = None;
                 continue;
             }
+            // Cue notes are silent reminders of another part: they take time,
+            // but nobody plays them. `previous` stays, so a cue chord's later
+            // notes still find their onset.
+            if child(n, "cue").is_some() {
+                continue;
+            }
             let staff = if child(n, "staff").is_some() {
                 positive(n, "staff")?
             } else {
@@ -648,7 +659,12 @@ fn read_part<'a, 'b>(
             let events = &mut hands[hand];
             let mut continuation = None;
             if tie("stop") {
-                let (id, source) = ties.remove(&(hand, p)).ok_or("タイの開始音がありません")?;
+                let open = ties.get_mut(&(hand, p)).ok_or("タイの開始音がありません")?;
+                let at = tie_start_for(open, &events[..], on, voice.as_deref());
+                let (id, source, _) = open.remove(at);
+                if open.is_empty() {
+                    ties.remove(&(hand, p));
+                }
                 let e = &events[id];
                 if let Some(report) = repairs.as_deref_mut().filter(|_| e.note.off < on) {
                     report.gaps.push((e.note.off, on));
@@ -680,21 +696,55 @@ fn read_part<'a, 'b>(
                     fixed,
                     voice,
                     moved: false,
+                    unended_tie: None,
                 });
                 events.len() - 1
             };
-            if tie("start") && ties.insert((hand, p), (id, n)).is_some() {
-                return Err("タイが重複しています".into());
+            if tie("start") {
+                let open = ties.entry((hand, p)).or_default();
+                if let Some(at) = open.iter().position(|(_, _, v)| *v == events[id].voice) {
+                    // The voice already holds a tie on this key. If that note
+                    // ended before this one, its tie never got its end: read
+                    // it as an untied note.
+                    let (old, source, _) = open[at];
+                    if events[old].note.off > on {
+                        return Err("タイが重複しています".into());
+                    }
+                    open.remove(at);
+                    events[old].unended_tie = Some(source);
+                }
+                open.push((id, n, events[id].voice.clone()));
             }
         }
         if let Some(b) = boundaries.as_deref_mut() {
             b.push(end);
         }
     }
-    if !ties.is_empty() {
-        return Err("タイの終了音がありません".into());
+    // A tie still open at the end of the part never got its end either.
+    for ((hand, _), open) in ties {
+        for (id, source, _) in open {
+            hands[hand][id].unended_tie = Some(source);
+        }
     }
     Ok(hands)
+}
+
+/// Which open tie on a key a tie stop at `on` ends: one that ends right
+/// there, in the stop's own voice if several do; otherwise one in its voice;
+/// otherwise the first. `open` is never empty.
+fn tie_start_for(
+    open: &[(usize, Node<'_, '_>, Option<String>)],
+    events: &[Event<'_, '_>],
+    on: i32,
+    voice: Option<&str>,
+) -> usize {
+    let meets = |&(id, _, _): &(usize, Node, Option<String>)| events[id].note.off == on;
+    let same = |(_, _, v): &(usize, Node, Option<String>)| v.as_deref() == voice;
+    open.iter()
+        .position(|t| meets(t) && same(t))
+        .or_else(|| open.iter().position(meets))
+        .or_else(|| open.iter().position(same))
+        .unwrap_or(0)
 }
 
 // Prefer adding fingering to an existing MusicXML <technical> / <notations>
@@ -1587,6 +1637,7 @@ struct RelaxationReport {
     learned_repair: Option<learned_repair::Diagnostic>,
     // Printed after the score is written.
     graces: Option<String>,
+    ties: Option<String>,
 }
 impl RelaxationReport {
     fn add(
@@ -1718,6 +1769,7 @@ fn generate(
     } else {
         extract(&doc, left, &mut clock, model.split)?
     };
+    report.ties = unended_tie_notice(&unended_ties(&hands));
     if model.repair_staff_overlaps
         && !model.classic
         && !left
@@ -1929,49 +1981,90 @@ fn measure_label(measure: Node) -> String {
     }
 }
 
-/// Grace notes of the score, which are left without fingering.
+/// Notes of the score found for a notice: how many, in how many measures,
+/// and the labels of the first few of those measures.
 #[derive(Debug, Default, PartialEq)]
-struct Graces {
+struct Found {
     notes: usize,
     measures: usize,
-    // Labels of the first measures with grace notes, in score order.
+    // Labels of the first measures, in score order.
     shown: Vec<String>,
 }
 
 const SHOWN_GRACE_MEASURES: usize = 8;
 
+impl Found {
+    /// Counts `here` notes in `measure`, which must come after every measure
+    /// counted so far.
+    fn add(&mut self, measure: Node, here: usize) {
+        if here > 0 {
+            self.notes += here;
+            self.measures += 1;
+            if self.shown.len() < SHOWN_GRACE_MEASURES {
+                self.shown.push(measure_label(measure));
+            }
+        }
+    }
+
+    /// "1, 3 ほか2小節": the shown measures, then how many more there are.
+    fn measure_list(&self) -> String {
+        let mut list = self.shown.join(", ");
+        if self.measures > self.shown.len() {
+            list.push_str(&format!(" ほか{}小節", self.measures - self.shown.len()));
+        }
+        list
+    }
+}
+
+/// Grace notes of the score, which are left without fingering.
 /// One pass over the measures; labels only for the first few.
-fn graces(doc: &Document) -> Graces {
-    let mut found = Graces::default();
+fn graces(doc: &Document) -> Found {
+    let mut found = Found::default();
     for measure in doc.descendants().filter(|m| m.has_tag_name("measure")) {
         let here = measure
             .children()
             .filter(|n| n.has_tag_name("note") && child(*n, "grace").is_some())
             .count();
-        if here > 0 {
-            found.notes += here;
-            found.measures += 1;
-            if found.shown.len() < SHOWN_GRACE_MEASURES {
-                found.shown.push(measure_label(measure));
-            }
-        }
+        found.add(measure, here);
     }
     found
 }
 
 /// The note printed after a run on a score with grace notes.
-fn grace_notice(graces: &Graces) -> Option<String> {
+fn grace_notice(graces: &Found) -> Option<String> {
     (graces.notes > 0).then(|| {
-        let mut list = graces.shown.join(", ");
-        if graces.measures > graces.shown.len() {
-            list.push_str(&format!(
-                " ほか{}小節",
-                graces.measures - graces.shown.len()
-            ));
-        }
         format!(
-            "注意: 装飾音{}個には指番号を付けていません（小節 {list}）",
-            graces.notes
+            "注意: 装飾音{}個には指番号を付けていません（小節 {}）",
+            graces.notes,
+            graces.measure_list()
+        )
+    })
+}
+
+/// Ties that the score starts and never ends, by the measure of the note
+/// that starts each one.
+fn unended_ties(hands: &[Vec<Event<'_, '_>>]) -> Found {
+    let mut starts: Vec<_> = hands
+        .iter()
+        .flatten()
+        .filter_map(|e| e.unended_tie)
+        .filter_map(|n| n.ancestors().find(|m| m.has_tag_name("measure")))
+        .collect();
+    starts.sort_by_key(|m| m.range().start);
+    let mut found = Found::default();
+    for run in starts.chunk_by(|a, b| a == b) {
+        found.add(run[0], run.len());
+    }
+    found
+}
+
+/// The note printed after a run on a score with unended ties.
+fn unended_tie_notice(ties: &Found) -> Option<String> {
+    (ties.notes > 0).then(|| {
+        format!(
+            "注意: 終わりのないタイが{}個あったので、その音はタイなしで読みました（小節 {}）",
+            ties.notes,
+            ties.measure_list()
         )
     })
 }
@@ -3123,10 +3216,13 @@ mod tests {
                 "C",
                 "<notations><technical><fingering>6</fingering></technical></notations>",
             )),
-            simple(&note("C", r#"<tie type="start"/>"#)),
+            simple(&note("C", r#"<tie type="stop"/>"#)),
         ] {
             assert!(annotate(&xml, false, None).is_err());
         }
+        // A tie that never ends is read as untied, not refused.
+        let unended = simple(&note("C", r#"<tie type="start"/>"#));
+        assert_eq!(annotate(&unended, false, None).unwrap().1, 1);
     }
     #[test]
     fn order_independent_chord() {
@@ -3389,6 +3485,7 @@ fn joint_output(
             model.repair_score.then_some(&mut repairs),
         )?
     };
+    let ties = unended_ties(&hands);
     let mut notes = vec![];
     let mut pins = vec![];
     let mut hand_pins = vec![];
@@ -3463,7 +3560,13 @@ fn joint_output(
     if skipped.notes > 0 {
         fields.push_str(&format!(r#","grace_notes_skipped":{}"#, skipped.notes));
     }
-    if let Some(notice) = grace_notice(&skipped) {
+    if ties.notes > 0 {
+        fields.push_str(&format!(r#","unended_ties":{}"#, ties.notes));
+    }
+    for notice in [grace_notice(&skipped), unended_tie_notice(&ties)]
+        .into_iter()
+        .flatten()
+    {
         eprintln!("{notice}");
     }
     if xml_output {
@@ -3898,6 +4001,7 @@ fn staff_repair_destination_key_count() {
         fixed: None,
         voice: Some(voice.into()),
         moved: false,
+        unended_tie: None,
     };
     for (destination, expected) in [
         (vec![(42, 0, 4), (43, 0, 4), (44, 0, 4), (45, 0, 4)], 1),
