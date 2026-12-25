@@ -29,7 +29,8 @@ and D4, so a staff gives the hand that a player would use.
 their defaults on the same inputs, each optionally with its own CLI options after
 `::`. It reports whether the newer binary with `--cross-weight 0` writes the same
 bytes as the older default, the staff agreement of both defaults on MusicXML, and the
-median time of `--repeat` alternating runs of each.
+median time of `--repeat` runs of each, in alternating order, with whether every run
+gave the same status and output as the first.
 
 `music21` writes the public scores of cross_weight.md from the music21 wheel
 (`pip download music21==10.5.3 --no-deps`), and checks the wheel's and each
@@ -38,8 +39,8 @@ the piano part is kept (its score-part and part); `nograce` drops every `<note>`
 that holds `<grace`.
 
 Every run reports the fixed denominator (reference notes), how many output and
-reference notes were matched, and whether every weight was scored on the same
-reference notes. An unmatched reference note counts as wrong. See cross_weight.md for
+reference notes were matched, how many weights could be scored, and whether they
+were all scored on the same reference notes (null with fewer than two). An unmatched reference note counts as wrong. See cross_weight.md for
 results. Data stays outside the repository.
 """
 import argparse
@@ -211,6 +212,12 @@ def score_keys(path):
     return keys
 
 
+def same_reference(sets):
+    """How many weights were scored, and whether they were scored on the same
+    reference notes (None with fewer than two)."""
+    return dict(scored_weights=len(sets), same_reference_set=len(set(sets)) == 1 if len(sets) > 1 else None)
+
+
 def repairs(output):
     return {k: output[k] for k in ("midi_repairs", "score_repairs") if k in output}
 
@@ -237,7 +244,7 @@ def staff(args):
                 unmatched_output=len(output["notes"]) - len(found),
                 unmatched_reference=len(keys) - len(found),
                 inverted=output["inverted_key_pairs"], ms=round(elapsed * 1000), **repairs(output))
-        row["same_reference_set"] = len(set(sets)) <= 1
+        row.update(same_reference(sets))
         rows.append(row)
     return rows
 
@@ -276,7 +283,7 @@ def events(args):
             unmatched_output=len(notes) - len(pairs), unmatched_reference=len(performed) - len(pairs),
             inverted=output["inverted_key_pairs"], beam=output["beam"], ms=round(elapsed * 1000),
             **repairs(output))
-    result["same_reference_set"] = len(set(sets)) <= 1
+    result.update(same_reference(sets))
     return result
 
 
@@ -359,11 +366,17 @@ def paired(base, binary, inputs, repeat):
             else:
                 row[name] = staff_agreement(keys, json.loads(data))
         times = {"base": [], "new": []}
-        for _ in range(repeat):
-            times["base"].append(once(base, path, extra)[2])
-            times["new"].append(once(binary, path, extra)[2])
+        first = {"base": (old, old_error), "new": (new, new_error)}
+        programs = {"base": base, "new": binary}
+        consistent = True
+        for k in range(repeat):
+            for name in ("base", "new") if k % 2 == 0 else ("new", "base"):
+                data, error, elapsed = once(programs[name], path, extra)
+                consistent &= (data, error) == first[name]
+                times[name].append(elapsed)
         for name, values in times.items():
             row[name]["ms"] = round(statistics.median(values) * 1000, 1)
+        row["repeat_consistent"] = consistent
         rows.append(row)
     return rows
 

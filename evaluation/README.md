@@ -380,7 +380,7 @@ Use `--iterations COUNT` before score inputs to set the positive optimization it
 
 External systems and the penalized fallback: see [external.md](external.md).
 Label-keeping data augmentation on synthetic scores: see [augment.md](augment.md).
-Default `--cross-weight` of `--auto-hands` against one performer and five public scores: see [cross_weight.md](cross_weight.md).
+Default `--cross-weight` of `--auto-hands` against one performer, seven solvable public scores and 100 synthetic ones: see [cross_weight.md](cross_weight.md).
 
 ### PianoVAM human fixed-hand evaluation
 The evaluator uses all 11 human-annotated recordings with human hand assignment at labelled notes and automatic hand elsewhere. Unknown-hand boundaries are conservative; no finger labels are passed to inference. This is an oracle-assisted fixed-hand diagnostic, not joint hand inference. All-label accuracy counts excluded and failed labels as incorrect. The human subset is not a tuning set or a claim of official test-only performance. Model hashes alone cannot prove training provenance: before reporting held-out results, reconcile model hashes, training diagnostics/data_id, frozen score lists and source/export manifests against the composition-excluded training split. The report explicitly marks training provenance unverified. Keep detailed reports outside Git; publish only permitted aggregate evidence.
