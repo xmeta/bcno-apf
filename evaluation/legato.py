@@ -8,10 +8,13 @@ performance would. The MIDI is fingered with `--auto-hands --adaptive-beam`, wit
 and without `--release-legato`, and each output note is compared with the score's
 own `--auto-hands` output (same hand and finger at the same written onset and
 pitch). A score that the binary cannot finger is skipped; a MIDI file that fails
-counts all its notes as wrong. Results are in legato.md.
+counts all its notes as wrong. `*_matched` counts the score's notes found in the
+MIDI output at all, and `*_repeated` notes whose onset and pitch were already
+seen (they are left out, not compared). Results are in legato.md.
 """
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -36,7 +39,10 @@ def varlen(value):
 
 def midi(notes, overlap):
     """Type 0 MIDI of (onset s, end s, pitch) at 120 BPM, each end `overlap` s later
-    but no later than the next onset of the same pitch."""
+    but no later than the next onset of the same pitch. A negative or non-finite
+    overlap, or a note that is no tick long, is refused."""
+    if not math.isfinite(overlap) or overlap < 0:
+        raise ValueError(f"overlap must be finite and not negative: {overlap!r}")
     tick = lambda s: round(s * 2 * PPQN)
     starts = {}
     for on, _, p in notes:
@@ -47,6 +53,8 @@ def midi(notes, overlap):
         later = [t for t in starts[p] if t > tick(on)]
         if later:
             end = min(end, min(later))
+        if end <= tick(on):
+            raise ValueError(f"pitch {p} at {on} s is no tick long")
         events += [(tick(on), 1, 0x90, p, 64), (end, 0, 0x80, p, 0)]
     track, last = bytearray(b"\x00\xff\x51\x03\x07\xa1\x20"), 0
     for at, _, status, p, velocity in sorted(events):
@@ -65,15 +73,24 @@ def run(binary, path, extra):
 
 
 def fingers(output, unit):
-    return {(Fraction(n["onset_tick"], output[unit]), n["pitch"]): (n["hand"], n["finger"]) for n in output["notes"]}
+    """Hand and finger by (written onset, pitch), and how many notes repeat a key
+    already seen (those are left out, not overwritten)."""
+    found, repeated = {}, 0
+    for n in output["notes"]:
+        key = (Fraction(n["onset_tick"], output[unit]), n["pitch"])
+        if key in found:
+            repeated += 1
+        else:
+            found[key] = (n["hand"], n["finger"])
+    return found, repeated
 
 
 def compare(binary, paths, overlap_ms):
-    total = dict(scores=0, skipped=[], notes=0)
+    total = dict(scores=0, skipped=[], notes=0, score_repeated=0)
     for name in ("notated", "legato"):
         for flag in ("main", "release"):
-            total[f"{name}_{flag}"] = 0
-            total[f"{name}_{flag}_failed"] = 0
+            for part in ("", "_failed", "_matched", "_repeated"):
+                total[f"{name}_{flag}{part}"] = 0
     total["released"] = 0
     with tempfile.TemporaryDirectory() as tmp:
         for path in paths:
@@ -81,7 +98,8 @@ def compare(binary, paths, overlap_ms):
             if score is None:
                 total["skipped"].append(Path(path).name)
                 continue
-            want = fingers(score, "divisions")
+            want, repeated = fingers(score, "divisions")
+            total["score_repeated"] += repeated
             notes = [(on, off, p) for on, off, p, _, _ in cross_weight.read_score(path)]
             total["scores"] += 1
             total["notes"] += len(want)
@@ -93,8 +111,10 @@ def compare(binary, paths, overlap_ms):
                     if output is None:
                         total[f"{name}_{flag}_failed"] += 1
                         continue
-                    got = fingers(output, "ppqn")
+                    got, repeated = fingers(output, "ppqn")
                     total[f"{name}_{flag}"] += sum(got.get(k) == v for k, v in want.items())
+                    total[f"{name}_{flag}_matched"] += sum(k in got for k in want)
+                    total[f"{name}_{flag}_repeated"] += repeated
                     if name == "legato" and flag == "release":
                         total["released"] += len(output["legato_releases"])
     return total

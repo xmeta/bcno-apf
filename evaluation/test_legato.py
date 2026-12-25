@@ -36,5 +36,23 @@ class MidiTest(unittest.TestCase):
         self.assertEqual(sorted(ends), [(60, 240), (60, 557), (62, 557)])
 
 
+    def test_refuses_bad_overlap_and_empty_notes(self):
+        for overlap in (-0.01, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                legato.midi([(0.0, 0.5, 60)], overlap)
+        with self.assertRaises(ValueError):
+            legato.midi([(0.0, 0.0001, 60)], 0.0)
+
+    def test_fingers_counts_repeated_keys(self):
+        output = dict(divisions=2, notes=[
+            dict(onset_tick=0, pitch=60, hand="right", finger=1),
+            dict(onset_tick=0, pitch=60, hand="left", finger=2),
+            dict(onset_tick=1, pitch=62, hand="right", finger=2),
+        ])
+        found, repeated = legato.fingers(output, "divisions")
+        self.assertEqual(repeated, 1)
+        self.assertEqual(found[(0, 60)], ("right", 1))
+
+
 if __name__ == "__main__":
     unittest.main()

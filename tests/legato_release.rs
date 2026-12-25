@@ -89,11 +89,9 @@ fn release_legato_is_opt_in_and_reports_each_release() {
     assert!(run(&flat, &a, &[]).status.success());
     assert!(run(&flat, &b, &["--release-legato"]).status.success());
     let b = fs::read_to_string(b).unwrap();
-    assert!(b.contains(r#""legato_releases":[]"#), "{b}");
-    assert_eq!(
-        fs::read_to_string(a).unwrap(),
-        b.replace(r#""legato_releases":[],"#, "")
-    );
+    let none = r#""legato_releases":[],"legato_searches":0,"legato_hands_pinned":false,"legato_retry_failed":false,"#;
+    assert!(b.contains(none), "{b}");
+    assert_eq!(fs::read_to_string(a).unwrap(), b.replace(none, ""));
 }
 
 #[test]
@@ -111,6 +109,15 @@ fn release_legato_needs_midi_and_auto_hands() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr)
         .contains("--release-legato requires MIDI --auto-hands"));
+    let result = Command::new(env!("CARGO_BIN_EXE_bcno-apf"))
+        .arg(&input)
+        .arg(&out)
+        .args(["--auto-hands", "--release-legato", "--hand-candidates", "2"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr)
+        .contains("--release-legato cannot be combined with --hand-candidates"));
     let score = root.join("score.musicxml");
     fs::copy(
         concat!(env!("CARGO_MANIFEST_DIR"), "/examples/scale.musicxml"),

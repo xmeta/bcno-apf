@@ -351,6 +351,9 @@ pub fn run() -> Result<()> {
     if model.finger_scale.is_some() && (!auto_hands || model.history.is_none()) {
         return Err("--finger-bem-scale requires --auto-hands and --history-model".into());
     }
+    if model.release_legato && model.hand_candidates.is_some() {
+        return Err("--release-legato cannot be combined with --hand-candidates".into());
+    }
     if model.hand_candidates.is_some() && (!auto_hands || model.history.is_none()) {
         return Err("--hand-candidates requires --auto-hands and --history-model".into());
     }
@@ -3295,8 +3298,9 @@ fn release_legato_releases_each_hand_at_its_next_attack() {
     ];
     let path = [(1, 4), (1, 3), (0, 0), (0, 1), (0, 2)];
     let releases = release_legato(&mut notes, &path);
+    let text: Vec<_> = releases.iter().map(LegatoRelease::json).collect();
     assert_eq!(
-        releases,
+        text,
         [
             r#"{"pitch":64,"onset_tick":0,"previous_end_tick":270,"release_tick":240}"#,
             r#"{"pitch":48,"onset_tick":0,"previous_end_tick":500,"release_tick":480}"#,
@@ -3304,8 +3308,150 @@ fn release_legato_releases_each_hand_at_its_next_attack() {
     );
     let ends: Vec<_> = notes.iter().map(|n| n.off).collect();
     assert_eq!(ends, [480, 960, 240, 480, 720]);
+    assert!(legato_releases_hold(&notes, &path, &releases));
+    // The same releases do not hold once 65 moves to the left hand.
+    let moved = [(1, 4), (1, 3), (0, 0), (1, 2), (0, 2)];
+    assert!(!legato_releases_hold(&notes, &moved, &releases));
     // Nothing is held past the hand's next attack any more.
     assert!(release_legato(&mut notes, &path).is_empty());
+}
+
+// Two hands: a right-hand five-note line played legato, each note held 60 ticks
+// into the next, over left-hand half notes as written.
+#[cfg(test)]
+fn legato_two_hands() -> Vec<Note> {
+    let mut notes: Vec<Note> = [
+        60, 62, 64, 65, 67, 65, 64, 62, 60, 62, 64, 65, 67, 65, 64, 62,
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, &p)| Note {
+        p,
+        on: i as i32 * 240,
+        off: i as i32 * 240 + 300,
+    })
+    .collect();
+    notes.extend((0..4).map(|i| Note {
+        p: [48, 43, 45, 41][i],
+        on: i as i32 * 960,
+        off: i as i32 * 960 + 960,
+    }));
+    notes
+}
+
+#[cfg(test)]
+fn legato_plan(notes: &[Note], model: &Model) -> JointPlan {
+    let clock = bem::Clock {
+        divisions: 480,
+        ..Default::default()
+    };
+    solve_joint(
+        notes,
+        &vec![None; notes.len()],
+        &[],
+        &clock,
+        model,
+        16,
+        false,
+        20,
+        true,
+    )
+    .map_err(|e| e.message)
+    .unwrap()
+}
+
+#[test]
+fn release_legato_reports_releases_that_hold_for_the_selected_hands() {
+    let counts = {
+        let line: Vec<Note> = [60, 62, 64, 65, 67, 65, 64, 62, 60]
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| Note {
+                p,
+                on: i as i32,
+                off: i as i32 + 1,
+            })
+            .collect();
+        let mut counts = bem::history::Counts::default();
+        counts
+            .add(&line, &[0, 1, 2, 3, 4, 3, 2, 1, 0].map(Some))
+            .unwrap();
+        counts
+    };
+    let learned: &'static bem::history::Learned = Box::leak(Box::new(
+        bem::history::Learned::History(counts.fit().unwrap()),
+    ));
+    // A short synthetic score played 77 ticks legato, where the second search
+    // moves notes to the other hand.
+    let moved: Vec<Note> = [
+        (74, 0, 557),
+        (53, 0, 1037),
+        (60, 0, 1037),
+        (62, 0, 1037),
+        (67, 480, 797),
+        (77, 720, 1037),
+        (65, 960, 1277),
+        (57, 960, 1440),
+        (74, 1200, 1517),
+        (67, 1440, 1997),
+        (57, 1440, 2957),
+        (71, 1920, 2477),
+        (79, 2400, 2957),
+    ]
+    .iter()
+    .map(|&(p, on, off)| Note { p, on, off })
+    .collect();
+    for (notes, moves) in [(legato_two_hands(), false), (moved, true)] {
+        for history in [None, Some(learned)] {
+            let plain = legato_plan(
+                &notes,
+                &Model {
+                    history,
+                    ..Model::default()
+                },
+            );
+            let released = legato_plan(
+                &notes,
+                &Model {
+                    history,
+                    release_legato: true,
+                    ..Model::default()
+                },
+            );
+            let hands = |plan: &JointPlan| plan.path.iter().map(|&(h, _)| h).collect::<Vec<_>>();
+            let fields = &released.fields;
+            if moves && history.is_none() {
+                assert_ne!(hands(&plain), hands(&released));
+                assert!(
+                    fields.contains(r#""legato_searches":2,"legato_hands_pinned":false"#),
+                    "{fields}"
+                );
+            }
+            assert!(
+                fields.contains(r#""legato_retry_failed":false"#),
+                "{fields}"
+            );
+            // The releases are those that the selected hands give.
+            let again = release_legato(&mut plain.physical.clone(), &released.path);
+            assert!(legato_releases_hold(
+                &released.physical,
+                &released.path,
+                &again
+            ));
+            let count = fields.matches(r#""release_tick""#).count();
+            assert_eq!(count, again.len(), "{fields}");
+            assert!(count > 0, "{fields}");
+            // Each reported release is at the next attack of the note's own hand.
+            for r in &again {
+                assert_eq!(released.physical[r.note].off, r.release);
+                assert_eq!(
+                    next_in_hand(&released.physical, &released.path, r.note),
+                    Some(r.release)
+                );
+                assert!(fields.contains(&r.json()), "{fields}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -3731,17 +3877,50 @@ fn search_joint(
     })
 }
 
+// Searches with --release-legato that may move notes to the other hand after the
+// first; one more, with the hands pinned, follows if they do not settle.
+const LEGATO_ROUNDS: usize = 2;
+
+// A note released at the next attack of its hand: its index among the physical
+// notes, and its end before.
+struct LegatoRelease {
+    note: usize,
+    pitch: i32,
+    onset: i32,
+    end: i32,
+    release: i32,
+}
+impl LegatoRelease {
+    fn json(&self) -> String {
+        format!(
+            r#"{{"pitch":{},"onset_tick":{},"previous_end_tick":{},"release_tick":{}}}"#,
+            self.pitch, self.onset, self.end, self.release
+        )
+    }
+}
+
+// Onset of the next attack after `note` in its hand under `path`, if any.
+fn next_in_hand(physical: &[Note], path: &[(usize, usize)], note: usize) -> Option<i32> {
+    let (hand, on) = (path[note].0, physical[note].on);
+    physical
+        .iter()
+        .zip(path)
+        .filter(|(n, &(h, _))| h == hand && n.on > on)
+        .map(|(n, _)| n.on)
+        .min()
+}
+
 // A performed note is often still held when the same hand plays its next note
 // (legato). Held keys block fingerings that pass a finger under or over them, so
 // with --release-legato a note that one hand still holds at that hand's next
 // attack is released there. A note that ends exactly where some note starts is
 // kept: that is how written holds look in MIDI made from a score. `path` gives
 // the hand of each physical note.
-fn release_legato(physical: &mut [Note], path: &[(usize, usize)]) -> Vec<String> {
+fn release_legato(physical: &mut [Note], path: &[(usize, usize)]) -> Vec<LegatoRelease> {
+    let mut starts: Vec<i32> = physical.iter().map(|n| n.on).collect();
+    starts.sort_unstable();
+    starts.dedup();
     let mut releases = Vec::new();
-    let mut all: Vec<i32> = physical.iter().map(|n| n.on).collect();
-    all.sort_unstable();
-    all.dedup();
     for hand in 0..2 {
         let mut onsets: Vec<i32> = physical
             .iter()
@@ -3751,23 +3930,42 @@ fn release_legato(physical: &mut [Note], path: &[(usize, usize)]) -> Vec<String>
             .collect();
         onsets.sort_unstable();
         onsets.dedup();
-        for (n, _) in physical
-            .iter_mut()
-            .zip(path)
-            .filter(|(_, &(h, _))| h == hand)
-        {
+        for (i, n) in physical.iter_mut().enumerate() {
+            if path[i].0 != hand {
+                continue;
+            }
             let next = onsets[onsets.partition_point(|&t| t <= n.on)..].first();
-            if let Some(&next) = next.filter(|&&t| n.off > t && all.binary_search(&n.off).is_err())
+            if let Some(&next) =
+                next.filter(|&&t| n.off > t && starts.binary_search(&n.off).is_err())
             {
-                releases.push(format!(
-                    r#"{{"pitch":{},"onset_tick":{},"previous_end_tick":{},"release_tick":{next}}}"#,
-                    n.p, n.on, n.off
-                ));
+                releases.push(LegatoRelease {
+                    note: i,
+                    pitch: n.p,
+                    onset: n.on,
+                    end: n.off,
+                    release: next,
+                });
                 n.off = next;
             }
         }
     }
     releases
+}
+
+// Whether every release is at the next attack of its note's hand in the
+// selected `path`, and is where that note now ends.
+fn legato_releases_hold(
+    physical: &[Note],
+    path: &[(usize, usize)],
+    releases: &[LegatoRelease],
+) -> bool {
+    releases.iter().all(|r| {
+        let n = physical[r.note];
+        n.p == r.pitch
+            && n.on == r.onset
+            && n.off <= r.release
+            && next_in_hand(physical, path, r.note) == Some(r.release)
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3802,7 +4000,7 @@ fn solve_joint(
                 .any(|(n, pin)| n.on == tick && pin.is_some())
         }),
     })?;
-    let original = physical.clone();
+    let original = model.release_legato.then(|| physical.clone());
     let mut search = search_joint(
         &mut physical,
         &fixed,
@@ -3814,14 +4012,34 @@ fn solve_joint(
         adaptive,
     )?;
     let mut legato = Vec::new();
-    if model.release_legato {
-        let mut released = original.clone();
-        legato = release_legato(&mut released, &search.paths[0].1);
-        if !legato.is_empty() {
+    let mut legato_failed = false;
+    let (mut legato_searches, mut legato_pinned) = (0, false);
+    if let Some(original) = original {
+        // Release by the hands of the last search and solve again, letting notes
+        // change hands, until the hands found give the same releases. If they
+        // never settle, solve once more with every note pinned to the hands that
+        // the releases were taken from. The first search's early releases are
+        // dropped: each search starts from the notes as read.
+        let mut hands = search.paths[0].1.clone();
+        for round in 0..=LEGATO_ROUNDS {
+            let mut released = original.clone();
+            let found = release_legato(&mut released, &hands);
+            if found.is_empty() {
+                break;
+            }
+            let pinned: Vec<_>;
+            legato_searches += 1;
+            legato_pinned = round == LEGATO_ROUNDS;
+            let pins = if legato_pinned {
+                pinned = hands.iter().map(|&(h, _)| Some(h)).collect();
+                &pinned
+            } else {
+                &hand_pins
+            };
             match search_joint(
                 &mut released,
                 &fixed,
-                &hand_pins,
+                pins,
                 clock,
                 model,
                 width,
@@ -3829,15 +4047,31 @@ fn solve_joint(
                 adaptive,
             ) {
                 Ok(again) => {
-                    physical = released;
-                    search = again;
+                    let next = again.paths[0].1.clone();
+                    let same = {
+                        let mut check = original.clone();
+                        let again_found = release_legato(&mut check, &next);
+                        again_found.len() == found.len()
+                            && again_found
+                                .iter()
+                                .zip(&found)
+                                .all(|(a, b)| a.note == b.note && a.release == b.release)
+                    };
+                    if same || round == LEGATO_ROUNDS {
+                        physical = released;
+                        search = again;
+                        legato = found;
+                        break;
+                    }
+                    hands = next;
                 }
                 Err(e) => {
                     eprintln!(
                         "注意: レガートの重なりを離した解き直しに失敗したため、離さずに解いた結果を出力します（{}）",
                         e.message
                     );
-                    legato.clear();
+                    legato_failed = true;
+                    break;
                 }
             }
         }
@@ -3913,6 +4147,9 @@ fn solve_joint(
     }
     let (path, seed_cost, base, total, rank, inversions, penalty) =
         best.ok_or("empty joint beam")?;
+    if !legato_releases_hold(&physical, &path, &legato) {
+        return Err("internal: a legato release does not match the selected hands".into());
+    }
     if model.history.is_some() {
         fields = format!(r#""assignment_cost":{seed_cost},"refingering_cost":{total},"#);
     }
@@ -3943,7 +4180,11 @@ fn solve_joint(
                 legato.len()
             );
         }
-        fields.push_str(&format!(r#""legato_releases":[{}],"#, legato.join(",")));
+        let text: Vec<_> = legato.iter().map(LegatoRelease::json).collect();
+        fields.push_str(&format!(
+            r#""legato_releases":[{}],"legato_searches":{legato_searches},"legato_hands_pinned":{legato_pinned},"legato_retry_failed":{legato_failed},"#,
+            text.join(",")
+        ));
     }
     let cost = base + penalty;
     if let Some(w) = diverse_beam {
