@@ -11,17 +11,19 @@ type Result<T> = std::result::Result<T, String>;
 // --auto-hands cost of each inverted key pair when --cross-weight is not given.
 // At 0 both hands can swap over a whole piece; see evaluation/cross_weight.md.
 const DEFAULT_CROSS_WEIGHT: i64 = 20;
-const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts | --hand-model FILE] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps] [--strict | --relaxation-report FILE.json] [--history-model FILE]
+const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts | --hand-model FILE] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps] [--strict | --relaxation-report FILE.json] [--history-model FILE] [--span-model NAME]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
+  --span-model は指の開きの表: parncutt（既定、半音）、balliauw-large / balliauw-medium / balliauw-small（14鍵単位）。
+  BEM-1 の解き方（固定手、--hand-model、--auto-hands、MIDI）で使え、--classic、--context-model、--weights、--repair-learned-hands とは併用できない。
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} --context-model FILE [--left | --split-midi N | --two-parts] [--beam N] [--bpm N]
   --context-model は BEM-2 文脈依存モデル（MusicXML/MXL/MIDI の固定手のみ）。
-bcno-apf INPUT.{mid,midi} OUTPUT.json (--left | --split-midi N | --hand-model FILE) [--beam N] [--bpm N] [--weights FILE] [--context-model FILE] [--strict | --relaxation-report FILE.json] [--history-model FILE] [--repair-midi]
+bcno-apf INPUT.{mid,midi} OUTPUT.json (--left | --split-midi N | --hand-model FILE) [--beam N] [--bpm N] [--weights FILE] [--context-model FILE] [--strict | --relaxation-report FILE.json] [--history-model FILE] [--repair-midi] [--span-model NAME]
   MIDI 入力は実験的。指番号を JSON で出力する。
 bcno-apf midi-timeline INPUT.mid OUTPUT.json [--repair-midi] [--tempo-map]
 bcno-apf compare-timeline INPUT.mid INPUT.{musicxml,mxl} (--left | --split-midi N)
   --repair-midi は同じ鍵の重なりや閉じていない音などを直し、直した件数を JSON の midi_repairs に書く。
-bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts | --repair-score] [--allow-reattack] [--cross-weight 0..1000 (既定20)] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000]
-bcno-apf INPUT.{mid,midi} OUTPUT.json --auto-hands [--repair-midi] [--release-on-block] [--release-legato] [--allow-reattack] [--cross-weight 0..1000 (既定20)] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000]
+bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts | --repair-score] [--allow-reattack] [--cross-weight 0..1000 (既定20)] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000] [--span-model NAME]
+bcno-apf INPUT.{mid,midi} OUTPUT.json --auto-hands [--repair-midi] [--release-on-block] [--release-legato] [--allow-reattack] [--cross-weight 0..1000 (既定20)] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000] [--span-model NAME]
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
 bcno-apf train-context OUTPUT.model [--budget TRANSITIONS] [--iterations COUNT] REF.xml [REF2.xml ...] [--next REF.xml ...]
@@ -189,8 +191,19 @@ pub fn run() -> Result<()> {
     let mut cross_weight = None;
     let mut adaptive = false;
     let mut width = None;
+    let mut span_model = None;
     while let Some(a) = opts.next() {
         match a.as_str() {
+            "--span-model" => {
+                if span_model.is_some() {
+                    return Err("duplicate --span-model".into());
+                }
+                span_model = Some(
+                    opts.next()
+                        .and_then(|name| bem::SpanModel::parse(name))
+                        .ok_or("--span-model には parncutt、balliauw-large、balliauw-medium、balliauw-small のどれかを指定してください")?,
+                );
+            }
             "--classic" => model.classic = true,
             "--weights" => model.weights = Some(load_weights(opts.next().ok_or(HELP)?)?),
             "--context-model" => {
@@ -375,6 +388,16 @@ pub fn run() -> Result<()> {
     if adaptive && (!auto_hands || width.is_some()) {
         return Err("--adaptive-beam requires --auto-hands without --beam".into());
     }
+    let span_model = span_model.unwrap_or_default();
+    if span_model.in_keys()
+        && (model.classic
+            || model.context_model.is_some()
+            || model.weights.is_some()
+            || model.learned_repair_budget.is_some())
+    {
+        return Err("--span-model の balliauw-* は、半音の表で作った --classic、--context-model、--weights、--repair-learned-hands と併用できません".into());
+    }
+    bem::set_span_model(span_model);
     if model.context_model.is_some() {
         if model.classic {
             return Err("--context-model cannot be combined with --classic".into());
@@ -1628,6 +1651,25 @@ fn simultaneous_same_key_normalization() {
 // Starts the XML comment that lists broken limits inside a MusicXML output.
 const RELAXATION_MARK: &str = "bcno-apf-relaxation-v1";
 
+/// The JSON field for how far a grip goes past the practical span, named by
+/// the unit of the span table in use.
+fn excess_field() -> &'static str {
+    if bem::span_model().in_keys() {
+        "excess_keys"
+    } else {
+        "excess_semitones"
+    }
+}
+
+/// The unit of `excess_field` in notices.
+fn excess_unit() -> &'static str {
+    if bem::span_model().in_keys() {
+        "鍵（14鍵単位）"
+    } else {
+        "半音"
+    }
+}
+
 // Stream the existing noncryptographic file identifier. These are the bytes
 // reread at report time, not a snapshot guarantee for concurrent modification.
 fn report_fingerprint(mut reader: impl std::io::Read) -> Result<String> {
@@ -1769,8 +1811,8 @@ impl RelaxationReport {
                     // Reflection swaps low and high in the left hand.
                     let (low, high) = if hand == 1 { (high, low) } else { (low, high) };
                     self.stretched.push(format!(
-                        r#"{{"hand":"{name}","onset_tick":{},"pitches":[{},{}],"fingers":[{},{}],"excess_semitones":{excess}}}"#,
-                        notes[low].on, pitch(low), pitch(high), path[low] + 1, path[high] + 1
+                        r#"{{"hand":"{name}","onset_tick":{},"pitches":[{},{}],"fingers":[{},{}],"{}":{excess}}}"#,
+                        notes[low].on, pitch(low), pitch(high), path[low] + 1, path[high] + 1, excess_field()
                     ));
                 }
             }
@@ -1786,9 +1828,10 @@ impl RelaxationReport {
             bem::Relaxed::Released { .. } => None,
         });
         eprintln!(
-            "注意: {}は手の制約を満たす運指がないため、制約を緩めました（早めに離す音 {early}{}、開きの超過 {excess_total}半音{}）",
+            "注意: {}は手の制約を満たす運指がないため、制約を緩めました（早めに離す音 {early}{}、開きの超過 {excess_total}{}{}）",
             ["右手", "左手"][hand],
             measures(events, releases, 10),
+            excess_unit(),
             measures(events, stretches, 10)
         );
     }

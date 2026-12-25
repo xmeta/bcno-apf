@@ -1770,7 +1770,7 @@ fn attack_lower_bound(
                         c += weights[4];
                     }
                     for k in 0..j {
-                        if let Some(v) = span(fs[k], fs[j], p - g[k].0) {
+                        if let Some(v) = span(fs[k], fs[j], gap(g[k].0, p)) {
                             c += v * weights[0];
                         } else {
                             valid = false;
