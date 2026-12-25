@@ -87,3 +87,38 @@ fn a_cue_note_keeps_the_time_it_takes() {
     assert!(text.contains(r#""pitch":55,"onset_tick":1,"#), "{text}");
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_chord_may_mix_cue_and_played_notes() {
+    // Beat 1: a cue C4 with a played E4 in its chord; beat 2: a played G4
+    // with a cue B4 in its chord. Only E4 and G4 are played, each on its beat.
+    let score = r#"<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1"><measure number="1"><attributes><divisions>1</divisions></attributes><note><cue/><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note><note><chord/><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note><note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note><note><cue/><chord/><pitch><step>B</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note></measure></part></score-partwise>"#;
+    let root = temp_root();
+    let input = root.join("in.musicxml");
+    fs::write(&input, score).unwrap();
+    let json = root.join("out.json");
+    bcno(&[&input, &json], &["--auto-hands"]);
+    let text = fs::read_to_string(&json).unwrap();
+    assert_eq!(text.matches(r#""pitch":"#).count(), 2, "{text}");
+    assert!(text.contains(r#""pitch":64,"onset_tick":0,"#), "{text}");
+    assert!(text.contains(r#""pitch":67,"onset_tick":1,"#), "{text}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_hand_pin_on_a_cue_note_is_an_error() {
+    let score = r#"<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list><part id="P1"><measure number="1"><attributes><divisions>1</divisions></attributes><note><cue/><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><notations><technical><other-technical>bcno-apf:hand-pin=left</other-technical></technical></notations></note><note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note></measure></part></score-partwise>"#;
+    let root = temp_root();
+    let input = root.join("in.musicxml");
+    fs::write(&input, score).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_bcno-apf"))
+        .arg(&input)
+        .arg(root.join("out.json"))
+        .arg("--auto-hands")
+        .output()
+        .unwrap();
+    fs::remove_dir_all(&root).unwrap();
+    assert!(!result.status.success());
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(error.contains("キュー音符"), "{error}");
+}

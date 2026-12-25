@@ -147,3 +147,79 @@ fn a_second_tie_over_a_sounding_note_is_still_an_error() {
     );
     fs::remove_dir_all(&root).unwrap();
 }
+
+fn fails(xml: &str, extra: &[&str]) -> String {
+    let root = temp_root();
+    let input = root.join("in.musicxml");
+    fs::write(&input, xml).unwrap();
+    let r = bcno(&input, &root.join("out.json"), extra);
+    fs::remove_dir_all(&root).unwrap();
+    assert!(!r.status.success());
+    String::from_utf8_lossy(&r.stderr).into_owned()
+}
+
+#[test]
+fn a_new_attack_ends_a_tie_the_voice_never_ended() {
+    // Voice 1 starts a tie on E4, strikes E4 again without a tie stop, and
+    // only then writes a tie stop. The repeated attack ends the first tie, so
+    // the later stop has no tie to end and is not joined to the first E4.
+    let m = note("E", 4, 1, 1, "start", false)
+        + &note("E", 4, 1, 1, "", false)
+        + &note("E", 4, 1, 1, "stop", false)
+        + &note("C", 4, 1, 1, "", false);
+    let error = fails(&score(&[m]), &["--auto-hands"]);
+    assert!(error.contains("タイの開始音がありません"), "{error}");
+}
+
+#[test]
+fn a_tie_goes_on_in_another_voice_written_later() {
+    // E4 is tied from voice 1 into voice 2 and on within voice 2; then voice 1
+    // ties its own E4. In the file, voice 1 is written whole before voice 2.
+    let first = note("E", 4, 1, 1, "start", false)
+        + "<forward><duration>2</duration></forward>"
+        + &note("E", 4, 1, 1, "start", false)
+        + "<backup><duration>4</duration></backup>"
+        + "<forward><duration>1</duration></forward>"
+        + &note("E", 4, 1, 2, "stop start", false)
+        + &note("E", 4, 1, 2, "stop", false)
+        + "<forward><duration>1</duration></forward>";
+    let second = note("E", 4, 1, 1, "stop", false) + &note("C", 4, 3, 1, "", false);
+    let (_, stderr, json) = run(&score(&[first, second]));
+    assert!(stderr.iter().all(String::is_empty), "{stderr:?}");
+    // One press from beat 1 to 3 across both voices, and one from beat 4 on.
+    assert_eq!(onsets(&json, 64), [(0, 3), (3, 5)], "{json}");
+}
+
+#[test]
+fn an_unended_tie_does_not_take_another_voices_tie_stop() {
+    // Voice 1 starts a tie on E4 and never ends it. Voice 2 then ties E4 from
+    // beat 3 to beat 4: its stop ends its own tie, which ends right there.
+    let m = note("E", 4, 1, 1, "start", false)
+        + "<forward><duration>3</duration></forward>"
+        + "<backup><duration>4</duration></backup>"
+        + "<forward><duration>2</duration></forward>"
+        + &note("E", 4, 1, 2, "start", false)
+        + &note("E", 4, 1, 2, "stop", false);
+    let (_, stderr, json) = run(&score(&[m]));
+    let notice = "注意: 終わりのないタイが1個あったので、その音はタイなしで読みました（小節 1）";
+    assert!(stderr.iter().all(|e| e.contains(notice)), "{stderr:?}");
+    assert_eq!(onsets(&json, 64), [(0, 1), (2, 4)], "{json}");
+}
+
+#[test]
+fn a_tie_stop_after_a_gap_or_inside_the_note_is_an_error() {
+    // The stop comes a beat after the tied note ends, or while it still sounds.
+    let gap = note("E", 4, 1, 1, "start", false)
+        + "<forward><duration>1</duration></forward>"
+        + &note("E", 4, 2, 1, "stop", false);
+    let inside = note("E", 4, 2, 1, "start", false)
+        + "<backup><duration>1</duration></backup>"
+        + &note("E", 4, 3, 2, "stop", false);
+    for m in [gap, inside] {
+        let error = fails(&score(&[m]), &["--auto-hands"]);
+        assert!(
+            error.contains("タイの時刻または指番号が一致しません"),
+            "{error}"
+        );
+    }
+}

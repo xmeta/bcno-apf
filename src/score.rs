@@ -518,12 +518,11 @@ fn read_part<'a, 'b>(
     split: Option<i32>,
     mut boundaries: Option<&mut Vec<i32>>,
     strict_tempos: bool,
-    mut repairs: Option<&mut ScoreRepairs>,
+    repairs: Option<&mut ScoreRepairs>,
 ) -> Result<[Vec<Event<'a, 'b>>; 2]> {
-    let mut hands: [Vec<Event>; 2] = [vec![], vec![]];
-    // Open ties by hand and key: the event, the note that starts the tie and
-    // its voice. Two voices may hold ties on one key at different times.
-    let mut ties = HashMap::<(usize, i32), Vec<(usize, Node, Option<String>)>>::new();
+    // Played notes in score order; ties are joined after the whole part is
+    // read, in time order, because voices are written one after another.
+    let mut played = Vec::new();
     let mut end: i32 = 0;
     let mut divisions = None;
     for measure in part.children().filter(|m| m.has_tag_name("measure")) {
@@ -656,77 +655,148 @@ fn read_part<'a, 'b>(
                         && v.attribute("type") == Some(kind)
                 })
             };
-            let events = &mut hands[hand];
-            let mut continuation = None;
-            if tie("stop") {
-                let open = ties.get_mut(&(hand, p)).ok_or("タイの開始音がありません")?;
-                let at = tie_start_for(open, &events[..], on, voice.as_deref());
-                let (id, source, _) = open.remove(at);
-                if open.is_empty() {
-                    ties.remove(&(hand, p));
-                }
-                let e = &events[id];
-                if let Some(report) = repairs.as_deref_mut().filter(|_| e.note.off < on) {
-                    report.gaps.push((e.note.off, on));
-                    for (node, kind) in [(source, "start"), (n, "stop")] {
-                        for mark in node.descendants().filter(|m| {
-                            (m.has_tag_name("tie") || m.has_tag_name("tied"))
-                                && m.attribute("type") == Some(kind)
-                        }) {
-                            report.remove.push(mark.range());
-                        }
-                    }
-                } else if e.note.off != on
-                    || (fixed.is_some() && e.fixed.is_some() && fixed != e.fixed)
-                {
-                    return Err("タイの時刻または指番号が一致しません".into());
-                } else {
-                    continuation = Some(id);
-                }
-            }
-            let id = if let Some(id) = continuation {
-                let e = &mut events[id];
-                e.note.off = off;
-                e.fixed = e.fixed.or(fixed);
-                id
-            } else {
-                events.push(Event {
-                    note: Note { p, on, off },
-                    xml: n,
-                    fixed,
-                    voice,
-                    moved: false,
-                    unended_tie: None,
-                });
-                events.len() - 1
-            };
-            if tie("start") {
-                let open = ties.entry((hand, p)).or_default();
-                if let Some(at) = open.iter().position(|(_, _, v)| *v == events[id].voice) {
-                    // The voice already holds a tie on this key. If that note
-                    // ended before this one, its tie never got its end: read
-                    // it as an untied note.
-                    let (old, source, _) = open[at];
-                    if events[old].note.off > on {
-                        return Err("タイが重複しています".into());
-                    }
-                    open.remove(at);
-                    events[old].unended_tie = Some(source);
-                }
-                open.push((id, n, events[id].voice.clone()));
-            }
+            played.push(Played {
+                xml: n,
+                hand,
+                note: Note { p, on, off },
+                fixed,
+                voice,
+                stop: tie("stop"),
+                start: tie("start"),
+            });
         }
         if let Some(b) = boundaries.as_deref_mut() {
             b.push(end);
         }
     }
+    join_ties(played, repairs)
+}
+
+/// A played note as read, before its ties are joined.
+struct Played<'a, 'b> {
+    xml: Node<'a, 'b>,
+    hand: usize,
+    note: Note,
+    fixed: Option<usize>,
+    voice: Option<String>,
+    stop: bool,
+    start: bool,
+}
+
+/// Joins tied notes into one event per attack. Notes are taken in time
+/// order, the tie ends at each time before the attacks, so a tie may go on in
+/// a voice that the score writes later. The events keep the score order of
+/// their first notes.
+fn join_ties<'a, 'b>(
+    played: Vec<Played<'a, 'b>>,
+    mut repairs: Option<&mut ScoreRepairs>,
+) -> Result<[Vec<Event<'a, 'b>>; 2]> {
+    let mut order: Vec<usize> = (0..played.len()).collect();
+    order.sort_by_key(|&i| (played[i].note.on, !played[i].stop, i));
+    // Each hand's events, with the score position of their first notes.
+    let mut hands: [Vec<(usize, Event)>; 2] = [vec![], vec![]];
+    // Open ties by hand and key: the event, the note that starts the tie and
+    // the voice that holds it. Two voices may hold ties on one key at once.
+    let mut ties = HashMap::<(usize, i32), Vec<(usize, Node, Option<String>)>>::new();
+    for i in order {
+        let Played {
+            xml: n,
+            hand,
+            note,
+            fixed,
+            ref voice,
+            stop,
+            start,
+        } = played[i];
+        let Note { p, on, off } = note;
+        let events = &mut hands[hand];
+        if !stop {
+            // A new attack in a voice that still holds a tie on this key,
+            // after the tied note ended: that tie never got its end.
+            if let Some(open) = ties.get_mut(&(hand, p)) {
+                open.retain(|&(old, source, ref v)| {
+                    let unended = v == voice && events[old].1.note.off <= on;
+                    if unended {
+                        events[old].1.unended_tie = Some(source);
+                    }
+                    !unended
+                });
+                if open.is_empty() {
+                    ties.remove(&(hand, p));
+                }
+            }
+        }
+        let mut continuation = None;
+        if stop {
+            let open = ties.get_mut(&(hand, p)).ok_or("タイの開始音がありません")?;
+            let at = tie_start_for(open, events, on, voice.as_deref());
+            let (id, source, _) = open.remove(at);
+            if open.is_empty() {
+                ties.remove(&(hand, p));
+            }
+            let e = &events[id].1;
+            if let Some(report) = repairs.as_deref_mut().filter(|_| e.note.off < on) {
+                report.gaps.push((e.note.off, on));
+                for (node, kind) in [(source, "start"), (n, "stop")] {
+                    for mark in node.descendants().filter(|m| {
+                        (m.has_tag_name("tie") || m.has_tag_name("tied"))
+                            && m.attribute("type") == Some(kind)
+                    }) {
+                        report.remove.push(mark.range());
+                    }
+                }
+            } else if e.note.off != on || (fixed.is_some() && e.fixed.is_some() && fixed != e.fixed)
+            {
+                return Err("タイの時刻または指番号が一致しません".into());
+            } else {
+                continuation = Some(id);
+            }
+        }
+        let id = if let Some(id) = continuation {
+            let e = &mut events[id].1;
+            e.note.off = off;
+            e.fixed = e.fixed.or(fixed);
+            id
+        } else {
+            events.push((
+                i,
+                Event {
+                    note,
+                    xml: n,
+                    fixed,
+                    voice: voice.clone(),
+                    moved: false,
+                    unended_tie: None,
+                },
+            ));
+            events.len() - 1
+        };
+        if start {
+            let open = ties.entry((hand, p)).or_default();
+            if let Some(at) = open.iter().position(|(_, _, v)| v == voice) {
+                // The voice already holds a tie on this key. If that note
+                // ended before this one, its tie never got its end: read it
+                // as an untied note.
+                let (old, source, _) = open[at];
+                if events[old].1.note.off > on {
+                    return Err("タイが重複しています".into());
+                }
+                open.remove(at);
+                events[old].1.unended_tie = Some(source);
+            }
+            open.push((id, n, voice.clone()));
+        }
+    }
     // A tie still open at the end of the part never got its end either.
     for ((hand, _), open) in ties {
         for (id, source, _) in open {
-            hands[hand][id].unended_tie = Some(source);
+            hands[hand][id].1.unended_tie = Some(source);
         }
     }
-    Ok(hands)
+    Ok(hands.map(|mut events| {
+        events.sort_by_key(|(first, _)| *first);
+        events.into_iter().map(|(_, e)| e).collect()
+    }))
 }
 
 /// Which open tie on a key a tie stop at `on` ends: one that ends right
@@ -734,11 +804,11 @@ fn read_part<'a, 'b>(
 /// otherwise the first. `open` is never empty.
 fn tie_start_for(
     open: &[(usize, Node<'_, '_>, Option<String>)],
-    events: &[Event<'_, '_>],
+    events: &[(usize, Event<'_, '_>)],
     on: i32,
     voice: Option<&str>,
 ) -> usize {
-    let meets = |&(id, _, _): &(usize, Node, Option<String>)| events[id].note.off == on;
+    let meets = |&(id, _, _): &(usize, Node, Option<String>)| events[id].1.note.off == on;
     let same = |(_, _, v): &(usize, Node, Option<String>)| v.as_deref() == voice;
     open.iter()
         .position(|t| meets(t) && same(t))
@@ -792,7 +862,7 @@ fn check_hand_pin_marks(doc: &Document<'_>, attacks: &[Node<'_, '_>]) -> Result<
         let note = mark.ancestors().find(|n| n.has_tag_name("note"));
         if let Some(note) = note.filter(|n| !starts.contains(&n.range().start)) {
             hand_pin(note)?;
-            return Err("手の指定（bcno-apf:hand-pin）は、タイの続きや休符、装飾音ではなく打鍵する音に書いてください".into());
+            return Err("手の指定（bcno-apf:hand-pin）は、タイの続きや休符、装飾音、キュー音符ではなく打鍵する音に書いてください".into());
         }
         if note.is_none() {
             return Err("手の指定（bcno-apf:hand-pin）は音の中に書いてください".into());
