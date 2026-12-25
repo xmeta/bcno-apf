@@ -466,6 +466,20 @@ def fraction(value):
     return "n/a" if value is None else f"{value:.3f}"
 
 
+def context_model_labels(paths):
+    """Generate report labels once, refusing any ambiguous comparison key."""
+    seen = set()
+    labels = []
+    for path in paths:
+        strict = "BEM-2 " + path.stem
+        relaxed = strict + " relaxed"
+        if strict in seen or relaxed in seen:
+            raise ValueError("context model comparison names collide; use distinct file stems without strict/relaxed label collisions")
+        seen.update((strict, relaxed))
+        labels.append((strict, relaxed))
+    return labels
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("root", type=Path)
@@ -474,13 +488,19 @@ def main():
                    help="compare a full corpus copy with the pinned release (network)")
     p.add_argument("binary", type=Path)
     p.add_argument("output", type=Path)
-    p.add_argument("--context-model", type=Path, action="append", default=[])
+    p.add_argument("--context-model", type=Path, action="append", default=[],
+                   help="repeatable; file stems and strict/relaxed report labels must be unique")
     p.add_argument("--pianoplayer", type=Path)
     p.add_argument("--chirality", type=Path)
     p.add_argument("--rule-weights", type=Path, help="JSON object of Parncutt rule weights")
     p.add_argument("--argnn", type=Path)
     p.add_argument("--jobs", type=int, default=1, help="parallel workers; use 1 for timing")
     args = p.parse_args()
+    # Reject ambiguous report keys before corpus/model reads or evaluation.
+    try:
+        model_labels = context_model_labels(args.context_model)
+    except ValueError as error:
+        p.error(str(error))
     audit = json.loads(args.audit.read_text(encoding="utf-8"))
     check_audit(args.root, audit)
     if args.verify_upstream:
@@ -498,9 +518,9 @@ def main():
         cases += [(key, s, t) for s, t in windows(notes, auto, human)]
     systems = {"classic": bcno(binary, "--classic"), "BEM-1": bcno(binary, "--strict"),
                "BEM-1 relaxed": bcno(binary)}
-    for path in args.context_model:
-        systems["BEM-2 " + path.stem] = bcno(binary, "--strict", "--context-model", path.resolve())
-        systems[f"BEM-2 {path.stem} relaxed"] = bcno(binary, "--context-model", path.resolve())
+    for path, (strict, relaxed) in zip(args.context_model, model_labels):
+        systems[strict] = bcno(binary, "--strict", "--context-model", path.resolve())
+        systems[relaxed] = bcno(binary, "--context-model", path.resolve())
     if args.pianoplayer:
         systems["PianoPlayer"] = pianoplayer(clones["pianoplayer"])
     if args.chirality:

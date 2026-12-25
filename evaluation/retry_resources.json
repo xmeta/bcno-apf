@@ -1,0 +1,5390 @@
+{
+"machine": {
+"platform": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+"cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+"cpus": 4,
+"python": "3.13.18"
+},
+"repeat": 5,
+"rss_unit": "KiB (ru_maxrss on Linux)",
+"rss_floor_kib": 1312,
+"before": "c161524b3e768b0a0c00550a009e91a974e417833e2e3016c65494606d9eae3d",
+"after": "759c26c34c5fab342dd485253a2f1a2c98ac700909c30e9278e07a9fd97724c9",
+"cases": [
+{
+"input": "beach_prayer_of_a_tired_child.musicxml",
+"args": "",
+"before": {
+"status": 1,
+"ms": 6.15,
+"rss_kib": 7444,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 7.27,
+"rss_kib": 7244,
+"consistent": true
+},
+"same_output": true,
+"sha256": "fed47b8946dbe79dbd1e0f529b41c3a377695a03003d3350ec50f622e6e18c60"
+},
+{
+"input": "beach_prayer_of_a_tired_child.musicxml",
+"args": "--adaptive-beam",
+"before": {
+"status": 1,
+"ms": 7.53,
+"rss_kib": 7364,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 7.19,
+"rss_kib": 7172,
+"consistent": true
+},
+"same_output": true,
+"sha256": "fed47b8946dbe79dbd1e0f529b41c3a377695a03003d3350ec50f622e6e18c60"
+},
+{
+"input": "beach_prayer_of_a_tired_child.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 5.67,
+"rss_kib": 7352,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 6.7,
+"rss_kib": 7208,
+"consistent": true
+},
+"same_output": true,
+"sha256": "fed47b8946dbe79dbd1e0f529b41c3a377695a03003d3350ec50f622e6e18c60"
+},
+{
+"input": "beach_prayer_of_a_tired_child.musicxml",
+"args": "--beam 64",
+"before": {
+"status": 1,
+"ms": 5.43,
+"rss_kib": 7356,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 5.54,
+"rss_kib": 7228,
+"consistent": true
+},
+"same_output": true,
+"sha256": "fed47b8946dbe79dbd1e0f529b41c3a377695a03003d3350ec50f622e6e18c60"
+},
+{
+"input": "beach_prayer_of_a_tired_child.piano.musicxml",
+"args": "",
+"before": {
+"status": 1,
+"ms": 3.98,
+"rss_kib": 5624,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 4.16,
+"rss_kib": 5624,
+"consistent": true
+},
+"same_output": true,
+"sha256": "86aea7da116178d7339a48d0c3941cedfc3d1eb4b941e8a5b26275c1d33ccb6d"
+},
+{
+"input": "beach_prayer_of_a_tired_child.piano.musicxml",
+"args": "--adaptive-beam",
+"before": {
+"status": 1,
+"ms": 4.95,
+"rss_kib": 5672,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 4.94,
+"rss_kib": 5616,
+"consistent": true
+},
+"same_output": true,
+"sha256": "86aea7da116178d7339a48d0c3941cedfc3d1eb4b941e8a5b26275c1d33ccb6d"
+},
+{
+"input": "beach_prayer_of_a_tired_child.piano.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 5.31,
+"rss_kib": 5640,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 5.39,
+"rss_kib": 5756,
+"consistent": true
+},
+"same_output": true,
+"sha256": "86aea7da116178d7339a48d0c3941cedfc3d1eb4b941e8a5b26275c1d33ccb6d"
+},
+{
+"input": "beach_prayer_of_a_tired_child.piano.musicxml",
+"args": "--beam 64",
+"before": {
+"status": 1,
+"ms": 5.28,
+"rss_kib": 5648,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 5.21,
+"rss_kib": 5756,
+"consistent": true
+},
+"same_output": true,
+"sha256": "86aea7da116178d7339a48d0c3941cedfc3d1eb4b941e8a5b26275c1d33ccb6d"
+},
+{
+"input": "cpebach_h186.mxl",
+"args": "",
+"before": {
+"status": 1,
+"ms": 9.84,
+"rss_kib": 8572,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 99.78,
+"rss_kib": 9956,
+"consistent": true
+},
+"same_output": false,
+"sha256": "39462c924adce2ebb29a86cbdfe88e0f5d4f23d1c7c537b06853d55f81571a59"
+},
+{
+"input": "cpebach_h186.mxl",
+"args": "--adaptive-beam",
+"before": {
+"status": 0,
+"ms": 191.47,
+"rss_kib": 11384,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 188.6,
+"rss_kib": 11384,
+"consistent": true
+},
+"same_output": true,
+"sha256": "39462c924adce2ebb29a86cbdfe88e0f5d4f23d1c7c537b06853d55f81571a59"
+},
+{
+"input": "cpebach_h186.mxl",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 8.56,
+"rss_kib": 8548,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 77.28,
+"rss_kib": 9848,
+"consistent": true
+},
+"same_output": false,
+"sha256": "39462c924adce2ebb29a86cbdfe88e0f5d4f23d1c7c537b06853d55f81571a59"
+},
+{
+"input": "cpebach_h186.mxl",
+"args": "--beam 64",
+"before": {
+"status": 0,
+"ms": 174.21,
+"rss_kib": 11316,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 172.26,
+"rss_kib": 11396,
+"consistent": true
+},
+"same_output": true,
+"sha256": "39462c924adce2ebb29a86cbdfe88e0f5d4f23d1c7c537b06853d55f81571a59"
+},
+{
+"input": "cpebach_h186.nograce.musicxml",
+"args": "",
+"before": {
+"status": 1,
+"ms": 9.04,
+"rss_kib": 8484,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 98.04,
+"rss_kib": 9764,
+"consistent": true
+},
+"same_output": false,
+"sha256": "4493ef73135b792639c79bf44f6f6d7e13ed0211ed72b58da053860e1d8d4a8c"
+},
+{
+"input": "cpebach_h186.nograce.musicxml",
+"args": "--adaptive-beam",
+"before": {
+"status": 0,
+"ms": 215.61,
+"rss_kib": 11276,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 197.78,
+"rss_kib": 11008,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4493ef73135b792639c79bf44f6f6d7e13ed0211ed72b58da053860e1d8d4a8c"
+},
+{
+"input": "cpebach_h186.nograce.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 10.44,
+"rss_kib": 8580,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 100.59,
+"rss_kib": 9728,
+"consistent": true
+},
+"same_output": false,
+"sha256": "4493ef73135b792639c79bf44f6f6d7e13ed0211ed72b58da053860e1d8d4a8c"
+},
+{
+"input": "cpebach_h186.nograce.musicxml",
+"args": "--beam 64",
+"before": {
+"status": 0,
+"ms": 211.24,
+"rss_kib": 11160,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 180.63,
+"rss_kib": 11272,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4493ef73135b792639c79bf44f6f6d7e13ed0211ed72b58da053860e1d8d4a8c"
+},
+{
+"input": "handel_rinaldo_Lascia_chio_pianga.piano.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 105.75,
+"rss_kib": 7468,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 88.07,
+"rss_kib": 7528,
+"consistent": true
+},
+"same_output": true,
+"sha256": "d621ff0312744cd30c17f7a46abf796b889ef92cd7bc62af41f6294ac61665a3"
+},
+{
+"input": "handel_rinaldo_Lascia_chio_pianga.piano.musicxml",
+"args": "--adaptive-beam",
+"before": {
+"status": 0,
+"ms": 103.99,
+"rss_kib": 7440,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 91.2,
+"rss_kib": 7516,
+"consistent": true
+},
+"same_output": true,
+"sha256": "d621ff0312744cd30c17f7a46abf796b889ef92cd7bc62af41f6294ac61665a3"
+},
+{
+"input": "handel_rinaldo_Lascia_chio_pianga.piano.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 93.48,
+"rss_kib": 7452,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 85.25,
+"rss_kib": 7456,
+"consistent": true
+},
+"same_output": true,
+"sha256": "d621ff0312744cd30c17f7a46abf796b889ef92cd7bc62af41f6294ac61665a3"
+},
+{
+"input": "handel_rinaldo_Lascia_chio_pianga.piano.musicxml",
+"args": "--beam 64",
+"before": {
+"status": 0,
+"ms": 317.77,
+"rss_kib": 9484,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 288.98,
+"rss_kib": 9604,
+"consistent": true
+},
+"same_output": true,
+"sha256": "d621ff0312744cd30c17f7a46abf796b889ef92cd7bc62af41f6294ac61665a3"
+},
+{
+"input": "joplin_maple_leaf_rag.mxl",
+"args": "",
+"before": {
+"status": 1,
+"ms": 11.35,
+"rss_kib": 10464,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 251.29,
+"rss_kib": 11100,
+"consistent": true
+},
+"same_output": false,
+"sha256": "5fe979be991095d18bb9ee3394bf70d26237e37903ab7e751ee32e30b8e6460a"
+},
+{
+"input": "joplin_maple_leaf_rag.mxl",
+"args": "--adaptive-beam",
+"before": {
+"status": 1,
+"ms": 100.48,
+"rss_kib": 12372,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 330.85,
+"rss_kib": 12460,
+"consistent": true
+},
+"same_output": false,
+"sha256": "5fe979be991095d18bb9ee3394bf70d26237e37903ab7e751ee32e30b8e6460a"
+},
+{
+"input": "joplin_maple_leaf_rag.mxl",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 32.64,
+"rss_kib": 10516,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 255.51,
+"rss_kib": 11080,
+"consistent": true
+},
+"same_output": false,
+"sha256": "5fe979be991095d18bb9ee3394bf70d26237e37903ab7e751ee32e30b8e6460a"
+},
+{
+"input": "joplin_maple_leaf_rag.mxl",
+"args": "--beam 64",
+"before": {
+"status": 1,
+"ms": 12.43,
+"rss_kib": 12248,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 563.3,
+"rss_kib": 12492,
+"consistent": true
+},
+"same_output": false,
+"sha256": "5fe979be991095d18bb9ee3394bf70d26237e37903ab7e751ee32e30b8e6460a"
+},
+{
+"input": "liliuokalani_aloha_oe.piano.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 37.47,
+"rss_kib": 7008,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 35.07,
+"rss_kib": 7032,
+"consistent": true
+},
+"same_output": true,
+"sha256": "099dee3b93044feb84b7d360d8bcb09eec3dc95ce96dcfd92aaed7e45c9134a8"
+},
+{
+"input": "liliuokalani_aloha_oe.piano.musicxml",
+"args": "--adaptive-beam",
+"before": {
+"status": 0,
+"ms": 35.69,
+"rss_kib": 7052,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 35.31,
+"rss_kib": 7028,
+"consistent": true
+},
+"same_output": true,
+"sha256": "099dee3b93044feb84b7d360d8bcb09eec3dc95ce96dcfd92aaed7e45c9134a8"
+},
+{
+"input": "liliuokalani_aloha_oe.piano.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 38.48,
+"rss_kib": 6956,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 44.37,
+"rss_kib": 7052,
+"consistent": true
+},
+"same_output": true,
+"sha256": "099dee3b93044feb84b7d360d8bcb09eec3dc95ce96dcfd92aaed7e45c9134a8"
+},
+{
+"input": "liliuokalani_aloha_oe.piano.musicxml",
+"args": "--beam 64",
+"before": {
+"status": 0,
+"ms": 108.36,
+"rss_kib": 9156,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 117.75,
+"rss_kib": 8508,
+"consistent": true
+},
+"same_output": true,
+"sha256": "099dee3b93044feb84b7d360d8bcb09eec3dc95ce96dcfd92aaed7e45c9134a8"
+},
+{
+"input": "mozart_k545_movement1_exposition.mxl",
+"args": "",
+"before": {
+"status": 0,
+"ms": 18.84,
+"rss_kib": 6176,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 19.61,
+"rss_kib": 6312,
+"consistent": true
+},
+"same_output": true,
+"sha256": "5b72d6c0ad5aa935865e30e80fc91422b5a131d3f72caf8303cc75d00c5a1556"
+},
+{
+"input": "mozart_k545_movement1_exposition.mxl",
+"args": "--adaptive-beam",
+"before": {
+"status": 0,
+"ms": 19.35,
+"rss_kib": 6264,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 22.27,
+"rss_kib": 6236,
+"consistent": true
+},
+"same_output": true,
+"sha256": "5b72d6c0ad5aa935865e30e80fc91422b5a131d3f72caf8303cc75d00c5a1556"
+},
+{
+"input": "mozart_k545_movement1_exposition.mxl",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 19.28,
+"rss_kib": 6172,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 19.04,
+"rss_kib": 6292,
+"consistent": true
+},
+"same_output": true,
+"sha256": "5b72d6c0ad5aa935865e30e80fc91422b5a131d3f72caf8303cc75d00c5a1556"
+},
+{
+"input": "mozart_k545_movement1_exposition.mxl",
+"args": "--beam 64",
+"before": {
+"status": 0,
+"ms": 60.49,
+"rss_kib": 7336,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 59.25,
+"rss_kib": 7412,
+"consistent": true
+},
+"same_output": true,
+"sha256": "5b72d6c0ad5aa935865e30e80fc91422b5a131d3f72caf8303cc75d00c5a1556"
+},
+{
+"input": "schoenberg_opus19_movement2.mxl",
+"args": "",
+"before": {
+"status": 0,
+"ms": 14.55,
+"rss_kib": 5472,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 14.58,
+"rss_kib": 5560,
+"consistent": true
+},
+"same_output": true,
+"sha256": "99b51a60b16ba85f4303ebe0ad294a2ceb330a26b4475157880ac09e48acf35a"
+},
+{
+"input": "schoenberg_opus19_movement2.mxl",
+"args": "--adaptive-beam",
+"before": {
+"status": 0,
+"ms": 15.12,
+"rss_kib": 5436,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 15.23,
+"rss_kib": 5448,
+"consistent": true
+},
+"same_output": true,
+"sha256": "99b51a60b16ba85f4303ebe0ad294a2ceb330a26b4475157880ac09e48acf35a"
+},
+{
+"input": "schoenberg_opus19_movement2.mxl",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 17.89,
+"rss_kib": 5476,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 19.97,
+"rss_kib": 5508,
+"consistent": true
+},
+"same_output": true,
+"sha256": "99b51a60b16ba85f4303ebe0ad294a2ceb330a26b4475157880ac09e48acf35a"
+},
+{
+"input": "schoenberg_opus19_movement2.mxl",
+"args": "--beam 64",
+"before": {
+"status": 0,
+"ms": 55.73,
+"rss_kib": 7196,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 55.59,
+"rss_kib": 7276,
+"consistent": true
+},
+"same_output": true,
+"sha256": "99b51a60b16ba85f4303ebe0ad294a2ceb330a26b4475157880ac09e48acf35a"
+},
+{
+"input": "schoenberg_opus19_movement6.mxl",
+"args": "",
+"before": {
+"status": 1,
+"ms": 2.72,
+"rss_kib": 4456,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 2.92,
+"rss_kib": 4552,
+"consistent": true
+},
+"same_output": true,
+"sha256": "0753b4467a581f5de8c1d2dc5e2171b3ed03347129db41dc13e0324bd1530289"
+},
+{
+"input": "schoenberg_opus19_movement6.mxl",
+"args": "--adaptive-beam",
+"before": {
+"status": 1,
+"ms": 3.21,
+"rss_kib": 4408,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 2.67,
+"rss_kib": 4492,
+"consistent": true
+},
+"same_output": true,
+"sha256": "0753b4467a581f5de8c1d2dc5e2171b3ed03347129db41dc13e0324bd1530289"
+},
+{
+"input": "schoenberg_opus19_movement6.mxl",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 2.54,
+"rss_kib": 4460,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 2.63,
+"rss_kib": 4556,
+"consistent": true
+},
+"same_output": true,
+"sha256": "0753b4467a581f5de8c1d2dc5e2171b3ed03347129db41dc13e0324bd1530289"
+},
+{
+"input": "schoenberg_opus19_movement6.mxl",
+"args": "--beam 64",
+"before": {
+"status": 1,
+"ms": 2.61,
+"rss_kib": 4464,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 2.7,
+"rss_kib": 4556,
+"consistent": true
+},
+"same_output": true,
+"sha256": "0753b4467a581f5de8c1d2dc5e2171b3ed03347129db41dc13e0324bd1530289"
+},
+{
+"input": "schubert_Lindenbaum.piano.musicxml",
+"args": "",
+"before": {
+"status": 1,
+"ms": 10.76,
+"rss_kib": 9676,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 9.61,
+"rss_kib": 9772,
+"consistent": true
+},
+"same_output": true,
+"sha256": "58296f4c340c399eb20e802b8faf9532cc2a90b5de035a9c1e4a869e7173ccc2"
+},
+{
+"input": "schubert_Lindenbaum.piano.musicxml",
+"args": "--adaptive-beam",
+"before": {
+"status": 1,
+"ms": 11.53,
+"rss_kib": 9812,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 9.03,
+"rss_kib": 9680,
+"consistent": true
+},
+"same_output": true,
+"sha256": "58296f4c340c399eb20e802b8faf9532cc2a90b5de035a9c1e4a869e7173ccc2"
+},
+{
+"input": "schubert_Lindenbaum.piano.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 8.5,
+"rss_kib": 9796,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 11.02,
+"rss_kib": 9716,
+"consistent": true
+},
+"same_output": true,
+"sha256": "58296f4c340c399eb20e802b8faf9532cc2a90b5de035a9c1e4a869e7173ccc2"
+},
+{
+"input": "schubert_Lindenbaum.piano.musicxml",
+"args": "--beam 64",
+"before": {
+"status": 1,
+"ms": 8.39,
+"rss_kib": 9724,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 8.54,
+"rss_kib": 9856,
+"consistent": true
+},
+"same_output": true,
+"sha256": "58296f4c340c399eb20e802b8faf9532cc2a90b5de035a9c1e4a869e7173ccc2"
+},
+{
+"input": "schumann_clara_opus17_movement3.piano.musicxml",
+"args": "",
+"before": {
+"status": 1,
+"ms": 8.82,
+"rss_kib": 8804,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 9.62,
+"rss_kib": 8972,
+"consistent": true
+},
+"same_output": true,
+"sha256": "117dddf7bf246779341c12948721e5f9ccb9337abb2a80e914c16793d3f697b3"
+},
+{
+"input": "schumann_clara_opus17_movement3.piano.musicxml",
+"args": "--adaptive-beam",
+"before": {
+"status": 1,
+"ms": 10.75,
+"rss_kib": 8900,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 11.13,
+"rss_kib": 8884,
+"consistent": true
+},
+"same_output": true,
+"sha256": "117dddf7bf246779341c12948721e5f9ccb9337abb2a80e914c16793d3f697b3"
+},
+{
+"input": "schumann_clara_opus17_movement3.piano.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 8.47,
+"rss_kib": 8816,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 11.08,
+"rss_kib": 8860,
+"consistent": true
+},
+"same_output": true,
+"sha256": "117dddf7bf246779341c12948721e5f9ccb9337abb2a80e914c16793d3f697b3"
+},
+{
+"input": "schumann_clara_opus17_movement3.piano.musicxml",
+"args": "--beam 64",
+"before": {
+"status": 1,
+"ms": 10.82,
+"rss_kib": 8804,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 11.17,
+"rss_kib": 8924,
+"consistent": true
+},
+"same_output": true,
+"sha256": "117dddf7bf246779341c12948721e5f9ccb9337abb2a80e914c16793d3f697b3"
+},
+{
+"input": "schumann_clara_polonaise_op1n1.mxl",
+"args": "",
+"before": {
+"status": 1,
+"ms": 7.49,
+"rss_kib": 7188,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 8.07,
+"rss_kib": 7180,
+"consistent": true
+},
+"same_output": true,
+"sha256": "e0d33236955c4336fcd896f6b45d3365dd602878c62cab819956ca437edcda4a"
+},
+{
+"input": "schumann_clara_polonaise_op1n1.mxl",
+"args": "--adaptive-beam",
+"before": {
+"status": 1,
+"ms": 6.19,
+"rss_kib": 7132,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 7.47,
+"rss_kib": 7216,
+"consistent": true
+},
+"same_output": true,
+"sha256": "e0d33236955c4336fcd896f6b45d3365dd602878c62cab819956ca437edcda4a"
+},
+{
+"input": "schumann_clara_polonaise_op1n1.mxl",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 5.79,
+"rss_kib": 7200,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 6.18,
+"rss_kib": 7280,
+"consistent": true
+},
+"same_output": true,
+"sha256": "e0d33236955c4336fcd896f6b45d3365dd602878c62cab819956ca437edcda4a"
+},
+{
+"input": "schumann_clara_polonaise_op1n1.mxl",
+"args": "--beam 64",
+"before": {
+"status": 1,
+"ms": 5.99,
+"rss_kib": 7180,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 5.96,
+"rss_kib": 7304,
+"consistent": true
+},
+"same_output": true,
+"sha256": "e0d33236955c4336fcd896f6b45d3365dd602878c62cab819956ca437edcda4a"
+},
+{
+"input": "schumann_clara_polonaise_op1n2.mxl",
+"args": "",
+"before": {
+"status": 0,
+"ms": 80.02,
+"rss_kib": 8076,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 84.33,
+"rss_kib": 8128,
+"consistent": true
+},
+"same_output": true,
+"sha256": "a9b78af1396d6af005d56b44c816a14aea90801509b72aca167708be44f8b591"
+},
+{
+"input": "schumann_clara_polonaise_op1n2.mxl",
+"args": "--adaptive-beam",
+"before": {
+"status": 0,
+"ms": 83.57,
+"rss_kib": 8224,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 95.88,
+"rss_kib": 8012,
+"consistent": true
+},
+"same_output": true,
+"sha256": "a9b78af1396d6af005d56b44c816a14aea90801509b72aca167708be44f8b591"
+},
+{
+"input": "schumann_clara_polonaise_op1n2.mxl",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 87.5,
+"rss_kib": 8756,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 71.63,
+"rss_kib": 8788,
+"consistent": true
+},
+"same_output": true,
+"sha256": "a9b78af1396d6af005d56b44c816a14aea90801509b72aca167708be44f8b591"
+},
+{
+"input": "schumann_clara_polonaise_op1n2.mxl",
+"args": "--beam 64",
+"before": {
+"status": 0,
+"ms": 234.22,
+"rss_kib": 9492,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 242.54,
+"rss_kib": 9652,
+"consistent": true
+},
+"same_output": true,
+"sha256": "a9b78af1396d6af005d56b44c816a14aea90801509b72aca167708be44f8b591"
+},
+{
+"input": "schumann_clara_polonaise_op1n2.nograce.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 90.76,
+"rss_kib": 7960,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 99.88,
+"rss_kib": 7876,
+"consistent": true
+},
+"same_output": true,
+"sha256": "aa40fcde7ee38f018ad48b9450d96b880dc89fe78e5f0f2997b2f12c7ce842b3"
+},
+{
+"input": "schumann_clara_polonaise_op1n2.nograce.musicxml",
+"args": "--adaptive-beam",
+"before": {
+"status": 0,
+"ms": 74.63,
+"rss_kib": 7684,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 89.3,
+"rss_kib": 7796,
+"consistent": true
+},
+"same_output": true,
+"sha256": "aa40fcde7ee38f018ad48b9450d96b880dc89fe78e5f0f2997b2f12c7ce842b3"
+},
+{
+"input": "schumann_clara_polonaise_op1n2.nograce.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 80.36,
+"rss_kib": 8624,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 93.35,
+"rss_kib": 8288,
+"consistent": true
+},
+"same_output": true,
+"sha256": "aa40fcde7ee38f018ad48b9450d96b880dc89fe78e5f0f2997b2f12c7ce842b3"
+},
+{
+"input": "schumann_clara_polonaise_op1n2.nograce.musicxml",
+"args": "--beam 64",
+"before": {
+"status": 0,
+"ms": 268.54,
+"rss_kib": 9172,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 279.76,
+"rss_kib": 9316,
+"consistent": true
+},
+"same_output": true,
+"sha256": "aa40fcde7ee38f018ad48b9450d96b880dc89fe78e5f0f2997b2f12c7ce842b3"
+},
+{
+"input": "schumann_clara_polonaise_op1n3.mxl",
+"args": "",
+"before": {
+"status": 1,
+"ms": 7.34,
+"rss_kib": 7524,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 7.91,
+"rss_kib": 7580,
+"consistent": true
+},
+"same_output": true,
+"sha256": "f7bda70f1de9f0ffe33404d8d144bf2866a9fd7039542dc3c5a55d81d3faa5c4"
+},
+{
+"input": "schumann_clara_polonaise_op1n3.mxl",
+"args": "--adaptive-beam",
+"before": {
+"status": 1,
+"ms": 6.78,
+"rss_kib": 7520,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 7.15,
+"rss_kib": 7624,
+"consistent": true
+},
+"same_output": true,
+"sha256": "f7bda70f1de9f0ffe33404d8d144bf2866a9fd7039542dc3c5a55d81d3faa5c4"
+},
+{
+"input": "schumann_clara_polonaise_op1n3.mxl",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 6.78,
+"rss_kib": 7572,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 7.15,
+"rss_kib": 7544,
+"consistent": true
+},
+"same_output": true,
+"sha256": "f7bda70f1de9f0ffe33404d8d144bf2866a9fd7039542dc3c5a55d81d3faa5c4"
+},
+{
+"input": "schumann_clara_polonaise_op1n3.mxl",
+"args": "--beam 64",
+"before": {
+"status": 1,
+"ms": 7.92,
+"rss_kib": 7524,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 6.99,
+"rss_kib": 7552,
+"consistent": true
+},
+"same_output": true,
+"sha256": "f7bda70f1de9f0ffe33404d8d144bf2866a9fd7039542dc3c5a55d81d3faa5c4"
+},
+{
+"input": "schumann_clara_polonaise_op1n3.nograce.musicxml",
+"args": "",
+"before": {
+"status": 1,
+"ms": 6.97,
+"rss_kib": 7260,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 7.4,
+"rss_kib": 7304,
+"consistent": true
+},
+"same_output": true,
+"sha256": "fb9c37c169c1fa877111717c6fe88df4e3835fcf1e62a8c5734cc9109f6bd612"
+},
+{
+"input": "schumann_clara_polonaise_op1n3.nograce.musicxml",
+"args": "--adaptive-beam",
+"before": {
+"status": 1,
+"ms": 6.21,
+"rss_kib": 7264,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 7.23,
+"rss_kib": 7304,
+"consistent": true
+},
+"same_output": true,
+"sha256": "fb9c37c169c1fa877111717c6fe88df4e3835fcf1e62a8c5734cc9109f6bd612"
+},
+{
+"input": "schumann_clara_polonaise_op1n3.nograce.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 6.21,
+"rss_kib": 7256,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 6.24,
+"rss_kib": 7304,
+"consistent": true
+},
+"same_output": true,
+"sha256": "fb9c37c169c1fa877111717c6fe88df4e3835fcf1e62a8c5734cc9109f6bd612"
+},
+{
+"input": "schumann_clara_polonaise_op1n3.nograce.musicxml",
+"args": "--beam 64",
+"before": {
+"status": 1,
+"ms": 6.11,
+"rss_kib": 7316,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 6.49,
+"rss_kib": 7368,
+"consistent": true
+},
+"same_output": true,
+"sha256": "fb9c37c169c1fa877111717c6fe88df4e3835fcf1e62a8c5734cc9109f6bd612"
+},
+{
+"input": "schumann_clara_polonaise_op1n4.mxl",
+"args": "",
+"before": {
+"status": 1,
+"ms": 6.91,
+"rss_kib": 6468,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 89.49,
+"rss_kib": 8444,
+"consistent": true
+},
+"same_output": false,
+"sha256": "207159a96daad0ed20ab05e9bcfe1b7c3aa866e70e506bbc81093c624223095d"
+},
+{
+"input": "schumann_clara_polonaise_op1n4.mxl",
+"args": "--adaptive-beam",
+"before": {
+"status": 1,
+"ms": 12.76,
+"rss_kib": 7788,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 97.71,
+"rss_kib": 7840,
+"consistent": true
+},
+"same_output": false,
+"sha256": "207159a96daad0ed20ab05e9bcfe1b7c3aa866e70e506bbc81093c624223095d"
+},
+{
+"input": "schumann_clara_polonaise_op1n4.mxl",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 5.15,
+"rss_kib": 6500,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 96.67,
+"rss_kib": 7920,
+"consistent": true
+},
+"same_output": false,
+"sha256": "207159a96daad0ed20ab05e9bcfe1b7c3aa866e70e506bbc81093c624223095d"
+},
+{
+"input": "schumann_clara_polonaise_op1n4.mxl",
+"args": "--beam 64",
+"before": {
+"status": 1,
+"ms": 7.63,
+"rss_kib": 7172,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 254.48,
+"rss_kib": 8940,
+"consistent": true
+},
+"same_output": false,
+"sha256": "207159a96daad0ed20ab05e9bcfe1b7c3aa866e70e506bbc81093c624223095d"
+},
+{
+"input": "schumann_clara_polonaise_op1n4.nograce.musicxml",
+"args": "",
+"before": {
+"status": 1,
+"ms": 5.62,
+"rss_kib": 6372,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 87.4,
+"rss_kib": 7968,
+"consistent": true
+},
+"same_output": false,
+"sha256": "d232817b0977620705f6e705c4599308b0d87a3c015bfacb7b11fe78df57a164"
+},
+{
+"input": "schumann_clara_polonaise_op1n4.nograce.musicxml",
+"args": "--adaptive-beam",
+"before": {
+"status": 1,
+"ms": 13.44,
+"rss_kib": 7792,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 90.78,
+"rss_kib": 8576,
+"consistent": true
+},
+"same_output": false,
+"sha256": "d232817b0977620705f6e705c4599308b0d87a3c015bfacb7b11fe78df57a164"
+},
+{
+"input": "schumann_clara_polonaise_op1n4.nograce.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 5.41,
+"rss_kib": 6412,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 84.57,
+"rss_kib": 8400,
+"consistent": true
+},
+"same_output": false,
+"sha256": "d232817b0977620705f6e705c4599308b0d87a3c015bfacb7b11fe78df57a164"
+},
+{
+"input": "schumann_clara_polonaise_op1n4.nograce.musicxml",
+"args": "--beam 64",
+"before": {
+"status": 1,
+"ms": 8.09,
+"rss_kib": 7220,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 272.29,
+"rss_kib": 9008,
+"consistent": true
+},
+"same_output": false,
+"sha256": "d232817b0977620705f6e705c4599308b0d87a3c015bfacb7b11fe78df57a164"
+},
+{
+"input": "schumann_robert_dichterliebe_no2.piano.musicxml",
+"args": "",
+"before": {
+"status": 1,
+"ms": 2.76,
+"rss_kib": 4620,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 2.74,
+"rss_kib": 4628,
+"consistent": true
+},
+"same_output": true,
+"sha256": "1f01dc49809cd2d82088136d3c5e8199d1b304f5b28494c7ba1bd0425aab8fc8"
+},
+{
+"input": "schumann_robert_dichterliebe_no2.piano.musicxml",
+"args": "--adaptive-beam",
+"before": {
+"status": 1,
+"ms": 3.37,
+"rss_kib": 4592,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 3.28,
+"rss_kib": 4740,
+"consistent": true
+},
+"same_output": true,
+"sha256": "1f01dc49809cd2d82088136d3c5e8199d1b304f5b28494c7ba1bd0425aab8fc8"
+},
+{
+"input": "schumann_robert_dichterliebe_no2.piano.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 2.77,
+"rss_kib": 4620,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 2.79,
+"rss_kib": 4636,
+"consistent": true
+},
+"same_output": true,
+"sha256": "1f01dc49809cd2d82088136d3c5e8199d1b304f5b28494c7ba1bd0425aab8fc8"
+},
+{
+"input": "schumann_robert_dichterliebe_no2.piano.musicxml",
+"args": "--beam 64",
+"before": {
+"status": 1,
+"ms": 3.19,
+"rss_kib": 4680,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 2.86,
+"rss_kib": 4680,
+"consistent": true
+},
+"same_output": true,
+"sha256": "1f01dc49809cd2d82088136d3c5e8199d1b304f5b28494c7ba1bd0425aab8fc8"
+},
+{
+"input": "schumann_robert_opus48no2.piano.musicxml",
+"args": "",
+"before": {
+"status": 1,
+"ms": 2.9,
+"rss_kib": 4616,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 2.89,
+"rss_kib": 4604,
+"consistent": true
+},
+"same_output": true,
+"sha256": "abdc369edbda92c36ffd2f7a4eac7cb6e9d083f00aeca3784bb4a792b78c3f57"
+},
+{
+"input": "schumann_robert_opus48no2.piano.musicxml",
+"args": "--adaptive-beam",
+"before": {
+"status": 1,
+"ms": 2.77,
+"rss_kib": 4596,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 2.77,
+"rss_kib": 4748,
+"consistent": true
+},
+"same_output": true,
+"sha256": "abdc369edbda92c36ffd2f7a4eac7cb6e9d083f00aeca3784bb4a792b78c3f57"
+},
+{
+"input": "schumann_robert_opus48no2.piano.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 3.0,
+"rss_kib": 4604,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 2.65,
+"rss_kib": 4596,
+"consistent": true
+},
+"same_output": true,
+"sha256": "abdc369edbda92c36ffd2f7a4eac7cb6e9d083f00aeca3784bb4a792b78c3f57"
+},
+{
+"input": "schumann_robert_opus48no2.piano.musicxml",
+"args": "--beam 64",
+"before": {
+"status": 1,
+"ms": 2.74,
+"rss_kib": 4664,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 2.71,
+"rss_kib": 4748,
+"consistent": true
+},
+"same_output": true,
+"sha256": "abdc369edbda92c36ffd2f7a4eac7cb6e9d083f00aeca3784bb4a792b78c3f57"
+},
+{
+"input": "weber_concertino_clarinet.piano.musicxml",
+"args": "",
+"before": {
+"status": 1,
+"ms": 16.26,
+"rss_kib": 15468,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 17.57,
+"rss_kib": 15380,
+"consistent": true
+},
+"same_output": true,
+"sha256": "7aae8881e17b88c65412c5fe867f03cf7e410b60a7ee3ecf9ede4ad4a539f4a4"
+},
+{
+"input": "weber_concertino_clarinet.piano.musicxml",
+"args": "--adaptive-beam",
+"before": {
+"status": 1,
+"ms": 15.68,
+"rss_kib": 15476,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 20.71,
+"rss_kib": 15436,
+"consistent": true
+},
+"same_output": true,
+"sha256": "7aae8881e17b88c65412c5fe867f03cf7e410b60a7ee3ecf9ede4ad4a539f4a4"
+},
+{
+"input": "weber_concertino_clarinet.piano.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 15.68,
+"rss_kib": 15476,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 15.88,
+"rss_kib": 15456,
+"consistent": true
+},
+"same_output": true,
+"sha256": "7aae8881e17b88c65412c5fe867f03cf7e410b60a7ee3ecf9ede4ad4a539f4a4"
+},
+{
+"input": "weber_concertino_clarinet.piano.musicxml",
+"args": "--beam 64",
+"before": {
+"status": 1,
+"ms": 16.26,
+"rss_kib": 15460,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 15.81,
+"rss_kib": 15608,
+"consistent": true
+},
+"same_output": true,
+"sha256": "7aae8881e17b88c65412c5fe867f03cf7e410b60a7ee3ecf9ede4ad4a539f4a4"
+},
+{
+"input": "weber_concertino_clarinet.piano.nograce.musicxml",
+"args": "",
+"before": {
+"status": 1,
+"ms": 15.96,
+"rss_kib": 15484,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 15.26,
+"rss_kib": 15540,
+"consistent": true
+},
+"same_output": true,
+"sha256": "dcdd7dd2920cb390fa51941e76995040c26f4e34d7c1a54e93fd7e664d79d598"
+},
+{
+"input": "weber_concertino_clarinet.piano.nograce.musicxml",
+"args": "--adaptive-beam",
+"before": {
+"status": 1,
+"ms": 16.07,
+"rss_kib": 15568,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 16.41,
+"rss_kib": 15540,
+"consistent": true
+},
+"same_output": true,
+"sha256": "dcdd7dd2920cb390fa51941e76995040c26f4e34d7c1a54e93fd7e664d79d598"
+},
+{
+"input": "weber_concertino_clarinet.piano.nograce.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 15.6,
+"rss_kib": 15572,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 17.86,
+"rss_kib": 15624,
+"consistent": true
+},
+"same_output": true,
+"sha256": "dcdd7dd2920cb390fa51941e76995040c26f4e34d7c1a54e93fd7e664d79d598"
+},
+{
+"input": "weber_concertino_clarinet.piano.nograce.musicxml",
+"args": "--beam 64",
+"before": {
+"status": 1,
+"ms": 15.14,
+"rss_kib": 15544,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 15.66,
+"rss_kib": 15624,
+"consistent": true
+},
+"same_output": true,
+"sha256": "dcdd7dd2920cb390fa51941e76995040c26f4e34d7c1a54e93fd7e664d79d598"
+},
+{
+"input": "r000.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 2.64,
+"rss_kib": 4936,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.93,
+"rss_kib": 4940,
+"consistent": true
+},
+"same_output": true,
+"sha256": "74b4c285061949379838c21de604bdb1e77cc053639fbd0be491a894d99d671a"
+},
+{
+"input": "r000.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.23,
+"rss_kib": 4900,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.17,
+"rss_kib": 4908,
+"consistent": true
+},
+"same_output": true,
+"sha256": "74b4c285061949379838c21de604bdb1e77cc053639fbd0be491a894d99d671a"
+},
+{
+"input": "r001.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.47,
+"rss_kib": 4948,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.14,
+"rss_kib": 4940,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4a2591cc04f32f7381c779ae82bf45e8f6a949dd0ffb93fead6d1d18b3ee19e3"
+},
+{
+"input": "r001.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.36,
+"rss_kib": 4948,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.41,
+"rss_kib": 4940,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4a2591cc04f32f7381c779ae82bf45e8f6a949dd0ffb93fead6d1d18b3ee19e3"
+},
+{
+"input": "r002.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.57,
+"rss_kib": 4764,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.34,
+"rss_kib": 4832,
+"consistent": true
+},
+"same_output": true,
+"sha256": "8af6ecfd93461f5330653af98f7ef6ddfd2f2485efdf3cbf747d153dd4a62bfc"
+},
+{
+"input": "r002.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.61,
+"rss_kib": 4992,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.53,
+"rss_kib": 4988,
+"consistent": true
+},
+"same_output": true,
+"sha256": "8af6ecfd93461f5330653af98f7ef6ddfd2f2485efdf3cbf747d153dd4a62bfc"
+},
+{
+"input": "r003.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.19,
+"rss_kib": 4940,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.27,
+"rss_kib": 4956,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4eff7527781de4f6582cbf3529d59b4a23befc7ec08ddfd9a522d5a71c6f504e"
+},
+{
+"input": "r003.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.09,
+"rss_kib": 4968,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.23,
+"rss_kib": 5108,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4eff7527781de4f6582cbf3529d59b4a23befc7ec08ddfd9a522d5a71c6f504e"
+},
+{
+"input": "r004.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.09,
+"rss_kib": 4940,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.99,
+"rss_kib": 4876,
+"consistent": true
+},
+"same_output": true,
+"sha256": "1c324419ad5028ac59f7fc01ea57f8fa02abc9ca9e3095b49cf54615191e12a2"
+},
+{
+"input": "r004.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.45,
+"rss_kib": 5092,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.82,
+"rss_kib": 5192,
+"consistent": true
+},
+"same_output": true,
+"sha256": "1c324419ad5028ac59f7fc01ea57f8fa02abc9ca9e3095b49cf54615191e12a2"
+},
+{
+"input": "r005.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.69,
+"rss_kib": 5124,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 6.05,
+"rss_kib": 5168,
+"consistent": true
+},
+"same_output": true,
+"sha256": "a738bc7559c0104418b2f522a90ae2e7530321d1b82daf7aa8fd6b63ec6c4b2b"
+},
+{
+"input": "r005.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.25,
+"rss_kib": 5000,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.97,
+"rss_kib": 5064,
+"consistent": true
+},
+"same_output": true,
+"sha256": "a738bc7559c0104418b2f522a90ae2e7530321d1b82daf7aa8fd6b63ec6c4b2b"
+},
+{
+"input": "r006.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 6.45,
+"rss_kib": 4940,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.03,
+"rss_kib": 4916,
+"consistent": true
+},
+"same_output": true,
+"sha256": "e776d2e8fcfeb855dd161716e8c830d6a1fead884b9ff294e09d8ebdd8f992c2"
+},
+{
+"input": "r006.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 6.02,
+"rss_kib": 5052,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 6.18,
+"rss_kib": 5096,
+"consistent": true
+},
+"same_output": true,
+"sha256": "e776d2e8fcfeb855dd161716e8c830d6a1fead884b9ff294e09d8ebdd8f992c2"
+},
+{
+"input": "r007.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 2.94,
+"rss_kib": 4888,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.97,
+"rss_kib": 4912,
+"consistent": true
+},
+"same_output": true,
+"sha256": "7953d202e9640a56ba7388ea47d5f85e93dec1532508071b7c9227e18c38bf50"
+},
+{
+"input": "r007.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.07,
+"rss_kib": 4960,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.04,
+"rss_kib": 4940,
+"consistent": true
+},
+"same_output": true,
+"sha256": "7953d202e9640a56ba7388ea47d5f85e93dec1532508071b7c9227e18c38bf50"
+},
+{
+"input": "r008.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.97,
+"rss_kib": 4848,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.7,
+"rss_kib": 4820,
+"consistent": true
+},
+"same_output": true,
+"sha256": "fa82ef23b7b8188261d4be5eb0e4c8b0fba0a28e74d00e2ff60a898a14fb17f0"
+},
+{
+"input": "r008.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.15,
+"rss_kib": 4828,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.33,
+"rss_kib": 4840,
+"consistent": true
+},
+"same_output": true,
+"sha256": "fa82ef23b7b8188261d4be5eb0e4c8b0fba0a28e74d00e2ff60a898a14fb17f0"
+},
+{
+"input": "r009.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.23,
+"rss_kib": 4960,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.71,
+"rss_kib": 4960,
+"consistent": true
+},
+"same_output": true,
+"sha256": "5678a98418734955cde10b99377660f4840e3e82c2b61c3bbf9698ff4ac40d64"
+},
+{
+"input": "r009.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.9,
+"rss_kib": 5020,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.89,
+"rss_kib": 4968,
+"consistent": true
+},
+"same_output": true,
+"sha256": "5678a98418734955cde10b99377660f4840e3e82c2b61c3bbf9698ff4ac40d64"
+},
+{
+"input": "r010.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.46,
+"rss_kib": 5112,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.18,
+"rss_kib": 5164,
+"consistent": true
+},
+"same_output": true,
+"sha256": "82046b6633fd3322c8b2d9268afc8f0e3cb7cf79b7bc7e80085c9cd7d62c9386"
+},
+{
+"input": "r010.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.42,
+"rss_kib": 5052,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.45,
+"rss_kib": 5168,
+"consistent": true
+},
+"same_output": true,
+"sha256": "82046b6633fd3322c8b2d9268afc8f0e3cb7cf79b7bc7e80085c9cd7d62c9386"
+},
+{
+"input": "r011.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.5,
+"rss_kib": 4948,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.46,
+"rss_kib": 5020,
+"consistent": true
+},
+"same_output": true,
+"sha256": "bfd840832fe3fdfe8fe619ffa0a417751bbdcc0565900cf7691d3ec666ec1178"
+},
+{
+"input": "r011.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.24,
+"rss_kib": 5128,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.74,
+"rss_kib": 5120,
+"consistent": true
+},
+"same_output": true,
+"sha256": "bfd840832fe3fdfe8fe619ffa0a417751bbdcc0565900cf7691d3ec666ec1178"
+},
+{
+"input": "r012.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.08,
+"rss_kib": 4924,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.08,
+"rss_kib": 4976,
+"consistent": true
+},
+"same_output": true,
+"sha256": "54700390d12dc02c71e3155df2d28134e281122089a1e0e6c0603bd49ce9be94"
+},
+{
+"input": "r012.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.36,
+"rss_kib": 5044,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.24,
+"rss_kib": 5072,
+"consistent": true
+},
+"same_output": true,
+"sha256": "54700390d12dc02c71e3155df2d28134e281122089a1e0e6c0603bd49ce9be94"
+},
+{
+"input": "r013.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 6.23,
+"rss_kib": 4964,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 6.2,
+"rss_kib": 4980,
+"consistent": true
+},
+"same_output": true,
+"sha256": "29c7b09c64a7b2f1bb0474e7f57c5ac33ca303882814d5e56711d279da487a4c"
+},
+{
+"input": "r013.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 7.2,
+"rss_kib": 5068,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 7.25,
+"rss_kib": 5136,
+"consistent": true
+},
+"same_output": true,
+"sha256": "29c7b09c64a7b2f1bb0474e7f57c5ac33ca303882814d5e56711d279da487a4c"
+},
+{
+"input": "r014.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 2.84,
+"rss_kib": 4808,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.84,
+"rss_kib": 4856,
+"consistent": true
+},
+"same_output": true,
+"sha256": "c92faf69c9fd192247c8c9b267e5a2b42a388849c1a80e2547d9e5d298bb04e5"
+},
+{
+"input": "r014.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.29,
+"rss_kib": 4880,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.82,
+"rss_kib": 4908,
+"consistent": true
+},
+"same_output": true,
+"sha256": "c92faf69c9fd192247c8c9b267e5a2b42a388849c1a80e2547d9e5d298bb04e5"
+},
+{
+"input": "r015.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.03,
+"rss_kib": 4876,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.35,
+"rss_kib": 4880,
+"consistent": true
+},
+"same_output": true,
+"sha256": "90ede351def1030c1b38129679073974a41f2654826e78e3da62ad7c9e829643"
+},
+{
+"input": "r015.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.9,
+"rss_kib": 4864,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.24,
+"rss_kib": 4804,
+"consistent": true
+},
+"same_output": true,
+"sha256": "90ede351def1030c1b38129679073974a41f2654826e78e3da62ad7c9e829643"
+},
+{
+"input": "r016.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.56,
+"rss_kib": 4948,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.57,
+"rss_kib": 5004,
+"consistent": true
+},
+"same_output": true,
+"sha256": "b336aa5b75e3b75662e1e696eafd20a048717544a097323433d1a50d62670432"
+},
+{
+"input": "r016.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.58,
+"rss_kib": 4996,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.08,
+"rss_kib": 4988,
+"consistent": true
+},
+"same_output": true,
+"sha256": "b336aa5b75e3b75662e1e696eafd20a048717544a097323433d1a50d62670432"
+},
+{
+"input": "r017.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.68,
+"rss_kib": 5136,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.4,
+"rss_kib": 5176,
+"consistent": true
+},
+"same_output": true,
+"sha256": "775ad883098d157a3b5089f43adf97dff3ba25a489d65c8ff41db712c68cae8f"
+},
+{
+"input": "r017.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.24,
+"rss_kib": 5048,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.41,
+"rss_kib": 5096,
+"consistent": true
+},
+"same_output": true,
+"sha256": "775ad883098d157a3b5089f43adf97dff3ba25a489d65c8ff41db712c68cae8f"
+},
+{
+"input": "r018.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.25,
+"rss_kib": 4948,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.13,
+"rss_kib": 5020,
+"consistent": true
+},
+"same_output": true,
+"sha256": "529f9ca2ae92bddf7e475cb40d96e8ccd9dcb9595e8d7afad23cc70414448e04"
+},
+{
+"input": "r018.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.87,
+"rss_kib": 5056,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.06,
+"rss_kib": 5080,
+"consistent": true
+},
+"same_output": true,
+"sha256": "529f9ca2ae92bddf7e475cb40d96e8ccd9dcb9595e8d7afad23cc70414448e04"
+},
+{
+"input": "r019.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.08,
+"rss_kib": 5200,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.15,
+"rss_kib": 5264,
+"consistent": true
+},
+"same_output": true,
+"sha256": "0cad7ae3804d85b30b29f863d445756baafec2a5c641f8c4346e547853774e5b"
+},
+{
+"input": "r019.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.17,
+"rss_kib": 5128,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 6.29,
+"rss_kib": 5152,
+"consistent": true
+},
+"same_output": true,
+"sha256": "0cad7ae3804d85b30b29f863d445756baafec2a5c641f8c4346e547853774e5b"
+},
+{
+"input": "r020.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.74,
+"rss_kib": 5012,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.81,
+"rss_kib": 5024,
+"consistent": true
+},
+"same_output": true,
+"sha256": "b565c1a70ad35ac9a39d3b35e01213c67b91127fb63594430c17d6de934fba2b"
+},
+{
+"input": "r020.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.84,
+"rss_kib": 4888,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 7.26,
+"rss_kib": 5124,
+"consistent": true
+},
+"same_output": true,
+"sha256": "b565c1a70ad35ac9a39d3b35e01213c67b91127fb63594430c17d6de934fba2b"
+},
+{
+"input": "r021.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.63,
+"rss_kib": 4836,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.11,
+"rss_kib": 4812,
+"consistent": true
+},
+"same_output": true,
+"sha256": "05e08da602d3d9f10968e436ec712ee7ba05dac80ed724e756bf1b34b72969c0"
+},
+{
+"input": "r021.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.35,
+"rss_kib": 4836,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.83,
+"rss_kib": 4904,
+"consistent": true
+},
+"same_output": true,
+"sha256": "05e08da602d3d9f10968e436ec712ee7ba05dac80ed724e756bf1b34b72969c0"
+},
+{
+"input": "r022.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.62,
+"rss_kib": 5048,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.45,
+"rss_kib": 4944,
+"consistent": true
+},
+"same_output": true,
+"sha256": "af823a75cab5fd9ddd304f288ecfb784e51072b59bfeadfd03e92056e96b944c"
+},
+{
+"input": "r022.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.59,
+"rss_kib": 5056,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.5,
+"rss_kib": 5036,
+"consistent": true
+},
+"same_output": true,
+"sha256": "af823a75cab5fd9ddd304f288ecfb784e51072b59bfeadfd03e92056e96b944c"
+},
+{
+"input": "r023.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.63,
+"rss_kib": 4968,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.52,
+"rss_kib": 5012,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4b0dc3c0dbe587c8c50fd2fdd3b61851fb2e4c50497acf9326740e5c79376a7f"
+},
+{
+"input": "r023.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.64,
+"rss_kib": 4916,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.72,
+"rss_kib": 4880,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4b0dc3c0dbe587c8c50fd2fdd3b61851fb2e4c50497acf9326740e5c79376a7f"
+},
+{
+"input": "r024.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.94,
+"rss_kib": 5000,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.88,
+"rss_kib": 5044,
+"consistent": true
+},
+"same_output": true,
+"sha256": "636c3e5925083151ffb108f99d60ccb3d6ed6ac626036292908780ca8a221b74"
+},
+{
+"input": "r024.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.29,
+"rss_kib": 4988,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.12,
+"rss_kib": 5092,
+"consistent": true
+},
+"same_output": true,
+"sha256": "636c3e5925083151ffb108f99d60ccb3d6ed6ac626036292908780ca8a221b74"
+},
+{
+"input": "r025.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.08,
+"rss_kib": 5064,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.63,
+"rss_kib": 5056,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4dd768dd466611d2dd75ff143ebe2f976bf2e73240ac72128c0581df6d069b1d"
+},
+{
+"input": "r025.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.68,
+"rss_kib": 5064,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.8,
+"rss_kib": 5160,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4dd768dd466611d2dd75ff143ebe2f976bf2e73240ac72128c0581df6d069b1d"
+},
+{
+"input": "r026.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.71,
+"rss_kib": 4940,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.69,
+"rss_kib": 4968,
+"consistent": true
+},
+"same_output": true,
+"sha256": "519d29d550d8f6149df1cd69de6d4df7bd493081b356b331625c3d6f0b271957"
+},
+{
+"input": "r026.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.01,
+"rss_kib": 4884,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.99,
+"rss_kib": 4984,
+"consistent": true
+},
+"same_output": true,
+"sha256": "519d29d550d8f6149df1cd69de6d4df7bd493081b356b331625c3d6f0b271957"
+},
+{
+"input": "r027.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.58,
+"rss_kib": 5116,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.56,
+"rss_kib": 5232,
+"consistent": true
+},
+"same_output": true,
+"sha256": "43e91542507a14ad727f3ad1886ea2a730bb2125a187ca03a0234b96c37a760a"
+},
+{
+"input": "r027.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.97,
+"rss_kib": 5188,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 6.06,
+"rss_kib": 5336,
+"consistent": true
+},
+"same_output": true,
+"sha256": "43e91542507a14ad727f3ad1886ea2a730bb2125a187ca03a0234b96c37a760a"
+},
+{
+"input": "r028.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 2.73,
+"rss_kib": 4836,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.66,
+"rss_kib": 4812,
+"consistent": true
+},
+"same_output": true,
+"sha256": "2b86d6cffdf4ed57138a39ec7f405b26c834bcd17f3486198cf527854575dece"
+},
+{
+"input": "r028.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.45,
+"rss_kib": 4864,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.03,
+"rss_kib": 4968,
+"consistent": true
+},
+"same_output": true,
+"sha256": "2b86d6cffdf4ed57138a39ec7f405b26c834bcd17f3486198cf527854575dece"
+},
+{
+"input": "r029.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.71,
+"rss_kib": 4668,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.11,
+"rss_kib": 4596,
+"consistent": true
+},
+"same_output": true,
+"sha256": "318a829734aee3e678c95306947e814fcb5e9f8322a41202ca7a4b69392de1f5"
+},
+{
+"input": "r029.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.43,
+"rss_kib": 4900,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.33,
+"rss_kib": 4908,
+"consistent": true
+},
+"same_output": true,
+"sha256": "318a829734aee3e678c95306947e814fcb5e9f8322a41202ca7a4b69392de1f5"
+},
+{
+"input": "r030.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.18,
+"rss_kib": 5104,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.17,
+"rss_kib": 5064,
+"consistent": true
+},
+"same_output": true,
+"sha256": "d1f9787e28f8862637e746b5155bf23b23205f152aaf0e78f68e535c29f738f7"
+},
+{
+"input": "r030.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.74,
+"rss_kib": 5100,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.76,
+"rss_kib": 5060,
+"consistent": true
+},
+"same_output": true,
+"sha256": "d1f9787e28f8862637e746b5155bf23b23205f152aaf0e78f68e535c29f738f7"
+},
+{
+"input": "r031.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.27,
+"rss_kib": 4884,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.0,
+"rss_kib": 4860,
+"consistent": true
+},
+"same_output": true,
+"sha256": "d3cc69614bbdca8c5b807708c81e25cd8c3707f9e541e7ce8bbc8f8923a92146"
+},
+{
+"input": "r031.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.54,
+"rss_kib": 5008,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.33,
+"rss_kib": 5152,
+"consistent": true
+},
+"same_output": true,
+"sha256": "d3cc69614bbdca8c5b807708c81e25cd8c3707f9e541e7ce8bbc8f8923a92146"
+},
+{
+"input": "r032.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.08,
+"rss_kib": 4888,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.93,
+"rss_kib": 4984,
+"consistent": true
+},
+"same_output": true,
+"sha256": "968a3af6c4c485d175f6ebf041b8a60b2d27ff5cb85e9029c7c5e81ca9599db1"
+},
+{
+"input": "r032.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.49,
+"rss_kib": 4948,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.48,
+"rss_kib": 5008,
+"consistent": true
+},
+"same_output": true,
+"sha256": "968a3af6c4c485d175f6ebf041b8a60b2d27ff5cb85e9029c7c5e81ca9599db1"
+},
+{
+"input": "r033.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.54,
+"rss_kib": 5084,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 6.32,
+"rss_kib": 5096,
+"consistent": true
+},
+"same_output": true,
+"sha256": "a7a55a8378863041357c673b7d59034b32bccd71a4c8ce1aae68b241d375765b"
+},
+{
+"input": "r033.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 6.62,
+"rss_kib": 5192,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.46,
+"rss_kib": 5132,
+"consistent": true
+},
+"same_output": true,
+"sha256": "a7a55a8378863041357c673b7d59034b32bccd71a4c8ce1aae68b241d375765b"
+},
+{
+"input": "r034.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.38,
+"rss_kib": 4860,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.27,
+"rss_kib": 5024,
+"consistent": true
+},
+"same_output": true,
+"sha256": "2dd21892f6e633cb73e34fe59348e95e0ceba75509425f34b09f9290507e3d19"
+},
+{
+"input": "r034.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.61,
+"rss_kib": 5060,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.62,
+"rss_kib": 5000,
+"consistent": true
+},
+"same_output": true,
+"sha256": "2dd21892f6e633cb73e34fe59348e95e0ceba75509425f34b09f9290507e3d19"
+},
+{
+"input": "r035.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.41,
+"rss_kib": 4748,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.77,
+"rss_kib": 4812,
+"consistent": true
+},
+"same_output": true,
+"sha256": "ee85088382c065234f358f0ed905278936e0fca7ee9dfcf33a81cc2314040f9f"
+},
+{
+"input": "r035.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 2.87,
+"rss_kib": 4992,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.89,
+"rss_kib": 4960,
+"consistent": true
+},
+"same_output": true,
+"sha256": "ee85088382c065234f358f0ed905278936e0fca7ee9dfcf33a81cc2314040f9f"
+},
+{
+"input": "r036.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.14,
+"rss_kib": 4832,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.13,
+"rss_kib": 4940,
+"consistent": true
+},
+"same_output": true,
+"sha256": "ad1525fa686d96e68840b11e82e0b41a6a08d493d5146d203a2263dd18b10f89"
+},
+{
+"input": "r036.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.26,
+"rss_kib": 4940,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.34,
+"rss_kib": 4888,
+"consistent": true
+},
+"same_output": true,
+"sha256": "ad1525fa686d96e68840b11e82e0b41a6a08d493d5146d203a2263dd18b10f89"
+},
+{
+"input": "r037.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.72,
+"rss_kib": 5084,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.87,
+"rss_kib": 5092,
+"consistent": true
+},
+"same_output": true,
+"sha256": "764f99048032f189aba2ea9e1a55a9f15103b9944b74c440d3d5c89fcac9dc6b"
+},
+{
+"input": "r037.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 1,
+"ms": 2.09,
+"rss_kib": 4624,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.0,
+"rss_kib": 5280,
+"consistent": true
+},
+"same_output": false,
+"sha256": "764f99048032f189aba2ea9e1a55a9f15103b9944b74c440d3d5c89fcac9dc6b"
+},
+{
+"input": "r038.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.93,
+"rss_kib": 4868,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.08,
+"rss_kib": 4892,
+"consistent": true
+},
+"same_output": true,
+"sha256": "1f4e287a855b7537f9aaa042cd6be254adc53e50ef688b94891f81f1eb58bb43"
+},
+{
+"input": "r038.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.3,
+"rss_kib": 4816,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.28,
+"rss_kib": 4988,
+"consistent": true
+},
+"same_output": true,
+"sha256": "1f4e287a855b7537f9aaa042cd6be254adc53e50ef688b94891f81f1eb58bb43"
+},
+{
+"input": "r039.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.04,
+"rss_kib": 5080,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.9,
+"rss_kib": 5112,
+"consistent": true
+},
+"same_output": true,
+"sha256": "f7d3451c09ec0530210e262b8bee6186b199c1029dfe40a96b509400bdbab1af"
+},
+{
+"input": "r039.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.96,
+"rss_kib": 5052,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.98,
+"rss_kib": 5104,
+"consistent": true
+},
+"same_output": true,
+"sha256": "f7d3451c09ec0530210e262b8bee6186b199c1029dfe40a96b509400bdbab1af"
+},
+{
+"input": "r040.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.53,
+"rss_kib": 4948,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 6.57,
+"rss_kib": 5056,
+"consistent": true
+},
+"same_output": true,
+"sha256": "b8ab47d3ec6e2c2aa286cc194c47da78edd5a9fb0ca21486e3e03a7e2ec0fab7"
+},
+{
+"input": "r040.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.05,
+"rss_kib": 5096,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 6.24,
+"rss_kib": 5204,
+"consistent": true
+},
+"same_output": true,
+"sha256": "b8ab47d3ec6e2c2aa286cc194c47da78edd5a9fb0ca21486e3e03a7e2ec0fab7"
+},
+{
+"input": "r041.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.01,
+"rss_kib": 5020,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.96,
+"rss_kib": 5128,
+"consistent": true
+},
+"same_output": true,
+"sha256": "ffd6d52e1fed985a01cad42e7c31defacc9c1f245234b7fb677f1916111b766c"
+},
+{
+"input": "r041.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.16,
+"rss_kib": 5040,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 6.47,
+"rss_kib": 5020,
+"consistent": true
+},
+"same_output": true,
+"sha256": "ffd6d52e1fed985a01cad42e7c31defacc9c1f245234b7fb677f1916111b766c"
+},
+{
+"input": "r042.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 2.92,
+"rss_kib": 4948,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.21,
+"rss_kib": 4976,
+"consistent": true
+},
+"same_output": true,
+"sha256": "96b840689066cfea801e1b9560f6f8842416da7af6734fe2015e9c69190c813f"
+},
+{
+"input": "r042.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.07,
+"rss_kib": 4924,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.99,
+"rss_kib": 4952,
+"consistent": true
+},
+"same_output": true,
+"sha256": "96b840689066cfea801e1b9560f6f8842416da7af6734fe2015e9c69190c813f"
+},
+{
+"input": "r043.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.35,
+"rss_kib": 4872,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.32,
+"rss_kib": 4888,
+"consistent": true
+},
+"same_output": true,
+"sha256": "0dea8bad58d291ead70d7c6741b4b69e64a96f28c751d79b7f4927cb14c4f3fc"
+},
+{
+"input": "r043.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.45,
+"rss_kib": 4864,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.19,
+"rss_kib": 4996,
+"consistent": true
+},
+"same_output": true,
+"sha256": "0dea8bad58d291ead70d7c6741b4b69e64a96f28c751d79b7f4927cb14c4f3fc"
+},
+{
+"input": "r044.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.77,
+"rss_kib": 5240,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.92,
+"rss_kib": 5216,
+"consistent": true
+},
+"same_output": true,
+"sha256": "f76f026d56f90d037b703fbfc06e5b4d1b9dc8373164a7ae6d5f73bd76dcce41"
+},
+{
+"input": "r044.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.96,
+"rss_kib": 5040,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.21,
+"rss_kib": 5048,
+"consistent": true
+},
+"same_output": true,
+"sha256": "f76f026d56f90d037b703fbfc06e5b4d1b9dc8373164a7ae6d5f73bd76dcce41"
+},
+{
+"input": "r045.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.39,
+"rss_kib": 4988,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.35,
+"rss_kib": 5104,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4ec07d09db14fd016d8741b3864f4a8029b5fb7a44f77b59288693ea63c77e3f"
+},
+{
+"input": "r045.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.43,
+"rss_kib": 5044,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.41,
+"rss_kib": 5104,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4ec07d09db14fd016d8741b3864f4a8029b5fb7a44f77b59288693ea63c77e3f"
+},
+{
+"input": "r046.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.12,
+"rss_kib": 4988,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.7,
+"rss_kib": 5008,
+"consistent": true
+},
+"same_output": true,
+"sha256": "699dae1a0017d95a7d1c452d4bbcb169a42a3b24a116af0f11d00a6b9335f360"
+},
+{
+"input": "r046.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.96,
+"rss_kib": 5108,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.1,
+"rss_kib": 5248,
+"consistent": true
+},
+"same_output": true,
+"sha256": "699dae1a0017d95a7d1c452d4bbcb169a42a3b24a116af0f11d00a6b9335f360"
+},
+{
+"input": "r047.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.65,
+"rss_kib": 4964,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.81,
+"rss_kib": 4956,
+"consistent": true
+},
+"same_output": true,
+"sha256": "6994a8e95c0d65ed1b4c0da2869e6d694db808e9f4433d9a20378fded2c7ec18"
+},
+{
+"input": "r047.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.09,
+"rss_kib": 4812,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.27,
+"rss_kib": 4980,
+"consistent": true
+},
+"same_output": true,
+"sha256": "6994a8e95c0d65ed1b4c0da2869e6d694db808e9f4433d9a20378fded2c7ec18"
+},
+{
+"input": "r048.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.59,
+"rss_kib": 5060,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.76,
+"rss_kib": 5160,
+"consistent": true
+},
+"same_output": true,
+"sha256": "41a1863e9c871b0580fd7c9f5f7c27595ab833cee4d2a699eed911733755abac"
+},
+{
+"input": "r048.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.86,
+"rss_kib": 5160,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.83,
+"rss_kib": 5204,
+"consistent": true
+},
+"same_output": true,
+"sha256": "41a1863e9c871b0580fd7c9f5f7c27595ab833cee4d2a699eed911733755abac"
+},
+{
+"input": "r049.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 2.87,
+"rss_kib": 4896,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.82,
+"rss_kib": 4920,
+"consistent": true
+},
+"same_output": true,
+"sha256": "d84625c29f59d90ae406e3db885c27b385731f300b78f95ecc0f5f787e2528ea"
+},
+{
+"input": "r049.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 2.87,
+"rss_kib": 4872,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.83,
+"rss_kib": 4856,
+"consistent": true
+},
+"same_output": true,
+"sha256": "d84625c29f59d90ae406e3db885c27b385731f300b78f95ecc0f5f787e2528ea"
+},
+{
+"input": "r050.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.2,
+"rss_kib": 4836,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.88,
+"rss_kib": 4716,
+"consistent": true
+},
+"same_output": true,
+"sha256": "26d3c83b045c52fb73c40938a881e1646ff847f2a8708aefc42cc332ae99c455"
+},
+{
+"input": "r050.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.33,
+"rss_kib": 4972,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.5,
+"rss_kib": 4956,
+"consistent": true
+},
+"same_output": true,
+"sha256": "26d3c83b045c52fb73c40938a881e1646ff847f2a8708aefc42cc332ae99c455"
+},
+{
+"input": "r051.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.53,
+"rss_kib": 5108,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.54,
+"rss_kib": 5124,
+"consistent": true
+},
+"same_output": true,
+"sha256": "70056c66328374eae736bd0d15ede33da5be93f01e91ab8893ba4503cfba8493"
+},
+{
+"input": "r051.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.67,
+"rss_kib": 4900,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.55,
+"rss_kib": 4952,
+"consistent": true
+},
+"same_output": true,
+"sha256": "70056c66328374eae736bd0d15ede33da5be93f01e91ab8893ba4503cfba8493"
+},
+{
+"input": "r052.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.85,
+"rss_kib": 5116,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.74,
+"rss_kib": 5168,
+"consistent": true
+},
+"same_output": true,
+"sha256": "c4e7578e53023f4ce275abc60f6cb573c534fc0dab636a6e8a3eb02e440a1159"
+},
+{
+"input": "r052.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.36,
+"rss_kib": 5068,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.96,
+"rss_kib": 5100,
+"consistent": true
+},
+"same_output": true,
+"sha256": "c4e7578e53023f4ce275abc60f6cb573c534fc0dab636a6e8a3eb02e440a1159"
+},
+{
+"input": "r053.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.7,
+"rss_kib": 5060,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.73,
+"rss_kib": 5184,
+"consistent": true
+},
+"same_output": true,
+"sha256": "b1d84be5d861f0b837b6dc4fe423eb5e335ca2844169af3ac8a53c53f1790ad3"
+},
+{
+"input": "r053.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.97,
+"rss_kib": 5076,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.01,
+"rss_kib": 5160,
+"consistent": true
+},
+"same_output": true,
+"sha256": "b1d84be5d861f0b837b6dc4fe423eb5e335ca2844169af3ac8a53c53f1790ad3"
+},
+{
+"input": "r054.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.31,
+"rss_kib": 5168,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.3,
+"rss_kib": 5220,
+"consistent": true
+},
+"same_output": true,
+"sha256": "b8302fb5f6eec95f39f67e06a1a57151066b137f15c6c30c19589e0628a2e475"
+},
+{
+"input": "r054.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 6.5,
+"rss_kib": 5124,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.12,
+"rss_kib": 5212,
+"consistent": true
+},
+"same_output": true,
+"sha256": "b8302fb5f6eec95f39f67e06a1a57151066b137f15c6c30c19589e0628a2e475"
+},
+{
+"input": "r055.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.42,
+"rss_kib": 5072,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.45,
+"rss_kib": 5088,
+"consistent": true
+},
+"same_output": true,
+"sha256": "06867bc206b5e448598baf79650ceda8140ccf52294cb33e5c8ad1332a132dcc"
+},
+{
+"input": "r055.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.35,
+"rss_kib": 5176,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.38,
+"rss_kib": 5276,
+"consistent": true
+},
+"same_output": true,
+"sha256": "06867bc206b5e448598baf79650ceda8140ccf52294cb33e5c8ad1332a132dcc"
+},
+{
+"input": "r056.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 2.73,
+"rss_kib": 4620,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.68,
+"rss_kib": 4580,
+"consistent": true
+},
+"same_output": true,
+"sha256": "d013d82909f838961efc080a5e539faea318b6f011685973315a9f5a27764548"
+},
+{
+"input": "r056.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 2.88,
+"rss_kib": 4772,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.93,
+"rss_kib": 4660,
+"consistent": true
+},
+"same_output": true,
+"sha256": "d013d82909f838961efc080a5e539faea318b6f011685973315a9f5a27764548"
+},
+{
+"input": "r057.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 2.96,
+"rss_kib": 4852,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.03,
+"rss_kib": 4828,
+"consistent": true
+},
+"same_output": true,
+"sha256": "86dd46ae43cb37eb23a9e939474e64b8b03d47a27e6ac1a28fcfb9f9b23804f2"
+},
+{
+"input": "r057.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.27,
+"rss_kib": 4988,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.47,
+"rss_kib": 4972,
+"consistent": true
+},
+"same_output": true,
+"sha256": "86dd46ae43cb37eb23a9e939474e64b8b03d47a27e6ac1a28fcfb9f9b23804f2"
+},
+{
+"input": "r058.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.7,
+"rss_kib": 4892,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.51,
+"rss_kib": 4940,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4d9ae4d4a4d04a50d6addff971421992c4ee3dac01ac93f5e26d37e8bed33fca"
+},
+{
+"input": "r058.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.98,
+"rss_kib": 5080,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.91,
+"rss_kib": 5060,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4d9ae4d4a4d04a50d6addff971421992c4ee3dac01ac93f5e26d37e8bed33fca"
+},
+{
+"input": "r059.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.26,
+"rss_kib": 5004,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.28,
+"rss_kib": 5060,
+"consistent": true
+},
+"same_output": true,
+"sha256": "1f4ed980262703fc36c3b85da50951ef176e6c3d354b8f1be069b6b5b1ce813a"
+},
+{
+"input": "r059.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.02,
+"rss_kib": 4964,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.55,
+"rss_kib": 5040,
+"consistent": true
+},
+"same_output": true,
+"sha256": "1f4ed980262703fc36c3b85da50951ef176e6c3d354b8f1be069b6b5b1ce813a"
+},
+{
+"input": "r060.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.72,
+"rss_kib": 5088,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.49,
+"rss_kib": 5116,
+"consistent": true
+},
+"same_output": true,
+"sha256": "d5927d8f6289225a2ea76b33cedb2bcdf9e1b5ddd956fa1e205688ac967cc01b"
+},
+{
+"input": "r060.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.75,
+"rss_kib": 5068,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.77,
+"rss_kib": 5192,
+"consistent": true
+},
+"same_output": true,
+"sha256": "d5927d8f6289225a2ea76b33cedb2bcdf9e1b5ddd956fa1e205688ac967cc01b"
+},
+{
+"input": "r061.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 6.31,
+"rss_kib": 5096,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 6.19,
+"rss_kib": 5008,
+"consistent": true
+},
+"same_output": true,
+"sha256": "7e2baf5db4451387074d1a104670165d2c6e9b178802f1a507a4ddac53fc99eb"
+},
+{
+"input": "r061.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.91,
+"rss_kib": 5004,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.56,
+"rss_kib": 5168,
+"consistent": true
+},
+"same_output": true,
+"sha256": "7e2baf5db4451387074d1a104670165d2c6e9b178802f1a507a4ddac53fc99eb"
+},
+{
+"input": "r062.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.8,
+"rss_kib": 4812,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.03,
+"rss_kib": 4852,
+"consistent": true
+},
+"same_output": true,
+"sha256": "0d524f1aa4f4681aa8b2eea1fa670fdf9162aa51346a3d355df61360d882d476"
+},
+{
+"input": "r062.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.77,
+"rss_kib": 5132,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 6.22,
+"rss_kib": 5280,
+"consistent": true
+},
+"same_output": true,
+"sha256": "0d524f1aa4f4681aa8b2eea1fa670fdf9162aa51346a3d355df61360d882d476"
+},
+{
+"input": "r063.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 2.94,
+"rss_kib": 5004,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.98,
+"rss_kib": 5056,
+"consistent": true
+},
+"same_output": true,
+"sha256": "583a847e8ccc419f1bb369417eeeda1e38d648f6e5b9e0d75c4797a3df53bf42"
+},
+{
+"input": "r063.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 2.77,
+"rss_kib": 4812,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.78,
+"rss_kib": 4808,
+"consistent": true
+},
+"same_output": true,
+"sha256": "583a847e8ccc419f1bb369417eeeda1e38d648f6e5b9e0d75c4797a3df53bf42"
+},
+{
+"input": "r064.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.81,
+"rss_kib": 4948,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.28,
+"rss_kib": 4916,
+"consistent": true
+},
+"same_output": true,
+"sha256": "3425e790500c7090b20b3b843a94fbfbda655f9e6adb61dada8a3a92bc13c75f"
+},
+{
+"input": "r064.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.34,
+"rss_kib": 5044,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.38,
+"rss_kib": 5004,
+"consistent": true
+},
+"same_output": true,
+"sha256": "3425e790500c7090b20b3b843a94fbfbda655f9e6adb61dada8a3a92bc13c75f"
+},
+{
+"input": "r065.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.61,
+"rss_kib": 4948,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.93,
+"rss_kib": 4952,
+"consistent": true
+},
+"same_output": true,
+"sha256": "c0abad3a6632ab8abd68d6422c842aa11d3fb50ac0f6ef8b49da7b2d01bdd169"
+},
+{
+"input": "r065.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.77,
+"rss_kib": 4956,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.14,
+"rss_kib": 5024,
+"consistent": true
+},
+"same_output": true,
+"sha256": "c0abad3a6632ab8abd68d6422c842aa11d3fb50ac0f6ef8b49da7b2d01bdd169"
+},
+{
+"input": "r066.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.37,
+"rss_kib": 4964,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.61,
+"rss_kib": 5064,
+"consistent": true
+},
+"same_output": true,
+"sha256": "f2f4c76d3e4fb91120a74239245f4391c17bd653927463a122412bc17e5a2d71"
+},
+{
+"input": "r066.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.36,
+"rss_kib": 5020,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.28,
+"rss_kib": 5132,
+"consistent": true
+},
+"same_output": true,
+"sha256": "f2f4c76d3e4fb91120a74239245f4391c17bd653927463a122412bc17e5a2d71"
+},
+{
+"input": "r067.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.57,
+"rss_kib": 4908,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.55,
+"rss_kib": 4940,
+"consistent": true
+},
+"same_output": true,
+"sha256": "05a6e49cc18075e9bff64600512fefe813840968a19be58387d1003880fbbb98"
+},
+{
+"input": "r067.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.21,
+"rss_kib": 4952,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.43,
+"rss_kib": 5020,
+"consistent": true
+},
+"same_output": true,
+"sha256": "05a6e49cc18075e9bff64600512fefe813840968a19be58387d1003880fbbb98"
+},
+{
+"input": "r068.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.2,
+"rss_kib": 4964,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.14,
+"rss_kib": 5064,
+"consistent": true
+},
+"same_output": true,
+"sha256": "48cf51b7c4e19b9e59e716851cf44acd09987d2f0689c7d7287198b9df17c1a2"
+},
+{
+"input": "r068.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.54,
+"rss_kib": 4848,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.19,
+"rss_kib": 4936,
+"consistent": true
+},
+"same_output": true,
+"sha256": "48cf51b7c4e19b9e59e716851cf44acd09987d2f0689c7d7287198b9df17c1a2"
+},
+{
+"input": "r069.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 6.75,
+"rss_kib": 5108,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 6.51,
+"rss_kib": 5200,
+"consistent": true
+},
+"same_output": true,
+"sha256": "f71048617f48d3d02d7f66af65f628acea49a2261189837c41217be3d5ac9a90"
+},
+{
+"input": "r069.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.74,
+"rss_kib": 5072,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.78,
+"rss_kib": 5260,
+"consistent": true
+},
+"same_output": true,
+"sha256": "f71048617f48d3d02d7f66af65f628acea49a2261189837c41217be3d5ac9a90"
+},
+{
+"input": "r070.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.29,
+"rss_kib": 4636,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.72,
+"rss_kib": 4524,
+"consistent": true
+},
+"same_output": true,
+"sha256": "5f0eb62672484a41602b7d1d2b702ca440ddf98fdb5c05047189c04e3d3b79de"
+},
+{
+"input": "r070.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.41,
+"rss_kib": 4912,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.98,
+"rss_kib": 4976,
+"consistent": true
+},
+"same_output": true,
+"sha256": "5f0eb62672484a41602b7d1d2b702ca440ddf98fdb5c05047189c04e3d3b79de"
+},
+{
+"input": "r071.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.36,
+"rss_kib": 4812,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.31,
+"rss_kib": 4780,
+"consistent": true
+},
+"same_output": true,
+"sha256": "62178d41d3d85dd58a8c0118af97f3330bd5a9fc73b50158b684bbefa2fe40b5"
+},
+{
+"input": "r071.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.34,
+"rss_kib": 5008,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.4,
+"rss_kib": 5104,
+"consistent": true
+},
+"same_output": true,
+"sha256": "62178d41d3d85dd58a8c0118af97f3330bd5a9fc73b50158b684bbefa2fe40b5"
+},
+{
+"input": "r072.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.41,
+"rss_kib": 4996,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.42,
+"rss_kib": 4976,
+"consistent": true
+},
+"same_output": true,
+"sha256": "929ec005202e0b8ec2ad72bded0fdc53f06e2b4685551da9d10ace691a2ec9b5"
+},
+{
+"input": "r072.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.62,
+"rss_kib": 4940,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.61,
+"rss_kib": 5052,
+"consistent": true
+},
+"same_output": true,
+"sha256": "929ec005202e0b8ec2ad72bded0fdc53f06e2b4685551da9d10ace691a2ec9b5"
+},
+{
+"input": "r073.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.95,
+"rss_kib": 4988,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.02,
+"rss_kib": 5068,
+"consistent": true
+},
+"same_output": true,
+"sha256": "1aced612edcc7c82cc90830cceb26d437254956617ad6951f67d2d872220fa57"
+},
+{
+"input": "r073.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.43,
+"rss_kib": 5064,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.46,
+"rss_kib": 5104,
+"consistent": true
+},
+"same_output": true,
+"sha256": "1aced612edcc7c82cc90830cceb26d437254956617ad6951f67d2d872220fa57"
+},
+{
+"input": "r074.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.59,
+"rss_kib": 5012,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.52,
+"rss_kib": 5064,
+"consistent": true
+},
+"same_output": true,
+"sha256": "7bcbff7889d57d449767a2b73dc0fdf633cdc14a5d93c8caeeb6914d0cc06efd"
+},
+{
+"input": "r074.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.62,
+"rss_kib": 5192,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.6,
+"rss_kib": 5288,
+"consistent": true
+},
+"same_output": true,
+"sha256": "7bcbff7889d57d449767a2b73dc0fdf633cdc14a5d93c8caeeb6914d0cc06efd"
+},
+{
+"input": "r075.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.12,
+"rss_kib": 5072,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.35,
+"rss_kib": 5140,
+"consistent": true
+},
+"same_output": true,
+"sha256": "f04446d4b3129b18a8e82fef6f963c6fe56529092d5f69c0927d80cbbfacc8e3"
+},
+{
+"input": "r075.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 6.76,
+"rss_kib": 5084,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 6.6,
+"rss_kib": 5128,
+"consistent": true
+},
+"same_output": true,
+"sha256": "f04446d4b3129b18a8e82fef6f963c6fe56529092d5f69c0927d80cbbfacc8e3"
+},
+{
+"input": "r076.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.23,
+"rss_kib": 4852,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.38,
+"rss_kib": 4868,
+"consistent": true
+},
+"same_output": true,
+"sha256": "31388f5d57f6f9675e66a00786c84af5fd96ca6b9b45e1f3b5033e99fb379e66"
+},
+{
+"input": "r076.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 6.04,
+"rss_kib": 5128,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 6.04,
+"rss_kib": 5036,
+"consistent": true
+},
+"same_output": true,
+"sha256": "31388f5d57f6f9675e66a00786c84af5fd96ca6b9b45e1f3b5033e99fb379e66"
+},
+{
+"input": "r077.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 2.92,
+"rss_kib": 4936,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.87,
+"rss_kib": 4864,
+"consistent": true
+},
+"same_output": true,
+"sha256": "1beddc6fe79436661834e79ae165e8a76f70a8b4c73c61ba3b41d0dfbd78a022"
+},
+{
+"input": "r077.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 2.86,
+"rss_kib": 4828,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.88,
+"rss_kib": 4812,
+"consistent": true
+},
+"same_output": true,
+"sha256": "1beddc6fe79436661834e79ae165e8a76f70a8b4c73c61ba3b41d0dfbd78a022"
+},
+{
+"input": "r078.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.49,
+"rss_kib": 4980,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.4,
+"rss_kib": 4996,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4487c84b5b7d45d47eb7d468719fa899ebbe7cc1f01e9750c9d2e4e28cf842d9"
+},
+{
+"input": "r078.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.49,
+"rss_kib": 4972,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.56,
+"rss_kib": 4976,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4487c84b5b7d45d47eb7d468719fa899ebbe7cc1f01e9750c9d2e4e28cf842d9"
+},
+{
+"input": "r079.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.58,
+"rss_kib": 4816,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.57,
+"rss_kib": 4900,
+"consistent": true
+},
+"same_output": true,
+"sha256": "17e2715f6e1a62280546866e116a41f5b734500f5da6079b33b3e0ff8ef80694"
+},
+{
+"input": "r079.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.8,
+"rss_kib": 5064,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.87,
+"rss_kib": 5036,
+"consistent": true
+},
+"same_output": true,
+"sha256": "17e2715f6e1a62280546866e116a41f5b734500f5da6079b33b3e0ff8ef80694"
+},
+{
+"input": "r080.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.22,
+"rss_kib": 5004,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.11,
+"rss_kib": 5104,
+"consistent": true
+},
+"same_output": true,
+"sha256": "ca7214bdb52d49cb21541e2d90159d42a78c105eb057db80509f05dc26dd30ed"
+},
+{
+"input": "r080.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.47,
+"rss_kib": 5060,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.53,
+"rss_kib": 5140,
+"consistent": true
+},
+"same_output": true,
+"sha256": "ca7214bdb52d49cb21541e2d90159d42a78c105eb057db80509f05dc26dd30ed"
+},
+{
+"input": "r081.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.37,
+"rss_kib": 5092,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.46,
+"rss_kib": 5192,
+"consistent": true
+},
+"same_output": true,
+"sha256": "e11d119f0b310df70457c51578ae71a77a6f871710937a776ff71099f9ce49ec"
+},
+{
+"input": "r081.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.83,
+"rss_kib": 5076,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.76,
+"rss_kib": 5132,
+"consistent": true
+},
+"same_output": true,
+"sha256": "e11d119f0b310df70457c51578ae71a77a6f871710937a776ff71099f9ce49ec"
+},
+{
+"input": "r082.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.96,
+"rss_kib": 4996,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.69,
+"rss_kib": 5132,
+"consistent": true
+},
+"same_output": true,
+"sha256": "da51abcd14cd40a38da3ae272a07750242985d32b3f5281d8d84ae3979a9cd6a"
+},
+{
+"input": "r082.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.78,
+"rss_kib": 5080,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.89,
+"rss_kib": 5092,
+"consistent": true
+},
+"same_output": true,
+"sha256": "da51abcd14cd40a38da3ae272a07750242985d32b3f5281d8d84ae3979a9cd6a"
+},
+{
+"input": "r083.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.84,
+"rss_kib": 5132,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.6,
+"rss_kib": 5196,
+"consistent": true
+},
+"same_output": true,
+"sha256": "fd2eb1a58fb4a6667dc44e02907fb245ec7e23355f80bb3d7f2fd03c77292a7e"
+},
+{
+"input": "r083.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 6.15,
+"rss_kib": 5120,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 6.38,
+"rss_kib": 5192,
+"consistent": true
+},
+"same_output": true,
+"sha256": "fd2eb1a58fb4a6667dc44e02907fb245ec7e23355f80bb3d7f2fd03c77292a7e"
+},
+{
+"input": "r084.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.01,
+"rss_kib": 4756,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.41,
+"rss_kib": 4812,
+"consistent": true
+},
+"same_output": true,
+"sha256": "b144db472801a45b651af62d1e0568ea3da8ed92143791db668f36ec64a41d8a"
+},
+{
+"input": "r084.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 2.99,
+"rss_kib": 4948,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.03,
+"rss_kib": 4904,
+"consistent": true
+},
+"same_output": true,
+"sha256": "b144db472801a45b651af62d1e0568ea3da8ed92143791db668f36ec64a41d8a"
+},
+{
+"input": "r085.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.09,
+"rss_kib": 4756,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.17,
+"rss_kib": 4692,
+"consistent": true
+},
+"same_output": true,
+"sha256": "7992d51dfe7190963949a2e8d6c500c5dc3362807d74c471c101a8522f28f26c"
+},
+{
+"input": "r085.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.2,
+"rss_kib": 4844,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.21,
+"rss_kib": 4624,
+"consistent": true
+},
+"same_output": true,
+"sha256": "7992d51dfe7190963949a2e8d6c500c5dc3362807d74c471c101a8522f28f26c"
+},
+{
+"input": "r086.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.56,
+"rss_kib": 4856,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.56,
+"rss_kib": 4824,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4e5e3e8c7417f9f2eb1a080034cb8c850b97841d3df4d80eea4e9ee52528cdb3"
+},
+{
+"input": "r086.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.69,
+"rss_kib": 4868,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.58,
+"rss_kib": 4860,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4e5e3e8c7417f9f2eb1a080034cb8c850b97841d3df4d80eea4e9ee52528cdb3"
+},
+{
+"input": "r087.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.97,
+"rss_kib": 4756,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.18,
+"rss_kib": 4928,
+"consistent": true
+},
+"same_output": true,
+"sha256": "3859466e287617019d31f26a64202af736209be89cc0bbc02712c3639db936f9"
+},
+{
+"input": "r087.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.28,
+"rss_kib": 5008,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.62,
+"rss_kib": 5076,
+"consistent": true
+},
+"same_output": true,
+"sha256": "3859466e287617019d31f26a64202af736209be89cc0bbc02712c3639db936f9"
+},
+{
+"input": "r088.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.26,
+"rss_kib": 4836,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.02,
+"rss_kib": 4876,
+"consistent": true
+},
+"same_output": true,
+"sha256": "fc8fbc8647e41c735220823a9f8c6d2a1e7a8577e2df8ae1d30fc62a5f8b08b3"
+},
+{
+"input": "r088.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.5,
+"rss_kib": 5068,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.58,
+"rss_kib": 5124,
+"consistent": true
+},
+"same_output": true,
+"sha256": "fc8fbc8647e41c735220823a9f8c6d2a1e7a8577e2df8ae1d30fc62a5f8b08b3"
+},
+{
+"input": "r089.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 6.15,
+"rss_kib": 4964,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 6.08,
+"rss_kib": 4952,
+"consistent": true
+},
+"same_output": true,
+"sha256": "1873d6ebcfb9ab8ac79ef2587ac5627dd48ebdcbf66c307a47ad4c60902af091"
+},
+{
+"input": "r089.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.02,
+"rss_kib": 4952,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.14,
+"rss_kib": 5000,
+"consistent": true
+},
+"same_output": true,
+"sha256": "1873d6ebcfb9ab8ac79ef2587ac5627dd48ebdcbf66c307a47ad4c60902af091"
+},
+{
+"input": "r090.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.46,
+"rss_kib": 4920,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.73,
+"rss_kib": 5020,
+"consistent": true
+},
+"same_output": true,
+"sha256": "b757b2d6853510fb904964776a2e4caca397c396298c9cc0ff8d63febd58ed8e"
+},
+{
+"input": "r090.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.63,
+"rss_kib": 5024,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.59,
+"rss_kib": 5040,
+"consistent": true
+},
+"same_output": true,
+"sha256": "b757b2d6853510fb904964776a2e4caca397c396298c9cc0ff8d63febd58ed8e"
+},
+{
+"input": "r091.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 2.84,
+"rss_kib": 4552,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.96,
+"rss_kib": 4556,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4c40e34bd6cc126793b16e2496470b796bc78a6a93668460fe9957b481c701e8"
+},
+{
+"input": "r091.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.01,
+"rss_kib": 5032,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.12,
+"rss_kib": 5012,
+"consistent": true
+},
+"same_output": true,
+"sha256": "4c40e34bd6cc126793b16e2496470b796bc78a6a93668460fe9957b481c701e8"
+},
+{
+"input": "r092.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.37,
+"rss_kib": 4964,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.57,
+"rss_kib": 4932,
+"consistent": true
+},
+"same_output": true,
+"sha256": "db7774a5123c17eb83b5b47f2f961cd4a53ccb40c6990b9da581e3a360b8bbf8"
+},
+{
+"input": "r092.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 3.61,
+"rss_kib": 5056,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.36,
+"rss_kib": 5012,
+"consistent": true
+},
+"same_output": true,
+"sha256": "db7774a5123c17eb83b5b47f2f961cd4a53ccb40c6990b9da581e3a360b8bbf8"
+},
+{
+"input": "r093.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.39,
+"rss_kib": 4912,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.03,
+"rss_kib": 4892,
+"consistent": true
+},
+"same_output": true,
+"sha256": "e71a8f788aef256063e39ff570aab4a070ceca7bf56e72fabc0b014fb9c9796a"
+},
+{
+"input": "r093.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.3,
+"rss_kib": 5052,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.47,
+"rss_kib": 5024,
+"consistent": true
+},
+"same_output": true,
+"sha256": "e71a8f788aef256063e39ff570aab4a070ceca7bf56e72fabc0b014fb9c9796a"
+},
+{
+"input": "r094.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.77,
+"rss_kib": 4964,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.39,
+"rss_kib": 5060,
+"consistent": true
+},
+"same_output": true,
+"sha256": "86b3ca8fa44a51f81e61c7e62d778f3d4a783ef7897d5590baf03c0ec78c4e2c"
+},
+{
+"input": "r094.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.24,
+"rss_kib": 5012,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.39,
+"rss_kib": 5052,
+"consistent": true
+},
+"same_output": true,
+"sha256": "86b3ca8fa44a51f81e61c7e62d778f3d4a783ef7897d5590baf03c0ec78c4e2c"
+},
+{
+"input": "r095.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.64,
+"rss_kib": 5060,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.03,
+"rss_kib": 5120,
+"consistent": true
+},
+"same_output": true,
+"sha256": "13a2c6b3e5f39e49a65564d1ceb81c960cbaed88ae14f82edbf432a33a9e2346"
+},
+{
+"input": "r095.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 6.45,
+"rss_kib": 5072,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 6.74,
+"rss_kib": 5204,
+"consistent": true
+},
+"same_output": true,
+"sha256": "13a2c6b3e5f39e49a65564d1ceb81c960cbaed88ae14f82edbf432a33a9e2346"
+},
+{
+"input": "r096.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 4.74,
+"rss_kib": 4880,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.45,
+"rss_kib": 5004,
+"consistent": true
+},
+"same_output": true,
+"sha256": "d73f66b97b3a5691bde0d8ae7c3606a4eeff10764752949d5398d3d6531add3b"
+},
+{
+"input": "r096.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.56,
+"rss_kib": 5028,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.66,
+"rss_kib": 5056,
+"consistent": true
+},
+"same_output": true,
+"sha256": "d73f66b97b3a5691bde0d8ae7c3606a4eeff10764752949d5398d3d6531add3b"
+},
+{
+"input": "r097.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 5.43,
+"rss_kib": 5056,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.03,
+"rss_kib": 5108,
+"consistent": true
+},
+"same_output": true,
+"sha256": "db25d9b7c4085437d0f8de05ba5683a9ba8474a2b445a0585e42c68603bdbd0f"
+},
+{
+"input": "r097.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 5.09,
+"rss_kib": 4904,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 5.49,
+"rss_kib": 4956,
+"consistent": true
+},
+"same_output": true,
+"sha256": "db25d9b7c4085437d0f8de05ba5683a9ba8474a2b445a0585e42c68603bdbd0f"
+},
+{
+"input": "r098.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 2.93,
+"rss_kib": 4892,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.04,
+"rss_kib": 4936,
+"consistent": true
+},
+"same_output": true,
+"sha256": "7b8a98fae7af93ae050f52f31ad81d3142bd23f25344ec02a290e21bde4ede03"
+},
+{
+"input": "r098.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 2.98,
+"rss_kib": 5040,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 2.96,
+"rss_kib": 5008,
+"consistent": true
+},
+"same_output": true,
+"sha256": "7b8a98fae7af93ae050f52f31ad81d3142bd23f25344ec02a290e21bde4ede03"
+},
+{
+"input": "r099.musicxml",
+"args": "",
+"before": {
+"status": 0,
+"ms": 3.26,
+"rss_kib": 4848,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 3.67,
+"rss_kib": 4776,
+"consistent": true
+},
+"same_output": true,
+"sha256": "7056789f51b75beb24ebe9180ba0dc60ad2dede11f414edf7d7bea011d0b8371"
+},
+{
+"input": "r099.musicxml",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 4.1,
+"rss_kib": 4964,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 4.02,
+"rss_kib": 4940,
+"consistent": true
+},
+"same_output": true,
+"sha256": "7056789f51b75beb24ebe9180ba0dc60ad2dede11f414edf7d7bea011d0b8371"
+},
+{
+"input": "score.mxl",
+"args": "",
+"before": {
+"status": 0,
+"ms": 28.41,
+"rss_kib": 6736,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 27.33,
+"rss_kib": 6968,
+"consistent": true
+},
+"same_output": true
+},
+{
+"input": "score.mxl",
+"args": "--adaptive-beam",
+"before": {
+"status": 0,
+"ms": 24.85,
+"rss_kib": 6892,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 28.31,
+"rss_kib": 6908,
+"consistent": true
+},
+"same_output": true
+},
+{
+"input": "score.mxl",
+"args": "--cross-weight 0",
+"before": {
+"status": 0,
+"ms": 23.53,
+"rss_kib": 6652,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 24.77,
+"rss_kib": 6884,
+"consistent": true
+},
+"same_output": true
+},
+{
+"input": "score.mxl",
+"args": "--beam 64",
+"before": {
+"status": 0,
+"ms": 68.27,
+"rss_kib": 7428,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 65.79,
+"rss_kib": 7436,
+"consistent": true
+},
+"same_output": true
+},
+{
+"input": "midi.mid",
+"args": "--repair-midi",
+"before": {
+"status": 1,
+"ms": 11.16,
+"rss_kib": 4856,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 30.15,
+"rss_kib": 6092,
+"consistent": true
+},
+"same_output": false
+},
+{
+"input": "midi.mid",
+"args": "--repair-midi --adaptive-beam",
+"before": {
+"status": 0,
+"ms": 41.04,
+"rss_kib": 6068,
+"consistent": true
+},
+"after": {
+"status": 0,
+"ms": 35.18,
+"rss_kib": 6256,
+"consistent": true
+},
+"same_output": true
+},
+{
+"input": "midi.mid",
+"args": "--repair-midi --cross-weight 0",
+"before": {
+"status": 1,
+"ms": 11.49,
+"rss_kib": 5108,
+"consistent": true
+},
+"after": {
+"status": 1,
+"ms": 24.83,
+"rss_kib": 5192,
+"consistent": true
+},
+"same_output": false
+}
+]
+}
