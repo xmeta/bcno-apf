@@ -2142,6 +2142,64 @@ pub(crate) fn inverted_pairs(notes: &[Note], path: &[(usize, usize)]) -> Option<
     }
     Some(count)
 }
+/// Pairs of notes sounding together in different hands whose keys are in order
+/// (left below right) but whose hands still overlap even at their most
+/// compressed: the right thumb is at least `thumb_min_distance` below its finger,
+/// the left thumb at least that far above its finger, and the two thumbs cross by
+/// a semitone or more (#313). Each pair as the onsets of its earlier and later
+/// attack. Sounding together is half-open, as in `inverted_pairs`; a diagnostic,
+/// not a cost.
+pub(crate) fn finger_overlaps(notes: &[Note], path: &[(usize, usize)]) -> Option<Vec<(i32, i32)>> {
+    inverted_pairs(notes, path)?;
+    let mut order: Vec<usize> = (0..notes.len()).collect();
+    order.sort_by_key(|&i| (notes[i].on, i));
+    let mut active: Vec<usize> = vec![];
+    let mut found = vec![];
+    for i in order {
+        let n = notes[i];
+        active.retain(|&j| notes[j].off > n.on);
+        for &j in &active {
+            let (right, left) = match (path[i].0, path[j].0) {
+                (0, 1) => (i, j),
+                (1, 0) => (j, i),
+                _ => continue,
+            };
+            let (r, l) = (notes[right], notes[left]);
+            if l.p > r.p {
+                continue; // counted by `inverted_pairs`
+            }
+            let right_thumb = r.p - super::thumb_min_distance(path[right].1);
+            let left_thumb = l.p + super::thumb_min_distance(path[left].1);
+            if left_thumb > right_thumb {
+                found.push((notes[j].on, n.on));
+            }
+        }
+        active.push(i);
+    }
+    Some(found)
+}
+#[test]
+fn finger_overlaps_contract() {
+    let note = |p, on, off| Note { p, on, off };
+    // A4 and G#4 together: index fingers of both hands collide, thumbs do not.
+    let notes = [note(69, 0, 4), note(68, 2, 6)];
+    assert_eq!(
+        finger_overlaps(&notes, &[(0, 1), (1, 1)]),
+        Some(vec![(0, 2)])
+    );
+    assert_eq!(finger_overlaps(&notes, &[(0, 0), (1, 1)]), Some(vec![]));
+    assert_eq!(finger_overlaps(&notes, &[(0, 1), (1, 0)]), Some(vec![]));
+    // Same hand, or not sounding together (half-open), is no pair.
+    assert_eq!(finger_overlaps(&notes, &[(0, 1), (0, 2)]), Some(vec![]));
+    let apart = [note(69, 0, 2), note(68, 2, 6)];
+    assert_eq!(finger_overlaps(&apart, &[(0, 1), (1, 1)]), Some(vec![]));
+    // A whole tone apart leaves room for both compressed hands.
+    let tone = [note(70, 0, 4), note(68, 0, 4)];
+    assert_eq!(finger_overlaps(&tone, &[(0, 1), (1, 1)]), Some(vec![]));
+    // Inverted keys are `inverted_pairs`, not overlaps.
+    assert_eq!(finger_overlaps(&notes, &[(1, 1), (0, 1)]), Some(vec![]));
+    assert_eq!(finger_overlaps(&notes, &[(0, 1)]), None);
+}
 #[test]
 fn inverted_pairs_contract() {
     let notes = [
