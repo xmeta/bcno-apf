@@ -690,6 +690,42 @@ struct Played<'a, 'b> {
     start: bool,
 }
 
+/// Where a note is, for error messages: `小節 3 の E4`, or the measure alone
+/// when the note has no spelling.
+fn note_place(note: Node) -> String {
+    let measure = note
+        .ancestors()
+        .find(|m| m.has_tag_name("measure"))
+        .map_or_else(|| "?".to_string(), measure_label);
+    match spelled(note) {
+        Some(name) => format!("小節 {measure} の {name}"),
+        None => format!("小節 {measure}"),
+    }
+}
+
+/// Why a tie stop at `on` with `fixed` cannot continue `before`, if it cannot:
+/// a gap or an overlap in time, or two different printed fingers.
+fn tie_mismatch(before: &Event, on: i32, fixed: Option<usize>) -> Option<String> {
+    let end = before.note.off;
+    if end < on {
+        Some(
+            "前の音が終わってから、タイの終わりの音が始まります。1パートの楽譜なら、--auto-hands --repair-score で2つの音として読めます"
+                .into(),
+        )
+    } else if end > on {
+        Some("前の音が鳴っている間に、タイの終わりの音が始まります".into())
+    } else {
+        match (before.fixed, fixed) {
+            (Some(a), Some(b)) if a != b => Some(format!(
+                "タイでつながる音に、違う指番号 {} と {} が書かれています",
+                a + 1,
+                b + 1
+            )),
+            _ => None,
+        }
+    }
+}
+
 /// Joins tied notes into one event per attack. Notes are taken in time
 /// order, the tie ends at each time before the attacks, so a tie may go on in
 /// a voice that the score writes later. The events keep the score order of
@@ -735,7 +771,9 @@ fn join_ties<'a, 'b>(
         }
         let mut continuation = None;
         if stop {
-            let open = ties.get_mut(&(hand, p)).ok_or("タイの開始音がありません")?;
+            let open = ties
+                .get_mut(&(hand, p))
+                .ok_or_else(|| format!("{}: タイの開始音がありません", note_place(n)))?;
             let at = tie_start_for(open, events, on, voice.as_deref());
             let (id, source, _) = open.remove(at);
             if open.is_empty() {
@@ -752,9 +790,11 @@ fn join_ties<'a, 'b>(
                         report.remove.push(mark.range());
                     }
                 }
-            } else if e.note.off != on || (fixed.is_some() && e.fixed.is_some() && fixed != e.fixed)
-            {
-                return Err("タイの時刻または指番号が一致しません".into());
+            } else if let Some(why) = tie_mismatch(e, on, fixed) {
+                return Err(format!(
+                    "{}: タイの時刻または指番号が一致しません（{why}）",
+                    note_place(n)
+                ));
             } else {
                 continuation = Some(id);
             }
@@ -786,7 +826,10 @@ fn join_ties<'a, 'b>(
                 // as an untied note.
                 let (old, source, _) = open[at];
                 if events[old].1.note.off > on {
-                    return Err("タイが重複しています".into());
+                    return Err(format!(
+                        "{}: タイが重複しています（同じ声部のタイの音が鳴っている間に、もう一度タイを始めています）",
+                        note_place(n)
+                    ));
                 }
                 open.remove(at);
                 events[old].1.unended_tie = Some(source);
@@ -3136,7 +3179,7 @@ mod tests {
             simple(&(grace("C", "<tie type=\"start\"/>") + &note("C", "<tie type=\"stop\"/>")));
         assert_eq!(
             annotate(&xml, false, None).unwrap_err(),
-            "タイの開始音がありません"
+            "小節 1 の C4: タイの開始音がありません"
         );
     }
     #[test]
