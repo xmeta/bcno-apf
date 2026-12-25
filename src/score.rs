@@ -416,7 +416,11 @@ pub fn run() -> Result<()> {
                 cross_weight.unwrap_or(DEFAULT_CROSS_WEIGHT),
                 adaptive,
             )?;
-            return mxl::write(&args[1], &output);
+            mxl::write(&args[1], &output)?;
+            if let Some(notice) = grace_notice(&input) {
+                eprintln!("{notice}");
+            }
+            return Ok(());
         }
         let output = joint_output(
             &input,
@@ -428,7 +432,12 @@ pub fn run() -> Result<()> {
             adaptive,
         )?;
         let mut file = fs::File::create_new(&args[1]).map_err(|e| e.to_string())?;
-        return file.write_all(output.as_bytes()).map_err(|e| e.to_string());
+        file.write_all(output.as_bytes())
+            .map_err(|e| e.to_string())?;
+        if let Some(notice) = grace_notice(&input) {
+            eprintln!("{notice}");
+        }
+        return Ok(());
     }
     if midi::is_midi(&args[0]) {
         return midi::run(&args[0], &args[1], left, width, model, report_file);
@@ -446,6 +455,9 @@ pub fn run() -> Result<()> {
     }
     if let Some(diagnostic) = report.learned_repair {
         eprintln!("{}", diagnostic.line());
+    }
+    if let Some(notice) = grace_notice(&input) {
+        eprintln!("{notice}");
     }
     println!("指番号を{count}個追加しました → {}", args[1]);
     Ok(())
@@ -576,8 +588,9 @@ fn read_part<'a, 'b>(
                 "forward" | "note" => {}
                 _ => continue,
             }
+            // Grace notes take no time and get no fingering; see `graces`.
             if child(n, "grace").is_some() {
-                return Err("装飾音には未対応です".into());
+                continue;
             }
             let chord = child(n, "chord").is_some();
             let on = if chord {
@@ -1922,6 +1935,41 @@ fn measure_label(measure: Node) -> String {
     }
 }
 
+/// Grace notes of the score, which are left without fingering: how many, and the
+/// measures they are in, in score order.
+fn graces(doc: &Document) -> (usize, Vec<String>) {
+    let mut count = 0;
+    let mut measures: Vec<String> = vec![];
+    for measure in doc.descendants().filter(|m| m.has_tag_name("measure")) {
+        let here = measure
+            .children()
+            .filter(|n| n.has_tag_name("note") && child(*n, "grace").is_some())
+            .count();
+        if here > 0 {
+            count += here;
+            let label = measure_label(measure);
+            if !measures.contains(&label) {
+                measures.push(label);
+            }
+        }
+    }
+    (count, measures)
+}
+
+/// The note printed after a run on a score with grace notes.
+fn grace_notice(input: &str) -> Option<String> {
+    const SHOWN: usize = 8;
+    let doc = parse_xml(input).ok()?;
+    let (count, measures) = graces(&doc);
+    (count > 0).then(|| {
+        let mut list = measures[..measures.len().min(SHOWN)].join(", ");
+        if measures.len() > SHOWN {
+            list.push_str(&format!(" ほか{}小節", measures.len() - SHOWN));
+        }
+        format!("注意: 装飾音{count}個には指番号を付けていません（小節 {list}）")
+    })
+}
+
 /// Measure and notes (low to high) of the attack at `tick`, for error messages.
 fn place(events: &[Event<'_, '_>], tick: i32) -> Option<String> {
     place_in(&[events], tick)
@@ -2838,6 +2886,55 @@ mod tests {
         format!("<note><pitch><step>{step}</step><octave>4</octave></pitch><duration>1</duration>{extra}</note>")
     }
     #[test]
+    fn grace_notes_are_skipped_and_reported() {
+        let grace = |step: &str, chord: &str| {
+            format!(
+                "<note><grace/>{chord}<pitch><step>{step}</step><octave>4</octave></pitch></note>"
+            )
+        };
+        let xml =
+            simple(&(grace("D", "") + &grace("F", "<chord/>") + &note("C", "") + &note("E", "")));
+        let (out, count) = annotate(&xml, false, None).unwrap();
+        // Only the two notes with a duration get a fingering; the graces stay as written.
+        assert_eq!(count, 2);
+        assert_eq!(marks(&out).len(), 2);
+        let doc = parse_xml(&out).unwrap();
+        let graces_out: Vec<_> = doc
+            .descendants()
+            .filter(|n| n.has_tag_name("note") && child(*n, "grace").is_some())
+            .collect();
+        assert_eq!(graces_out.len(), 2);
+        assert!(graces_out
+            .iter()
+            .all(|n| !n.descendants().any(|d| d.has_tag_name("fingering"))));
+        // The notes keep their times: graces take none.
+        let hands = extract(&doc, false, &mut bem::Clock::default(), None).unwrap();
+        let ons: Vec<_> = hands[0].iter().map(|e| (e.note.p, e.note.on)).collect();
+        assert_eq!(ons, [(60, 0), (64, 1)]);
+        assert_eq!(graces(&doc), (2, vec!["1".to_string()]));
+        assert_eq!(
+            grace_notice(&xml).as_deref(),
+            Some("注意: 装飾音2個には指番号を付けていません（小節 1）")
+        );
+        assert_eq!(grace_notice(&simple(&note("C", ""))), None);
+    }
+    #[test]
+    fn grace_notice_names_at_most_eight_measures() {
+        let bar = |n: usize| {
+            format!(
+                r#"<measure number="{n}"><note><grace/><pitch><step>D</step><octave>4</octave></pitch></note><note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note></measure>"#
+            )
+        };
+        let xml = format!(
+            "<score-partwise><part>{}</part></score-partwise>",
+            (1..=10).map(bar).collect::<String>()
+        );
+        assert_eq!(
+            grace_notice(&xml).as_deref(),
+            Some("注意: 装飾音10個には指番号を付けていません（小節 1, 2, 3, 4, 5, 6, 7, 8 ほか2小節）")
+        );
+    }
+    #[test]
     fn explicit_pitch_split() {
         let xml = simple(
             &(note("C", "").replace("<octave>4", "<octave>1")
@@ -3308,6 +3405,10 @@ fn joint_output(
             repairs.rolls
         ));
         eprintln!("score repairs: {counts}");
+    }
+    let (grace_count, _) = graces(&doc);
+    if grace_count > 0 {
+        fields.push_str(&format!(r#","grace_notes_skipped":{grace_count}"#));
     }
     if xml_output {
         let mut edits = vec![];
@@ -4399,6 +4500,25 @@ fn hand_pin_parses_only_the_pin_mark() {
     assert!(hand_pin(parse_xml(&bad).unwrap().root_element()).is_err());
     let two = format!("<note><notations><technical><other-technical>{HAND_PIN}left</other-technical><other-technical>{HAND_PIN}right</other-technical></technical></notations></note>");
     assert!(hand_pin(parse_xml(&two).unwrap().root_element()).is_err());
+}
+
+#[test]
+fn auto_hands_skips_grace_notes_and_counts_them() {
+    let grace = "<note><grace/><pitch><step>D</step><octave>4</octave></pitch><voice>1</voice><staff>1</staff></note>";
+    let plain = one_measure(
+        &[
+            pinned_note("C", 4, false, None),
+            pinned_note("E", 4, false, None),
+        ]
+        .concat(),
+    );
+    let graced = plain.replacen("<note>", &format!("{grace}<note>"), 1);
+    let without = joint_json(&plain, Model::default(), 16, false).unwrap();
+    let with = joint_json(&graced, Model::default(), 16, false).unwrap();
+    assert!(!without.contains("grace_notes_skipped"));
+    assert!(with.contains(r#""grace_notes_skipped":1"#), "{with}");
+    // The same hands and fingers for the notes with a duration.
+    assert_eq!(joint_hands(&with), joint_hands(&without));
 }
 
 #[test]
