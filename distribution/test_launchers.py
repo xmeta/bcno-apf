@@ -25,7 +25,10 @@ class Launchers(unittest.TestCase):
             cmd=['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(base/'finger.ps1')]
             result=subprocess.run(cmd+['input space','output space'],cwd=tmp,capture_output=True,text=True)
             self.assertEqual(result.returncode,17)
-            self.assertEqual(result.stdout.splitlines(),['input space','output space','--history-model',str(base/'models/event.packed')])
+            args=result.stdout.splitlines()
+            self.assertEqual(len(args),4)
+            self.assertEqual(args[:3],['input space','output space','--history-model'])
+            self.assertTrue(os.path.samefile(args[3],base/'models/event.packed'))
             result=subprocess.run(cmd+['input','output','--history-model','other'],cwd=tmp,capture_output=True)
             self.assertNotEqual(result.returncode,17)
             self.assertIn(b'Use bcno-apf.exe directly',result.stderr)
