@@ -9,6 +9,8 @@ import numpy as np
 from scipy.linalg import cho_factor, cho_solve, solve_triangular
 from scipy.optimize import least_squares
 
+from model import set_finger_inertia
+
 THIGH = 0.065      # radius of the upper thigh on the bench (0.08 in MyoSim, below the pelvis shape)
 SINK = 0.001       # how far the planned posture presses into bench and floor
 SUPPORT = 400.0    # N along one edge of a friction cone that costs as much as a fully active muscle
@@ -92,7 +94,7 @@ class SeatedBody:
     def __init__(self, bench=0.46, edge=-0.02, timestep=0.001, as_shipped=False):
         """bench: height of the seat. edge: y of its front edge; the hips are near y = 0.06.
 
-        as_shipped keeps MyoSim's segment masses and its overstretched abdominal muscles.
+        as_shipped keeps MyoSim's segment masses, sluggish fingers and its overstretched abdominal muscles.
         """
         import myo_sim
 
@@ -117,6 +119,9 @@ class SeatedBody:
         self.names = [m.joint(m.dof_jntid[i]).name for i in self.free]
         self.mass = float(m.body_subtreemass[0])
         if not as_shipped:
+            # Published fingers. Below they grow by 3%, with the whole hand, to fit this body's mass.
+            for side in SIDES:
+                set_finger_inertia(m, side)
             now = self.segments()
             for body in range(1, m.nbody):
                 name = self.segment(body)
@@ -372,10 +377,18 @@ class Holder:
     in the simulation they come from contact.
     """
 
-    def __init__(self, body, q, interval=0.005, stiffness=100.0, damping=20.0, effort=1e-3, friction=0.4):
+    # How many times heavier the end joints of the fingers count than they are. No muscle moves them alone,
+    # and being light they would otherwise count most, so that the rest of the finger is bent to serve them.
+    END = 30.0
+
+    def __init__(self, body, q, interval=0.005, stiffness=100.0, damping=20.0, effort=0.3, friction=0.4,
+                 ahead=5):
+        """ahead: number of intervals in which the muscles may reach what is wanted. More is calmer."""
+        self.ahead = ahead
         self.steps = whole(interval, body.model.opt.timestep, "interval")
         self.body, self.q, self.interval = body, q.copy(), interval
         self.kp, self.kd, self.effort, self.friction = stiffness, damping, effort, friction
+        self.ends = np.flatnonzero([n.startswith("md") for n in body.names])
         self.scratch = mujoco.MjData(body.model)
         self.start, self.unmet = None, 0.0      # unmet: largest torque (N m) not supplied
         self.scratch.qpos[:] = q
@@ -393,15 +406,20 @@ class Holder:
         G = b.tangent(data.qpos)
         off, full = np.zeros(m.nv), np.zeros(m.nv)
         mujoco.mj_differentiatePos(m, off, 1.0, data.qpos, target)
-        wanted = acceleration + self.kp * off[b.free] + self.kd * (speed - data.qvel[b.free])
+        feedback = self.kp * off[b.free] + self.kd * (speed - data.qvel[b.free])
+        wanted = acceleration + feedback
         mujoco.mj_mulM(m, data, full, G @ wanted + b.drift(data.qpos, data.qvel))
-        need = G.T @ (full + data.qfrc_bias - data.qfrc_passive - R.T @ slack - push)
+        need = G.T @ (full + data.qfrc_bias - data.qfrc_passive - R.T @ slack - push) + self.carried(data, G, feedback)
         columns, _ = b.support_columns(data, self.friction)
         A = G.T @ np.column_stack([R.T * gain, columns * SUPPORT])
         M = np.zeros((m.nv, m.nv))
         mujoco.mj_fullM(m, data, M)
         self.mass = G.T @ M @ G
         return A, need, 1 / np.sqrt(np.diag(self.mass))
+
+    def carried(self, data, G, feedback):
+        """Forces on the free coordinates that move what the body carries along by `feedback`. None here."""
+        return 0.0
 
     def points(self, data):
         """Rows d(motion)/d(free speeds), in m or weighted m, that must be right first. None here."""
@@ -416,20 +434,22 @@ class Holder:
         m, d, s = self.body.model, self.body.data, self.scratch
         s.qpos[:], s.qvel[:], s.ctrl[:] = d.qpos, d.qvel, 0
         A, need, _ = self.equations(s, self.q if target is None else target, speed, acceleration, push)
-        # Muscles rise and fall at a limited rate, so plan only with what the next interval can reach.
+        # Muscles rise and fall at a limited rate, so plan only with what they can reach soon.
         act, slow, prm = d.act, 0.5 + 1.5 * np.clip(d.act, 0, 1), m.actuator_dynprm
-        rise = np.minimum(1, self.interval / (prm[:, 0] * slow))
-        fall = np.minimum(1, self.interval * slow / prm[:, 1])
+        rise = np.minimum(1, self.ahead * self.interval / (prm[:, 0] * slow))
+        fall = np.minimum(1, self.ahead * self.interval * slow / prm[:, 1])
         top = self.body.bounds(A[:, m.nu:], SUPPORT)
         bottom = np.zeros_like(top)
         top[:m.nu], bottom[:m.nu] = act + (1 - act) * rise, act * (1 - fall)
         # What is missing counts by the acceleration it causes (Gauss: r' M^-1 r), and the
         # accelerations of the points in `points` count once more.
+        self.mass[self.ends, self.ends] *= self.END
         rows = solve_triangular(np.linalg.cholesky(self.mass), np.eye(len(need)), lower=True)
         points = self.points(s)
         if len(points):
             rows = np.vstack([rows, np.linalg.solve(self.mass, points.T).T])
-        x, self.start = share(rows @ A, rows @ need, self.effort, self.start, top, bottom)
+        # Light fingers make some rows large, and rounding leaves up to 1e-7 of the largest.
+        x, self.start = share(rows @ A, rows @ need, self.effort, self.start, top, bottom, tolerance=1e-6)
         self.unmet = max(self.unmet, float(np.abs(A @ x - need)[6:].max()))
         goal = x[:m.nu]
         return np.clip(act + (goal - act) / np.where(goal > act, rise, fall), 0, 1), goal

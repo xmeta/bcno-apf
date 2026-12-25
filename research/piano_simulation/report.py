@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from leap import START, played_well
+from leap import START, accepted, failures, played_well, strained
 from repetition import TRIES
 from validate import REFERENCE
 
@@ -153,25 +153,32 @@ def ablation_table(rows, names):
 
 
 def mark(row):
-    """How the controller's performance of a plan went."""
+    """Which notes the controller's performance of a plan had. ✓: both in tolerance. ~: the right keys, but late
+    or at another speed. ✗: other keys."""
     if (well := played_well(row)) is None:
         return ""
     if well:
-        return " ✓"
-    return " ~" if [o[0] for o in row["played"].get("onsets", [])] == [START, row["note"]] else " ✗"
+        return "✓"
+    return "~" if [o[0] for o in row["played"].get("onsets", [])] == [START, row["note"]] else "✗"
+
+
+BROKEN = {
+    "unmet_Nm": lambda v: f"lacks {v:.1f} N m", "overlap_m": lambda v: f"arm {1000 * v:.1f} mm into the body",
+    "over_rad": lambda v: f"joint {v:.2f} rad too far", "root_N": lambda v: f"balance off by {v:.1f} N",
+    "root_Nm": lambda v: f"balance off by {v:.1f} N m", "reached": lambda v: f"out of reach ({v:.0%})"}
+
+
+def broken(limits):
+    """Every limit that a plan or a performance breaks, with its unit."""
+    return ", ".join(BROKEN[k](v) for k, v in limits.items())
 
 
 def leap_cell(rows):
-    """Effort per seed; how far the hand gets where the key is out of reach.
-
-    ✓ played: both notes in tolerance. ~ the right keys, but late or at another speed. ✗ wrong keys."""
+    """Effort of the plan of each seed and every limit it breaks; how far the hand gets where the key is out of reach."""
     texts = []
     for r in rows:
-        found = r["result"]
-        if found["effort"] is None:
-            texts.append(f"out of reach ({found['reached']:.0%})")
-        else:
-            texts.append(f"{found['effort']:.2f}" + ("" if found["feasible"] else f" (lacks {found['unmet_Nm']:.1f} N m)") + mark(r))
+        effort, wrong = r["result"]["effort"], broken(failures(r["result"]))
+        texts.append(wrong if effort is None else f"{effort:.2f}" + (f" ({wrong})" if wrong else ""))
     return " / ".join(dict.fromkeys(texts))
 
 
@@ -183,6 +190,24 @@ def leap_table(rows):
         cells = [leap_cell([r for r in same if r["way"] == way]) for way in ("clamped", "held", "mobile")]
         print(f"| {note} | {abs(same[0]['distance_m']) * 100:.0f} | {seconds} | " + " | ".join(cells) + " |")
     print()
+
+
+def performance_table(rows):
+    """What happened when the controller played the plans, apart from whether the plans were possible."""
+    print("| To key | Time (s) | Trunk | Plan possible | Notes | Into the body (mm) | Beyond a joint limit (rad) | Accepted |")
+    print("| ---: | ---: | --- | --- | :---: | ---: | ---: | --- |")
+    yes = {True: "yes", False: "no"}
+    lines = []
+    for r in rows:
+        if played := r.get("played"):
+            strain = [f"{played[k] * scale:.{digits}f}" + (" !" if k in strained(played) else "")
+                      for k, scale, digits in (("overlap_m", 1000, 1), ("over_rad", 1, 2))] if "error" not in played else ["–", "–"]
+            lines.append(f"| {r['note']} | {r['seconds']} | {r['way']} | {yes[not failures(r['result'])]} | {mark(r)} | "
+                         + " | ".join(strain) + f" | {yes[accepted(r)]} |")
+    print("\n".join(dict.fromkeys(lines)) + "\n")
+    count = [r for r in rows if r.get("played")]
+    print(len(count), "played;", sum(not failures(r["result"]) for r in count), "possible plans;", sum(map(bool, map(played_well, count))),
+          "with the right notes;", sum(map(accepted, count)), "accepted\n")
 
 
 def choices(rows):
@@ -234,6 +259,7 @@ if __name__ == "__main__":
     if jumps:
         (REFERENCE / "leap.json").write_text(json.dumps(jumps, separators=(",", ":")) + "\n", encoding="utf-8")
         leap_table(jumps)
+        performance_table(jumps)
     picked = choices(load(folder / "choice.jsonl"))
     if picked:
         (REFERENCE / "choice.json").write_text(json.dumps(picked, separators=(",", ":")) + "\n", encoding="utf-8")

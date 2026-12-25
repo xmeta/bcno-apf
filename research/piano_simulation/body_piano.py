@@ -9,7 +9,7 @@ from body import SINK, Holder, SeatedBody, whole
 from control import Stroke, smooth
 from keyboard import KeyboardGeometry
 from keys import KeyMechanics, resolve
-from model import _joint_settings
+from model import POSTURE, _joint_settings
 from pedal import DamperPedal, Press
 
 HAND_JOINTS = ("mcp", "pm", "md", "cmc", "mp_", "ip_")
@@ -45,7 +45,8 @@ class BodyPiano(SeatedBody, KeyMechanics):
     """
 
     NEAR = 4
-    CLEAR = 0.025                                # m, idle fingertips above the playing ones
+    # m, idle fingertips above the playing ones. Further up, no muscles hold the light little finger still.
+    CLEAR = 0.008
     INTO_WHITE, INTO_BLACK = 0.030, 0.020        # m from a key's front edge to where a tip goes down
     INTO_WITH_THUMB = {1: 0.020, 2: 0.035, 3: 0.040, 4: 0.037, 5: 0.030}   # white keys, hand whose thumb plays
 
@@ -84,13 +85,17 @@ class BodyPiano(SeatedBody, KeyMechanics):
             self.pedal.add(spec, self.key_front)
         for i, note in enumerate(self.keys):
             self._add_key(spec, f"key{i}", self.key_x(note), self.key_front, self.key_height, note)
-        # The measured finger and wrist values of the single hand, on both sides.
+        # The finger and wrist values of the single hand, on both sides.
         for joint in spec.joints:
             name = plain(joint.name)
             if name.startswith(HAND_JOINTS) or name in WRIST_JOINTS:
                 damping, stiffness = _joint_settings(name + "_r", self.p)
                 joint.damping, joint.stiffness = [damping, 0, 0], [stiffness, 0, 0]
                 joint.solref_limit = [0.005, 1.0]
+                if name.startswith(HAND_JOINTS):
+                    # A relaxed hand is a little bent.
+                    rest = POSTURE[name + "_r"]
+                    joint.springref = np.degrees(rest) if spec.compiler.degree else rest
         for geom in spec.geoms:
             if geom.contype and re.match(r"5?(dist|midph)", geom.parent.name):
                 geom.friction = [self.p["tip_friction"], 0.005, 0.0001]
@@ -147,7 +152,9 @@ class BodyPiano(SeatedBody, KeyMechanics):
             if q is None:
                 raise ValueError("the right foot does not reach the pedal")
         self.start(q, self.balance(q)["activation"])
-        return Holder(self, q).settle()
+        holder = Holder(self, q, interval=0.002, effort=Performer.EFFORT)
+        holder.kp, holder.kd = self.gains()          # as while playing
+        return holder.settle()
 
     def first_places(self):
         """The first place of each playing finger."""
@@ -409,7 +416,8 @@ class BodyPiano(SeatedBody, KeyMechanics):
 # How far each joint gives way when a fingertip has to move. Everything else stays.
 # The arm hardly follows a stroke: it would carry the other fingers along, which then have to work
 # against it.
-FROM_THE_FINGER = {"mcp": 1.0, "pm": 0.3, "spread": 0.3, "thumb": 1.0, "flexion": 0.02, "elbow_flexion": 0.01,
+# The muscles that lift a finger also straighten it, so the middle joint moves more readily than the knuckle.
+FROM_THE_FINGER = {"mcp": 1.0, "pm": 3.0, "spread": 0.3, "thumb": 1.0, "flexion": 0.1, "elbow_flexion": 0.01,
                    "elv_angle": 0.005, "shoulder_elv": 0.005, "shoulder_rot": 0.005}
 # For wide movements the arm does the work and the hand keeps its slope.
 FROM_THE_ARM = {"flexion": 0.3, "deviation": 0.3, "pro_sup": 0.5,
@@ -437,21 +445,25 @@ class Performer(Holder):
 
     LIFT = 0.008         # tip above the resting key between strokes
     TIPS = 0.3           # kg^0.5, how much fingertip accelerations count, see Holder.excitation
-    PRESS = 2.0          # N, planned push on the key bed
+    PRESS = 0.5          # N, planned push on the key bed
     OFF = 0.012          # m, how far from the middle of the touching area a finger may start
     APPROACH = 0.15      # s, time to get there
     OVER_PEDAL = 0.003   # m, sole above the resting pedal, as a depth at its load point
     PRESS_PEDAL = 10.0   # N, planned push on the pedal's stop
+    EFFORT = 0.3         # price of muscle activity. With less, all muscles work for what light fingers cannot do
+    LEAD = 0.008         # s, how far ahead of time the plan is followed, as muscles build up force slowly
+    KEY = 0.3            # share of the key's inertia that counts when a finger on the key is off its plan
     ARCH = 0.03          # extra height halfway through a move between keys, m per 0.3 m, at most
 
     def __init__(self, body, ready, strokes, seconds, interval=0.002, trunk=None, arm=None, pedal=()):
         """strokes: {place index: [Stroke]}; only onset, speed, hold and up are used.
 
         trunk: rows of (flexion, side bend, turn) to add to the posture, one per time in
-        `timetable(seconds, interval)`. arm: changes to FROM_THE_ARM. pedal: [Press].
+        `timetable(seconds, interval)`, which runs LEAD beyond the end. arm: changes to FROM_THE_ARM. pedal: [Press].
         """
         q, self.activation = ready
-        super().__init__(body, q, interval=interval)
+        super().__init__(body, q, interval=interval, effort=self.EFFORT)
+        self.lead, self.row = round(self.LEAD / interval), 0
         self.kp, self.kd = body.gains()
         self.trunk = trunk
         if pedal and not body.pedal:
@@ -485,7 +497,7 @@ class Performer(Holder):
 
     @staticmethod
     def timetable(seconds, interval=0.002):
-        return np.arange(whole(seconds, interval, "seconds") + 2) * interval
+        return np.arange(whole(seconds, interval, "seconds") + round(Performer.LEAD / interval) + 2) * interval
 
     def plan(self, strokes, times):
         """One tip over time: shift from its first key (x, y, z), height while travelling, height
@@ -562,6 +574,15 @@ class Performer(Holder):
         G, sides = b.tangent(data.qpos), {b.places[i].side for i in self.first}
         return self.TIPS * np.vstack([b.slopes_of(side, f, data) @ G for side in sorted(sides) for f in (1, 2, 3, 4, 5)])
 
+    def carried(self, data, G, feedback):
+        """A finger on a key moves the key too. The plan's own share is in `push` already."""
+        b, total = self.body, np.zeros(len(feedback))
+        for k, force in zip(self.first, self.force[self.row]):
+            if force > 0:
+                down = b.tip_slopes(k, data)[2] @ G
+                total += self.KEY * b.p["key_mass"] * down * (down @ feedback)
+        return total
+
     def push(self, i):
         """Torques from the keys that are expected at row i of the plan."""
         b, total = self.body, np.zeros(self.body.model.nv)
@@ -590,8 +611,9 @@ class Performer(Holder):
             if down < free - 1e-9 or up < down + press.move - 1e-9:
                 raise ValueError(f"no time for the foot to press at {press.down} s")
             # The event at `up` must be simulated. The foot may still be on its way up when time ends.
-            if press.up > t[-2]:
-                raise ValueError(f"the simulation ends at {t[-2]:.2f} s, before the pedal comes up at {press.up} s")
+            end = t[-2 - self.lead]
+            if press.up > end:
+                raise ValueError(f"the simulation ends at {end:.2f} s, before the pedal comes up at {press.up} s")
             height += (bottom - top) * (smooth((t - down) / press.move) - smooth((t - up) / press.move))
             free = up + press.move
         speed = -np.gradient(height, self.interval)
@@ -641,7 +663,8 @@ class Performer(Holder):
         b, rows = self.body, []
         b.start(self.q, self.activation)
         self.excitations = []
-        for i in range(1, len(self.times) - 1):
+        for i in range(1 + self.lead, len(self.times) - 1):
+            self.row = i
             b.look(b.data.qpos)
             u = self.excitation(self.path[i], self.speed[i], self.acceleration[i], self.push(i))[0]
             self.excitations.append(u)

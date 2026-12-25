@@ -5,6 +5,7 @@ import numpy as np
 from scipy.optimize import lsq_linear
 
 from body import MASS, Holder, SeatedBody, share
+from model import FINGER_SEGMENTS
 
 
 class ShareTest(unittest.TestCase):
@@ -33,6 +34,20 @@ class BodyTest(unittest.TestCase):
         for name, percent in MASS.items():
             self.assertAlmostEqual(got[name], percent * (1 if name in ("head", "trunk") else 2), 6)
         self.assertAlmostEqual(self.body.model.body_mass.sum(), self.body.mass, 6)
+
+    def test_fingers_have_published_inertia(self):
+        """Up to one factor for the whole hand, which fits it to the body's mass."""
+        m = self.body.model
+        for side in "rl":
+            for finger in (2, 3, 4, 5):
+                bodies = [m.body(f"{part}{finger}_{side}").id for part in ("midph", "distph")]
+                bodies.insert(0, m.body(f"{finger}proxph_{side}").id)
+                mass, inertia = zip(*FINGER_SEGMENTS)
+                got = np.column_stack([m.body_mass[bodies] / mass, m.body_inertia[bodies] / inertia])
+                np.testing.assert_allclose(got, got[0, 0])
+                self.assertAlmostEqual(got[0, 0], 1, delta=0.05)
+                # The centre of mass is half-way to the next joint, not on the joint.
+                np.testing.assert_allclose(m.body_ipos[bodies[0]], m.body_pos[bodies[1]] / 2, atol=1e-12)
 
     def test_tied_joints(self):
         """The tangent is the slope of the tied joints, against finite differences."""

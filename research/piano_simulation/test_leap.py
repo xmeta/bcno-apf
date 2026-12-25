@@ -5,8 +5,9 @@ from pathlib import Path
 
 import numpy as np
 
-from leap import FIRST, ROOT_N, ROOT_NM, START, Leap, played_well
+from leap import FIRST, OVER, OVER_PLAYED, OVERLAP, ROOT_N, ROOT_NM, START, UNMET, Leap, accepted, failures, played_well, strained
 from leap_angles import angles, markers
+from report import leap_cell
 from runs import finished, revision
 
 
@@ -42,6 +43,14 @@ class LeapTest(unittest.TestCase):
         self.assertGreater(falling["root_Nm"], ROOT_NM)
         self.assertTrue(leap.judge(still, clamped=True)["feasible"])        # held from outside, it needs neither
 
+    def test_arm_must_not_pass_through_the_body(self):
+        """Two octaves down, the right upper arm meets the ribs unless the trunk turns out of its way."""
+        leap = Leap(START - 24, 0.9)
+        still = np.zeros(5)
+        self.assertGreater(leap.judge(still)["overlap_m"], 5 * OVERLAP)
+        self.assertFalse(leap.judge(still)["feasible"])
+        self.assertEqual(leap.judge(np.append(still, [0, 0.12, 0.12, 0]))["overlap_m"], 0)
+
     def test_played_well(self):
         def record(*onsets):
             return {"note": 91, "seconds": 0.6, "played": {"onsets": [list(o) for o in onsets]}}
@@ -53,6 +62,40 @@ class LeapTest(unittest.TestCase):
         self.assertFalse(played_well(record(first, second, (93, FIRST + 0.61, 0.1))))
         self.assertFalse(played_well(record(first)))
         self.assertIsNone(played_well({"note": 91, "seconds": 0.6}))
+
+    def test_right_notes_do_not_excuse_a_strained_body(self):
+        plan = {"effort": 1.0, "unmet_Nm": 0.1, "over_rad": 0.0, "overlap_m": 0.0, "root_N": 0.0, "root_Nm": 0.0}
+        played = {"onsets": [[START, FIRST, 0.25], [91, FIRST + 0.6, 0.25]], "over_rad": 0.01, "overlap_m": 0.0}
+        record = {"note": 91, "seconds": 0.6, "result": plan, "played": played}
+        self.assertTrue(accepted(record))
+        for wrong in ({"overlap_m": 5 * OVERLAP}, {"over_rad": 2 * OVER_PLAYED}, {"overlap_m": float("nan")}):
+            bad = {**record, "played": {**played, **wrong}}
+            self.assertTrue(played_well(bad))
+            self.assertEqual(list(strained(bad["played"])), list(wrong))
+            self.assertFalse(accepted(bad))
+        # Nor does a good performance make an impossible plan possible.
+        self.assertFalse(accepted({**record, "result": {**plan, "unmet_Nm": 2 * UNMET}}))
+
+    def test_the_performance_is_watched_at_every_step(self):
+        """The plan with the trunk still pushes the upper arm into the ribs, and so does its performance."""
+        leap = Leap(START - 24, 0.6)
+        x = np.array([2.0027, -1.2814, 0.8639, -2.5409, 1.6856])
+        self.assertIn("overlap_m", failures(leap.judge(x)))
+        played = leap.check(x)
+        deepest = leap.overlap(leap.body.data)
+        self.assertGreater(played["overlap_m"], OVERLAP)
+        self.assertGreaterEqual(played["overlap_m"], deepest)
+        self.assertIn("overlap_m", strained(played))
+
+    def test_every_broken_limit_is_named(self):
+        fine = {"effort": 1.0, "unmet_Nm": 0.0, "over_rad": 0.0, "overlap_m": 0.0, "root_N": 0.0, "root_Nm": 0.0}
+        self.assertEqual(leap_cell([{"result": fine}]), "1.00")
+        off_balance = {**fine, "root_N": 3 * ROOT_N}
+        self.assertEqual(failures(off_balance), {"root_N": 3 * ROOT_N})
+        self.assertEqual(leap_cell([{"result": off_balance}]), "1.00 (balance off by 3.0 N)")
+        several = {**fine, "unmet_Nm": 2.0, "over_rad": 2 * OVER, "overlap_m": 0.004}
+        self.assertEqual(leap_cell([{"result": several}]), "1.00 (lacks 2.0 N m, joint 0.04 rad too far, arm 4.0 mm into the body)")
+        self.assertEqual(failures({**fine, "root_N": None, "root_Nm": None}), {})           # clamped: no balance to keep
 
     def test_results_of_other_code_or_budget_are_refused(self):
         self.assertNotEqual(revision("leap.py", budget=1), revision("leap.py", budget=2))
