@@ -4,7 +4,8 @@ Pilots with the models described in [README.md](README.md). They ask what this m
 
 ```sh
 python study.py grid runs/grid.jsonl            # 90 searches, about 1.5 h on 4 cores
-python study.py ablations runs/ablations.jsonl  # 40 searches, about 40 min
+python study.py ablations runs/ablations.jsonl  # 60 searches, about 40 min
+python study.py sizes runs/sizes.jsonl          # 68 searches, about 1 h
 python transfer.py                              # after report.py, about 1.5 min
 python choice.py runs/choice.jsonl              # 12 searches, about 1 h
 python leap.py runs/leap.jsonl                  # 48 searches, about 45 min
@@ -12,9 +13,11 @@ python report.py runs                           # tables below, and repetition.j
 python leap_angles.py runs/leap.jsonl
 ```
 
-Interrupted searches go on where they stopped. Every result carries a hash of the code, the parameters, the package versions and the budget it was made with, and a file with another hash is refused. The stored repetition results carry the hash of the code they were run with, `da33a8ede404` for the named patterns and `3975e3b51f92` for the free choice. Since then `repetition.py` changed in names and comments, and it no longer accepts a plan whose simulation breaks down after its last note. No stored plan did, and `study.py` and `choice.py` in names and in how they read and stamp their files. Every seed's best plan is in `reference/`.
+Interrupted searches go on where they stopped. Every result carries a hash of the code, the parameters, the package versions and the budget it was made with, and a file with another hash is refused. Every seed's best plan is in `reference/`.
 
 ## Leaps with and without the trunk
+
+These runs still use the whole body with MyoSim's sluggish fingers and have to be repeated.
 
 The right middle finger strikes G5 and then a second key 0.6 or 0.9 s later. A search picks how the arm shares the way among five joints and, if it may, how far and how early the lumbar spine bends and turns. It never changes the notes, and gets 120 plans per case and seed.
 
@@ -62,9 +65,11 @@ Limits: the bench does not move and the pelvis cannot be planned, only one finge
 
 ## Repeated notes with one and with several fingers
 
-The single right hand repeats one key. Six notes are played and the last four scored: each onset within 15% of the interval (8 to 20 ms) and each key speed within 20%, every note sounding once. Five finger patterns, named in the plan, were searched separately with the same budget: 192 plans each, on 12 to 20 numbers such as lift, hold, stiffness and timing per finger. The cost is the error of the notes and then the activation of the 39 muscles. Nothing rewards or punishes changing fingers.
+The single right hand repeats one key. Six notes are played and the last four scored: each onset within 15% of the interval (8 to 20 ms) and each key speed within 20%, every note sounding once. Five finger patterns, named in the plan, were searched separately with the same budget: 192 plans each, on 14 to 22 numbers such as lift, hold, stiffness and timing per finger. The cost is the error of the notes and then the activation of the 39 muscles. Nothing rewards or punishes changing fingers.
 
-Only a plan that also plays with half the time step counts. In an earlier round 18 of 47 plans failed that test, most of them with several fingers, because the controller's commands chattered. Those results were dropped, the controller was changed (see README), and everything was searched again. This time 2 of 49 failed. Only the eight cheapest plans of a search are tested this way, so for those two a dearer plan that passes may exist. The Pareto fronts in `reference/repetition.json` (`pareto_1ms`) hold all plans that played at 1 ms, most of them untested at half the step.
+Only a plan that also plays with half the time step counts. Only the eight cheapest plans of a search are tested this way, so where none passes a dearer one may. That happened in 2 of the 90 searches below. The Pareto fronts in `reference/repetition.json` (`pareto_1ms`) hold all plans that played at 1 ms, most of them untested at half the step.
+
+**This is the fourth round. It replaces the numbers of the first three, which must not be mixed with these.** The first had a chattering controller. In the second the fingers had MyoSim's inertia, about seven times too large at the knuckle (see README). In the third they had the published mass and moments of inertia, but every segment's centre of mass still lay on its joint, as in MyoSim, so they were about 40% too light at the knuckle. Each correction needed changes of the controller as well, so the rounds differ in more than the inertia.
 
 Activation per note (s x 1000), two seeds at 0.25 m/s:
 
@@ -72,44 +77,67 @@ Activation per note (s x 1000), two seeds at 0.25 m/s:
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 50 | – | – | – | – | – |
 | 75 | – | – | – | – | – |
-| 100 | 610 (1/2) | 231 / 443 | – | – | – |
-| 150 | 305 / 546 | 196 / 197 | 561 / 498 | – | – |
-| 200 | 287 / 368 | 154 / 153 | 431 / 492 | 575 / 607 | – |
-| 300 | 358 / 221 | 153 / 163 | 247 / 219 | 657 / 530 | – |
-| 500 | 375 / 335 | 183 / 184 | 311 / 320 | 799 / 732 | 1006 / 680 |
+| 100 | 372 (1/2) | 231 (1/2) | – | – | – |
+| 150 | 321 / 257 | 181 / 189 | 365 / 359 | 419 / 475 | – |
+| 200 | 306 / 256 | 156 / 162 | 343 / 303 | 447 / 443 | 376 (1/2) |
+| 300 | 190 / 336 | 141 / 160 | 473 / 282 | 519 / 523 | 737 / 674 |
+| 500 | 288 / 280 | 196 / 204 | 354 / 322 | 522 / 675 | 880 / 703 |
 
 One seed at 0.15 m/s:
 
 | IOI (ms) | 2 | 3 | 2-3 | 2-3-4 | 2-3-4-5 |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 100 | – | – | – | – | – |
-| 150 | 367 | 227 | 450 | 510 | – |
-| 200 | 232 | 171 | 516 | 511 | – |
-| 300 | 247 | 113 | 234 | 255 | – |
+| 150 | 199 | 146 | 230 | 418 | – |
+| 200 | 163 | 111 | 305 | 274 | 229 |
+| 300 | 296 | 104 | 206 | 345 | 463 |
 
-"–": no playable plan found, "(1/2)": found with one of two seeds.
+"–": no plan kept, "(1/2)": from one of two seeds.
 
-- **No advantage of changing fingers appeared.** The middle finger alone needed the least activation in every case that could be played, and the least positive work and peak finger tension in nearly all.
-- **At most a hint about fatigue.** With 0.25 m/s and 300 ms or more, index and middle finger in turn left the busiest muscle slightly less tired after a minute than the middle finger alone (300 ms: 8 and 9% against 10 and 11% of its motor units; 500 ms: 5 and 5% against 6 and 7%). The estimate treats the average load of each muscle as constant (3CC-r model), and the gap is about as large as the gap between seeds.
-- **Nothing played 50 or 75 ms**, whatever the pattern. People play repeated notes at such intervals, often by changing fingers, so the model lacks something there: the elbow is fixed, the key has no repetition lever, and one set of numbers describes all strokes of a finger.
-- **More fingers are harder to search for.** They have more numbers in the plan and found far fewer playable plans, so their values are further from their best. An advantage of the middle finger alone must be read with this in mind. It is not evidence about people.
+- **No advantage of changing fingers appeared.** The middle finger alone needed the least activation in every case that could be played. Index and middle finger in turn needed 1.6 to 2.7 times as much. The index finger alone needed 1.4 to 2.8 times as much, though in two of eight cases 12% and 46% less positive work.
+- **No clear sign from fatigue.** After a minute the busiest muscle was less tired with index and middle finger in turn than with the middle finger alone in some searches at 300 and 500 ms, by up to a tenth, and more tired in the others (3CC-r model with a constant load).
+- **At 50 and 75 ms no search found a plan, with any pattern.** This says nothing about whether one exists. One limit is the key: it can sound again only after it has risen to 5 mm, and a finger pushes but does not pull. From let-off at 0.25 m/s a key left to itself takes 65 ms for that. It takes less when the finger pushes on after let-off, because our key bed is a stiff spring: 58 ms after 1 N for 4 ms, 42 ms after 10 N and 34 ms after 30 N (`rearm_time` in `validate.py`, more cases in `reference/validation.json`). To this comes the way down for the next note. These are measured cases, not a shortest possible time. Our key bed was not fitted to a measured one, and a real action has a repetition lever, so the fastest repetitions need a better model of the key before anything can be said about them.
+- **The error of the search is large.** Where both seeds found a plan, the dearer one needed 1.1 times the activation of the cheaper one in the median and 1.8 times at most. Differences smaller than that mean nothing here.
+- **More fingers are harder to search for.** They have more numbers in the plan and found fewer playable plans, so their values are further from their best. An advantage of the middle finger alone must be read with this in mind. It is not evidence about people.
+
+**Smaller and larger models**, 0.25 m/s, activation x 1000: median and range over the seeds, and how many of them found a plan. Five seeds for the middle finger alone, two for index and middle finger in turn. Size scales hand and arm in every direction, and muscle force with the cross-section; the keys stay. The sizes were chosen with the span of people in mind: the mean right-hand span of women was 0.89 of that of men among 473 adult pianists ([Boyle et al. 2015](https://paskpiano.org/wp-content/uploads/2023/10/Boyle-Boyle-Booker-_APPCA-2015_Dec-2015.pdf)).
+
+| IOI (ms) | 3, size 0.9 | 3, size 1.0 | 3, size 1.1 | 2-3, size 0.9 | 2-3, size 1.0 | 2-3, size 1.1 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 266 [244, 294] (4 of 5) | 222 [207, 237] (4 of 5) | 255 [175, 394] (4 of 5) | – (0 of 2) | – (0 of 2) | 465 [317, 614] (2 of 2) |
+| 150 | 230 [206, 241] (5 of 5) | 189 [160, 236] (5 of 5) | 189 [170, 206] (5 of 5) | 421 [351, 491] (2 of 2) | 362 [359, 365] (2 of 2) | 313 [283, 343] (2 of 2) |
+| 200 | 186 [170, 206] (5 of 5) | 160 [152, 170] (5 of 5) | 156 [125, 166] (5 of 5) | 345 [316, 374] (2 of 2) | 323 [303, 343] (2 of 2) | 320 [313, 328] (2 of 2) |
+| 300 | 194 [147, 200] (5 of 5) | 160 [141, 242] (5 of 5) | 157 [136, 187] (5 of 5) | 383 [328, 439] (2 of 2) | 378 [282, 473] (2 of 2) | 369 [341, 397] (2 of 2) |
+
+- The smaller model needed 1.15 to 1.20 times the activation at 100 to 200 ms, on average over the seeds. The seeds do not overlap at 100 ms, touch at 200 ms and overlap at 150 ms. At 300 ms no difference stands out from the error of the search.
+- The larger model does not differ from the normal one by more than the seeds do.
+- The middle finger alone stays cheapest at every size.
+
+The seeds show the error of the search only. This compares one scaled model with itself and validates nothing about people: hands of different size also differ in shape, strength and training, and the scaling laws are assumed.
 
 **One change at a time**, 150 ms, 0.25 m/s, two seeds, activation x 1000:
 
 | Change | 3 | 2-3 |
 | --- | ---: | ---: |
-| no enslaving | 177 / 171 | 401 / 453 |
-| default | 196 / 197 | 561 / 498 |
-| strong enslaving | 281 / 219 | 622 (1/2) |
-| no force-velocity | 212 / 204 | 457 (1/2) |
-| damped forearm | 207 / 226 | 497 / 513 |
-| damped wrist | 245 / 232 | 443 (1/2) |
-| hammer stays on key | 315 / 342 | – |
-| MyoSim joint damping | 239 / 275 | 560 / 429 |
-| minimise work | 191 / 201 | 433 / 447 |
-| minimise squared activation | 221 / 236 | 565 (1/2) |
+| no enslaving | 159 / 180 | 294 / 331 |
+| default | 181 / 189 | 365 / 359 |
+| strong enslaving | 230 / 265 | 371 / 434 |
+| no force-velocity | 147 / 168 | 178 / 228 |
+| damped forearm | 196 / 202 | 261 / 240 |
+| damped wrist | 268 / 233 | 423 / 325 |
+| MyoSim finger inertia | 167 / 175 | 619 / 635 |
+| a tenth of the joint armature | – (see below) | – (see below) |
+| half the joint armature | 217 / 225 | 432 / 297 |
+| twice the joint armature | 188 / 230 | 321 / 408 |
+| each finger as heavy as its length | 149 / 162 | 335 / 473 |
+| hammer stays on key | 368 / 397 | 492 / 529 |
+| MyoSim joint damping | 387 / 378 | 719 / 561 |
+| minimise work | 187 / 183 | 343 / 368 |
+| minimise squared activation | 174 / 180 | 276 / 308 |
 
-"Damped" joints are not locked: a strong damper (100 N m s/rad) resists them. In the best plans the forearm then turned at most 0.1° instead of up to 0.6°, and the wrist bent at most 0.9° instead of up to 2.3°. Neither moves much to begin with. "Enslaving" is the share of a finger's command that reaches its neighbours. The middle finger alone stayed cheapest under every change. The last two rows were searched for other costs, and by those costs it wins as well. Without the coupling between fingers alternation may get a little cheaper, but far from cheap enough. If the hammer never leaves the key, which makes the key heavy on its way up, alternation was not found at all.
+- **The middle finger alone stayed cheapest under every change.** The gap was smallest without the force-velocity curve and with a damped forearm, about 1.3 times each, and largest with MyoSim's finger inertia, 3.7 times. Two seeds are too few to rank the changes themselves: with the forearm damped, index and middle finger in turn came out cheaper than with it free, though the free one could have kept as still, so its search had not finished.
+- **How sure the finger inertia is.** The armature, an assumption, makes up most of the end joints' inertia. Half and twice of it, and fingers as heavy as their length suggests, change the averages by up to a fifth, about as much as the seeds differ, and not the order. With a tenth of it the notes were played in tolerance by all four searches (3: 233 / 267, 2-3: 377 / 378), but no plan was kept: the end joints went 0.07 to 0.09 rad beyond straight, and we reject plans that pass a joint limit by more than 0.05 rad. The joint limits of the simulator give way more when a joint is lighter. So the result does not hang on the armature, but the model is not trusted with less of it.
+- "Damped" joints are not locked: a strong damper (100 N m s/rad) resists them. In the kept plans the forearm then turned by 0.01° in all instead of 0.2° to 0.4°, and the wrist bent by 0.2° to 0.6° instead of 0.8° to 1.1°. Neither moves much to begin with. "Enslaving" is the share of a finger's command that reaches its neighbours. "MyoSim finger inertia" brings the sluggish fingers back, with every centre of mass on its joint. The two "minimise" rows were searched for other costs.
 
 ## The same plans at tempos and speeds that were not searched
 
@@ -117,23 +145,23 @@ One seed at 0.15 m/s:
 
 | IOI (ms) | Speed (m/s) | 2 | 3 | 2-3 | 2-3-4 | 2-3-4-5 |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 100 | 0.3 | 0 of 1 | 0 of 2 |  |  |  |
-| 125 | 0.25 | 0 of 3 | 1 of 4 (316) | 0 of 2 |  |  |
-| 150 | 0.2 | 1 of 2 (279) | 2 of 2 (151) | 1 of 2 (534) |  |  |
-| 150 | 0.3 | 0 of 2 | 0 of 2 | 0 of 2 |  |  |
-| 175 | 0.25 | 1 of 4 (330) | 3 of 4 (161) | 2 of 4 (553) | 0 of 2 |  |
-| 200 | 0.2 | 2 of 2 (259) | 2 of 2 (159) | 1 of 2 (457) | 0 of 2 |  |
-| 200 | 0.3 | 1 of 2 (375) | 0 of 2 | 0 of 2 | 0 of 2 |  |
-| 250 | 0.25 | 2 of 4 (355) | 3 of 4 (164) | 2 of 4 (510) | 1 of 4 (809) |  |
-| 300 | 0.2 | 2 of 2 (268) | 2 of 2 (152) | 1 of 2 (230) | 0 of 2 |  |
-| 300 | 0.3 | 0 of 2 | 0 of 2 | 0 of 2 | 0 of 2 |  |
-| 400 | 0.25 | 2 of 4 (251) | 4 of 4 (169) | 4 of 4 (243) | 2 of 4 (740) | 0 of 2 |
-| 500 | 0.2 | 2 of 2 (305) | 2 of 2 (178) | 1 of 2 (296) | 1 of 2 (827) | 0 of 2 |
-| 500 | 0.3 | 0 of 2 | 0 of 2 | 1 of 2 (324) | 0 of 2 | 0 of 2 |
+| 100 | 0.3 | 0 of 1 | 0 of 1 |  |  |  |
+| 125 | 0.25 | 0 of 3 | 0 of 3 | 0 of 2 | 0 of 2 |  |
+| 150 | 0.2 | 2 of 2 (246) | 2 of 2 (154) | 2 of 2 (323) | 0 of 2 |  |
+| 150 | 0.3 | 0 of 2 | 1 of 2 (195) | 1 of 2 (401) | 0 of 2 |  |
+| 175 | 0.25 | 3 of 4 (245) | 2 of 4 (180) | 4 of 4 (303) | 1 of 4 (438) | 1 of 1 (353) |
+| 200 | 0.2 | 2 of 2 (226) | 2 of 2 (144) | 1 of 2 (272) | 2 of 2 (385) | 0 of 1 |
+| 200 | 0.3 | 1 of 2 (291) | 1 of 2 (180) | 2 of 2 (343) | 0 of 2 | 0 of 1 |
+| 250 | 0.25 | 2 of 4 (261) | 3 of 4 (147) | 3 of 4 (274) | 2 of 4 (470) | 1 of 3 (617) |
+| 300 | 0.2 | 1 of 2 (304) | 2 of 2 (126) | 2 of 2 (267) | 1 of 2 (466) | 0 of 2 |
+| 300 | 0.3 | 0 of 2 | 2 of 2 (159) | 2 of 2 (289) | 0 of 2 | 0 of 2 |
+| 400 | 0.25 | 3 of 4 (245) | 4 of 4 (165) | 4 of 4 (296) | 4 of 4 (491) | 4 of 4 (634) |
+| 500 | 0.2 | 2 of 2 (248) | 2 of 2 (181) | 2 of 2 (311) | 2 of 2 (506) | 2 of 2 (669) |
+| 500 | 0.3 | 1 of 2 (317) | 2 of 2 (214) | 2 of 2 (330) | 1 of 2 (601) | 0 of 2 |
 
-- **Tempo carries over about half the time** (27 of 57), better at slow tempos.
-- **Softer carries over, louder does not**: 20 of 32 at 0.2 m/s, 2 of 35 at 0.3 m/s. The plans have little strength in reserve.
-- **The order of the patterns stays**: wherever a plan of the middle finger alone plays, it is the cheapest. At 0.3 m/s none does, so nothing can be compared there.
+- **Tempo carries over more often at slow tempos**: none of 10 plans at 125 ms, 11 of 17 at 175 ms, 11 of 19 at 250 ms and 19 of 20 at 400 ms.
+- **Softer carries over better than louder**: 29 of 37 at 0.2 m/s, 16 of 39 at 0.3 m/s.
+- **The order of the patterns stays**: wherever a plan of the middle finger alone plays, it is the cheapest.
 
 ## Searches that pick the finger of every note
 
@@ -141,25 +169,23 @@ One seed at 0.15 m/s:
 
 | IOI (ms) | Seed | Kept | Activation | Middle finger alone | Playable, one finger | Playable, changing | Best pattern fixed after |
 | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| 100 | 0 | – | – | 231 | 0 of 2 | 0 of 958 | 64 |
-| 100 | 1 | – | – | 231 | 0 of 1 | 0 of 959 | 192 |
-| 100 | 2 | – | – | 231 | 0 of 0 | 0 of 960 | 16 |
-| 150 | 0 | 3 | 308 | 196 | 2 of 2 | 186 of 958 | 352 |
-| 150 | 1 | 3 | 186 | 196 | 575 of 779 | 0 of 181 | 64 |
-| 150 | 2 | – | – | 196 | 0 of 0 | 3 of 960 | 832 |
-| 200 | 0 | 4-3 | 329 | 153 | 3 of 16 | 279 of 944 | 80 |
-| 200 | 1 | 3-2 | 210 | 153 | 0 of 2 | 238 of 958 | 48 |
-| 200 | 2 | 4-2-4-4 | 354 | 153 | 0 of 1 | 286 of 959 | 48 |
-| 300 | 0 | 4-4-3-3 | 423 | 153 | 64 of 89 | 420 of 871 | 704 |
-| 300 | 1 | 3 | 168 | 153 | 347 of 463 | 142 of 497 | 464 |
-| 300 | 2 | 4-4-2-4 | 340 | 153 | 0 of 0 | 363 of 960 | 656 |
+| 100 | 0 | 3-5-5-3 | 579 | 231 | 0 of 0 | 3 of 960 | 512 |
+| 100 | 1 | 3-3-3-5 | 457 | 231 | 0 of 8 | 37 of 952 | 224 |
+| 100 | 2 | – | – | 231 | 0 of 0 | 0 of 960 | 720 |
+| 150 | 0 | 2-4-2-2 | 343 | 181 | 0 of 0 | 212 of 960 | 496 |
+| 150 | 1 | 3-4-5-5 | 613 | 181 | 0 of 0 | 54 of 960 | 400 |
+| 150 | 2 | 2-3-2-4 | 451 | 181 | 0 of 1 | 255 of 959 | 672 |
+| 200 | 0 | 3-4-4-3 | 259 | 156 | 0 of 0 | 369 of 960 | 880 |
+| 200 | 1 | 3-3-3-5 | 237 | 156 | 6 of 17 | 350 of 943 | 544 |
+| 200 | 2 | 2-2-4-4 | 309 | 156 | 2 of 3 | 375 of 957 | 528 |
+| 300 | 0 | 4-5-5-5 | 310 | 141 | 0 of 0 | 296 of 960 | 528 |
+| 300 | 1 | 3-2 | 172 | 141 | 1 of 1 | 429 of 959 | 128 |
+| 300 | 2 | 4-2-4-3 | 478 | 141 | 0 of 6 | 305 of 954 | 656 |
 
 Activation is per note (s x 1000). "Middle finger alone" is the better of its two searches above. The two are not searched alike: here every finger has its own delay and speed even if it plays alone, and all fingers' numbers share one search, while the named middle finger has neither and a smaller budget. So the columns stand side by side, and their difference is not the effect of free choice. "Playable" plans play at 1 ms, the kept one also at half the step. Only the eight cheapest playable plans of a search are tried at half the step, so "–" does not exclude that a dearer plan passes. The last column counts the plans after which the pattern of the best plan no longer changed.
 
-- **Changing fingers did appear, but was dear.** Of the 12 searches, 8 kept a playable plan: 5 change fingers and 3 use the middle finger alone. Every plan that changes fingers needs more activation than the middle finger alone, 1.4 to 2.8 times as much.
-- **The start decides much.** Nearly every random start changes fingers, since 252 of 256 patterns do. Four of the 8 searches had settled within 80 plans and only tuned that pattern afterwards. The two cheapest results use the middle finger alone, but most searches hardly tried it. So the pattern a search ends with says more about the search than about the hand.
-- **At 100 ms no search found a playable plan**, although the middle finger alone can play it. There the searches never got near it: at most two of 960 plans used one finger.
+- **Changing fingers did appear, but was dearer.** Of the 12 searches, 11 kept a plan, and all 11 change fingers. They need 1.2 to 3.4 times the activation of the middle finger alone in its own search.
+- **None got to the middle finger alone, though that costs less.** 252 of the 256 patterns change fingers, so the searches rarely tried it. The cheapest plan, middle and index finger in turn at 300 ms, is the closest at 1.2 times. A better search might well end with one finger, but this one does not show it.
+- **The seeds end with different patterns**, so these searches have not found the best pattern, whichever it is.
 
-**Known fault of the hand.** MyoSim gives most finger segments a moment of inertia of 1e-4 kg m² and every finger joint as much again. A straight index finger then resists turning at the knuckle with 4.1e-4 kg m². The segments of Wu et al. (2008, doi:10.1016/j.jbiomech.2007.09.025) add up to 0.56e-4, about a seventh. This was found after the searches. When some kept plans were replayed with lighter fingers, none played any more. So every result for repeated notes on this page holds for a hand with far too sluggish fingers and may change. New searches are under way.
-
-**Not done yet:** methods without strokes given in advance (one reinforcement learning run of 600,000 steps played one of six notes and was not followed up), other hand sizes, and chords. Whether changing fingers would *emerge* from a method that reliably finds the cheapest movement is still open. Here it appears by chance, does not pay, and at 50 and 75 ms, where people may need it most, the model cannot play at all.
+**Not done yet:** methods without strokes given in advance (one reinforcement learning run of 600,000 steps played one of six notes and was not followed up) and chords. Whether changing fingers would *emerge* from a method that reliably finds the cheapest movement is still open. Here it appears by chance and does not pay, and at 50 and 75 ms, where people may need it most, no search found a plan at all.

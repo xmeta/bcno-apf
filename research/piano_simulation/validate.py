@@ -155,10 +155,36 @@ def strongest_press(sim, finger):
     return float(result.x[-1]) if result.success else None
 
 
+def rearm_time(speed, force=0.0, push=0.0, timestep=0.0001):
+    """Time (s) from let-off at a given speed until the key can sound again.
+
+    A downward force (N) acts on the key front for `push` s after let-off, as from a finger that then
+    leaves the key. The key bed is a stiff spring with damping, so a short hard push makes the key
+    return sooner. These are measured cases, not a shortest possible time.
+    """
+    sim = PianoHand(timestep=timestep, aim=(2,))
+    sim.reset()
+    p, d, dof = sim.p, sim.data, sim.key_dofs[0]
+    d.qpos[dof], d.qvel[dof] = np.arcsin(p["letoff_depth"] / p["key_length"]), speed / p["key_length"]
+    sim.coupled[0] = False
+    sim._set_key_inertia()
+    with NoTouch(sim):
+        while d.time < 0.2 and not sim.events:
+            d.qfrc_applied[dof] = force * p["key_length"] if d.time < push else 0.0
+            sim.step(np.zeros(sim.model.nu))
+    return sim.events[0].time if sim.events else None
+
+
+def rearm_table(speeds=(0.2, 0.25, 0.3), forces=(1.0, 3.0, 10.0, 30.0), pushes=(0.002, 0.004, 0.008)):
+    rows = [{"speed": v, "force_N": 0.0, "push_s": 0.0, "rearm_s": rearm_time(v)} for v in speeds]
+    return rows + [{"speed": v, "force_N": f, "push_s": t, "rearm_s": rearm_time(v, f, t)}
+                   for v in speeds for f in forces for t in pushes]
+
+
 def fixture(sim, fingers=(2, 2, 2), interval=0.3, **tracker):
     """The reference strokes on one key; returns the player with its excitations."""
     strokes = [Stroke(f, 0.25 + i * interval, SPEED) for i, f in enumerate(fingers)]
-    player = Player(sim, strokes, **{"stiffness": 5000.0, "damping": 110.0, **tracker})
+    player = Player(sim, strokes, **tracker)
     player.play(0.25 + len(fingers) * interval)
     return player
 
@@ -227,6 +253,7 @@ def main():
         "key_touch_weight": static_key_grams(sim),
         "key_return": key_return_time(sim),
         "key_return_robopianist_values": key_return_time(PianoHand(ROBOPIANIST_KEY, aim=(2,))),
+        "key_rearm": rearm_table(),
         "strongest_press_N": {str(f): strongest_press(sim, f) for f in FINGERS},
     }
     rows = one_stroke_rows()

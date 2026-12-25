@@ -8,7 +8,7 @@ import mujoco
 import numpy as np
 
 from control import MuscleTracker, Player, Stroke, moment_arms, muscle_lines, share_load, smooth
-from model import DEFAULTS, PARAMETERS, POSTURE, ROBOPIANIST_KEY, Event, PianoHand, resolve
+from model import DEFAULTS, FINGER_ARMATURE, PARAMETERS, POSTURE, ROBOPIANIST_KEY, Event, PianoHand, resolve
 from score import Note, Tolerance, evaluate
 import validate
 
@@ -186,7 +186,7 @@ class Running(unittest.TestCase):
         self.assertTrue((a != c).any())
 
     def test_energy_balance_and_time_step(self):
-        found = {dt: PianoHand(timestep=dt, aim=(2,)) for dt in (0.0005, 0.001)}
+        found = {dt: PianoHand(timestep=dt, aim=(2,)) for dt in (0.00025, 0.0005, 0.001)}
         residual, onset = {}, {}
         for dt, sim in found.items():
             replay(sim)
@@ -198,6 +198,7 @@ class Running(unittest.TestCase):
         self.assertLess(residual[0.0005], 0.7 * residual[0.001])
         self.assertAlmostEqual(onset[0.001].time, onset[0.0005].time, delta=0.002)
         self.assertAlmostEqual(onset[0.001].velocity, onset[0.0005].velocity, delta=0.005)
+        self.assertAlmostEqual(onset[0.0005].velocity, onset[0.00025].velocity, delta=0.005)
 
     def test_hammer_events_keep_speed_or_momentum(self):
         """Let-off keeps the key's speed; re-arming keeps its angular momentum. A finger is on the key."""
@@ -295,6 +296,48 @@ class Control(unittest.TestCase):
     def test_refuses_bad_strokes(self):
         with self.assertRaises(ValueError):
             Player(PianoHand(aim=(2,)), [Stroke(2, 0.2, 0.0)])
+
+
+class Repeat(unittest.TestCase):
+    def test_a_push_makes_the_key_return_sooner(self):
+        free, pushed = validate.rearm_time(0.25), validate.rearm_time(0.25, force=10.0, push=0.004)
+        self.assertGreater(free, 0.055)
+        self.assertLess(pushed, 0.050)
+        # The time step does not decide this.
+        self.assertAlmostEqual(pushed, validate.rearm_time(0.25, force=10.0, push=0.004, timestep=0.00005), delta=0.001)
+
+
+class Size(unittest.TestCase):
+    def test_fingers_have_the_measured_inertia(self):
+        sim = PianoHand(aim=(2,))
+        m, d = sim.model, sim.data
+        sim.reset(posture={name: 0.0 for name in POSTURE})
+        mass = np.zeros((m.nv, m.nv))
+        mujoco.mj_fullM(m, d, mass)
+        knuckle = mass[(m.joint("mcp2_flexion_r").dofadr[0],) * 2]
+        # Straight index finger of Wu et al. 2008: 0.56e-4 kg m2; MyoSim has 4.1e-4.
+        self.assertAlmostEqual(knuckle, 0.56e-4 + FINGER_ARMATURE, delta=0.06e-4)
+
+    def test_scaling_laws(self):
+        def measures(sim):
+            m, d = sim.model, sim.data
+            rng = np.random.default_rng(0)
+            low, high = m.jnt_range[sim.hand_dofs].T
+            d.qpos[sim.hand_dofs] = rng.uniform(low, high)
+            d.act[:] = 0.3
+            mujoco.mj_forward(m, d)
+            mass = np.zeros((m.nv, m.nv))
+            mujoco.mj_fullM(m, d, mass)
+            hand = sim.hand_dofs
+            return (d.actuator_length.copy(), d.actuator_force.copy(), d.qfrc_actuator[hand].copy(),
+                    np.diag(mass)[hand].copy(), m.jnt_stiffness[hand].copy(), m.dof_damping[hand].copy())
+
+        normal = measures(PianoHand(aim=(2,)))
+        for size in (0.9, 1.1):
+            for found, was, power in zip(measures(PianoHand(aim=(2,), size=size)), normal, (1, 2, 3, 5, 3, 3)):
+                np.testing.assert_allclose(found, was * size ** power, rtol=1e-6, atol=1e-12)
+        with self.assertRaises(ValueError):
+            PianoHand(size=2.0)
 
 
 class Score(unittest.TestCase):

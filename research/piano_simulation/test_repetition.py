@@ -6,7 +6,7 @@ import numpy as np
 
 from choice import FINGERS, NAMES, NOTES, Player, read, shortest
 from keys import Event
-from repetition import SCORED, START, WARMUP, Condition, build, check_by_replay, decode, judge, onset_tolerance, parameters, rollout, sturdy, until_next
+from repetition import SCORED, START, WARMUP, Condition, build, check_by_replay, decode, judge, onset_tolerance, parameters, rollout, sturdy
 from validate import REFERENCE
 
 
@@ -33,6 +33,7 @@ class RepetitionTest(unittest.TestCase):
     def test_rollout_is_repeatable_and_replay_agrees(self):
         condition = Condition((3,), 0.3, 0.25)
         x = np.zeros(len(parameters(condition)))
+        x[parameters(condition).index("log_stiffness")] = -1.8      # 5000 / s2; stiffer plans need the controller
         first, second = (rollout(build(condition), condition, x) for _ in range(2))
         self.assertEqual(first["cost"], second["cost"])
         self.assertGreater(first["effort"]["positive_work"], 0)
@@ -82,8 +83,6 @@ class RepetitionTest(unittest.TestCase):
             x[len(NAMES):] = np.ravel(scores)
             self.assertEqual(read(x)[0], name)
         self.assertEqual(shortest((2, 3, 3, 2)), (2, 3, 3, 2))
-        self.assertEqual([until_next((3, 2, 2, 5), i) for i in range(4)], [4, 1, 3, 4])
-        self.assertEqual(until_next((3,), 5), 1)
 
     def test_picked_pattern_plays_like_a_named_one(self):
         x = np.zeros(len(NAMES) + NOTES * len(FINGERS))
