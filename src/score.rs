@@ -965,6 +965,8 @@ struct ScoreRepairs {
     gaps: Vec<(i32, i32)>,
     remove: Vec<std::ops::Range<usize>>,
     rolls: Vec<i32>,
+    // Rolls too long for their shortest note, played in fewer steps.
+    squeezed: Vec<i32>,
 }
 
 fn extract_score<'a, 'b>(
@@ -3878,13 +3880,27 @@ fn roll_chords(
                 }
                 let on = notes[group[0]].on;
                 let step = (divisions / 24).max(1);
+                // Ticks from the chord to the end of its shortest note.
+                let room = group.iter().map(|&i| notes[i].off - on).min().unwrap_or(1);
+                let last = (group.len() as i64 - 1) * step as i64;
+                // The onset of each note, as a tick after the chord: evenly
+                // spaced by `step` when the roll fits in its shortest note;
+                // otherwise neighbours share a tick, spread over the room.
+                // Both kinds stay below `room`, which fits in an i32.
+                let offsets: Vec<i32> = if last < room as i64 {
+                    (0..group.len()).map(|pos| step * pos as i32).collect()
+                } else {
+                    report.squeezed.push(on);
+                    (0..group.len())
+                        .map(|pos| (pos as i64 * room as i64 / group.len() as i64) as i32)
+                        .collect()
+                };
                 for (pos, &i) in group.iter().enumerate() {
-                    notes[i].on = on
-                        .checked_add(step.checked_mul(pos as i32).ok_or("arpeggio overflow")?)
-                        .filter(|t| *t < notes[i].off)
-                        .ok_or("arpeggio longer than note")?;
-                    if pos + 1 < group.len() {
-                        notes[i].off = notes[i].off.min(notes[i].on.saturating_add(step));
+                    notes[i].on = on.checked_add(offsets[pos]).ok_or("曲が長すぎます")?;
+                    // Every note but the last is let go by the next onset.
+                    let next = offsets[pos + 1..].iter().find(|&&t| t > offsets[pos]);
+                    if let Some(&next) = next {
+                        notes[i].off = notes[i].off.min(on + next);
                     }
                 }
                 report.rolls.push(on);
@@ -3974,11 +3990,14 @@ fn joint_output(
         adaptive,
     )
     .map_err(|e| joint_located(&hands, e))?;
-    let counts = format!(
+    let mut counts = format!(
         r#""split_ties":{},"rolled_chords":{}"#,
         repairs.gaps.len(),
         repairs.rolls.len()
     );
+    if !repairs.squeezed.is_empty() {
+        counts.push_str(&format!(r#","squeezed_rolls":{}"#, repairs.squeezed.len()));
+    }
     if model.repair_score {
         let gaps = repairs
             .gaps
@@ -4650,6 +4669,72 @@ fn repair_gapped_tie_only_when_requested() {
     let out = joint_output(&contiguous, repair(), 16, false, true, 0, false).unwrap();
     assert_eq!(out.matches("<tie").count(), 4);
     assert_eq!(out.matches("<fingering>").count(), 1);
+}
+
+#[test]
+fn a_roll_too_long_for_its_note_is_played_in_fewer_steps() {
+    // Seven notes rolled up in an eighth note of 4 ticks: one tick apart they
+    // would need 6 ticks, so neighbours share a tick, 2, 2, 2 and 1 at a time.
+    let notes: String = ["C3", "E3", "G3", "C4", "E4", "G4", "C5"]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let chord = if i > 0 { "<chord/>" } else { "" };
+            let mark = if i == 0 {
+                "<notations><arpeggiate/></notations>"
+            } else {
+                ""
+            };
+            format!(
+                "<note>{chord}<pitch><step>{}</step><octave>{}</octave></pitch><duration>4</duration><staff>{}</staff>{mark}</note>",
+                &n[..1],
+                &n[1..],
+                if i < 3 { 2 } else { 1 }
+            )
+        })
+        .collect();
+    let xml = format!(
+        r#"<score-partwise><part><measure><attributes><divisions>8</divisions><staves>2</staves></attributes>{notes}</measure></part></score-partwise>"#
+    );
+    let model = Model {
+        repair_score: true,
+        ..Default::default()
+    };
+    let out = joint_json(&xml, model, 16, false).unwrap();
+    let ticks = |key: &str| -> Vec<i32> {
+        out.split(key)
+            .skip(1)
+            .map(|s| {
+                s[..s.find(|c: char| !c.is_ascii_digit()).unwrap()]
+                    .parse()
+                    .unwrap()
+            })
+            .collect()
+    };
+    assert_eq!(
+        ticks(r#""physical_onset_tick":"#),
+        [0, 0, 1, 1, 2, 2, 3],
+        "{out}"
+    );
+    // Each step is let go at the next; the last note keeps its length.
+    assert_eq!(
+        ticks(r#""physical_end_tick":"#),
+        [1, 1, 2, 2, 3, 3, 4],
+        "{out}"
+    );
+    assert!(out.contains(r#""squeezed_rolls":1"#), "{out}");
+    // A roll that fits keeps one tick between notes and reports nothing more.
+    let fits = joint_json(
+        &xml.replace("<duration>4</duration>", "<duration>8</duration>"),
+        Model {
+            repair_score: true,
+            ..Default::default()
+        },
+        16,
+        false,
+    )
+    .unwrap();
+    assert!(!fits.contains("squeezed_rolls"), "{fits}");
 }
 
 #[test]
