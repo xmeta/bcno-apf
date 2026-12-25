@@ -34,6 +34,16 @@ const SPANS: [[i32; 6]; 10] = [
     [1, 1, 3, 4, 5, 7],
     [1, 1, 1, 2, 3, 5],
 ];
+/// Practical minimum distance in semitones from the thumb up to finger `f`
+/// (0 = thumb): how far below `f` the thumb is at least, with the hand at its
+/// most compressed.
+pub(crate) fn thumb_min_distance(f: usize) -> i32 {
+    if f == 0 {
+        0
+    } else {
+        SPANS[f - 1][0]
+    }
+}
 fn span(i: usize, j: usize, d: i32) -> Option<i64> {
     let (strain, excess) = open_span(i, j, d);
     (excess == 0).then_some(strain)
