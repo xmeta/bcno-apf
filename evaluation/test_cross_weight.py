@@ -89,6 +89,45 @@ class Transformations(unittest.TestCase):
         self.assertNotIn("grace", cross_weight.drop_grace(self.TWO))
 
 
+class SameReference(unittest.TestCase):
+    def test_needs_two_scored_weights(self):
+        self.assertEqual(cross_weight.same_reference([]), dict(scored_weights=0, same_reference_set=None))
+        one = frozenset({1})
+        self.assertEqual(cross_weight.same_reference([one]), dict(scored_weights=1, same_reference_set=None))
+        self.assertTrue(cross_weight.same_reference([one, one])["same_reference_set"])
+        self.assertFalse(cross_weight.same_reference([one, frozenset()])["same_reference_set"])
+
+
+FAKE = """#!/usr/bin/env python3
+import json, sys, pathlib
+count = pathlib.Path(sys.argv[0] + ".count")
+n = int(count.read_text()) if count.exists() else 0
+count.write_text(str(n + 1))
+weight = 0 if "--cross-weight" in sys.argv else {default}
+inverted = n if {drift} else 0
+pathlib.Path(sys.argv[2]).write_text(json.dumps(dict(cross_weight=weight, divisions=1, inverted_key_pairs=inverted, notes=[])))
+"""
+
+
+class Paired(unittest.TestCase):
+    def binary(self, tmp, name, default, drift):
+        path = Path(tmp, name)
+        path.write_text(FAKE.format(default=default, drift=drift))
+        path.chmod(0o755)
+        return str(path)
+
+    def test_reports_whether_repeats_agree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            score = Path(tmp, "s.musicxml")
+            score.write_text(SCORE)
+            base = self.binary(tmp, "base", 0, False)
+            steady = cross_weight.paired(base, self.binary(tmp, "new", 20, False), [str(score)], 3)[0]
+            drifting = cross_weight.paired(base, self.binary(tmp, "drift", 20, True), [str(score)], 3)[0]
+        self.assertTrue(steady["zero_identical"])
+        self.assertTrue(steady["repeat_consistent"])
+        self.assertFalse(drifting["repeat_consistent"])
+
+
 class Synthetic(unittest.TestCase):
     def test_same_seed_same_score_and_staves_split_the_range(self):
         self.assertEqual(cross_weight.synthetic_score(7, 3), cross_weight.synthetic_score(7, 3))
