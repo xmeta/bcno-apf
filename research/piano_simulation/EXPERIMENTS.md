@@ -25,31 +25,62 @@ The right middle finger strikes G5 and then a second key 0.6 or 0.9 s later. A s
 - *Held*: the trunk stays still, but muscles, bench and floor must hold it.
 - *Mobile*: the lumbar spine may move.
 
-Effort is the sum of squared activations of all 416 muscles over the plan, in seconds, from inverse dynamics. It grows with the length of the plan, so compare only within a row. The best plan of each search was then played by the feedback controller.
+Effort is the sum of squared activations of all 416 muscles over the plan, in seconds, from inverse dynamics. It grows with the length of the plan, so compare only within a row.
 
 | To key | Distance (cm) | Time (s) | Clamped | Held | Mobile |
 | ---: | ---: | ---: | --- | --- | --- |
-| 55 | 33 | 0.6 | 3.23 (arm 8 mm into the body) | 10.61 (arm 8 mm into the body) ✗ / 11.14 (arm 9 mm into the body) ✗ | 26.05 (lacks 21.2 N m) ✗ / 23.30 (lacks 9.3 N m) ✗ |
-| 55 | 33 | 0.9 | 2.13 (lacks 4.4 N m) / 1.91 (arm 2 mm into the body) | 4.83 (lacks 5.0 N m) ~ / 4.50 (arm 2 mm into the body) ✓ | 4.39 ✗ / 4.61 ✗ |
-| 91 | 16 | 0.6 | 0.51 | 1.80 ✓ | 2.03 ✓ / 2.21 ✓ |
-| 91 | 16 | 0.9 | 0.61 | 2.25 ✓ | 2.37 ✓ / 2.17 ✓ |
-| 103 | 33 | 0.6 | out of reach (63%) | out of reach (63%) | 5.13 (lacks 2.9 N m) ✗ / 9.68 ✗ |
-| 103 | 33 | 0.9 | out of reach (66%) | out of reach (66%) | 3.07 ✓ / 3.23 ~ |
-| 108 | 40 | 0.6 | out of reach (59%) | out of reach (59%) | 7.97 (lacks 4.0 N m) ✓ / 7.27 (lacks 7.4 N m) ✗ |
-| 108 | 40 | 0.9 | out of reach (60%) | out of reach (60%) | 4.18 ~ / 3.99 ✗ |
+| 55 | 33 | 0.6 | 3.23 (lacks 54.2 N m, arm 8.3 mm into the body) / 3.23 (lacks 52.6 N m, arm 8.3 mm into the body) | 10.61 (lacks 54.2 N m, arm 8.3 mm into the body, balance off by 8.4 N, balance off by 13.3 N m) / 11.14 (lacks 52.4 N m, arm 8.5 mm into the body, balance off by 7.8 N, balance off by 12.4 N m) | 26.05 (lacks 21.2 N m, balance off by 16.0 N, balance off by 15.7 N m) / 23.30 (lacks 9.3 N m, balance off by 32.6 N, balance off by 33.2 N m) |
+| 55 | 33 | 0.9 | 2.13 (lacks 4.4 N m) / 1.91 (lacks 2.3 N m, arm 2.2 mm into the body) | 4.83 (lacks 5.0 N m) / 4.50 (lacks 2.3 N m, arm 2.2 mm into the body) | 4.39 / 4.61 |
+| 91 | 16 | 0.6 | 0.51 | 1.80 | 2.03 / 2.21 |
+| 91 | 16 | 0.9 | 0.61 | 2.25 | 2.37 / 2.17 |
+| 103 | 33 | 0.6 | out of reach (63%) | out of reach (63%) | 5.13 (lacks 2.9 N m) / 9.68 |
+| 103 | 33 | 0.9 | out of reach (66%) | out of reach (66%) | 3.07 / 3.23 |
+| 108 | 40 | 0.6 | out of reach (59%) | out of reach (59%) | 7.97 (lacks 4.0 N m) / 7.27 (lacks 7.4 N m) |
+| 108 | 40 | 0.9 | out of reach (60%) | out of reach (60%) | 4.18 / 3.99 |
 
-Two seeds each; one entry where they agree. Two questions are kept apart:
+Two seeds each; one entry where they agree. Brackets name every limit that a plan breaks. A plan counts as possible for this model if
 
-- *Is the plan possible for the muscles, supports and body?* "Lacks" is the largest joint torque that the muscles could not supply. More than 1 N m, or more than 1 N or 1 N m missing in the balance of the whole body on bench and floor, makes a plan impossible. So does an arm that goes more than 1 mm into trunk or legs. The possible plans leave at most 0.002 N and 0.002 N m of the balance open.
-- *Did the controller play it?* ✓: both keys once, no other, each within 20 ms and with a key speed within 20% of 0.25 m/s. ~: only the right keys, but too late, too early or too softly. ✗: other keys too. No mark: clamped plans were not played.
+- the muscles lack at most 1 N m at any joint, and no joint is planned more than 0.02 rad beyond its range,
+- the balance of the whole body on bench and floor is off by at most 1 N and 1 N m (the possible plans stay below 0.001), and
+- no contact between two parts of the body is deeper than 1 mm. This sees only the pairs of simple shapes for which MuJoCo computes contacts here: upper arms and forearms with the torso and with each other, forearms with the legs, and leg with leg. A hand, for instance, may pass through the trunk unnoticed. Plans are looked at every 10 ms.
 
-Of the 13 possible plans that were played, 9 were played well: all eight one-octave leaps, and one of two seeds two octaves up in 0.9 s. In the other four the second key came too softly or with a neighbour. Two plans that are not possible by the first test were still played well: the controller may stray from the plan. So the effort of a plan marked ~ or ✗ is not the effort of a leap as wanted.
+The controller then played the plans of the free body. It may stray from a plan, so the performance is judged by itself, from every time step (1 ms) of the simulation:
 
-- **One octave needs no trunk.** The searches that could use it came out between 4% cheaper and 23% dearer than keeping still, which was open to them too. That is the error of the search, not a cost or a gain of moving.
-- **Two octaves up and the highest key need it.** Without the trunk the hand gets 59 to 66% of the way. With it plans are possible, but only one of them was played well.
-- **Haste is paid for by trunk and legs.** Two octaves up in 0.6 s took three times the effort of 0.9 s in the only possible plan, and for the highest key no plan was possible in 0.6 s.
-- **Free support hides most of the effort.** Clamping the trunk leaves out almost three quarters of it, even in the leap that needs no trunk movement.
-- **Two octaves down the trunk makes way for the arm.** With the trunk still, every plan either pushed the upper arm 2 to 9 mm into the body or lacked torque. With a mobile trunk a plan was possible in 0.9 s, but it was played with a neighbouring key. In 0.6 s no plan was possible.
+| To key | Time (s) | Trunk | Plan possible | Notes | Into the body (mm) | Beyond a joint limit (rad) | Accepted |
+| ---: | ---: | --- | --- | :---: | ---: | ---: | --- |
+| 55 | 0.6 | held | no | ✗ | 5.0 ! | 0.04 | no |
+| 55 | 0.6 | held | no | ✗ | 5.0 ! | 0.03 | no |
+| 55 | 0.6 | mobile | no | ✗ | 0.0 | 0.12 ! | no |
+| 55 | 0.6 | mobile | no | ✗ | 0.0 | 0.07 ! | no |
+| 55 | 0.9 | held | no | ~ | 0.6 | 0.02 | no |
+| 55 | 0.9 | held | no | ✓ | 1.2 ! | 0.02 | no |
+| 55 | 0.9 | mobile | yes | ✗ | 0.0 | 0.02 | no |
+| 55 | 0.9 | mobile | yes | ✗ | 0.0 | 0.01 | no |
+| 91 | 0.6 | held | yes | ✓ | 0.0 | 0.02 | yes |
+| 91 | 0.6 | mobile | yes | ✓ | 0.0 | 0.01 | yes |
+| 91 | 0.6 | mobile | yes | ✓ | 0.0 | 0.02 | yes |
+| 91 | 0.9 | held | yes | ✓ | 0.0 | 0.02 | yes |
+| 91 | 0.9 | mobile | yes | ✓ | 0.0 | 0.02 | yes |
+| 103 | 0.6 | mobile | no | ✗ | 0.0 | 0.07 ! | no |
+| 103 | 0.6 | mobile | yes | ✗ | 0.0 | 0.04 | no |
+| 103 | 0.9 | mobile | yes | ✓ | 0.0 | 0.02 | yes |
+| 103 | 0.9 | mobile | yes | ~ | 0.0 | 0.01 | no |
+| 108 | 0.6 | mobile | no | ✓ | 0.0 | 0.01 | no |
+| 108 | 0.6 | mobile | no | ✗ | 0.0 | 0.03 | no |
+| 108 | 0.9 | mobile | yes | ~ | 0.0 | 0.01 | no |
+| 108 | 0.9 | mobile | yes | ✗ | 0.0 | 0.01 | no |
+
+One line where both seeds agree. *Notes*: ✓ both keys once, no other, each within 20 ms and with a key speed within 20% of 0.25 m/s; ~ only the right keys, but too late, too early or too softly; ✗ other keys too. They say nothing about the body. *Into the body* is the deepest contact as defined above (limit 1 mm). *Beyond a joint limit* is the worst of all joints (limit 0.05 rad as for the repeated notes, more than for plans because the limits of the simulated joints are springs). "!" marks what is over a limit. *Accepted* needs all of it: a possible plan, the right notes and a body within its limits.
+
+Of 24 performances, 15 came from possible plans, 11 had the right notes, and 9 are accepted: all eight one-octave leaps, and one of two seeds two octaves up in 0.9 s. The other two with the right notes came from impossible plans, and in one of them the arm was also 1.2 mm in the body. The effort of a plan that is not accepted is not the effort of a leap as wanted.
+
+What follows holds for this model, these nine numbers per plan and 120 plans per search. That a search found nothing does not show that nothing exists.
+
+- **One octave was played without trunk movement.** The searches that could use the trunk came out between 4% cheaper and 23% dearer than keeping still, which was open to them too. That is the error of the search, not a cost or a gain of moving.
+- **Two octaves up and to the highest key, plans were found only with trunk movement.** With the trunk still, the hand got 59 to 66% of the way in every plan tried. With it, five of eight searches found a possible plan, but only one of these was accepted when played.
+- **Haste is paid for by trunk and legs.** Two octaves up in 0.6 s took three times the effort of 0.9 s in the only possible plan found, and for the highest key no feasible plan was found in 0.6 s.
+- **Free support hides most of the effort.** Clamping the trunk leaves out almost three quarters of it, even in the leap that was played without trunk movement.
+- **Two octaves down, feasible plans were found only with a moving trunk.** With the trunk still, every plan found lacked torque, and most also pushed the upper arm 2 to 9 mm into the body. With a mobile trunk both searches found a possible plan for 0.9 s, but a neighbouring key sounded when it was played. For 0.6 s no feasible plan was found.
 
 **Trunk angles next to a pianist's.** `leap_angles.py` puts virtual markers on the body and measures the plans with the same function as recorded markers ([upper_body_motion](../upper_body_motion/README.md)). Degrees moved during a leap by the mobile trunk, and the width from the 5th to the 95th percentile of eight performances by one pianist:
 

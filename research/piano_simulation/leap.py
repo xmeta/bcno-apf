@@ -4,6 +4,8 @@
 
 Every plan plays the same two notes. Its effort comes from inverse dynamics along the plan,
 so a plan is judged without a controller; `check` then plays the best one in the simulator.
+Whether the plan is possible, whether the notes were right and whether the body stayed within its
+limits while playing are three questions with an answer each; see `failures`, `played_well` and `strained`.
 
 clamped  trunk, pelvis and legs are held by something outside the body, free of charge
 held     the trunk stays still, but muscles, bench and floor must hold it
@@ -32,7 +34,8 @@ TIMES = (0.6, 0.9)                                  # s between the two onsets
 WAYS = ("clamped", "held", "mobile")
 ARM = ("elbow_flexion", "elv_angle", "shoulder_elv", "shoulder_rot", "pro_sup")
 BUDGET, STEP = 120, 0.01
-UNMET, OVER = 1.0, 0.02                             # tolerances: N m, rad beyond a joint limit
+UNMET, OVER = 1.0, 0.02                             # tolerances of a plan: N m, rad beyond a joint limit
+OVER_PLAYED = 0.05                                  # rad beyond a joint limit while playing; limits are springs, as in study.py
 OVERLAP = 0.001                                     # m, how far two parts of the body may enter each other
 ROOT_N, ROOT_NM = 1.0, 1.0                          # what bench and floor may fail to carry: N, N m
 ONSET, SPEED_SHARE = 0.020, 0.2                     # a note is played well within these: s, share of SPEED
@@ -58,7 +61,11 @@ class Leap:
         self.group = None
 
     def overlap(self, data):
-        """How deep (m) the deepest contact between two parts of the body is."""
+        """How deep (m) the deepest contact between two parts of the body is.
+
+        Sees only what MuJoCo reports as contacts: the pairs of simple shapes that MyoSim lists, such as an
+        upper arm and the torso. Other pairs may pass through each other unnoticed.
+        """
         bodies = self.body.model.geom_bodyid[data.contact.geom]
         own = (self.body.model.body_rootid[bodies] == self.body.model.body("Full Body").id).all(1)
         return float(max(0.0, -data.contact.dist[own].min(initial=0.0)))
@@ -114,8 +121,7 @@ class Leap:
                                       "trunk and legs", "arms and hands")
         a = np.array(activation) ** 2 * STEP
         force, moment = (float(v) for v in np.max(root, 0)) if root else (None, None)
-        balanced = clamped or (force <= ROOT_N and moment <= ROOT_NM)
-        return {
+        found = {
             "effort": float(a.sum()), "unmet_Nm": max(unmet), "unmet_total": float(np.sum(unmet) * STEP),
             "over_rad": over, "overlap_m": overlap,
             "root_N": force, "root_Nm": moment,
@@ -123,8 +129,8 @@ class Leap:
             "effort_trunk": float(a[:, self.group == "trunk and legs"].sum()),
             "com_travel_m": float(np.linalg.norm(np.ptp(np.array(com), 0))),
             "seat_N": np.ptp(np.array(supports)[:, 0]).item() if supports else None,
-            "feet_N": np.ptp(np.array(supports)[:, 1]).item() if supports else None,
-            "feasible": max(unmet) <= UNMET and over <= OVER and overlap <= OVERLAP and balanced}
+            "feet_N": np.ptp(np.array(supports)[:, 1]).item() if supports else None}
+        return {**found, "feasible": not failures(found)}
 
     def cost(self, x, clamped):
         r = self.judge(x, clamped)
@@ -134,16 +140,47 @@ class Leap:
         return r["effort"] + 50 * r["unmet_total"] + beyond, r
 
     def check(self, x):
-        """Play the plan with the feedback controller; return the onsets."""
-        player = self.player(np.asarray(x), 0.002)
-        rows = player.play()
-        return {"onsets": [[self.body.keys[e.key], round(e.time, 4), round(e.velocity, 3)] for e in self.body.events if e.kind == "onset"],
-                "effort": float(rows[:, -1].sum() * 0.002), "unmet_Nm": player.unmet}
+        """Play the plan with the feedback controller. Returns the onsets, and how far the body went beyond its
+        joint limits and into itself at any time step."""
+        b, player = self.body, self.player(np.asarray(x), 0.002)
+        step, worst = b.step, {"over_rad": 0.0, "over_joint": None, "overlap_m": 0.0}
+
+        def watched(excitation):
+            events = step(excitation)
+            angles = b.data.qpos[self.positions]
+            beyond = np.maximum(self.low - angles, angles - self.high)
+            if beyond.max() > worst["over_rad"]:
+                worst.update(over_rad=float(beyond.max()), over_joint=b.names[6 + int(beyond.argmax())])
+            worst["overlap_m"] = max(worst["overlap_m"], self.overlap(b.data))
+            return events
+
+        b.step = watched
+        try:
+            rows = player.play()
+        finally:
+            b.step = step
+        return {"onsets": [[b.keys[e.key], round(e.time, 4), round(e.velocity, 3)] for e in b.events if e.kind == "onset"],
+                "effort": float(rows[:, -1].sum() * 0.002), "unmet_Nm": player.unmet, **worst}
+
+
+def failures(result):
+    """What makes a plan impossible: {measure: value} of each limit that it breaks."""
+    if result["effort"] is None:
+        return {"reached": result["reached"]}
+    limits = {"unmet_Nm": UNMET, "over_rad": OVER, "overlap_m": OVERLAP, "root_N": ROOT_N, "root_Nm": ROOT_NM}
+    return {k: result[k] for k, limit in limits.items() if result[k] is not None and not result[k] <= limit}
+
+
+def strained(played):
+    """The same for a performance: how far the body went into itself or beyond its joint limits, if too far."""
+    return {k: played[k] for k, limit in (("overlap_m", OVERLAP), ("over_rad", OVER_PLAYED)) if not played[k] <= limit}
 
 
 def played_well(record):
     """Whether the controller struck the two keys, no other, in time and at about the wanted speed.
-    None: the plan was not played."""
+
+    Only the notes count here; see `accepted` for the body. None: the plan was not played.
+    """
     played = record.get("played")
     if not played:
         return None
@@ -151,6 +188,11 @@ def played_well(record):
     return len(onsets) == 2 and all(
         key == note and abs(time - when) <= ONSET and abs(speed / SPEED - 1) <= SPEED_SHARE
         for (key, time, speed), (note, when) in zip(onsets, wanted))
+
+
+def accepted(record):
+    """A possible plan, played with the right notes and without straining the body."""
+    return bool(played_well(record)) and not failures(record["result"]) and not strained(record["played"])
 
 
 def search(note, seconds, way, seed, budget=BUDGET):
