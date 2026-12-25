@@ -64,7 +64,8 @@ struct Network {
 enum Body {
     Lstm(Sizes, Member),
     Mixed(Mixed),
-    Event(EventV1),
+    // Boxed: an event network is much larger than the other bodies.
+    Event(Box<EventV1>),
 }
 
 /// Blocks of attention, convolution and two dense layers. Attention also sees
@@ -590,7 +591,7 @@ impl Network {
                 Body::Mixed(Mixed::decode(lines, [width, layers, heads], inputs)?)
             }
             ("event-v1", &[width, heads]) => {
-                Body::Event(EventV1::decode(lines, width, heads, inputs)?)
+                Body::Event(Box::new(EventV1::decode(lines, width, heads, inputs)?))
             }
             _ => return None,
         };
@@ -1287,10 +1288,7 @@ mod tests {
                 off: (off[i] * 1000.) as i32,
             })
             .collect();
-        let scores: Vec<[f32; OUTPUTS]> = logits
-            .chunks_exact(OUTPUTS)
-            .map(|row| row.try_into().unwrap())
-            .collect();
+        let scores: Vec<[f32; OUTPUTS]> = logits.as_chunks::<OUTPUTS>().0.to_vec();
         let pair: Vec<_> = (0..PAIR).map(|i| (i % 25) as f32 / 100. - 0.12).collect();
         let triple: Vec<_> = (0..TRIPLE)
             .map(|i| (i % 125) as f32 / 500. - 0.124)
@@ -1968,7 +1966,7 @@ impl EventV1 {
     ) -> Option<Self> {
         if !(1..=512).contains(&width)
             || !(1..=16).contains(&heads)
-            || width % heads != 0
+            || !width.is_multiple_of(heads)
             || !matches!(inputs, INPUTS) && inputs != INPUTS + OTHERS
         {
             return None;
@@ -2042,6 +2040,8 @@ impl EventV1 {
 }
 
 /// Compose the event encoder using existing block kernels, for parity testing.
+// Each argument is one input of the encoder, as the parity tests pass them.
+#[allow(clippy::too_many_arguments)]
 fn event_encode(
     model: &Mixed,
     local: &Block,
@@ -2141,7 +2141,7 @@ fn event_fuse(
         || width > 512
         || ids.len() > WINDOW
         || local.len() != ids.len().checked_mul(width)?
-        || coarse.len() % width != 0
+        || !coarse.len().is_multiple_of(width)
         || coarse.len() / width > WINDOW
         || ids.iter().any(|&i| i >= coarse.len() / width)
     {
@@ -2162,6 +2162,10 @@ fn event_fuse(
     out.iter().all(|v| v.is_finite()).then_some(out)
 }
 
+/// Pooled event vectors, the event of each note, and each event's
+/// (onset, offset, pitch).
+type Pooled = (Vec<f32>, Vec<usize>, Vec<(f32, f32, i32)>);
+
 /// Reference event pooling for the event encoder (issue #259).
 /// Inputs are one unpadded window, in onset order.
 fn event_pool(
@@ -2171,7 +2175,7 @@ fn event_pool(
     off: &[f32],
     pitch: &[i32],
     weights: &[f32],
-) -> Option<(Vec<f32>, Vec<usize>, Vec<(f32, f32, i32)>)> {
+) -> Option<Pooled> {
     let n = on.len();
     if width == 0
         || width > 512
