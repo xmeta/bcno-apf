@@ -244,7 +244,8 @@ def main():
         },
         "takes": takes,
     }
-    options.output.write_text(json.dumps(rounded(report), indent=1, allow_nan=False) + "\n", encoding="utf-8")
+    text = json.dumps(rounded(report), indent=1, allow_nan=False)
+    options.output.write_text(text + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

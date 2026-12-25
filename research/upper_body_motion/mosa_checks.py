@@ -152,7 +152,9 @@ def summary(shapes, checks, combined_range):
             "trunk_flexion": percentiles([c["flexion_against_c7"] for c in checks.values()]),
         },
         "range_without_first_and_last_5_s_over_full": {
-            name: percentiles([c["range_cut_ends"][name] / c["range"][name] for c in checks.values()])
+            name: percentiles(
+                [found["range_cut_ends"][name] / found["range"][name] for found in checks.values()]
+            )
             for name in names
         },
         "range_5_95_without_any_repair": {

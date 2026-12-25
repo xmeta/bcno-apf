@@ -120,8 +120,8 @@ def combine(values, circular=False):
             "max": place(max(levels)),
         },
         "takes": {
-            f"p{share}" if share != 50 else "median": place(np.percentile(list(finite.values()), share))
-            for share in (5, 50, 95)
+            name: place(np.percentile(list(finite.values()), share))
+            for name, share in (("p5", 5), ("median", 50), ("p95", 95))
         },
         "takes_not_finite": len(values) - len(finite),
         "between_pianists_sd": np.std(levels, ddof=1) if len(levels) > 1 else None,

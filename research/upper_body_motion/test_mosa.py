@@ -203,7 +203,7 @@ class CombineTests(unittest.TestCase):
         self.assertAlmostEqual(result["between_pianists_sd"], np.std([-10, 2, 5], ddof=1))
 
     def test_circular_equals_linear_away_from_the_branch(self):
-        values = {f"{q}_{p}_{t}": 3.0 * len(p) + t for q in "xy" for p in ("a", "bb") for t in (1, 2)}
+        values = {"x_a_1": 4.0, "x_a_2": 5.0, "y_a_1": 7.0, "x_b_1": -8.0, "y_b_1": 1.0}
         plain, circular = combine(values), combine(values, circular=True)
         for name in ("min", "median", "max"):
             self.assertAlmostEqual(plain["pianists"][name], circular["pianists"][name])
