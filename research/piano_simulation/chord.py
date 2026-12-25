@@ -117,6 +117,8 @@ class Hand:
         player.play()
         mujoco.mj_forward(self.piano.model, self.piano.data)
         self.meter.look()
+        if not np.isfinite([[e.time, e.velocity] for e in self.piano.events]).all():
+            raise FloatingPointError("a key could not be measured")
         struck = [(self.piano.keys[e.key], round(e.time, 5), round(e.velocity, 4))
                   for e in self.piano.events if e.kind == "onset"]
         notes = [next(((t, v) for key, t, v in struck if key == note), None) for note in self.chord]
@@ -128,13 +130,18 @@ class Hand:
                 "touched": sorted(self.meter.touched), "unmet_Nm": player.unmet, **self.meter.read()}
 
 
+def worst(sizes):
+    """The largest, or nan if any is not a number: Python's max() drops those that come after a number."""
+    return np.max(list(sizes), initial=0.0)
+
+
 def flaws(found, late=LATE, uneven=UNEVEN, let_go=LET_GO):
     """What is wrong with the notes, and how far beyond its limit it is (1: at the limit; empty: all is well)."""
     heard, released = [n for n in found["notes"] if n], [t for t in found["releases"] if t is not None]
     size = {"missed notes": 10 * found["missed"], "extra notes": 5 * len(found["extra"]), "repeated": 5 * found["repeated"],
-            "time": max((abs(t - ONSET) / late for t, _ in heard), default=0),
-            "speed": max((abs(v / SPEED - 1) / uneven for _, v in heard), default=0),
-            "release": 10 if len(released) < len(heard) else max((abs(t - RELEASE) / let_go for t in released), default=0)}
+            "time": worst(abs(t - ONSET) / late for t, _ in heard),
+            "speed": worst(abs(v / SPEED - 1) / uneven for _, v in heard),
+            "release": 10 if len(released) < len(heard) else worst(abs(t - RELEASE) / let_go for t in released)}
     return {k: float(v) for k, v in size.items() if not v <= 1}
 
 
@@ -169,10 +176,11 @@ def correct(found, chord, fingers):
 
 
 def tune(name, fingers, seed=0):
-    """Try a chord with these fingers. Keeps the try with the least arm effort among those that are played well at both time steps.
+    """Try a chord with these fingers. Keeps the try with the least arm effort among all that are played well at both time steps.
 
-    Only the best try from each start is played again with half the time step, in the order of their effort, until one is still
-    played well. The others stay in `replays`, also those that broke off.
+    All tries that count are played again with half the time step, in the order of their effort, until one is played well
+    within the same limits as before (`strict`). The first that is played well within the wider limits of HALF is `kept`.
+    All that were played again stay in `replays`, also those that broke off.
     """
     began, chord, tries = time.time(), CHORDS[name], []
     piano = BodyPiano(tuple(Place("r", f, n) for f, n in zip(fingers, chord)))
@@ -192,25 +200,25 @@ def tune(name, fingers, seed=0):
                 break
             tries.append({**about, "well": well(found), **found})
             onsets, speeds, lifts, aside = correct(found, chord, fingers)
-    best = {}
-    for t in tries:
-        if t.get("well") and t["arm_effort"] < best.get(t["start"], {"arm_effort": np.inf})["arm_effort"]:
-            best[t["start"]] = t
-    kept, replays = None, []
-    for t in sorted(best.values(), key=lambda t: t["arm_effort"]):
+    kept = strict = None
+    replays = []
+    for t in sorted((t for t in tries if t.get("well")), key=lambda t: t["arm_effort"]):
+        about = {"start": t["start"], "coarse_arm_effort": t["arm_effort"]}
         try:
             hand = Hand(chord, fingers, t["aside"], t["deeper"], starts[t["start"]]["begin"], timestep=0.0005)
             again = hand.play(t["onsets"], t["speeds"], t["lifts"])
-            replays.append({"start": t["start"], "coarse_arm_effort": t["arm_effort"], "well": well(again, **HALF), **again})
+            replays.append({**about, "well": well(again, **HALF), "strict": well(again), **again})
         except (ArithmeticError, ValueError) as error:
-            replays.append({"start": t["start"], "coarse_arm_effort": t["arm_effort"], "well": False, "error": str(error)})
-        if replays[-1]["well"]:
-            kept = t
+            replays.append({**about, "well": False, "strict": False, "error": str(error)})
+        if kept is None and replays[-1]["well"]:
+            kept = {**t, "fine_arm_effort": again["arm_effort"]}
+        if replays[-1]["strict"]:
+            strict = {**t, "fine_arm_effort": again["arm_effort"]}
             break
     muscles = [piano.model.actuator(i).name for i in np.flatnonzero(own_muscles(piano.model))]
     return {"chord": name, "fingers": list(fingers), "seed": seed, "muscles": muscles,
             "begin": [s["begin"] if s["begin"] is None else np.round(s["begin"], 5).tolist() for s in starts],
-            "tries": tries, "kept": kept, "replays": replays, "wall_s": round(time.time() - began, 1)}
+            "tries": tries, "kept": kept, "strict": strict, "replays": replays, "wall_s": round(time.time() - began, 1)}
 
 
 def cases():

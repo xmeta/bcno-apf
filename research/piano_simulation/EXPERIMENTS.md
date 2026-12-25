@@ -109,69 +109,69 @@ The whole body plays six chords of the right hand with every set of fingers that
 - *Notes:* all of them once and no other, each within 5 ms and 10% of the wanted speed, and each key let go within 25 ms of the wanted time. So all tries that count sound nearly the same for nearly as long.
 - *Body, in every state from the first to the last:* no joint of the whole body that moves by itself more than 0.05 rad beyond its range, no part more than 1 mm inside another, no finger more than 3 mm inside a key. As with the leaps, only the pairs of parts that MyoSim lists for contact are seen. A value that is not a number fails.
 
-The cheapest try from each start is then played with half the time step, in the order of effort, until one still passes, with wider limits for the notes (20 ms, 20%, 50 ms) and the same for the body. Only that one is ranked. `reference/chord.json` keeps the ones that failed.
+**Finer time step.** All tries that count are then played again with half the time step, in the order of their effort, whichever start they come from, until one passes. For that the notes get wider limits (20 ms, 20%, 50 ms) and the body the same ones. This one is ranked, by its effort at the usual step. No cheaper try that counted is left untested; dearer ones are. The replays go on until one also passes within the narrow limits, to show how much the wider ones matter. `reference/chord.json` keeps every replay, the failed ones too.
 
 Arm effort is the sum of squared activations over 0.65 s, in seconds, of 47 muscles: those with their longest lever at the right arm or hand in the model's zero posture. They are the same in every case. The other columns belong to the cheaper of the two searches.
 
-| Chord | Fingers | Tries that count | Arm effort, first and second search | Whole-body effort | Muscle work + / − (J) | Cheaper tries that failed the finer time step |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| C E G | 1-4-5 | 37 of 72 | 0.17 / 0.12 | 1.37 | 0.27 / 0.23 |  |
-| C E G | 2-4-5 | 22 of 72 | 0.13 / 0.16 | 1.41 | 0.23 / 0.18 |  |
-| C E G | 1-3-5 | 32 of 72 | 0.15 / 0.16 | 1.49 | 0.34 / 0.31 |  |
-| C E G | 1-2-5 | 34 of 58 | 0.19 / 0.16 | 1.60 | 0.31 / 0.28 |  |
-| C E G | 1-2-3 | 8 of 31 | 0.21 / – | 1.45 | 0.31 / 0.27 |  |
-| C E G | 2-3-5 | 10 of 72 | – / 0.22 | 1.57 | 0.24 / 0.20 |  |
-| C E G | 1-2-4 | 38 of 66 | 0.24 / 0.24 | 1.51 | 0.31 / 0.27 |  |
-| C E G | 3-4-5 | 36 of 72 | 0.38 / 0.27 | 1.65 | 0.29 / 0.26 |  |
-| C E G | 1-3-4 | 24 of 60 | 0.42 / 0.29 | 1.67 | 0.30 / 0.29 |  |
-| C E G | 2-3-4 | 13 of 66 | 0.31 / 0.31 | 1.46 | 0.21 / 0.17 |  |
-| E G C | 1-3-5 | 34 of 72 | 0.17 / 0.22 | 1.45 | 0.28 / 0.25 |  |
-| E G C | 1-2-3 | 6 of 27 | – / 0.19 | 1.42 | 0.36 / 0.30 |  |
-| E G C | 1-2-5 | 26 of 66 | 0.21 / 0.26 | 1.65 | 0.32 / 0.28 |  |
-| E G C | 1-4-5 | 24 of 72 | 0.23 / 0.27 | 1.74 | 0.51 / 0.42 |  |
-| E G C | 3-4-5 | 27 of 72 | 0.25 / 0.25 | 1.44 | 0.25 / 0.20 |  |
-| E G C | 1-2-4 | 28 of 72 | 0.27 / 0.28 | 1.50 | 0.32 / 0.27 |  |
-| E G C | 2-4-5 | 11 of 72 | 0.48 / 0.34 | 1.77 | 0.30 / 0.24 |  |
-| E G C | 2-3-4 | 8 of 61 | 0.40 / 0.40 | 1.65 | 0.29 / 0.22 |  |
-| E G C | 1-3-4 | 25 of 60 | 0.45 / 0.43 | 1.71 | 0.33 / 0.29 |  |
-| E G C | 2-3-5 | 0 of 72 | – (release) | | | |
-| G C E | 1-4-5 | 24 of 72 | 0.15 / 0.25 | 1.55 | 0.32 / 0.27 |  |
-| G C E | 1-3-5 | 29 of 72 | 0.25 / 0.21 | 1.61 | 0.32 / 0.27 |  |
-| G C E | 1-2-3 | 14 of 44 | 0.22 / 0.22 | 1.50 | 0.30 / 0.25 |  |
-| G C E | 3-4-5 | 8 of 51 | 0.39 / 0.25 | 1.54 | 0.30 / 0.25 |  |
-| G C E | 1-2-5 | 11 of 49 | 1.08 / 0.29 | 2.20 | 0.40 / 0.34 |  |
-| G C E | 1-3-4 | 36 of 72 | 0.32 / 0.35 | 1.59 | 0.37 / 0.31 |  |
-| G C E | 1-2-4 | 10 of 28 | 0.46 / 0.68 | 1.95 | 0.34 / 0.31 |  |
-| G C E | 2-4-5 | 2 of 72 | 0.66 / – | 2.26 | 0.49 / 0.36 |  |
-| G C E | 2-3-4 | 7 of 72 | 0.68 / 1.28 | 2.05 | 0.41 / 0.34 |  |
-| G C E | 2-3-5 | 1 of 72 | – (only with the coarser time step) | | | 1 |
-| D F# A | 1-3-5 | 53 of 72 | 0.14 / 0.11 | 1.34 | 0.23 / 0.21 |  |
-| D F# A | 1-2-5 | 54 of 72 | 0.13 / 0.23 | 1.35 | 0.24 / 0.20 |  |
-| D F# A | 1-4-5 | 49 of 72 | 0.19 / 0.17 | 1.49 | 0.24 / 0.22 |  |
-| D F# A | 2-3-5 | 35 of 72 | 0.17 / 0.21 | 1.58 | 0.29 / 0.25 |  |
-| D F# A | 1-2-3 | 23 of 72 | 0.19 / 0.18 | 1.41 | 0.28 / 0.24 |  |
-| D F# A | 1-3-4 | 45 of 72 | 0.26 / 0.28 | 1.85 | 0.31 / 0.31 |  |
-| D F# A | 2-3-4 | 18 of 68 | 0.28 / 0.28 | 1.85 | 0.31 / 0.28 |  |
-| D F# A | 1-2-4 | 27 of 72 | 0.28 / 0.37 | 1.68 | 0.32 / 0.30 |  |
-| D F# A | 2-4-5 | 22 of 72 | 0.35 / 0.35 | 1.94 | 0.28 / 0.24 | 1 |
-| D F# A | 3-4-5 | 36 of 72 | 0.36 / 0.44 | 2.10 | 0.32 / 0.25 |  |
-| C E G Bb | 1-2-4-5 | 23 of 72 | 0.21 / 0.21 | 1.60 | 0.39 / 0.29 |  |
-| C E G Bb | 1-3-4-5 | 14 of 60 | 0.24 / 0.24 | 1.69 | 0.37 / 0.31 |  |
-| C E G Bb | 1-2-3-5 | 15 of 70 | 0.30 / 0.30 | 1.87 | 0.39 / 0.32 |  |
-| C E G Bb | 1-2-3-4 | 4 of 57 | – / 0.31 | 1.72 | 0.41 / 0.34 |  |
-| C E G Bb | 2-3-4-5 | 1 of 42 | 0.33 / – | 1.85 | 0.32 / 0.27 |  |
-| C C | 1-5 | 7 of 72 | 0.30 / 0.53 | 2.13 | 0.45 / 0.40 |  |
-| C C | 1-2 | 0 of 1 | – (missed notes, extra notes, time, speed, release) | | | |
-| C C | 1-3 | 0 of 23 | – (extra notes, time, speed) | | | |
-| C C | 1-4 | 0 of 42 | – (time, speed) | | | |
-| C C | 2-3 | 0 of 0 | – (out of reach) | | | |
-| C C | 2-4 | 0 of 8 | – (extra notes, time, speed, release) | | | |
-| C C | 2-5 | 0 of 22 | – (extra notes) | | | |
-| C C | 3-4 | 0 of 0 | – (out of reach) | | | |
-| C C | 3-5 | 0 of 0 | – (out of reach) | | | |
-| C C | 4-5 | 0 of 0 | – (out of reach) | | | |
+| Chord | Fingers | Tries that count | Arm effort, first and second search | The same at half the time step | Held to the same limits there | Whole-body effort | Muscle work + / − (J) | Failed at half the time step |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| C E G | 1-4-5 | 37 of 72 | 0.17 / 0.12 | 0.17 / 0.12 | 0.17 / 0.12 | 1.37 | 0.27 / 0.23 |  |
+| C E G | 2-4-5 | 22 of 72 | 0.13 / 0.16 | 0.13 / 0.16 | 0.13 / 0.16 | 1.41 | 0.23 / 0.18 |  |
+| C E G | 1-3-5 | 32 of 72 | 0.15 / 0.16 | 0.15 / 0.16 | 0.15 / 0.16 | 1.49 | 0.34 / 0.31 |  |
+| C E G | 1-2-5 | 34 of 58 | 0.19 / 0.16 | 0.19 / 0.16 | 0.19 / 0.16 | 1.60 | 0.31 / 0.28 |  |
+| C E G | 1-2-3 | 8 of 31 | 0.21 / – | 0.21 / – | 0.21 / – | 1.45 | 0.31 / 0.27 |  |
+| C E G | 2-3-5 | 10 of 72 | – / 0.22 | – / 0.22 | – / 0.22 | 1.57 | 0.24 / 0.20 |  |
+| C E G | 1-2-4 | 38 of 66 | 0.24 / 0.24 | 0.24 / 0.24 | 0.24 / 0.24 | 1.51 | 0.31 / 0.27 |  |
+| C E G | 3-4-5 | 36 of 72 | 0.38 / 0.27 | 0.38 / 0.27 | 0.38 / 0.27 | 1.65 | 0.29 / 0.26 |  |
+| C E G | 1-3-4 | 24 of 60 | 0.42 / 0.29 | 0.42 / 0.29 | 0.42 / 0.29 | 1.67 | 0.30 / 0.29 |  |
+| C E G | 2-3-4 | 13 of 66 | 0.31 / 0.31 | 0.32 / 0.32 | 0.31 / 0.31 | 1.46 | 0.21 / 0.17 |  |
+| E G C | 1-3-5 | 34 of 72 | 0.17 / 0.22 | 0.17 / 0.21 | 0.17 / 0.22 | 1.45 | 0.28 / 0.25 |  |
+| E G C | 1-2-3 | 6 of 27 | – / 0.19 | – / 0.19 | – / 0.19 | 1.42 | 0.36 / 0.30 |  |
+| E G C | 1-2-5 | 26 of 66 | 0.21 / 0.26 | 0.20 / 0.26 | 0.21 / 0.26 | 1.65 | 0.32 / 0.28 |  |
+| E G C | 1-4-5 | 24 of 72 | 0.23 / 0.27 | 0.23 / 0.27 | 0.29 / 0.27 | 1.74 | 0.51 / 0.42 |  |
+| E G C | 3-4-5 | 27 of 72 | 0.25 / 0.25 | 0.25 / 0.24 | 0.25 / 0.25 | 1.44 | 0.25 / 0.20 |  |
+| E G C | 1-2-4 | 28 of 72 | 0.27 / 0.28 | 0.27 / 0.27 | 0.27 / 0.28 | 1.50 | 0.32 / 0.27 |  |
+| E G C | 2-4-5 | 11 of 72 | 0.48 / 0.34 | 0.48 / 0.34 | 0.48 / 0.34 | 1.77 | 0.30 / 0.24 |  |
+| E G C | 2-3-4 | 8 of 61 | 0.40 / 0.40 | 0.40 / 0.40 | 0.40 / 0.40 | 1.65 | 0.29 / 0.22 |  |
+| E G C | 1-3-4 | 25 of 60 | 0.45 / 0.43 | 0.45 / 0.43 | 0.45 / 0.43 | 1.71 | 0.33 / 0.29 |  |
+| E G C | 2-3-5 | 0 of 72 | – (release) | | | | | |
+| G C E | 1-4-5 | 24 of 72 | 0.15 / 0.25 | 0.15 / 0.25 | 0.15 / 0.25 | 1.55 | 0.32 / 0.27 |  |
+| G C E | 1-3-5 | 29 of 72 | 0.25 / 0.21 | 0.25 / 0.21 | 0.25 / 0.21 | 1.61 | 0.32 / 0.27 |  |
+| G C E | 1-2-3 | 14 of 44 | 0.22 / 0.22 | 0.22 / 0.52 | 0.22 / 0.22 | 1.50 | 0.30 / 0.25 |  |
+| G C E | 3-4-5 | 8 of 51 | 0.39 / 0.25 | 0.38 / 0.25 | 0.39 / 0.25 | 1.54 | 0.30 / 0.25 |  |
+| G C E | 1-2-5 | 11 of 49 | 1.08 / 0.29 | 0.56 / 0.64 | – / – | 2.20 | 0.40 / 0.34 | 2 |
+| G C E | 1-3-4 | 36 of 72 | 0.32 / 0.35 | 0.30 / 0.35 | 0.32 / 0.35 | 1.59 | 0.37 / 0.31 |  |
+| G C E | 1-2-4 | 10 of 28 | 0.46 / 0.68 | 0.46 / 0.69 | 0.46 / 0.68 | 1.95 | 0.34 / 0.31 |  |
+| G C E | 2-4-5 | 2 of 72 | 0.66 / – | 0.64 / – | 0.66 / – | 2.26 | 0.49 / 0.36 |  |
+| G C E | 2-3-4 | 7 of 72 | 0.68 / 1.28 | 0.67 / 1.23 | 0.68 / 1.33 | 2.05 | 0.41 / 0.34 |  |
+| G C E | 2-3-5 | 1 of 72 | – (only with the coarser time step) | | | | | 1 |
+| D F# A | 1-3-5 | 53 of 72 | 0.14 / 0.11 | 0.14 / 0.10 | 0.14 / 0.11 | 1.34 | 0.23 / 0.21 |  |
+| D F# A | 1-2-5 | 54 of 72 | 0.13 / 0.23 | 0.13 / 0.23 | 0.13 / 0.23 | 1.35 | 0.24 / 0.20 |  |
+| D F# A | 1-4-5 | 49 of 72 | 0.19 / 0.17 | 0.19 / 0.17 | 0.19 / 0.17 | 1.49 | 0.24 / 0.22 |  |
+| D F# A | 2-3-5 | 35 of 72 | 0.17 / 0.21 | 0.17 / 0.21 | 0.17 / 0.21 | 1.58 | 0.29 / 0.25 |  |
+| D F# A | 1-2-3 | 23 of 72 | 0.19 / 0.18 | 0.19 / 0.18 | 0.19 / 0.18 | 1.41 | 0.28 / 0.24 |  |
+| D F# A | 1-3-4 | 45 of 72 | 0.26 / 0.28 | 0.26 / 0.28 | 0.26 / 0.28 | 1.85 | 0.31 / 0.31 |  |
+| D F# A | 2-3-4 | 18 of 68 | 0.28 / 0.28 | 0.28 / 0.28 | 0.28 / 0.28 | 1.85 | 0.31 / 0.28 |  |
+| D F# A | 1-2-4 | 27 of 72 | 0.28 / 0.37 | 0.27 / 0.37 | 0.28 / 0.37 | 1.68 | 0.32 / 0.30 |  |
+| D F# A | 2-4-5 | 22 of 72 | 0.35 / 0.35 | 0.33 / 0.33 | 0.35 / 0.35 | 1.94 | 0.28 / 0.24 | 1 |
+| D F# A | 3-4-5 | 36 of 72 | 0.36 / 0.44 | 0.36 / 0.43 | 0.36 / 0.44 | 2.10 | 0.32 / 0.25 |  |
+| C E G Bb | 1-2-4-5 | 23 of 72 | 0.21 / 0.21 | 0.21 / 0.21 | 0.21 / 0.21 | 1.60 | 0.39 / 0.29 |  |
+| C E G Bb | 1-3-4-5 | 14 of 60 | 0.24 / 0.24 | 0.24 / 0.24 | 0.24 / 0.24 | 1.69 | 0.37 / 0.31 |  |
+| C E G Bb | 1-2-3-5 | 15 of 70 | 0.30 / 0.30 | 0.30 / 0.30 | 0.30 / 0.30 | 1.87 | 0.39 / 0.32 |  |
+| C E G Bb | 1-2-3-4 | 4 of 57 | – / 0.31 | – / 0.31 | – / 0.31 | 1.72 | 0.41 / 0.34 |  |
+| C E G Bb | 2-3-4-5 | 1 of 42 | 0.33 / – | 0.33 / – | 0.33 / – | 1.85 | 0.32 / 0.27 |  |
+| C C | 1-5 | 7 of 72 | 0.30 / 0.53 | 0.30 / 0.52 | 0.31 / 0.53 | 2.13 | 0.45 / 0.40 |  |
+| C C | 1-2 | 0 of 1 | – (missed notes, extra notes, time, speed, release) | | | | | |
+| C C | 1-3 | 0 of 23 | – (extra notes, time, speed) | | | | | |
+| C C | 1-4 | 0 of 42 | – (time, speed) | | | | | |
+| C C | 2-3 | 0 of 0 | – (out of reach) | | | | | |
+| C C | 2-4 | 0 of 8 | – (extra notes, time, speed, release) | | | | | |
+| C C | 2-5 | 0 of 22 | – (extra notes) | | | | | |
+| C C | 3-4 | 0 of 0 | – (out of reach) | | | | | |
+| C C | 3-5 | 0 of 0 | – (out of reach) | | | | | |
+| C C | 4-5 | 0 of 0 | – (out of reach) | | | | | |
 
-"–" in the effort column: no try of that search counted at both time steps; in brackets, what was wrong in the closest one.
+"–" in the effort columns: no try of that search passed at both time steps; in brackets, what was wrong in the closest one. "Held to the same limits there" is the effort, at the usual step, of the cheapest try that passes the narrow limits at both.
 
 Next to a teaching page ([Piano Guide Lessons](https://pianoguidelessons.com/?p=4136)), looked up after the first round of searches and not used to tune anything:
 
@@ -187,6 +187,11 @@ Next to a teaching page ([Piano Guide Lessons](https://pianoguidelessons.com/?p=
 - **Which triad fingering is cheapest is not settled.** The two searches name different winners for all four triads. The same fingers cost 1.2 times as much in one search as in the other (median; up to 3.8 times), and the leading sets lie closer together than that. The taught fingers took 1.0 to 1.6 times the effort of the cheapest set, so they are neither clearly ahead nor far behind. 1-3-5 is the only set among the three cheapest in all eight searches. That 2-3-4 and 1-3-4 cost more is clearer: at least twice as much as the cheapest set in 15 of 16 comparisons.
 - **What was published before in this pull request is withdrawn.** There 1-3-5 seemed to lead in root position, the taught inversions seemed to fail and wide chords were not played. That hand had little-finger muscles with far too short fibres and knuckles that could not spread (see README), started in only two postures, and tries whose keys all came up equally early or late were let through.
 
+**The finer time step and its limits.** None of the choices behind the finer time step changes which set is cheapest, in either search of any chord.
+
+- *Effort there:* 79 of the 82 ranked tries take within 10% of the same effort at half the step. The other three, all G C E, do not: 1-2-3 takes 0.52 instead of 0.22 in the second search, and 1-2-5 takes 0.56 instead of 1.08 and 0.64 instead of 0.29. Their efforts are not to be trusted.
+- *The narrow limits there:* 77 of the 82 pass these as well. In three searches a dearer try had to take over (E G C with 1-4-5, G C E with 2-3-4, C C with 1-5), and G C E with 1-2-5 has none left in either search.
+
 **The time at which keys are let go.** The rule changed twice: 20 ms and then 50 ms between the first and the last key, now 25 ms from the wanted time for each. The number of tries of this run that count under each rule, with all other rules unchanged:
 
 | Chord | Each within 10 ms | Each within 25 ms (used) | Each within 50 ms | All within 50 ms of each other |
@@ -201,7 +206,7 @@ Next to a teaching page ([Piano Guide Lessons](https://pianoguidelessons.com/?p=
 
 The four cheapest sets of each chord are the same under all four rules. Two sets for G C E have no try within 10 ms.
 
-Limits: one loudness, one tempo, chords from rest, one hand at one place for each chord, no pedal. "No try counted" means that these tries did not find a way, not that there is none. The inversions lie further right than the root position, so the efforts of different chords should not be compared. Together 3,076 performances at the usual time step and 84 at half of it, of which 2 failed; 6 hours on one core.
+Limits: one loudness, one tempo, chords from rest, one hand at one place for each chord, no pedal. "No try counted" means that these tries did not find a way, not that there is none. The inversions lie further right than the root position, so the efforts of different chords should not be compared. Together 3,076 performances at the usual time step and 98 at half of it, of which 4 failed; about 6 hours on one core.
 
 ## Repeated notes with one and with several fingers
 

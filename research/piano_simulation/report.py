@@ -224,7 +224,7 @@ def chords(results):
                                 for t in tries)
         rows.append({"chord": r["chord"], "fingers": r["fingers"], "seed": r["seed"], "revision": r["revision"], "tries": len(tries),
                      "broke_off": len(r["tries"]) - len(tries), "count": count,
-                     "arm_efforts": sorted(round(t["arm_effort"], 4) for t in tries if t["well"]), "kept": r["kept"], "replays": r["replays"],
+                     "arm_efforts": sorted(round(t["arm_effort"], 4) for t in tries if t["well"]), "kept": r["kept"], "strict": r["strict"], "replays": r["replays"],
                      "closest": None if r["kept"] else closest})
     return rows
 
@@ -236,8 +236,8 @@ def wrong(found):
 
 def chord_table(rows):
     """Fingers that played a chord well at both time steps, least arm effort first, then the others and what was wrong."""
-    print("| Chord | Fingers | Tries that count | Arm effort, first and second search | Whole-body effort | Muscle work + / − (J) | Cheaper tries that failed the finer time step |")
-    print("| --- | --- | ---: | ---: | ---: | ---: | ---: |")
+    print("| Chord | Fingers | Tries that count | Arm effort, first and second search | The same at half the time step | Held to the same limits there | Whole-body effort | Muscle work + / − (J) | Failed at half the time step |")
+    print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for name in dict.fromkeys(r["chord"] for r in rows):
         sets = {}
         for r in rows:
@@ -249,14 +249,15 @@ def chord_table(rows):
             tried = f"| {name} | {label(f)} | {sum(len(r['arm_efforts']) for r in both)} of {sum(r['tries'] for r in both)} | "
             failed = sum(not p["well"] for r in both for p in r["replays"])
             if k:
-                efforts = " / ".join(f"{r['kept']['arm_effort']:.2f}" if r["kept"] else "–" for r in both)
+                efforts = " | ".join(" / ".join(f"{r[rule][at]:.2f}" if r[rule] else "–" for r in both) for rule, at in
+                                     (("kept", "arm_effort"), ("kept", "fine_arm_effort"), ("strict", "arm_effort")))
                 print(tried + f"{efforts} | {k['effort']:.2f} | {k['work_J']:.2f} / {k['negative_work_J']:.2f} | {failed or ''} |")
             elif failed:
-                print(tried + f"– (only with the coarser time step) | | | {failed} |")
+                print(tried + f"– (only with the coarser time step) | | | | | {failed} |")
             else:
                 closest = [r["closest"] for r in both if r["closest"]]
                 why = ", ".join(wrong(min(closest, key=lambda t: sum(wrong(t).values())))) if closest else "out of reach"
-                print(tried + f"– ({why}) | | | |")
+                print(tried + f"– ({why}) | | | | | |")
     print()
 
 

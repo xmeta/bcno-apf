@@ -39,32 +39,52 @@ class ChordTest(unittest.TestCase):
             self.assertEqual(flaws(found(**wrong)), {})
             self.assertEqual(len(strain(found(**wrong))), 1)
             self.assertFalse(well(found(**wrong)), wrong)
-        self.assertFalse(well(found(notes=[(ONSET, float("nan"))] + [(ONSET, SPEED)] * 2)))
 
-    def test_only_a_try_that_stands_a_finer_time_step_is_kept(self):
-        """The cheaper start breaks off, the next is played badly, the last holds; all three are on record."""
-        efforts, plays = iter((0.1, 0.2, 0.3)), []
+    def test_a_value_that_is_not_a_number_fails_wherever_it_stands(self):
+        for i in range(3):
+            for bad in (float("nan"), float("inf"), -float("inf")):
+                notes, releases = [(ONSET, SPEED)] * 3, [RELEASE] * 3
+                for name, wrong in (("time", {"notes": notes[:i] + [(bad, SPEED)] + notes[i + 1:]}),
+                                    ("speed", {"notes": notes[:i] + [(ONSET, bad)] + notes[i + 1:]}),
+                                    ("release", {"releases": releases[:i] + [bad] + releases[i + 1:]})):
+                    self.assertEqual(list(flaws(found(**wrong))), [name])
+                    self.assertFalse(well(found(**wrong)))
+
+    def test_an_event_that_is_not_a_number_breaks_off_the_try(self):
+        hand = Hand(CHORDS["C E G"], (1, 3, 5))
+        for field in ("time", "velocity"):
+            for i in range(3):
+                events = [mock.Mock(key=0, kind="release", time=0.1, velocity=0.1) for _ in range(3)]
+                setattr(events[i], field, float("nan"))
+                with mock.patch.object(chord_module, "Performer") as performer:
+                    performer.return_value.play.side_effect = lambda: hand.piano.events.extend(events)
+                    with self.assertRaises(FloatingPointError):
+                        hand.play([ONSET] * 3, [SPEED] * 3, [LIFT] * 3)
+
+    def test_tries_are_confirmed_in_the_order_of_effort(self):
+        """One start gives five tries: one breaks off at the finer step, one is played badly, one holds within the wider limits only."""
+        plays, coarse = [], iter((0.3, 0.1, 0.4, 0.2, 0.5))
+        fine = {0.2: {"missed": 1}, 0.3: {"releases": [RELEASE + 0.03] * 3}, 0.4: {}}
 
         class Played:
             def __init__(self, chord, fingers, aside=None, deeper=None, begin=None, timestep=0.001):
                 self.fine, self.piano = timestep < 0.001, mock.Mock(aside=np.array(aside))
-                self.effort = begin or 0.1
 
             def play(self, onsets, speeds, lifts):
-                if self.fine:
-                    plays.append(self.effort)
-                    if self.effort == 0.1:
-                        raise FloatingPointError("broke off")
-                    return found(arm_effort=self.effort, missed=int(self.effort == 0.2))
-                return found(arm_effort=self.effort)
+                if not self.fine:
+                    effort = next(coarse)
+                    return found(arm_effort=effort, speeds=[effort] * 3)
+                plays.append(speeds[0])
+                if speeds[0] == 0.1:
+                    raise FloatingPointError("broke off")
+                return found(arm_effort=2 * speeds[0], **fine[speeds[0]])
 
-        starts = [{"begin": effort, "aside": [0.0] * 3, "deeper": [0.0] * 3, "room": 0.0} for effort in list(efforts)[1:]]
-        with mock.patch.multiple(chord_module, Hand=Played, clear_starts=lambda *a, **k: starts, ROUNDS=1):
+        with mock.patch.multiple(chord_module, Hand=Played, clear_starts=lambda *a, **k: [], ROUNDS=5):
             record = tune("C E G", (1, 3, 5))
-        self.assertEqual(plays, [0.1, 0.2, 0.3])
-        self.assertEqual(record["kept"]["arm_effort"], 0.3)
-        self.assertEqual([r["well"] for r in record["replays"]], [False, False, True])
+        self.assertEqual(plays, [0.1, 0.2, 0.3, 0.4])
+        self.assertEqual([(r["well"], r["strict"]) for r in record["replays"]], [(False, False), (False, False), (True, False), (True, True)])
         self.assertEqual(record["replays"][0]["error"], "broke off")
+        self.assertEqual([(record[k]["arm_effort"], record[k]["fine_arm_effort"]) for k in ("kept", "strict")], [(0.3, 0.6), (0.4, 0.8)])
 
     def test_the_same_muscles_count_whatever_is_played(self):
         one, other = (BodyPiano(tuple(Place("r", f, n) for f, n in places)) for places in (((1, 72), (5, 84)), ((3, 60),)))
