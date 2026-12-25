@@ -224,19 +224,61 @@ fn a_tie_stop_after_a_gap_or_inside_the_note_is_an_error() {
     }
 }
 
+/// Written end tick of the row whose note starts at `offset` in the score
+/// (the physical end of a press that two voices share is the later one).
+fn end_at(json: &str, offset: usize) -> i32 {
+    let row = json
+        .split(&format!(r#""xml_byte_offset":{offset},"#))
+        .nth(1)
+        .unwrap_or_else(|| panic!("no row at {offset}: {json}"));
+    let end = row.split(r#""end_tick":"#).nth(1).unwrap();
+    end[..end.find(',').unwrap()].parse().unwrap()
+}
+
 #[test]
 fn two_voices_end_ties_on_one_key_at_the_same_time() {
-    // Both voices tie E4 from beat 1 into beat 2; each stop ends its own tie.
-    let m = note("E", 4, 1, 1, "start", false)
+    // Both voices tie E4 from beat 1 into beat 2, where each stop ends its own
+    // tie: voice 1 holds to beat 3, voice 2 to beat 4.
+    let first = note("E", 4, 1, 1, "start", false);
+    let second = note("E", 4, 1, 2, "start", false);
+    let m = first.clone()
         + &note("E", 4, 1, 1, "stop", false)
         + "<forward><duration>2</duration></forward>"
         + "<backup><duration>4</duration></backup>"
-        + &note("E", 4, 1, 2, "start", false)
-        + &note("E", 4, 1, 2, "stop", false)
-        + "<forward><duration>2</duration></forward>";
-    let (_, stderr, json) = run(&score(&[m]));
+        + &second
+        + &note("E", 4, 2, 2, "stop", false)
+        + "<forward><duration>1</duration></forward>";
+    let xml = score(&[m]);
+    let (_, stderr, json) = run(&xml);
     assert!(stderr.iter().all(String::is_empty), "{stderr:?}");
-    assert_eq!(onsets(&json, 64), [(0, 2), (0, 2)], "{json}");
+    // Each row is found by the note that starts it, so a swap would show.
+    assert_eq!(end_at(&json, xml.find(&first).unwrap()), 2, "{json}");
+    assert_eq!(end_at(&json, xml.find(&second).unwrap()), 3, "{json}");
+}
+
+#[test]
+fn the_written_score_keeps_the_marks_of_an_unended_tie() {
+    let m = note("E", 4, 1, 1, "start", false)
+        + &note("E", 4, 1, 1, "", false)
+        + &note("C", 4, 2, 1, "", false);
+    let root = temp_root();
+    let input = root.join("in.musicxml");
+    fs::write(&input, score(&[m])).unwrap();
+    for (name, extra) in [
+        ("out.musicxml", &[][..]),
+        ("auto.musicxml", &["--auto-hands"][..]),
+    ] {
+        let out = root.join(name);
+        let r = bcno(&input, &out, extra);
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+        let written = fs::read_to_string(&out).unwrap();
+        assert_eq!(
+            written.matches(r#"<tie type="start"/>"#).count(),
+            1,
+            "{written}"
+        );
+    }
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
