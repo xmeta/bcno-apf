@@ -1042,6 +1042,9 @@ struct Model {
     repeat_weight: Option<i64>,
     repair_score: bool,
     finger_scale: Option<i64>,
+    // Caps the joint search's transitions below its usual budget. No CLI
+    // option sets it; tests use it to reach a real resource stop.
+    joint_budget: Option<usize>,
 }
 // A fixed staff split can put two voices of one staff in the same hand. If
 // their intervals overlap beyond the playable span, move the later voice to
@@ -3363,13 +3366,13 @@ fn solve_joint(
         attempts.push(w);
         let limits = bem::joint::JointLimits {
             width: w,
-            budget: if adaptive {
+            budget: model.joint_budget.unwrap_or(if adaptive {
                 5_000_000
             } else if model.release_on_block {
                 10_000_000
             } else {
                 20_000_000
-            },
+            }),
             candidates: model.hand_candidates.unwrap_or(1),
         };
         match bem::joint::joint_candidates(
@@ -4171,4 +4174,65 @@ fn joint_beam_exhaustion_reports_its_attack() {
     assert!(error.message.contains("BeamExhausted"), "{}", error.message);
     assert_eq!(error.tick, Some(8));
     assert!(!error.unsplittable);
+}
+
+#[test]
+fn joint_transition_limit_names_the_measure() {
+    // A real stop: the joint search runs out of transitions in measure 2.
+    let xml = r#"<score-partwise><part id="P"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note></measure><measure number="2"><note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration></note><note><chord/><pitch><step>G</step><octave>4</octave></pitch><duration>4</duration></note></measure></part></score-partwise>"#;
+    let run = |budget| {
+        let model = Model {
+            joint_budget: Some(budget),
+            ..Model::default()
+        };
+        joint_json(xml, model, 16, false)
+    };
+    assert!(run(1000).is_ok());
+    for (budget, place) in [(5, "小節 1 の C4"), (100, "小節 2 の E4, G4")] {
+        let error = run(budget).unwrap_err();
+        assert!(
+            error.starts_with(&format!(
+                "両手: {place} で止まりました。詳細: joint search: TransitionLimit"
+            )),
+            "{budget}: {error}"
+        );
+    }
+    // An exhausted budget with no beam position has no tick: the detail stays.
+    assert_eq!(
+        run(0).unwrap_err(),
+        "joint search: Budget; attempted beams [16]"
+    );
+}
+
+#[test]
+fn context_limit_stops_carry_their_attack_tick() {
+    // Real BEM-2 stops at each of its three limits, on the attack at tick 4.
+    let n = |p, on| Note { p, on, off: on + 4 };
+    let notes = [n(60, 0), n(64, 4), n(67, 4)];
+    let pins = [None; 3];
+    let clock = bem::Clock {
+        divisions: 4,
+        ..Default::default()
+    };
+    let w = [bem::DEFAULT; 4];
+    let roomy = bem::context::InferenceLimits {
+        transitions: 1_000_000,
+        states: 1_000,
+        trace: 1_000,
+    };
+    assert!(bem::context::solve_limited(&notes, &pins, &clock, None, w, roomy).is_ok());
+    // The first attack fits in 5 transitions, 5 states and 5 trace rows.
+    for limits in [
+        bem::context::InferenceLimits {
+            transitions: 5,
+            ..roomy
+        },
+        bem::context::InferenceLimits { states: 5, ..roomy },
+        bem::context::InferenceLimits { trace: 5, ..roomy },
+    ] {
+        let Err(error) = bem::context::solve_limited(&notes, &pins, &clock, None, w, limits) else {
+            panic!("{limits:?} must stop the search");
+        };
+        assert_eq!(error.tick(), Some(4), "{limits:?}: {error}");
+    }
 }
