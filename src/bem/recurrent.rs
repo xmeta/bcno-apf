@@ -80,12 +80,20 @@ pub struct Recurrent {
 }
 
 /// Networks run on several threads only from this many notes on.
+#[cfg(not(target_arch = "wasm32"))]
 const WORTH_THREADS: usize = 64;
 
 /// Most windows of a network that are computed at the same time.
 pub(super) const MAX_THREADS: usize = 8;
 
 /// Processors that may work on `notes` notes at the same time.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn threads(_notes: usize) -> usize {
+    // Browser WASM does not provide native std::thread spawning.
+    1
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn threads(notes: usize) -> usize {
     if notes < WORTH_THREADS {
         return 1;

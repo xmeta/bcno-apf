@@ -106,3 +106,13 @@ Both models used packed float32 containers in a second five-repetition alternati
 - lstm+mixed: 47.443, 52.246, 47.902, 47.771, 46.489; median 47.771.
 
 Median paired speedup: 1.013x. Packed model size is about 1736229 bytes for Event versus 2448442 for the ensemble. This comparison includes CLI overhead and does not establish an isolated encoder speedup.
+
+### Review follow-up
+
+EventV1 preserves the training-time float32 onset grouping convention. If distinct integer attack ticks collapse to the same float32 onset, inference rejects the input rather than silently pooling different attacks. This is a deliberate domain restriction, not an integer-time redesign.
+
+Regenerate the public synthetic fixture with `python research/event_encoder/generate_fixture.py <new-output-path>` (PyTorch 2.11). The generator uses no private data. The Rust fixture test checks finite encoder outputs, 210 logits and 35 CRF marginals against exhaustive enumeration of 15625 paths with one pinned finger and synthetic nonzero finger-dependent pair and triple transition tables (constant across pitch contexts). The public encoder maximum absolute error is 6.557e-7; all comparisons use absolute tolerance 2e-4.
+
+The CLI test compares text and packed output for Event alone and an Event/LSTM/Mixed ensemble in fixed-staff and automatic hand assignment modes, checking the first note's pinned finger by parsing XML. Event-specific admission rejects an artificially oversized resource estimate before inference. WASM builds explicitly select one worker; browser execution remains unverified.
+
+The post-review development regression used the same four packed fold checkpoints and 690 passages (30 recordings, 13 works, 157218 labelled notes per model). All eight fold/model recording-count dictionaries exactly matched the previous run. Event: 111764 correct, zero failures, 49.078457 s; LSTM+Mixed: 111006 correct, zero failures, 49.640251 s. Binary SHA-256: 19083b723cf6279cb50e733467249b1b3409dd24d6a3604fe5ee37215aba8aa8. This is a single repeat, not a new independent accuracy or speed claim.

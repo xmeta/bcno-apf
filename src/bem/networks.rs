@@ -1166,6 +1166,7 @@ mod tests {
                 ("logits", logits, expected_logits),
             ] {
                 assert_eq!(actual.len(), reference.len());
+                assert!(actual.iter().chain(&reference).all(|v| v.is_finite()));
                 let error = actual
                     .iter()
                     .zip(reference)
@@ -1215,6 +1216,40 @@ mod tests {
     }
 
     #[test]
+    fn event_admission_rejects_excessive_work() {
+        let fixture = include_str!("event_full_fixture.txt");
+        let legacy = lines("mixed");
+        let mut payload = vec!["event-v1 12 3 0"];
+        payload.extend(fixture.lines().take(58));
+        payload.extend(legacy[legacy.len() - 2..].iter().map(|s| s.as_str()));
+        let mut network = Network::decode(&mut payload.iter().map(|s| Line::Text(s))).unwrap();
+        // Bill a deliberately oversized model without allocating its weights.
+        // Admission must reject before attempting inference.
+        if let Body::Event(event) = &mut network.body {
+            event.model.width = 512;
+            event.model.heads = 16;
+        } else {
+            panic!("expected EventV1");
+        }
+        let all = Networks(vec![network.clone(), network]);
+        let notes: Vec<_> = (0..15_000)
+            .map(|t| Note {
+                p: 60,
+                on: t,
+                off: t + 1,
+            })
+            .collect();
+        let error = all
+            .source(&notes, &[], &vec![None; notes.len()], &Clock::default())
+            .err()
+            .unwrap();
+        assert!(
+            error.contains("multiply-adds") || error.contains("MiB"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn event_full_torch_parity() {
         let mut lines = include_str!("event_full_fixture.txt").lines();
         let model =
@@ -1232,9 +1267,44 @@ mod tests {
             .map(|v| v as i32)
             .collect::<Vec<_>>();
         let expected = parse(lines.next().unwrap());
+        let expected_logits = parse(lines.next().unwrap());
+        let expected_marginal = parse(lines.next().unwrap());
         assert!(lines.next().is_none());
         let actual = model.encode(&x, &on, &off, &pitch).unwrap();
         assert_eq!(actual.len(), expected.len());
+        assert!(actual.iter().chain(&expected).all(|v| v.is_finite()));
+        let mut logits = vec![0.; on.len() * OUTPUTS];
+        model.model.output.apply(rows(&actual, 12), &mut logits);
+        assert_eq!(logits.len(), expected_logits.len());
+        assert!(logits
+            .iter()
+            .zip(&expected_logits)
+            .all(|(a, b)| a.is_finite() && b.is_finite() && (a - b).abs() < 0.0002));
+        let notes: Vec<_> = (0..on.len())
+            .map(|i| Note {
+                p: pitch[i],
+                on: (on[i] * 1000.) as i32,
+                off: (off[i] * 1000.) as i32,
+            })
+            .collect();
+        let scores: Vec<[f32; OUTPUTS]> = logits
+            .chunks_exact(OUTPUTS)
+            .map(|row| row.try_into().unwrap())
+            .collect();
+        let pair: Vec<_> = (0..PAIR).map(|i| (i % 25) as f32 / 100. - 0.12).collect();
+        let triple: Vec<_> = (0..TRIPLE)
+            .map(|i| (i % 125) as f32 / 500. - 0.124)
+            .collect();
+        let mut pins = vec![None; notes.len()];
+        pins[3] = Some(2);
+        let marginal = Chain::new(&scores, 1, [&pair, &triple], &notes, &pins)
+            .unwrap()
+            .marginals()
+            .unwrap();
+        assert_eq!(marginal.len() * 5, expected_marginal.len());
+        for (a, b) in marginal.iter().flatten().zip(expected_marginal) {
+            assert!(a.is_finite() && b.is_finite() && (*a - f64::from(b)).abs() < 0.0002);
+        }
         let error = actual
             .iter()
             .zip(expected)
@@ -1746,6 +1816,15 @@ impl EventV1 {
             return Some(Vec::new());
         }
         let (on, off) = event_times(clock, notes)?;
+        // EventV1 was trained with float32 onset equality. Reject ambiguous
+        // conversions instead of silently merging distinct integer attacks.
+        if notes
+            .windows(2)
+            .zip(on.windows(2))
+            .any(|(n, t)| (n[0].on == n[1].on) != (t[0] == t[1]))
+        {
+            return None;
+        }
         let pitch = notes.iter().map(|v| v.p).collect::<Vec<_>>();
         let mut scores = vec![[0.; OUTPUTS]; n];
         let threads = threads.min(MAX_THREADS).min(n.div_ceil(STRIDE)).max(1);
@@ -1792,6 +1871,51 @@ impl EventV1 {
             .all(|v| v.is_finite())
             .then_some(scores)
     }
+}
+
+#[test]
+fn event_rejects_ambiguous_float_onsets() {
+    let model = EventV1::decode(
+        &mut include_str!("event_full_fixture.txt")
+            .lines()
+            .take(58)
+            .map(Line::Text),
+        12,
+        3,
+        INPUTS,
+    )
+    .unwrap();
+    let clock = Clock {
+        divisions: 480,
+        changes: Default::default(),
+        override_bpm: None,
+    };
+    let t = 32768 * 960;
+    let mut notes = [
+        Note {
+            p: 60,
+            on: 0,
+            off: 480,
+        },
+        Note {
+            p: 64,
+            on: t,
+            off: t + 480,
+        },
+        Note {
+            p: 67,
+            on: t + 1,
+            off: t + 481,
+        },
+    ];
+    let x = vec![0.; notes.len() * INPUTS];
+    let (on, _) = event_times(&clock, &notes).unwrap();
+    assert_eq!(on[1], on[2]);
+    assert!(model.score_events(&x, &notes, &clock, 1).is_none());
+    notes[2].on = t;
+    assert!(model.score_events(&x, &notes, &clock, 1).is_some());
+    notes[2].on = t + 8;
+    assert!(model.score_events(&x, &notes, &clock, 1).is_some());
 }
 
 #[test]

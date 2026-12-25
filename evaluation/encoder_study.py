@@ -46,7 +46,6 @@ from torch import nn
 import external
 import training_record
 from recurrent_model import BATCH, CHORD, CHUNK, RATE, loss, pianovam_rows, parts, read_notes, text, weights
-from second_test import passages, prepare
 from training_record import digest
 from window_model import CROSSED, INPUTS, STEPS, encode
 
@@ -480,6 +479,7 @@ def cli(options):
                 path.write_text(join([saved[part][i] for part in name.split("+")]))
                 systems[name, i] = external.bcno(options.binary, "--history-model", path)
                 for key in held:
+                    from second_test import passages, prepare
                     for part in passages(sorted(data[key])):
                         notes, truth = prepare(part)
                         cases.append((name, key, truth))
