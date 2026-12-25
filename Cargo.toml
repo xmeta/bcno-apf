@@ -2,6 +2,8 @@
 name = "bcno-apf"
 version = "0.2.0"
 edition = "2021"
+# The x86-64 AVX-512 kernels need Rust 1.89 (CI builds with it).
+rust-version = "1.89"
 
 [dependencies]
 midly = { version = "0.5.3", default-features = false, features = ["std", "strict"] }
