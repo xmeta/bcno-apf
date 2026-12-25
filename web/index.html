@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BCNO-APF | Piano fingering</title><link rel="stylesheet" href="style.css"><link rel="icon" href="data:,"></head>
-<body><main><header><small>BCNO-APF / EventV1</small><h1>?????????</h1><p>??????????????????????????????????????</p></header>
-<section><label for="file">?????????4 MiB?</label><input id="file" type="file" accept=".xml,.musicxml,.mxl,.mid,.midi"><p id="filename"></p>
-<label for="mode">??????</label><select id="mode"><option value="0">????????</option><option value="1">????</option><option value="2">????????</option></select>
-<div class="actions"><button id="run">?????</button><button id="cancel" disabled>??</button><button id="save" disabled>?????</button></div>
-<p id="status" role="status" aria-live="polite">??????????????</p><pre id="preview" hidden></pre></section>
-<p><a href="ivory/">Open IVORY 3D piano performer</a></p><footer>?????? ? ??4,096???? ? ????16<br><a href="https://github.com/xmeta/bcno-apf">??????</a> ? <a href="MODEL_CARD.md">?????</a></footer></main><script type="module" src="app.js"></script></body></html>
+<body><main><header><small>BCNO-APF / EventV1</small><h1>ピアノ自動運指生成</h1><p>学習済みモデルで楽譜の運指を生成します。処理はブラウザ内で完結します。</p></header>
+<section><label for="file">楽譜ファイル（最大4 MiB）4 MiB?</label><input id="file" type="file" accept=".xml,.musicxml,.mxl,.mid,.midi"><p id="filename"></p>
+<label for="mode">左右手の割当</label><select id="mode"><option value="0">楽譜の指定を使用</option><option value="1">自動割当</option><option value="2">二パート（右手・左手）</option></select>
+<div class="actions"><button id="run">運指を生成</button><button id="cancel" disabled>中止</button><button id="save" disabled>結果を保存</button></div>
+<p id="status" role="status" aria-live="polite">楽譜ファイルを選択してください</p><pre id="preview" hidden></pre></section>
+<p><a href="ivory/">Open IVORY 3D piano performer</a></p><footer>サーバー送信なし ・ 最大4,096音符 ・ 探索幅16<br><a href="https://github.com/xmeta/bcno-apf">ソースコード</a> | <a href="MODEL_CARD.md">モデル情報</a></footer></main><script type="module" src="app.js"></script></body></html>
