@@ -150,7 +150,7 @@ bcno-apf input.mid output.json --auto-hands --beam 64 --cross-weight 20 --repair
 - 学習モデル併用時のJSONでは、`assignment_cost` が初回の探索コスト、`refingering_cost` が左右の再計算コストの合計（学習モデルの単位、交差分を除く）、`cost` が最終運指のBEMと交差分の合計です。
 - MIDIで保持音のため探索が行き詰まる場合、`--release-on-block` を付けると最初の BeamExhausted の時刻をまたぐ全保持音をそこで離し、同じ幅で1度だけ再試行します。各試行は遷移1,000万回までです。`--adaptive-beam` とは併用できません。探索幅の不足でも起こり得るため、JSONの `early_releases` を確認してください。`end_tick` はMIDI読み込み後の値を残し、実際の離鍵は `physical_end_tick` に記録します。
 
-- 一部の音だけ手を決めておきたい場合は、その音の `<technical>` に `<other-technical>bcno-apf:hand-pin=left</other-technical>`（右手なら `=right`）を書きます。印のある音はその手に固定し、印のない音は探索が手を選びます。印は楽譜の作者が書くもので、出力に付く `bcno-apf:hand=` とは別です。タイでつながる音は、最初の音に書いてください。同じ時刻・同じ鍵の音に左右別々の手を書くとエラーです。指定した手では弾けない打鍵は、事前検査で小節と音名を示して拒否します。`--auto-hands` 以外では、この印はエラーになります。
+- 一部の音だけ手を決めておきたい場合は、その音の `<technical>` に `<other-technical>bcno-apf:hand-pin=left</other-technical>`（右手なら `=right`）を書きます。印のある音はその手に固定し、印のない音は探索が手を選びます。印は楽譜の作者が書くもので、出力に付く `bcno-apf:hand=` とは別です。タイでつながる音は最初の音に書き、タイの続きや休符に書いた印はエラーにします。同じ時刻・同じ鍵の音に左右別々の手を書くとエラーです（`--repair-score` で分散和音をずらす前の、楽譜どおりの時刻で調べます）。指定した手では弾けない打鍵は、事前検査で小節と音名を示して拒否します。`--auto-hands` 以外では、この印はエラーになります。
 
 ```xml
 <note>

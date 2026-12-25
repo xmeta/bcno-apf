@@ -557,7 +557,7 @@ fn search_with_incumbent(
         let mut index =
             HashMap::<JointState, usize, std::hash::BuildHasherDefault<StateHasher>>::default();
         for mask in 0..(1usize << ids.len()) {
-            if !split_allowed(mask, ids, hands) {
+            if !hands.is_empty() && !split_allowed(mask, ids, hands) {
                 continue;
             }
             let mut groups = [Vec::new(), Vec::new()];
@@ -1596,7 +1596,7 @@ fn attack_lower_bound(
     }
     let mut best = None;
     for mask in 0..(1usize << ids.len()) {
-        if !split_allowed(mask, ids, hands) {
+        if !hands.is_empty() && !split_allowed(mask, ids, hands) {
             continue;
         }
         let mut groups = [vec![], vec![]];
