@@ -161,8 +161,11 @@ def placement_sensitivity(markers, generator):
     }
 
 
-def summarise(text, generator):
-    rate, raw = read_tsv(text)
+def summarise(rate, raw, generator, placement_step=1):
+    """Statistics of one take from its raw markers (USED names, gaps as NaN).
+
+    The placement sensitivity looks at every placement_step-th frame only.
+    """
     raw = {name: raw[name] for name in USED if name in raw}
     filled = {
         name: fill_short_gaps(track, round(LONGEST_FILL_S * rate)) for name, track in raw.items()
@@ -172,7 +175,9 @@ def summarise(text, generator):
         raise ValueError("the left shoulder is not on the left")
     result = angles(markers)
     unsmoothed = angles(filled)
-    sensitivity = placement_sensitivity(markers, generator)
+    sensitivity = placement_sensitivity(
+        {name: track[::placement_step] for name, track in markers.items()}, generator
+    )
     table = {}
     for name, values in result.items():
         table[name] = {
@@ -223,7 +228,7 @@ def main():
         for name in sorted(archive.namelist()):
             if name.endswith(".tsv") and "__MACOSX" not in name:
                 text = archive.read(name).decode("latin-1")
-                takes[Path(name).stem] = summarise(text, np.random.default_rng(0))
+                takes[Path(name).stem] = summarise(*read_tsv(text), np.random.default_rng(0))
     if len(takes) != 8:
         raise SystemExit(f"expected 8 takes, found {len(takes)}")
     report = {
