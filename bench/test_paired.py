@@ -12,6 +12,10 @@ from unittest.mock import patch
 import paired
 
 
+DRIVER = b"abstract-driver\n"
+DRIVER_SHA = hashlib.sha256(DRIVER).hexdigest()
+
+
 class ProtocolTests(unittest.TestCase):
     def call(self, code, timeout=3.0, peak=None):
         real_popen = subprocess.Popen
@@ -94,7 +98,7 @@ class EvidenceTests(unittest.TestCase):
             def sampler(exe, model, kind, n, timeout):
                 calls.append((exe, model, kind, n, timeout))
                 return 1, 2, 3, b"opaque path"
-            paired.write_results([("a", "left"), ("b", "right")], path, 3, sampler)
+            paired.write_results([("a", "left"), ("b", "right")], path, 3, sampler, driver_sha256=DRIVER_SHA)
             with path.open(newline="") as file:
                 rows = list(csv.reader(file))
             self.assertEqual(rows[0], paired.FIELDS)
@@ -104,13 +108,55 @@ class EvidenceTests(unittest.TestCase):
                 for kind in range(6):
                     for n in (1000, 10000):
                         for trial in range(5):
-                            for sha in (("a", "b") if trial % 2 == 0 else ("b", "a")):
+                            roles = (("a", "base"), ("b", "candidate"))
+                            for sha, role in (roles if trial % 2 == 0 else roles[::-1]):
                                 expected.append([sha, model, str(kind), str(n), str(trial),
-                                                 "1", "2", "3", hashlib.sha256(b"opaque path").hexdigest()])
+                                                 "1", "2", "3", hashlib.sha256(b"opaque path").hexdigest(),
+                                                 role, DRIVER_SHA])
             self.assertEqual(rows[1:], expected)
             self.assertEqual(len(calls), 240)
             self.assertTrue(all(call[-1] == 3 for call in calls))
             self.assertEqual(list(Path(tmp).iterdir()), [path])
+
+    def test_equal_revision_roles_and_v1_compatibility(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            builds = [("same", "left"), ("same", "right")]
+            def sampler(exe, model, kind, n, timeout):
+                return (1 if exe == "left" else 2), 3, 4, b"opaque"
+            rows = {}
+            for fmt in ("v1", "v2"):
+                path = root / fmt
+                paired.write_results(builds, path, 3, sampler,
+                                     driver_sha256=DRIVER_SHA, csv_format=fmt)
+                with path.open(newline="") as file:
+                    rows[fmt] = list(csv.reader(file))
+            self.assertEqual(rows["v1"], [r[:9] for r in rows["v2"]])
+            self.assertEqual(rows["v1"][0], paired.FIELDS_V1)
+            self.assertEqual(rows["v2"][0], paired.FIELDS)
+            self.assertTrue(all(r[-1] == DRIVER_SHA for r in rows["v2"][1:]))
+            self.assertEqual([r[-2] for r in rows["v2"][1:5]],
+                             ["base", "candidate", "candidate", "base"])
+            for row in rows["v2"][1:]:
+                self.assertEqual(row[5], "1" if row[-2] == "base" else "2")
+
+    def test_driver_bytes_match_previous_text_writer(self):
+        # Non-musical text; exercise LF/CRLF translation without a build.
+        source = "source\n"
+        driver = "driver Ω\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for newline in ("\n", "\r\n"):
+                with self.subTest(newline=newline), patch.object(paired.os, "linesep", newline):
+                    old = root / "old.txt"
+                    old.write_text(source + driver, encoding="utf8", newline=newline)
+                    suffix = paired.native_text_bytes(driver)
+                    new = root / "new.txt"
+                    new.write_bytes(paired.native_text_bytes(source) + suffix)
+                    self.assertEqual(old.read_bytes(), new.read_bytes())
+                    self.assertTrue(new.read_bytes().endswith(suffix))
+                    self.assertEqual(hashlib.sha256(suffix).hexdigest(),
+                                     hashlib.sha256(new.read_bytes()[-len(suffix):]).hexdigest())
 
     def test_fail_before_publish_preserves_previous_file(self):
         for reason in ("mismatch_cost", "mismatch_path", "timeout", "replace_failure"):
@@ -132,10 +178,10 @@ class EvidenceTests(unittest.TestCase):
                 if reason == "replace_failure":
                     with patch.object(paired.os, "replace", side_effect=OSError("locked")):
                         with self.assertRaises(OSError):
-                            paired.write_results([("a", 1), ("b", 2)], output, 1, sampler)
+                            paired.write_results([("a", 1), ("b", 2)], output, 1, sampler, driver_sha256=DRIVER_SHA)
                 else:
                     with self.assertRaises((RuntimeError, TimeoutError)):
-                        paired.write_results([("a", 1), ("b", 2)], output, 1, sampler)
+                        paired.write_results([("a", 1), ("b", 2)], output, 1, sampler, driver_sha256=DRIVER_SHA)
                 self.assertEqual(output.read_bytes(), before)
                 self.assertEqual(list(Path(tmp).iterdir()), [output])
 
@@ -143,11 +189,11 @@ class EvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "new.csv"
             with self.assertRaises(ValueError):
-                paired.write_results([("a", 1)], path, 1)
+                paired.write_results([("a", 1)], path, 1, driver_sha256=DRIVER_SHA)
             def fail(*args):
                 raise RuntimeError("driver")
             with self.assertRaises(RuntimeError):
-                paired.write_results([("a", 1), ("b", 2)], path, 1, fail)
+                paired.write_results([("a", 1), ("b", 2)], path, 1, fail, driver_sha256=DRIVER_SHA)
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
     def test_revision_build_inputs_and_commit_env(self):
@@ -174,7 +220,7 @@ class EvidenceTests(unittest.TestCase):
             root = Path(tmp) / "build"
             with patch.object(paired.sp, "check_output", side_effect=git), \
                  patch.object(paired.sp, "run") as cargo:
-                exe = paired.build(root, sha, "fn main() {}")
+                exe = paired.build(root, sha, b"fn main() {}")
             self.assertEqual(set(requested), set(tracked) - {"README.md"})
             self.assertEqual((root / "build.rs").read_bytes(), tracked["build.rs"])
             self.assertEqual((root / ".cargo/config.toml").read_bytes(), tracked[".cargo/config.toml"])
@@ -201,6 +247,10 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(built[0][1:], built[1][1:])
         read.assert_called_once()
         self.assertEqual(write.call_args.args[0][0][0], write.call_args.args[0][1][0])
+        self.assertEqual(built[0][2], b"one fixed driver")
+        self.assertEqual(write.call_args.kwargs["driver_sha256"],
+                         hashlib.sha256(built[0][2]).hexdigest())
+        self.assertEqual(write.call_args.kwargs["csv_format"], "v2")
 
 
 if __name__ == "__main__":

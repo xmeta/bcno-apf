@@ -18,6 +18,12 @@ child and does not publish partial CSV. The `--output` path defaults to
 `bench/results.csv`; it is replaced only after all 240 rows have matched,
 using a temporary file in the same directory. Both builds use a single copy of
 the current harness driver, and even equal revisions get separate build dirs.
+New CSV format v2 appends `build_role` (`base`/`candidate`) and `driver_sha256`
+after the original nine columns. The hash is of the exact UTF-8 driver bytes
+appended to both temporary sources (native newline translation, as before),
+not just the Git revision. Equal-revision samples are explicitly distinguished.
+Use `--csv-format v1` for the original nine-column format; historical raw CSV
+is unchanged. Neither format proves complete toolchain/build-environment identity.
 Build inputs include revision-specific build.rs, optional toolchain and .cargo
 files and fixed BCNO_GIT_COMMIT, in addition to Cargo and src files. The
 peak query is followed by a remaining-deadline check; it is not interrupted
