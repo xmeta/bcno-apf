@@ -363,7 +363,14 @@ pub fn run() -> Result<()> {
     if model.release_legato && (!auto_hands || !midi::is_midi(&args[0])) {
         return Err("--release-legato requires MIDI --auto-hands".into());
     }
-    // --strict keeps every held note to its end, as read.
+    // --strict keeps every held note to its end, as read, so it refuses the options
+    // that end held notes earlier.
+    if !model.relaxed && (model.release_on_block || model.release_legato || reattack) {
+        return Err(
+            "--strict cannot be combined with --release-on-block, --release-legato or --allow-reattack"
+                .into(),
+        );
+    }
     model.release_blocked =
         auto_hands && midi::is_midi(&args[0]) && !model.release_on_block && model.relaxed;
     if model.repair_midi && !midi::is_midi(&args[0]) {

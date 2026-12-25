@@ -191,3 +191,22 @@ fn hand_candidates_keep_only_those_valid_with_the_releases() {
     assert!(json.contains(r#""selected_hand_candidate":1,"#), "{json}");
     assert!(json.contains(r#""hand_candidate_scores":["#), "{json}");
 }
+
+#[test]
+fn strict_refuses_the_options_that_end_held_notes_earlier() {
+    let root = temp_root("strict-combined");
+    let input = root.join("held.mid");
+    fs::write(&input, midi(&HELD)).unwrap();
+    for extra in ["--release-on-block", "--release-legato", "--allow-reattack"] {
+        let out = root.join("out.json");
+        let result = run(&input, &out, &["--strict", extra]);
+        assert!(!result.status.success(), "{extra}: {result:?}");
+        assert!(!out.exists());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(
+                "--strict cannot be combined with --release-on-block, --release-legato or --allow-reattack"
+            ),
+            "{extra}: {result:?}"
+        );
+    }
+}

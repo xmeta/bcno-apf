@@ -2084,12 +2084,14 @@ fn candidates_impl(
         },
     )?;
     let mut releases = vec![];
-    let mut ended = notes.to_vec();
+    // The usual search checks its candidates against the notes as given, uncopied.
+    let mut ended = std::borrow::Cow::Borrowed(notes);
     if release {
         let (_, first) = paths.first().ok_or(Failure::Invalid)?;
         releases = blocking_releases(notes, first).ok_or(Failure::Invalid)?;
+        let owned = ended.to_mut();
         for &(i, at) in &releases {
-            ended[i].off = at;
+            owned[i].off = at;
         }
         let penalty = relaxed_cost(RELAXATION, weights, [releases.len() as i64, 0]);
         let mut kept = vec![];
