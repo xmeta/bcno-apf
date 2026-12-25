@@ -16,7 +16,16 @@ fn temp_root(name: &str) -> PathBuf {
 /// Type 0 MIDI, PPQN 480, of eighth notes from `pitches`; each but the last is
 /// held `overlap` ticks into the next.
 fn scale(pitches: &[u8], overlap: u32) -> Vec<u8> {
+    with_bass(pitches, overlap, &[])
+}
+
+/// As `scale`, with `bass` notes (pitch, onset tick, end tick) added.
+fn with_bass(pitches: &[u8], overlap: u32, bass: &[(u8, u32, u32)]) -> Vec<u8> {
     let mut events = vec![];
+    for &(p, on, off) in bass {
+        events.push((on, 1, 0x90, p, 64));
+        events.push((off, 0, 0x80, p, 0));
+    }
     for (i, &p) in pitches.iter().enumerate() {
         let on = i as u32 * 240;
         let extra = if i + 1 < pitches.len() { overlap } else { 0 };
@@ -127,4 +136,58 @@ fn release_legato_needs_midi_and_auto_hands() {
     let result = run(&score, &out, &["--release-legato"]);
     assert!(!result.status.success());
     assert!(!out.exists());
+}
+
+#[test]
+fn release_legato_with_release_on_block() {
+    let root = temp_root("block");
+    let input = root.join("legato.mid");
+    // A legato line of nine notes over two held bass notes. Alone,
+    // --release-on-block lets two notes go early at the blocked attack.
+    let bass = [(48, 0, 1980), (43, 1920, 3600)];
+    fs::write(
+        &input,
+        with_bass(&[60, 62, 64, 65, 67, 69, 71, 72, 74], 60, &bass),
+    )
+    .unwrap();
+    let block = root.join("block.json");
+    let flags = ["--beam", "16", "--release-on-block"];
+    assert!(run(&input, &block, &flags).status.success());
+    let block = fs::read_to_string(block).unwrap();
+    assert_eq!(block.matches("release_tick").count(), 2, "{block}");
+
+    let both = root.join("both.json");
+    let result = run(&input, &both, &[&flags[..], &["--release-legato"]].concat());
+    assert!(result.status.success(), "{result:?}");
+    let json = fs::read_to_string(both).unwrap();
+    // Each search starts from the notes as read; early_releases are the last
+    // search's, here none, since the legato releases left nothing blocked.
+    assert!(json.contains(r#""early_releases":[]"#), "{json}");
+    let legato = &json[json.find(r#""legato_releases":["#).unwrap()..];
+    let legato = &legato[..legato.find(']').unwrap()];
+    assert!(legato.matches("release_tick").count() > 0, "{json}");
+    // Each released note ends at its release or, after an early release, before.
+    for entry in legato.split(r#"{"pitch":"#).skip(1) {
+        let field = |name: &str| -> i64 {
+            let at = entry.find(name).unwrap() + name.len();
+            entry[at..]
+                .split(|c: char| !c.is_ascii_digit())
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap()
+        };
+        let pitch: i64 = entry.split(',').next().unwrap().parse().unwrap();
+        let (onset, release) = (field(r#""onset_tick":"#), field(r#""release_tick":"#));
+        let note = format!(r#""pitch":{pitch},"onset_tick":{onset},"#);
+        let row = &json[json.rfind(&note).unwrap()..];
+        let at = row.find(r#""physical_end_tick":"#).unwrap() + 20;
+        let end: i64 = row[at..]
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(end <= release, "{json}");
+    }
 }
