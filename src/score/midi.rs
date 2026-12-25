@@ -320,9 +320,7 @@ pub(super) fn joint(
     }
     let (events, clock, repairs) = read_events(input, &model)?;
     let json = joint_events(
-        events,
-        clock,
-        repairs,
+        (events, clock, repairs),
         model,
         width,
         reattack,
@@ -333,15 +331,14 @@ pub(super) fn joint(
 }
 
 fn joint_events(
-    events: Vec<Event>,
-    clock: bem::Clock,
-    repairs: Repairs,
+    parsed: (Vec<Event>, bem::Clock, Repairs),
     model: Model,
     width: usize,
     reattack: bool,
     cross_weight: i64,
     adaptive: bool,
 ) -> Result<String> {
+    let (events, clock, repairs) = parsed;
     let notes: Vec<_> = events.iter().map(|e| e.note).collect();
     let JointPlan {
         physical,
@@ -1303,9 +1300,7 @@ pub(super) fn browser_joint(bytes: &[u8], model: Model) -> Result<String> {
         return Err("Browser limit: 4096 attacks".into());
     }
     joint_events(
-        events,
-        clock,
-        repairs,
+        (events, clock, repairs),
         model,
         16,
         false,
