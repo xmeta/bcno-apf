@@ -30,7 +30,7 @@ their defaults on the same inputs, each optionally with its own CLI options afte
 `::`. It reports whether the newer binary with `--cross-weight 0` writes the same
 bytes as the older default, the staff agreement of both defaults on MusicXML, and the
 median time of `--repeat` runs of each, in alternating order, with whether every run
-gave the same status and output as the first.
+gave the same exit status, output and error text as the first.
 
 `music21` writes the public scores of cross_weight.md from the music21 wheel
 (`pip download music21==10.5.3 --no-deps`), and checks the wheel's and each
@@ -339,13 +339,14 @@ def staff_agreement(keys, output):
 
 def paired(base, binary, inputs, repeat):
     def once(program, path, extra):
+        """(exit status, output bytes or None, stderr) and seconds of one run."""
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "out.json")
             start = time.perf_counter()
             result = subprocess.run([program, path, out, "--auto-hands", *extra], capture_output=True, text=True)
             elapsed = time.perf_counter() - start
             data = Path(out).read_bytes() if result.returncode == 0 else None
-            return data, result.stderr.strip(), elapsed
+            return (result.returncode, data, result.stderr.strip()), elapsed
 
     rows = []
     for item in inputs:
@@ -354,25 +355,25 @@ def paired(base, binary, inputs, repeat):
         midi = path.lower().endswith((".mid", ".midi"))
         keys = None if midi else score_keys(path)
         row = dict(input=Path(path).name, args=" ".join(extra))
-        old, old_error, _ = once(base, path, extra)
-        zero, zero_error, _ = once(binary, path, extra + ["--cross-weight", "0"])
-        new, new_error, _ = once(binary, path, extra)
-        row["zero_identical"] = old == zero and (old is not None or old_error == zero_error)
-        for name, data, error in (("base", old, old_error), ("new", new, new_error)):
+        (old, _), (zero, _), (new, _) = (once(base, path, extra),
+                                         once(binary, path, extra + ["--cross-weight", "0"]),
+                                         once(binary, path, extra))
+        row["zero_identical"] = old == zero
+        for name, (code, data, error) in (("base", old), ("new", new)):
             if data is None:
-                row[name] = dict(error=error)
+                row[name] = dict(error=error, status=code)
             elif keys is None:
                 row[name] = dict(inverted=json.loads(data)["inverted_key_pairs"])
             else:
                 row[name] = staff_agreement(keys, json.loads(data))
         times = {"base": [], "new": []}
-        first = {"base": (old, old_error), "new": (new, new_error)}
+        first = {"base": old, "new": new}
         programs = {"base": base, "new": binary}
         consistent = True
         for k in range(repeat):
             for name in ("base", "new") if k % 2 == 0 else ("new", "base"):
-                data, error, elapsed = once(programs[name], path, extra)
-                consistent &= (data, error) == first[name]
+                outcome, elapsed = once(programs[name], path, extra)
+                consistent &= outcome == first[name]
                 times[name].append(elapsed)
         for name, values in times.items():
             row[name]["ms"] = round(statistics.median(values) * 1000, 1)
