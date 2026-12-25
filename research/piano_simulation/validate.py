@@ -21,7 +21,7 @@ except ImportError:     # Windows
     resource = None
 
 from control import Player, Stroke, moment_arms, muscle_lines
-from model import (FINGERS, PARAMETERS, POSTURE, ROBOPIANIST_KEY, TIP_BODIES, PianoHand,
+from model import (DEFAULTS, FINGERS, PARAMETERS, POSTURE, ROBOPIANIST_KEY, TIP_BODIES, PianoHand,
                    events_as_dicts, lowest_tip)
 
 REFERENCE = Path(__file__).resolve().parent / "reference"
@@ -155,10 +155,27 @@ def strongest_press(sim, finger):
     return float(result.x[-1]) if result.success else None
 
 
+def fastest_repeat(speed, tolerance=0.2, dt=1e-5):
+    """Shortest time (s) between two notes on one key by a finger that can push with any force but not pull.
+
+    The key leaves let-off at up to (1 + tolerance) * speed, runs to the key bed, rises by itself to where
+    it can sound again, and goes back to let-off no faster than that. No finger pattern can be quicker.
+    """
+    p, limit = DEFAULTS, speed * (1 + tolerance)
+    x, v, t = p["letoff_depth"], limit, 0.0
+    while x > p["rearm_depth"]:
+        force = p["balance_force"] + p["balance_rise"] * x / p["key_travel"] + p["key_damping"] * v + p["key_friction"] * np.sign(v)
+        v -= force / p["key_mass_after_letoff"] * dt
+        x, t = x + v * dt, t + dt
+        if x >= p["key_travel"] and v > 0:
+            x, v = p["key_travel"], 0.0
+    return t + (p["letoff_depth"] - p["rearm_depth"]) / limit
+
+
 def fixture(sim, fingers=(2, 2, 2), interval=0.3, **tracker):
     """The reference strokes on one key; returns the player with its excitations."""
     strokes = [Stroke(f, 0.25 + i * interval, SPEED) for i, f in enumerate(fingers)]
-    player = Player(sim, strokes, **{"stiffness": 5000.0, "damping": 110.0, **tracker})
+    player = Player(sim, strokes, **tracker)
     player.play(0.25 + len(fingers) * interval)
     return player
 

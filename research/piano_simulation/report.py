@@ -59,9 +59,9 @@ def summarise(results):
     groups = {}
     for r in results:
         c = r["condition"]
-        groups.setdefault((r["name"], c["ioi"], c["speed"], tuple(c["fingers"])), []).append(r)
+        groups.setdefault((r["name"], c["ioi"], c["speed"], tuple(c["fingers"]), c["size"]), []).append(r)
     rows = []
-    for (name, ioi, speed, fingers), runs in sorted(groups.items()):
+    for (name, ioi, speed, fingers, size), runs in sorted(groups.items()):
         seeds = []
         for r in sorted(runs, key=lambda r: r["seed"]):
             plan = r["sturdy"]
@@ -80,7 +80,7 @@ def summarise(results):
                 "physics": best["physics"], "parameters": best["parameters"]})
         archive = [a for r in runs for a in r["archive"]]
         front = pareto(archive, PARETO) if archive else []
-        rows.append({"name": name, "ioi": ioi, "speed": speed, "fingers": list(fingers), "seeds": seeds,
+        rows.append({"name": name, "ioi": ioi, "speed": speed, "fingers": list(fingers), "size": size, "seeds": seeds,
                      "revision": runs[0].get("revision"), "pareto_1ms": [{k: a[k] for k in PARETO} for a in front]})
     return rows
 
@@ -114,6 +114,21 @@ def leaps(results):
     order = {"clamped": 0, "held": 1, "mobile": 2}
     rows = [{k: r.get(k) for k in keep} for r in results]
     return sorted(rows, key=lambda r: (r["note"], r["seconds"], order[r["way"]], r["seed"]))
+
+
+def size_table(rows):
+    """Activation per note (s x 1000) of smaller and larger hands next to the normal one."""
+    rows = [r for r in rows if r["name"] in ("grid", "sizes") and r["speed"] == 0.25]
+    sizes = sorted({r["size"] for r in rows})
+    if len(sizes) < 2:
+        return
+    intervals = sorted({r["ioi"] for r in rows if r["size"] != 1})
+    print("| IOI (ms) | " + " | ".join(f"{label(f)}, size {size}" for f in ((3,), (2, 3)) for size in sizes) + " |")
+    print("| ---: |" + " ---: |" * 2 * len(sizes))
+    for ioi in intervals:
+        cells = {(tuple(r["fingers"]), r["size"]): cell(r, "activation", 1000) for r in rows if r["ioi"] == ioi}
+        print(f"| {ioi * 1000:.0f} | " + " | ".join(cells[f, size] for f in ((3,), (2, 3)) for size in sizes) + " |")
+    print()
 
 
 def ablation_table(rows, names):
@@ -189,17 +204,18 @@ def choice_table(rows, grid):
 
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
-    grid, ablations = load(folder / "grid.jsonl"), load(folder / "ablations.jsonl")
-    for name, rows in (("grid", grid), ("ablations", ablations), *((n, load(folder / f"{n}.jsonl")) for n in ("choice", "leap"))):
+    grid, ablations, sizes = (load(folder / f"{name}.jsonl") for name in ("grid", "ablations", "sizes"))
+    for name, rows in (("grid", grid), ("ablations", ablations), ("sizes", sizes), *((n, load(folder / f"{n}.jsonl")) for n in ("choice", "leap"))):
         if len({r.get("revision") for r in rows}) > 1:
             raise SystemExit(f"{name}: results of different code are mixed")
-    summary = {"grid": summarise(grid), "ablations": summarise(ablations)}
+    summary = {"grid": summarise(grid), "ablations": summarise(ablations), "sizes": summarise(sizes)}
     (REFERENCE / "repetition.json").write_text(json.dumps(summary, separators=(",", ":")) + "\n", encoding="utf-8")
     for speed in sorted({r["speed"] for r in summary["grid"]}):
         for measure, scale in (("activation", 1000), ("positive_work", 1000), ("peak_finger_tension", 1), ("fatigued_share_60s", 1000)):
             print(f"speed {speed}, {measure} x{scale}")
             table(summary["grid"], speed, measure, scale)
     ablation_table(summary["ablations"], list(dict.fromkeys(r["name"] for r in ablations)))
+    size_table(summary["grid"] + summary["sizes"])
     fragile = [(r["ioi"], r["speed"], label(r["fingers"]), s["seed"]) for r in summary["grid"] for s in r["seeds"] if s["one_step_only"]]
     print(len(fragile), "searches: none of the checked plans plays with half the time step:", fragile)
     jumps = leaps(load(folder / "leap.jsonl"))

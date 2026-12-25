@@ -67,15 +67,18 @@ Related work: [MUSIC](https://arxiv.org/abs/2604.23886) (2026) plays pieces with
 
 `M(q) q'' + bias(q, q') = R(q)^T F_muscle + passive + J(q)^T F_contact`, where the bias holds Coriolis forces and gravity. SI units.
 
-**Hand.** The elbow is fixed in space and the upper arm lifted by 0.45 rad. Forearm rotation, wrist and all fingers move. Muscles follow MuJoCo's Hill-type model with a stiff tendon; their curves, strengths and paths are MyoSim's. We changed three things:
+**Hand.** The elbow is fixed in space and the upper arm lifted by 0.45 rad. Forearm rotation, wrist and all fingers move. Muscles follow MuJoCo's Hill-type model with a stiff tendon; their curves, strengths and paths are MyoSim's. We changed four things:
 
-- Joint damping. MyoSim uses 0.05 N m s/rad at every finger joint. Measured values are about 0.003 at the knuckle while tapping, and 0.0008 to 0.0018 relaxed. With 0.05 at the knuckles, the same excitations give a stroke at 0.09 instead of 0.21 m/s.
+- Finger inertia. MyoSim gives each segment of the long fingers 1e-4 kg m² and each joint as much again, about seven times too much for a straight finger at the knuckle and hundreds of times for a fingertip. We use the masses and moments of inertia that [Wu et al. (2008)](https://doi.org/10.1016/j.jbiomech.2007.09.025) give for an index finger with its flesh, for all four fingers. The thumb is as in MyoSim. The whole body below still has the sluggish fingers.
+- Joint damping. MyoSim uses 0.05 N m s/rad at every finger joint. Measured values are about 0.003 at the knuckle while tapping, and 0.0008 to 0.0018 relaxed. With 0.05 at the knuckles, the same excitations give a stroke at 0.16 instead of 0.20 m/s.
 - Passive joint stiffness. MyoSim has none. We add measured values for the fingers and the same for the thumb.
 - Neighbouring fingers. A share (0.1, assumed) of the excitation of the long finger muscles also reaches the next finger.
 
 **Key.** A hinge with inertia, balance force, friction and damping. When the key passes 8 mm, the hammer flies off: the key loses the hammer's inertia and that kinetic energy leaves the system. When the key rises above 5 mm, the hammer is picked up again and the key can sound again. The hammer is not a body of its own, so check, repetition lever and string are not simulated. A note's speed is the key's speed at 8 mm.
 
 The two hammer events are a first-order approximation. Their time and speed are interpolated to the crossing, but the inertia changes at the end of that step, so up to 1 ms late; in the reference stroke the speed differs from the interpolated one by about 0.001 m/s. Letting go keeps the key's speed; picking up keeps its angular momentum and loses energy.
+
+**Size.** `PianoHand(size=0.9)` makes the arm and hand smaller in every direction and keeps the keys. Lengths and moment arms grow with size, muscle force with its square, joint torque, stiffness, damping and mass with its cube, moments of inertia with its fifth power. Real hands of different size also differ in shape and strength.
 
 **Left out.** Contact between fingers, shoulder and elbow movement, finger pulp beyond a soft contact, elastic tendons, the tissue that couples the last two finger joints, pain and fatigue.
 
@@ -108,38 +111,38 @@ White and black keys turn about the same line, so a black key's lever is 50 mm s
 
 ## Checks
 
-From `reference/validation.json` (Xeon 2.60 GHz, 4 cores), and repeated in smaller form by the tests.
+From `reference/validation.json` (Xeon 2.10 GHz, 4 cores), and repeated in smaller form by the tests.
 
 | Check | Result |
 | --- | --- |
 | Moment arms against the slope of muscle length, 20 random postures | largest gap 2.4e-9 m |
-| Both sides of the equation of motion, with key contact | largest gap 2.7e-6 N m |
+| Both sides of the equation of motion, with key contact | largest gap 7.5e-6 N m |
 | Muscle force and activation rate against the formulas written out again | equal to 6 decimals |
 | Weight that just sinks / just lets the key rise (set: 50 / 20 g) | 51 / 20 g |
 | Free return from key bed to 5 mm | 50.1 ms, separate integration 50.4 ms |
 | Same with RoboPianist's key values | 31.7 ms, separate integration 32.0 ms |
-| Penetration, joint-limit overshoot in the reference stroke | 0.35 mm, 0.003 rad (tolerances 2 mm, 0.05 rad) |
+| Penetration, joint-limit overshoot in the reference stroke | 1.8 mm, 0.022 rad (tolerances 2 mm, 0.05 rad) |
 | Replay and restore | bit for bit on one machine |
 
 The same excitations at five time steps:
 
 | Time step (ms) | Onset (ms) | Speed (m/s) | Energy not accounted for (mJ) |
 | ---: | ---: | ---: | ---: |
-| 2 | 272.2 | 0.191 | 4.25 |
-| 1 (default) | 271.9 | 0.195 | 1.58 |
-| 0.5 | 272.0 | 0.194 | 0.75 |
-| 0.25 | 272.1 | 0.194 | 0.35 |
-| 0.125 | 272.2 | 0.195 | 0.17 |
+| 2 | 266.8 | 0.217 | 1.63 |
+| 1 (default) | 269.8 | 0.201 | 0.61 |
+| 0.5 | 270.7 | 0.198 | 0.28 |
+| 0.25 | 271.7 | 0.198 | 0.11 |
+| 0.125 | 272.0 | 0.197 | 0.06 |
 
-The unexplained energy halves with the time step, as expected of a first-order method. At 1 ms it is 0.7% of the positive muscle work. The peak contact force does not settle as well (7 to 9 N), so treat it as rough.
+The unexplained energy about halves with the time step, as expected of a first-order method. At 1 ms it is 0.4% of the positive muscle work. The peak contact force is 2.0 to 2.5 N.
 
-**Sensitivity.** Each parameter was set to the ends of its range, once with the same excitations and once with the controller adapting. Starting from 0.195 m/s, the largest changes with the same excitations come from finger damping (at its upper end no note sounds), the rise of the key's weight with depth (0.07), key damping (0.04) and key mass (0.02 to 0.04). A conclusion about playing technique should hold across these ranges.
+**Sensitivity.** Each parameter was set to the ends of its range, once with the same excitations and once with the controller adapting. Starting from 0.201 m/s, the largest changes with the same excitations come from the rise of the key's weight with depth (0.07), key damping (0.05), key mass and finger damping (0.04 each). A conclusion about playing technique should hold across these ranges.
 
 ## Known problems
 
-- **Weak against measured force.** The largest steady downward force the model can produce in this posture is 1.6, 14.7, 12.2, 3.3 and 11.1 N for thumb to little finger. Pianists reached 64 N (28 to 100) in finger flexion ([Furuya et al. 2015](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4621510/)). The tasks differ, but the thumb and ring finger values look too low. In this single-hand model the thumb does not play a note yet.
+- **Weak against measured force.** The largest steady downward force the model can produce in this posture is 1.6, 14.7, 12.2, 3.3 and 11.2 N for thumb to little finger. Pianists reached 64 N (28 to 100) in finger flexion ([Furuya et al. 2015](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4621510/)). The tasks differ, but the thumb and ring finger values look too low. In this single-hand model the thumb does not play a note yet.
 - **Forearm.** Beyond about 1.1 rad of pronation MyoHand's pronator teres turns into a supinator, so we stay at 1.0 rad and lift the upper arm.
-- **The controller is a tool, not a person.** It knows the whole state. It strikes about 20 ms late and 22% slow at a wanted 0.25 m/s, and end joints of idle fingers sag. Muscles need time to follow, so it chooses commands by where they bring the activations five commands later. Aiming only one command ahead made the commands chatter, and plans then worked at one time step and failed at another. For faster playing see [EXPERIMENTS.md](EXPERIMENTS.md).
+- **The controller is a tool, not a person.** It knows the whole state. It strikes about 20 ms late and 20% slow at a wanted 0.25 m/s, and end joints of idle fingers sag. Muscles need time to follow, so it chooses commands by where they bring the activations five commands later. Aiming only one command ahead made the commands chatter, and plans then worked at one time step and failed at another. A finger on a key also moves the key, so part of the key's inertia counts when it is off its plan; without that light fingers hardly sound a note. The muscles that lift a finger also straighten it, so the plan lifts it at both knuckle and middle joint. For faster playing see [EXPERIMENTS.md](EXPERIMENTS.md).
 - **Unmeasured values.** Of the numbers in `parameters.json`, most are marked `assumed`. Touch weight, let-off and return were not measured on an instrument (#127).
 
 ## Whole body

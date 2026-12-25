@@ -16,12 +16,12 @@ import mujoco
 import numpy as np
 
 from control import Player, Stroke, moment_arms
-from model import FINGERS, POSTURE, PianoHand
+from model import FINGER_BODIES, FINGERS, POSTURE, PianoHand
 
 WARMUP, SCORED = 2, 4
-CONTROL_S = 0.004       # s between commands to the muscles
+CONTROL_S = 0.002       # s between commands to the muscles
 TRIES = 8               # cheapest plans of a search that are checked with half the time step
-AHEAD = 3               # commands in which a muscle may reach what is wanted
+AHEAD = 5               # commands in which a muscle may reach what is wanted
 START = 0.3             # s of the first wanted onset
 SPEED_TOLERANCE = 0.2   # share of the wanted speed
 FINGER_JOINTS = tuple(j for j in POSTURE if j[:3] in ("mcp", "pm2", "pm3", "pm4", "pm5", "md2", "md3", "md4", "md5"))
@@ -38,8 +38,9 @@ class Condition:
     ioi: float              # s between onsets
     speed: float            # m/s of the key at let-off
     overrides: dict = field(default_factory=dict)       # simulator parameters
-    changes: tuple = ()     # "no_force_velocity", "damped_forearm", "damped_wrist"
+    changes: tuple = ()     # "no_force_velocity", "damped_forearm", "damped_wrist", "heavy_fingers"
     effort: str = "activation"
+    size: float = 1.0       # of hand and arm; 1 = as in MyoSim
 
 
 class Recorder:
@@ -92,8 +93,20 @@ class Recorder:
         }
 
 
+def heavy_fingers(sim):
+    """Give fingers 2 to 5 the inertia that MyoSim has."""
+    m = sim.model
+    for finger in (2, 3, 4, 5):
+        for body in FINGER_BODIES[finger]:
+            m.body_inertia[m.body(body).id] = 1e-4 * sim.size ** 5
+    for name in FINGER_JOINTS:
+        m.dof_armature[m.joint(name).dofadr[0]] = 1e-4 * sim.size ** 5
+    mujoco.mj_setConst(m, mujoco.MjData(m))
+    sim.reset()
+
+
 def build(condition, timestep=0.001):
-    sim = PianoHand(condition.overrides, timestep=timestep, aim=tuple(sorted(set(condition.fingers))))
+    sim = PianoHand(condition.overrides, timestep=timestep, aim=tuple(sorted(set(condition.fingers))), size=condition.size)
     m = sim.model
     for change in condition.changes:
         if change == "no_force_velocity":
@@ -103,6 +116,8 @@ def build(condition, timestep=0.001):
         elif change == "damped_wrist":
             for name in ("flexion_r", "deviation_r"):
                 m.dof_damping[m.joint(name).dofadr[0]] = 100.0
+        elif change == "heavy_fingers":
+            heavy_fingers(sim)
         else:
             raise ValueError(f"unknown change: {change}")
     return sim
@@ -110,11 +125,12 @@ def build(condition, timestep=0.001):
 
 # name: (value at 0, scale of one unit, lowest, highest)
 SHARED = {
-    "lead": (0.020, 0.010, 0.0, 0.08), "speed": (1.0, 0.3, 0.4, 4.0), "lift": (0.001, 0.002, 0.0, 0.012),
-    "hold": (0.09, 0.10, 0.0, 0.6), "up": (0.30, 0.15, 0.1, 1.0), "log_stiffness": (8.7, 0.5, 6.0, 10.0),
+    "lead": (0.012, 0.008, 0.0, 0.08), "speed": (0.8, 0.2, 0.3, 4.0), "lift": (-0.002, 0.002, -0.0045, 0.012),
+    "hold": (0.06, 0.08, 0.0, 0.6), "up": (0.40, 0.15, 0.1, 2.0), "log_stiffness": (9.4, 0.5, 6.0, 11.0),
     "hold_force": (0.9, 0.5, 0.0, 4.0), "rest_lift": (0.008, 0.002, 0.002, 0.012),
     "shift": (0.0, 0.003, -0.008, 0.008), "log_effort": (0.0, 1.5, -9.0, 4.0), "idle_care": (0.3, 0.2, 0.05, 1.0),
-    "bottom": (0.0005, 0.001, -0.002, 0.004),
+    "bottom": (0.0005, 0.001, -0.002, 0.004), "bend": (6.0, 3.0, 1.0, 20.0),
+    "press": (0.5, 0.25, 0.0, 1.5),
 }
 PER_FINGER = {"speed_of": (1.0, 0.2, 0.4, 2.5), "delay_of": (0.0, 0.006, -0.04, 0.04)}
 
@@ -134,12 +150,6 @@ def decode(names, x):
     return result
 
 
-def until_next(fingers, i):
-    """Notes from note i of a repeated pattern to the next one that the same finger plays."""
-    cycle = len(fingers)
-    return next(n for n in range(1, cycle + 1) if fingers[(i + n) % cycle] == fingers[i % cycle])
-
-
 def rollout(sim, condition, x, keep=False):
     """Play one plan, given as search point or as {parameter: value}. Returns task errors, effort and a cost."""
     p = x if isinstance(x, dict) else decode(parameters(condition), x)
@@ -150,7 +160,7 @@ def rollout(sim, condition, x, keep=False):
         f = condition.fingers[i % len(condition.fingers)]
         strokes.append(Stroke(
             f, float(onset + p.get(f"delay_of_{f}", 0.0)), condition.speed * p["speed"] * p.get(f"speed_of_{f}", 1.0),
-            lift=p["lift"], hold=p["hold"] * ioi, up=p["up"] * until_next(condition.fingers, i) * ioi))
+            lift=p["lift"], hold=p["hold"] * ioi, up=p["up"] * ioi))
     key = sim.model.body("key0").id
     home = sim.model.body_pos[key, 0]
     stiffness = math.exp(p["log_stiffness"])
@@ -159,7 +169,7 @@ def rollout(sim, condition, x, keep=False):
     end = float(wanted[-1] + ioi / 2)
     try:
         player = Player(sim, strokes, rest_lift=p["rest_lift"], hold_force=p["hold_force"], lead=p["lead"],
-                        bottom=p["bottom"], idle_care=p["idle_care"],
+                        bottom=p["bottom"], idle_care=p["idle_care"], bend=p["bend"], press=p["press"],
                         effort=math.exp(p["log_effort"]), interval=CONTROL_S, ahead=AHEAD, stiffness=stiffness, damping=1.6 * math.sqrt(stiffness))
         events = player.play(end + 0.02)
         failed = False

@@ -78,20 +78,22 @@ def share_load(matrix, torque, effort=1e-5, start=None):
     raise ArithmeticError("load sharing did not converge")
 
 
-def reach(sim, finger, drop, posture=None, iterations=200, start=None, aside=False):
+def reach(sim, finger, drop, posture=None, iterations=200, start=None, aside=False, bend=1.0):
     """Joint angles that put a finger's lowest point `drop` m below the resting key top.
 
     Only that finger moves, by the smallest change of its joint angles; the point
     may move along the key. With `aside` it keeps its own sideways place instead of
-    going over the key. The search begins at the angles in `start`. Returns the
-    angles and the remaining distance in m.
+    going over the key. `bend`: how readily the middle joint takes part, against the
+    knuckle. The muscles that lift a finger also straighten it, so a finger that must
+    rise fast needs more than 1. The search begins at the angles in `start`. Returns
+    the angles and the remaining distance in m.
     """
     m, d = sim.model, mujoco.MjData(sim.model)
     for name, value in dict(POSTURE, **(posture or {})).items():
         d.joint(name).qpos[0] = value
     names = ([f"mcp{finger}_flexion_r", f"mcp{finger}_abduction_r", f"pm{finger}_flexion_r"] if finger > 1
              else ["cmc_flexion_r", "cmc_abduction_r", "mp_flexion_r"])
-    joints = [m.joint(n) for n in names]
+    joints, share = [m.joint(n) for n in names], np.array([1.0, 1.0, bend])
     dofs = [j.dofadr[0] for j in joints]
     mujoco.mj_forward(m, d)
     key = d.body("key0").xpos
@@ -113,7 +115,7 @@ def reach(sim, finger, drop, posture=None, iterations=200, start=None, aside=Fal
         mujoco.mj_jac(m, d, jacobian, None, tip, body)
         J = jacobian[[0, 2]][:, dofs]
         now = np.array([d.qpos[j.qposadr[0]] for j in joints])
-        change = J.T @ np.linalg.solve(J @ J.T + 1e-7 * np.eye(2), error)
+        change = share * (J.T @ np.linalg.solve((J * share) @ J.T + 1e-7 * np.eye(2), error))
         for j, value in zip(joints, now + np.clip(change, -0.1, 0.1)):
             d.qpos[j.qposadr[0]] = np.clip(value, *j.range)
     return {n: float(d.joint(n).qpos[0]) for n in names}, float(np.abs(error).max())
@@ -131,18 +133,23 @@ class MuscleTracker:
         self.unmet = 0.0      # largest torque (N m) the muscles could not supply
         self.start = None
 
-    def excitation(self, angle, speed, acceleration, load=None):
+    def excitation(self, angle, speed, acceleration, load=None, carried=None):
+        """load: torques (N m) that the plan puts on the keys; carried: inertia (kg m2) of keys being pressed."""
         sim, m, d = self.sim, self.sim.model, self.sim.data
         hand = sim.hand_dofs
         sim.refresh()
         wanted = np.zeros(m.nv)
-        wanted[hand] = (acceleration + self.kp * self.care * (angle - d.qpos[hand])
-                        + self.kd * np.sqrt(self.care) * (speed - d.qvel[hand]))
+        feedback = (self.kp * self.care * (angle - d.qpos[hand])
+                    + self.kd * np.sqrt(self.care) * (speed - d.qvel[hand]))
+        wanted[hand] = acceleration + feedback
         torque = np.zeros(m.nv)
         mujoco.mj_mulM(m, d, torque, wanted)
         torque += d.qfrc_bias - d.qfrc_passive
         if load is not None:
             torque[hand] += load
+        if carried is not None:
+            # A finger on a key moves the key too. The plan's own share is in the load already.
+            torque[hand] += carried @ feedback
         gain, passive = muscle_lines(m, d)
         arms = moment_arms(m, d)[:, hand]
         # Commands reach the muscles through sim.coupling.
@@ -177,7 +184,7 @@ class Stroke:
     finger: int
     onset: float            # s, when the key should pass let-off
     speed: float            # m/s of the key front at let-off
-    lift: float = 0.003     # m above the resting key before the stroke
+    lift: float = 0.003     # m above the resting key before the stroke; negative: from a key that is only partly up
     hold: float = 0.05      # s between onset and the start of the upward movement
     up: float = 0.08        # s for the upward movement
 
@@ -186,12 +193,13 @@ class Player:
     """Follows a list of strokes on key 0 and records the excitations it used."""
 
     def __init__(self, sim, strokes, rest_lift=0.008, hold_force=0.5, lead=0.012, bottom=0.0005,
-                 idle_care=1.0, **tracker):
-        """bottom: how far below the key bed (m) a pressing finger aims."""
+                 idle_care=1.0, bend=6.0, press=0.3, **tracker):
+        """bottom: how far below the key bed (m) a pressing finger aims; bend: see reach;
+        press: share of the key's inertia that counts when a finger on the key is off its plan."""
         self.sim, self.strokes = sim, sorted(strokes, key=lambda s: s.onset)
-        if any(s.speed <= 0 or s.lift < 0 or s.up <= 0 or s.hold < 0 for s in self.strokes):
+        if any(s.speed <= 0 or s.lift <= -sim.p["rearm_depth"] or s.up <= 0 or s.hold < 0 for s in self.strokes):
             raise ValueError("invalid stroke")
-        self.bottom = bottom
+        self.bottom, self.press = bottom, press
         self.rest_lift, self.hold_force, self.lead = rest_lift, hold_force, lead
         self.names = [sim.model.joint(int(j)).name for j in sim.hand_dofs]
         self.tracker = MuscleTracker(sim, **tracker)
@@ -207,7 +215,7 @@ class Player:
         for f in FINGERS:
             found = []
             for depth in self.grid:
-                found.append(reach(sim, f, depth, start=found[-1] if found else None, aside=f not in playing)[0])
+                found.append(reach(sim, f, depth, start=found[-1] if found else None, aside=f not in playing, bend=bend)[0])
             self.angles[f] = (list(found[0]), np.array([list(a.values()) for a in found]))
         self.excitations = []
 
@@ -269,13 +277,16 @@ class Player:
         pushes = self.key_push(times)
         jacobian = np.zeros((3, sim.model.nv))
         for i in range(len(times)):
-            load = np.zeros(sim.model.nv)
+            load, carried = np.zeros(sim.model.nv), np.zeros((len(sim.hand_dofs),) * 2)
             for f, push in pushes.items():
                 if push[i]:
                     mujoco.mj_jac(sim.model, sim.data, jacobian, None, lowest_tip(sim.model, sim.data, f),
                                   sim.model.body(TIP_BODIES[f]).id)
                     load -= jacobian[2] * push[i]
-            u = self.tracker.excitation(now[i], speed[i], acceleration[i], load[sim.hand_dofs])
+                    down = jacobian[2, sim.hand_dofs]
+                    mass = sim.p["key_mass" if sim.coupled[0] else "key_mass_after_letoff"]
+                    carried += self.press * mass * np.outer(down, down)
+            u = self.tracker.excitation(now[i], speed[i], acceleration[i], load[sim.hand_dofs], carried)
             self.excitations.append(u)
             for _ in range(repeat):
                 sim.step(u)

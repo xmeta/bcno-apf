@@ -6,7 +6,7 @@ import numpy as np
 
 from choice import FINGERS, NAMES, NOTES, Player, read, shortest
 from keys import Event
-from repetition import SCORED, START, WARMUP, Condition, build, check_by_replay, decode, judge, onset_tolerance, parameters, rollout, sturdy, until_next
+from repetition import SCORED, START, WARMUP, Condition, build, check_by_replay, decode, judge, onset_tolerance, parameters, rollout, sturdy
 from validate import REFERENCE
 
 
@@ -82,8 +82,6 @@ class RepetitionTest(unittest.TestCase):
             x[len(NAMES):] = np.ravel(scores)
             self.assertEqual(read(x)[0], name)
         self.assertEqual(shortest((2, 3, 3, 2)), (2, 3, 3, 2))
-        self.assertEqual([until_next((3, 2, 2, 5), i) for i in range(4)], [4, 1, 3, 4])
-        self.assertEqual(until_next((3,), 5), 1)
 
     def test_picked_pattern_plays_like_a_named_one(self):
         x = np.zeros(len(NAMES) + NOTES * len(FINGERS))

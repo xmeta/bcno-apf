@@ -26,6 +26,12 @@ FINGER_BODIES = {
     4: ("4proxph_r", "midph4_r", "distph4_r"),
     5: ("5proxph_r", "midph5_r", "distph5_r"),
 }
+# Mass (kg) and moment of inertia across the length (kg m2) of the proximal, middle and distal segment
+# of an index finger with its flesh: Wu et al. 2008, doi:10.1016/j.jbiomech.2007.09.025, table 1. Used for
+# fingers 2 to 5. MyoSim gives each segment 1e-4 kg m2 and each joint as much again, which makes a
+# straight finger seven times too sluggish at the knuckle and a fingertip hundreds of times.
+FINGER_SEGMENTS = ((0.0155, 2.86e-6), (0.00679, 4.84e-7), (0.00391, 1.90e-7))
+FINGER_ARMATURE = 5e-6      # kg m2, an assumption: only steadies the numerics
 # The upper arm is lifted sideways by this angle (rad). With the elbow fixed, the
 # forearm then needs less pronation for a level palm. Past about 1.1 rad of
 # pronation MyoHand's pronator teres turns into a supinator, so stay below that.
@@ -76,8 +82,50 @@ def _myohand():
         return myo_sim.load_spec("myohand_r")
 
 
-def _hand_spec(p):
+def _resize(spec, size):
+    """Make the arm `size` times as long, wide and thick, keeping its shape.
+
+    Muscle and tendon lengths and moment arms grow with size. Muscle force grows with the muscle's
+    cross-section, size**2, so joint torques grow with size**3, and passive joint stiffness and
+    damping do too (_hand_spec). Masses grow with size**3, moments of inertia with size**5.
+    """
+    for mesh in spec.meshes:
+        mesh.scale = mesh.scale * size
+    for body in spec.bodies:
+        if body.name == "world":
+            continue
+        body.pos = body.pos * size
+        body.ipos = body.ipos * size
+        if body.explicitinertial:
+            body.mass, body.inertia = body.mass * size ** 3, body.inertia * size ** 5
+            body.fullinertia = body.fullinertia * size ** 5         # not a number where unused
+    for geom in spec.geoms:
+        geom.pos, geom.size, geom.fromto = geom.pos * size, geom.size * size, geom.fromto * size
+        if math.isfinite(geom.mass):
+            geom.mass = geom.mass * size ** 3
+    for site in spec.sites:
+        site.pos, site.size = site.pos * size, site.size * size
+    for joint in spec.joints:
+        joint.pos, joint.armature = joint.pos * size, joint.armature * size ** 5
+    for muscle in spec.actuators:
+        muscle.lengthrange = muscle.lengthrange * size
+        for name in ("gainprm", "biasprm"):
+            values = np.array(getattr(muscle, name))
+            values[2] *= size ** 2          # peak force
+            setattr(muscle, name, values)
+
+
+def _hand_spec(p, size=1.0):
     spec = _myohand().copy()
+    for finger in (2, 3, 4, 5):
+        for name, (mass, inertia) in zip(FINGER_BODIES[finger], FINGER_SEGMENTS):
+            body = spec.body(name)
+            body.mass, body.inertia, body.explicitinertial = mass, [inertia] * 3, True
+            body.fullinertia = [math.nan, 0, 0, 0, 0, 0]
+            for joint in body.joints:
+                joint.armature = FINGER_ARMATURE
+    if size != 1:
+        _resize(spec, size)
     for pair in list(spec.pairs):
         spec.delete(pair)
     touching = {body for bodies in FINGER_BODIES.values() for body in bodies}
@@ -92,8 +140,8 @@ def _hand_spec(p):
     spec.body("Full Body").quat = [math.cos(SHOULDER_ABDUCTION / 2), 0, math.sin(SHOULDER_ABDUCTION / 2), 0]
     for joint in spec.joints:
         damping, stiffness = _joint_settings(joint.name, p)
-        joint.damping = [damping, 0, 0]
-        joint.stiffness = [stiffness, 0, 0]
+        joint.damping = [damping * size ** 3, 0, 0]
+        joint.stiffness = [stiffness * size ** 3, 0, 0]
         # Passive springs rest in the start posture: an assumption.
         joint.springref = math.degrees(POSTURE[joint.name]) if spec.compiler.degree else POSTURE[joint.name]
         joint.solref_limit = [0.005, 1.0]
@@ -122,24 +170,26 @@ def lowest_tip(model, data, finger):
 class PianoHand(KeyMechanics):
     """Deterministic simulator. One call of step() advances one time step."""
 
-    def __init__(self, overrides=None, *, timestep=0.001, keys=(0,), aim=(2, 3)):
+    def __init__(self, overrides=None, *, timestep=0.001, keys=(0,), aim=(2, 3), size=1.0):
         """keys: white-key offsets (0 = the played key); aim: fingers whose mean
-        sideways position is centred on key 0."""
+        sideways position is centred on key 0; size: of hand and arm, 1 = as in MyoSim."""
         if not 1e-5 <= timestep <= 0.002:
             raise ValueError("timestep outside 0.00001-0.002 s")
         if 0 not in keys or len(set(keys)) != len(keys):
             raise ValueError("keys must be distinct and contain 0")
+        if not 0.7 <= size <= 1.3:
+            raise ValueError("size outside 0.7-1.3")
         self.p = p = resolve(overrides)
-        self.keys, self.aim, self.timestep = tuple(keys), tuple(aim), timestep
+        self.keys, self.aim, self.timestep, self.size = tuple(keys), tuple(aim), timestep, float(size)
 
-        probe = _compile(_hand_spec(p))
+        probe = _compile(_hand_spec(p, size))
         data = mujoco.MjData(probe)
         for name, value in POSTURE.items():
             data.joint(name).qpos[0] = value
         mujoco.mj_forward(probe, data)
         tips = np.array([lowest_tip(probe, data, f) for f in self.aim])
 
-        spec = _hand_spec(p)
+        spec = _hand_spec(p, size)
         x, front = tips[:, 0].mean(), tips[:, 1].mean() + STRIKE_FROM_FRONT
         for i, offset in enumerate(self.keys):
             # Right hand seen from the player (looking along -y): higher keys at -x.
@@ -310,7 +360,7 @@ class PianoHand(KeyMechanics):
         return {
             "mujoco": mujoco.__version__, "myo_sim_arm_xml_sha256": assets.hexdigest(),
             "compiled_model_sha256": digest.hexdigest(), "parameters": self.p,
-            "keys": list(self.keys), "aim": list(self.aim), "timestep_s": self.timestep,
+            "keys": list(self.keys), "aim": list(self.aim), "size": self.size, "timestep_s": self.timestep,
             "integrator": mujoco.mjtIntegrator(o.integrator).name, "solver": mujoco.mjtSolver(o.solver).name,
             "iterations": int(o.iterations), "tolerance": float(o.tolerance),
         }

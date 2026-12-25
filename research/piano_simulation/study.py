@@ -2,6 +2,7 @@
 
     python study.py grid OUT.jsonl        # patterns x intervals x speeds x seeds
     python study.py ablations OUT.jsonl   # one change at a time
+    python study.py sizes OUT.jsonl       # smaller and larger hands
 
 Finished searches in OUT.jsonl are skipped, so a run can be stopped and resumed. Results of other
 code or another budget are refused.
@@ -29,6 +30,7 @@ ABLATIONS = {
     "no force-velocity": {"changes": ("no_force_velocity",)},
     "damped forearm": {"changes": ("damped_forearm",)},
     "damped wrist": {"changes": ("damped_wrist",)},
+    "MyoSim finger inertia": {"changes": ("heavy_fingers",)},
     "hammer stays on key": {"overrides": {"key_mass_after_letoff": 0.208}},
     "MyoSim joint damping": {"overrides": {
         "finger_mcp_damping": 0.05, "finger_pip_damping": 0.05, "finger_dip_damping": 0.05}},
@@ -51,6 +53,15 @@ def ablations():
                 yield name, Condition(fingers, 0.15, 0.25, **change), BUDGET, seed
 
 
+def sizes():
+    """Smaller and larger hands. Women's right-hand span is 0.89 of men's in Boyle et al. 2015 (473 pianists)."""
+    for seed in (0, 1):
+        for ioi in (0.1, 0.15, 0.2, 0.3):
+            for size in (0.9, 1.1):
+                for fingers in ((3,), (2, 3)):
+                    yield "sizes", Condition(fingers, ioi, 0.25, size=size), BUDGET, seed
+
+
 def key(name, condition, seed):
     return json.dumps([name, asdict(condition), seed], sort_keys=True)
 
@@ -58,7 +69,7 @@ def key(name, condition, seed):
 def main(which, path):
     path = Path(path)
     done = {r["key"] for r in finished(path, REVISION)}
-    jobs = [j for j in {"grid": grid, "ablations": ablations}[which]() if key(j[0], j[1], j[3]) not in done]
+    jobs = [j for j in {"grid": grid, "ablations": ablations, "sizes": sizes}[which]() if key(j[0], j[1], j[3]) not in done]
     print(len(done), "done,", len(jobs), "to do", flush=True)
     with ProcessPoolExecutor(int(os.environ.get("WORKERS", os.cpu_count()))) as pool, path.open("a", encoding="utf-8") as out:
         started = {pool.submit(run_search, (c, b, s)): (n, c, s, time.time()) for n, c, b, s in jobs}
