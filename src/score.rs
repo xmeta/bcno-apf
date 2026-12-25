@@ -691,6 +691,42 @@ struct Played<'a, 'b> {
     start: bool,
 }
 
+/// Where a note is, for error messages: `小節 3 の E4`, or the measure alone
+/// when the note has no spelling.
+fn note_place(note: Node) -> String {
+    let measure = note
+        .ancestors()
+        .find(|m| m.has_tag_name("measure"))
+        .map_or_else(|| "?".to_string(), measure_label);
+    match spelled(note) {
+        Some(name) => format!("小節 {measure} の {name}"),
+        None => format!("小節 {measure}"),
+    }
+}
+
+/// Why a tie stop at `on` with `fixed` cannot continue `before`, if it cannot:
+/// a gap or an overlap in time, or two different printed fingers.
+fn tie_mismatch(before: &Event, on: i32, fixed: Option<usize>) -> Option<String> {
+    let end = before.note.off;
+    if end < on {
+        Some(
+            "前の音が終わってから、タイの終わりの音が始まります。1パートの楽譜なら、--auto-hands --repair-score で2つの音として読めます"
+                .into(),
+        )
+    } else if end > on {
+        Some("前の音が鳴っている間に、タイの終わりの音が始まります".into())
+    } else {
+        match (before.fixed, fixed) {
+            (Some(a), Some(b)) if a != b => Some(format!(
+                "タイでつながる音に、違う指番号 {} と {} が書かれています",
+                a + 1,
+                b + 1
+            )),
+            _ => None,
+        }
+    }
+}
+
 /// Joins tied notes into one event per attack. Notes are taken in time
 /// order, the tie ends at each time before the attacks, so a tie may go on in
 /// a voice that the score writes later. The events keep the score order of
@@ -736,7 +772,9 @@ fn join_ties<'a, 'b>(
         }
         let mut continuation = None;
         if stop {
-            let open = ties.get_mut(&(hand, p)).ok_or("タイの開始音がありません")?;
+            let open = ties
+                .get_mut(&(hand, p))
+                .ok_or_else(|| format!("{}: タイの開始音がありません", note_place(n)))?;
             let at = tie_start_for(open, events, on, voice.as_deref());
             let (id, source, _) = open.remove(at);
             if open.is_empty() {
@@ -753,9 +791,11 @@ fn join_ties<'a, 'b>(
                         report.remove.push(mark.range());
                     }
                 }
-            } else if e.note.off != on || (fixed.is_some() && e.fixed.is_some() && fixed != e.fixed)
-            {
-                return Err("タイの時刻または指番号が一致しません".into());
+            } else if let Some(why) = tie_mismatch(e, on, fixed) {
+                return Err(format!(
+                    "{}: タイの時刻または指番号が一致しません（{why}）",
+                    note_place(n)
+                ));
             } else {
                 continuation = Some(id);
             }
@@ -787,7 +827,10 @@ fn join_ties<'a, 'b>(
                 // as an untied note.
                 let (old, source, _) = open[at];
                 if events[old].1.note.off > on {
-                    return Err("タイが重複しています".into());
+                    return Err(format!(
+                        "{}: タイが重複しています（同じ声部のタイの音が鳴っている間に、もう一度タイを始めています）",
+                        note_place(n)
+                    ));
                 }
                 open.remove(at);
                 events[old].1.unended_tie = Some(source);
@@ -966,6 +1009,8 @@ struct ScoreRepairs {
     gaps: Vec<(i32, i32)>,
     remove: Vec<std::ops::Range<usize>>,
     rolls: Vec<i32>,
+    // Rolls too long for their shortest note, played in fewer steps.
+    squeezed: Vec<i32>,
 }
 
 fn extract_score<'a, 'b>(
@@ -1199,6 +1244,8 @@ fn annotate(input: &str, left: bool, width: Option<usize>) -> Result<(String, us
 
 #[derive(Default)]
 struct Model {
+    #[cfg(target_arch = "wasm32")]
+    browser_playback: bool,
     two_parts: bool,
     classic: bool,
     split: Option<i32>,
@@ -1714,6 +1761,12 @@ mod relaxation_fingerprint_tests {
 /// Every place where the output breaks the hand limits, in written pitches.
 #[derive(Default)]
 struct RelaxationReport {
+    #[cfg(target_arch = "wasm32")]
+    playback: Option<Vec<(Note, usize, usize)>>,
+    #[cfg(target_arch = "wasm32")]
+    playback_clock: Option<bem::Clock>,
+    #[cfg(target_arch = "wasm32")]
+    playback_releases: std::collections::BTreeMap<(usize, usize), i32>,
     divisions: i32,
     released: Vec<String>,
     stretched: Vec<String>,
@@ -1747,6 +1800,11 @@ impl RelaxationReport {
             match *item {
                 bem::Relaxed::Released { note, tick } => {
                     early += 1;
+                    #[cfg(target_arch = "wasm32")]
+                    if self.playback.is_some() {
+                        self.playback_releases.insert((hand, note), tick);
+                    }
+
                     let n = notes[note];
                     self.released.push(format!(
                         r#"{{"hand":"{name}","pitch":{},"finger":{},"onset_tick":{},"written_end_tick":{},"release_tick":{tick}}}"#,
@@ -1864,6 +1922,10 @@ fn generate(
     // MusicXML without an explicit divisions element defaults to 1 quarter note/unit.
     clock.divisions = clock.divisions.max(1);
     report.divisions = clock.divisions;
+    #[cfg(target_arch = "wasm32")]
+    if report.playback.is_some() {
+        report.playback_clock = Some(clock.clone());
+    }
     if model.learned_repair_budget.is_some() {
         learned_repair::mode(model.hands.is_some(), !model.relaxed, width)?;
     }
@@ -1949,6 +2011,19 @@ fn generate(
                 ["右手", "左手"][hand]
             )
         })?;
+        #[cfg(target_arch = "wasm32")]
+        if let Some(playback) = &mut report.playback {
+            for (index, (n, &finger)) in notes.iter().zip(&path).enumerate() {
+                let mut n = *n;
+                if let Some(&tick) = report.playback_releases.get(&(hand, index)) {
+                    n.off = n.off.min(tick);
+                }
+                if hand == 1 {
+                    n.p = 124 - n.p;
+                }
+                playback.push((n, hand, finger));
+            }
+        }
         let mark = match model.hands {
             Some(_) => hand_mark(hand),
             None => String::new(),
@@ -3140,7 +3215,7 @@ mod tests {
             simple(&(grace("C", "<tie type=\"start\"/>") + &note("C", "<tie type=\"stop\"/>")));
         assert_eq!(
             annotate(&xml, false, None).unwrap_err(),
-            "タイの開始音がありません"
+            "小節 1 の C4: タイの開始音がありません"
         );
     }
     #[test]
@@ -3853,13 +3928,35 @@ fn roll_chords(
                 }
                 let on = notes[group[0]].on;
                 let step = (divisions / 24).max(1);
+                // Ticks from the chord to the end of its shortest note.
+                let room = group.iter().map(|&i| notes[i].off - on).min().unwrap_or(1);
+                let last = (group.len() as i64 - 1) * step as i64;
+                // The onset of each note, as a tick after the chord: evenly
+                // spaced by `step` when the roll fits in its shortest note;
+                // otherwise neighbours share a tick, spread over the room.
+                // Both kinds stay below `room`, which fits in an i32.
+                let offsets: Vec<i32> = if last < room as i64 {
+                    (0..group.len()).map(|pos| step * pos as i32).collect()
+                } else {
+                    report.squeezed.push(on);
+                    (0..group.len())
+                        .map(|pos| (pos as i64 * room as i64 / group.len() as i64) as i32)
+                        .collect()
+                };
+                // The next later onset after each note, found in one pass
+                // from the end: every note but the last is let go there.
+                let mut next = vec![None; offsets.len()];
+                for pos in (0..offsets.len().saturating_sub(1)).rev() {
+                    next[pos] = if offsets[pos + 1] > offsets[pos] {
+                        Some(offsets[pos + 1])
+                    } else {
+                        next[pos + 1]
+                    };
+                }
                 for (pos, &i) in group.iter().enumerate() {
-                    notes[i].on = on
-                        .checked_add(step.checked_mul(pos as i32).ok_or("arpeggio overflow")?)
-                        .filter(|t| *t < notes[i].off)
-                        .ok_or("arpeggio longer than note")?;
-                    if pos + 1 < group.len() {
-                        notes[i].off = notes[i].off.min(notes[i].on.saturating_add(step));
+                    notes[i].on = on.checked_add(offsets[pos]).ok_or("曲が長すぎます")?;
+                    if let Some(next) = next[pos] {
+                        notes[i].off = notes[i].off.min(on + next);
                     }
                 }
                 report.rolls.push(on);
@@ -3949,11 +4046,14 @@ fn joint_output(
         adaptive,
     )
     .map_err(|e| joint_located(&hands, e))?;
-    let counts = format!(
+    let mut counts = format!(
         r#""split_ties":{},"rolled_chords":{}"#,
         repairs.gaps.len(),
         repairs.rolls.len()
     );
+    if !repairs.squeezed.is_empty() {
+        counts.push_str(&format!(r#","squeezed_rolls":{}"#, repairs.squeezed.len()));
+    }
     if model.repair_score {
         let gaps = repairs
             .gaps
@@ -4027,6 +4127,18 @@ fn joint_output(
         }
         out.push_str(&input[last..]);
         parse_xml(&out)?;
+        #[cfg(target_arch = "wasm32")]
+        if model.browser_playback {
+            return Ok(playback_envelope(
+                &out,
+                &clock,
+                physical
+                    .iter()
+                    .copied()
+                    .zip(path.iter().copied())
+                    .map(|(n, (h, f))| (n, h, f)),
+            ));
+        }
         return Ok(out);
     }
     let mut rows = vec![];
@@ -4717,6 +4829,150 @@ fn repair_gapped_tie_only_when_requested() {
     let out = joint_output(&contiguous, repair(), 16, false, true, 0, false).unwrap();
     assert_eq!(out.matches("<tie").count(), 4);
     assert_eq!(out.matches("<fingering>").count(), 1);
+}
+
+#[test]
+fn a_roll_too_long_for_its_note_is_played_in_fewer_steps() {
+    // Seven notes rolled up in an eighth note of 4 ticks: one tick apart they
+    // would need 6 ticks, so neighbours share a tick, 2, 2, 2 and 1 at a time.
+    let notes: String = ["C3", "E3", "G3", "C4", "E4", "G4", "C5"]
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let chord = if i > 0 { "<chord/>" } else { "" };
+            let mark = if i == 0 {
+                "<notations><arpeggiate/></notations>"
+            } else {
+                ""
+            };
+            format!(
+                "<note>{chord}<pitch><step>{}</step><octave>{}</octave></pitch><duration>4</duration><staff>{}</staff>{mark}</note>",
+                &n[..1],
+                &n[1..],
+                if i < 3 { 2 } else { 1 }
+            )
+        })
+        .collect();
+    let xml = format!(
+        r#"<score-partwise><part><measure><attributes><divisions>8</divisions><staves>2</staves></attributes>{notes}</measure></part></score-partwise>"#
+    );
+    let model = Model {
+        repair_score: true,
+        ..Default::default()
+    };
+    let out = joint_json(&xml, model, 16, false).unwrap();
+    let ticks = |key: &str| -> Vec<i32> {
+        out.split(key)
+            .skip(1)
+            .map(|s| {
+                s[..s.find(|c: char| !c.is_ascii_digit()).unwrap()]
+                    .parse()
+                    .unwrap()
+            })
+            .collect()
+    };
+    assert_eq!(
+        ticks(r#""physical_onset_tick":"#),
+        [0, 0, 1, 1, 2, 2, 3],
+        "{out}"
+    );
+    // Each step is let go at the next; the last note keeps its length.
+    assert_eq!(
+        ticks(r#""physical_end_tick":"#),
+        [1, 1, 2, 2, 3, 3, 4],
+        "{out}"
+    );
+    assert!(out.contains(r#""squeezed_rolls":1"#), "{out}");
+    // A roll that fits keeps one tick between notes and reports nothing more.
+    let fits = joint_json(
+        &xml.replace("<duration>4</duration>", "<duration>8</duration>"),
+        Model {
+            repair_score: true,
+            ..Default::default()
+        },
+        16,
+        false,
+    )
+    .unwrap();
+    assert!(!fits.contains("squeezed_rolls"), "{fits}");
+}
+
+/// Rolls one chord with `--repair-score`: the notes as (step, octave,
+/// duration), with the arpeggio mark on the first. Returns (pitch, onset,
+/// end) of each note as played, by pitch, and whether the roll was squeezed.
+#[cfg(test)]
+fn rolled(notes: &[(&str, i32, i32)], direction: &str) -> (Vec<(i32, i32, i32)>, bool) {
+    let body: String = notes
+        .iter()
+        .enumerate()
+        .map(|(i, (step, octave, duration))| {
+            let chord = if i > 0 { "<chord/>" } else { "" };
+            let mark = if i == 0 {
+                format!("<notations><arpeggiate{direction}/></notations>")
+            } else {
+                String::new()
+            };
+            format!("<note>{chord}<pitch><step>{step}</step><octave>{octave}</octave></pitch><duration>{duration}</duration>{mark}</note>")
+        })
+        .collect();
+    let xml = format!(
+        r#"<score-partwise><part><measure><attributes><divisions>8</divisions></attributes>{body}</measure></part></score-partwise>"#
+    );
+    let model = Model {
+        repair_score: true,
+        ..Default::default()
+    };
+    let out = joint_json(&xml, model, 16, false).unwrap();
+    let field = |row: &str, key: &str| -> i32 {
+        let v = row.split(key).nth(1).unwrap();
+        v[..v.find(|c: char| !c.is_ascii_digit()).unwrap()]
+            .parse()
+            .unwrap()
+    };
+    let mut rows: Vec<_> = out
+        .split(r#"{"xml_byte_offset":"#)
+        .skip(1)
+        .map(|row| {
+            (
+                field(row, r#""pitch":"#),
+                field(row, r#""physical_onset_tick":"#),
+                field(row, r#""physical_end_tick":"#),
+            )
+        })
+        .collect();
+    rows.sort();
+    (rows, out.contains(r#""squeezed_rolls":1"#))
+}
+
+#[test]
+fn a_squeezed_roll_follows_the_direction_and_the_shortest_note() {
+    // Rolled down in 2 ticks (the shortest note; the others last 8): the top
+    // two notes go at tick 0, the bottom one at tick 1.
+    let (rows, squeezed) = rolled(
+        &[("C", 4, 8), ("E", 4, 2), ("G", 4, 8)],
+        r#" direction="down""#,
+    );
+    assert!(squeezed);
+    assert_eq!(rows, [(60, 1, 8), (64, 0, 1), (67, 0, 1)]);
+}
+
+#[test]
+fn a_roll_with_one_tick_of_room_is_struck_at_once() {
+    let (rows, squeezed) = rolled(&[("C", 4, 1), ("E", 4, 1), ("G", 4, 1)], "");
+    assert!(squeezed);
+    assert_eq!(rows, [(60, 0, 1), (64, 0, 1), (67, 0, 1)]);
+}
+
+#[test]
+fn a_roll_squeezes_only_when_its_last_note_reaches_the_end() {
+    // One tick apart, three notes end their roll at tick 2: inside 3 ticks
+    // the steps stay; in 2 ticks the last would start at the end.
+    let (rows, squeezed) = rolled(&[("C", 4, 3), ("E", 4, 3), ("G", 4, 3)], "");
+    assert!(!squeezed);
+    assert_eq!(rows, [(60, 0, 1), (64, 1, 2), (67, 2, 3)]);
+    let (rows, squeezed) = rolled(&[("C", 4, 2), ("E", 4, 2), ("G", 4, 2)], "");
+    assert!(squeezed);
+    assert_eq!(rows, [(60, 0, 1), (64, 0, 1), (67, 1, 2)]);
 }
 
 #[test]
@@ -5923,4 +6179,114 @@ fn pins_hold_with_history_adaptive_and_score_output() {
     assert!(first.contains("bcno-apf:hand=left"), "{first}");
     // Running again on that output is refused, as for any marked output.
     assert!(joint_output(&xml, Model::default(), 16, false, true, 0, false).is_err());
+}
+
+#[cfg(target_arch = "wasm32")]
+fn playback_envelope(
+    xml: &str,
+    clock: &bem::Clock,
+    notes: impl Iterator<Item = (Note, usize, usize)>,
+) -> String {
+    use std::fmt::Write;
+    let mut escaped = String::new();
+    for c in xml.chars() {
+        match c {
+            '"' => escaped.push_str("\\\""),
+            '\\' => escaped.push_str("\\\\"),
+            c if c <= '\u{1f}' => {
+                write!(escaped, "\\u{:04x}", c as u32).unwrap();
+            }
+            c => escaped.push(c),
+        }
+    }
+    let rows = notes
+        .map(|(n, h, f)| {
+            format!(
+                r#"{{"pitch":{},"onset_tick":{},"physical_end_tick":{},"hand":"{}","finger":{}}}"#,
+                n.p,
+                n.on,
+                n.off,
+                ["right", "left"][h],
+                f + 1
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let changes = clock
+        .changes
+        .iter()
+        .map(|(t, b)| format!("[{t},{b}]"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let bpm = clock
+        .override_bpm
+        .map_or("null".to_owned(), |b| b.to_string());
+    format!(
+        r#"{{"xml":"{escaped}","plan":{{"schema":"joint-attack-v1","status":"feasible","divisions":{},"default_bpm":120,"override_bpm":{bpm},"tempo_changes":[{changes}],"notes":[{rows}]}}}}"#,
+        clock.divisions.max(1)
+    )
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn browser_generate(
+    input: &[u8],
+    format: u32,
+    mode: u32,
+    history: &'static bem::history::Learned,
+) -> Result<String> {
+    if input.len() > 4 * 1024 * 1024 {
+        return Err("Browser input exceeds 4 MiB".into());
+    }
+    let playback = mode & 256 != 0;
+    let mode = mode & !256;
+    let model = Model {
+        browser_playback: playback,
+        history: Some(history),
+        relaxed: true,
+        two_parts: mode == 2,
+        ..Default::default()
+    };
+    if format == 2 {
+        if mode != 1 {
+            return Err("MIDI requires automatic hands".into());
+        }
+        return midi::browser_joint(input, model);
+    }
+    let xml = match format {
+        0 => std::str::from_utf8(input)
+            .map_err(|e| e.to_string())?
+            .to_owned(),
+        1 => mxl::browser_decode(input)?,
+        _ => return Err("Unknown input format".into()),
+    };
+    if xml.len() > 8 * 1024 * 1024 {
+        return Err("Browser XML exceeds 8 MiB".into());
+    }
+    let doc = parse_xml(&xml)?;
+    if doc.descendants().filter(|n| n.has_tag_name("note")).count() > 4096 {
+        return Err("Browser limit: 4096 note elements".into());
+    }
+    match mode {
+        0 | 2 => {
+            let mut report = RelaxationReport::default();
+            if playback {
+                report.playback = Some(Vec::new());
+            }
+            let (xml, _) = generate(&xml, false, Some(16), model, &mut report)?;
+            if playback {
+                Ok(playback_envelope(
+                    &xml,
+                    report
+                        .playback_clock
+                        .as_ref()
+                        .ok_or("Missing playback clock")?,
+                    report.playback.unwrap_or_default().into_iter(),
+                ))
+            } else {
+                Ok(xml)
+            }
+        }
+        1 => joint_output(&xml, model, 16, false, true, DEFAULT_CROSS_WEIGHT, false),
+        _ => Err("Unknown hand mode".into()),
+    }
 }

@@ -36,6 +36,9 @@ fn entry<R: Read + std::io::Seek>(
     String::from_utf8(bytes).map_err(err)
 }
 fn decode<R: Read + std::io::Seek>(reader: R) -> Result<String> {
+    decode_limited(reader, LIMIT)
+}
+fn decode_limited<R: Read + std::io::Seek>(reader: R, limit: u64) -> Result<String> {
     let mut zip = ZipArchive::new(reader).map_err(err)?;
     let container = entry(&mut zip, CONTAINER, 1024 * 1024)?;
     let doc = roxmltree::Document::parse(&container).map_err(err)?;
@@ -57,7 +60,7 @@ fn decode<R: Read + std::io::Seek>(reader: R) -> Result<String> {
     {
         return Err("invalid MXL rootfile path".into());
     }
-    entry(&mut zip, path, LIMIT)
+    entry(&mut zip, path, limit)
 }
 fn read_plain(path: &str, limit: u64) -> Result<String> {
     let file = fs::File::open(path).map_err(err)?;
@@ -247,4 +250,9 @@ mod tests {
             assert_eq!(result.is_ok(), path.starts_with("nested"));
         }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn browser_decode(bytes: &[u8]) -> Result<String> {
+    decode_limited(Cursor::new(bytes), 8 * 1024 * 1024)
 }
