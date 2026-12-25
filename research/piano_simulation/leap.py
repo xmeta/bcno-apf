@@ -60,16 +60,6 @@ class Leap:
         self.positions, (self.low, self.high) = m.jnt_qposadr[joints], m.jnt_range[joints].T
         self.group = None
 
-    def overlap(self, data):
-        """How deep (m) the deepest contact between two parts of the body is.
-
-        Sees only what MuJoCo reports as contacts: the pairs of simple shapes that MyoSim lists, such as an
-        upper arm and the torso. Other pairs may pass through each other unnoticed.
-        """
-        bodies = self.body.model.geom_bodyid[data.contact.geom]
-        own = (self.body.model.body_rootid[bodies] == self.body.model.body("Full Body").id).all(1)
-        return float(-data.contact.dist[own].min(initial=0.0))          # not a number stays that
-
     def player(self, x, interval):
         """x: log2 weights of the arm joints, then trunk angles (rad) and their lead (0.1 s)."""
         times = Performer.timetable(self.end, interval)
@@ -97,7 +87,7 @@ class Leap:
             d.qpos[:], d.qvel[:], d.ctrl[:] = q, b.tangent(q) @ plan.speed[i], 0
             b.look(q)
             A, need, weight = plan.equations(d, q, plan.speed[i], plan.acceleration[i], plan.push(i))
-            overlap = max(overlap, self.overlap(d))
+            overlap = max(overlap, b.overlap(d))
             top = b.bounds(A[:, m.nu:], SUPPORT)
             if clamped:
                 A = A[:, :m.nu]
@@ -153,7 +143,7 @@ class Leap:
             nonlocal over, overlap
             angles = data.qpos[self.positions]
             over = np.maximum(over, np.maximum(self.low - angles, angles - self.high))
-            overlap = float(np.maximum(overlap, self.overlap(data)))
+            overlap = float(np.maximum(overlap, self.body.overlap(data)))
 
         def watched(excitation):
             events = step(excitation)

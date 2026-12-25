@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from chord import CHORDS, LATE, ONSET, OVER, SPEED, TOGETHER, UNEVEN
+from chord import CHORDS, LET_GO, flaws, strain
 from leap import START, accepted, failures, played_well, strained
 from repetition import TRIES
 from validate import REFERENCE
@@ -215,42 +215,48 @@ def chords(results):
     """The chord searches without the course of each try, in a fixed order."""
     order = list(CHORDS)
     rows = []
-    for r in sorted(results, key=lambda r: (order.index(r["chord"]), r["fingers"])):
+    for r in sorted(results, key=lambda r: (order.index(r["chord"]), r["fingers"], r["seed"])):
         tries = [t for t in r["tries"] if "error" not in t]
-        closest = min(tries, key=lambda t: (sum(flaws(t).values()), t["arm_effort"]), default=None)
-        rows.append({"chord": r["chord"], "fingers": r["fingers"], "revision": r["revision"], "tries": len(tries),
-                     "arm_efforts": sorted(round(t["arm_effort"], 4) for t in tries if t["well"]), "kept": r["kept"], "half_step": r["half_step"],
+        closest = min(tries, key=lambda t: (sum(wrong(t).values()), t["arm_effort"]), default=None)
+        # With other tolerances for the time at which each key is let go. "together" is the rule of an earlier round.
+        count = {f"{1000 * limit:.0f} ms": sum(not flaws(t, let_go=limit) and not strain(t) for t in tries) for limit in (0.01, LET_GO, 0.05)}
+        count["together"] = sum(not flaws(t, let_go=np.inf) and not strain(t) and max(t["releases"]) - min(t["releases"]) <= 0.05
+                                for t in tries)
+        rows.append({"chord": r["chord"], "fingers": r["fingers"], "seed": r["seed"], "revision": r["revision"], "tries": len(tries),
+                     "broke_off": len(r["tries"]) - len(tries), "count": count,
+                     "arm_efforts": sorted(round(t["arm_effort"], 4) for t in tries if t["well"]), "kept": r["kept"], "replays": r["replays"],
                      "closest": None if r["kept"] else closest})
     return rows
 
 
-def flaws(found):
-    """What keeps a try from counting, and how far beyond its limit it is (1: at the limit)."""
-    heard = [n for n in found["notes"] if n]
-    released = [t for t in found["releases"] if t is not None]
-    size = {"missed notes": 10 * found["missed"], "extra notes": 5 * len(found["extra"]), "repeated": 5 * found["repeated"],
-            "time": max((abs(t - ONSET) / LATE for t, _ in heard), default=0),
-            "speed": max((abs(v / SPEED - 1) / UNEVEN for _, v in heard), default=0),
-            "release": 10 if len(released) < len(heard) else np.ptp(released) / TOGETHER if released else 0,
-            "joint limit": found["limit_overshoot"] / OVER}
-    return {k: float(v) for k, v in size.items() if v > 1}
+def wrong(found):
+    """All that keeps a try from counting, in the notes and in the body."""
+    return {**flaws(found), **strain(found)}
 
 
 def chord_table(rows):
-    """Fingers that played a chord well, least arm effort first, then those that did not and what was wrong."""
-    print("| Chord | Fingers | Tries that count | Arm effort, least to most | Whole-body effort | Muscle work + / − (J) | Finer time step |")
-    print("| --- | --- | ---: | ---: | ---: | ---: | --- |")
+    """Fingers that played a chord well at both time steps, least arm effort first, then the others and what was wrong."""
+    print("| Chord | Fingers | Tries that count | Arm effort, first and second search | Whole-body effort | Muscle work + / − (J) | Cheaper tries that failed the finer time step |")
+    print("| --- | --- | ---: | ---: | ---: | ---: | ---: |")
     for name in dict.fromkeys(r["chord"] for r in rows):
-        kept = [r for r in rows if r["chord"] == name and r["kept"]]
-        for r in sorted(kept, key=lambda r: r["kept"]["arm_effort"]):
-            k, efforts = r["kept"], [f"{r['arm_efforts'][i]:.2f}" for i in (0, -1)]
-            print(f"| {name} | {label(r['fingers'])} | {len(r['arm_efforts'])} of {r['tries']} | "
-                  + " to ".join(dict.fromkeys(efforts)) + f" | {k['effort']:.2f} | {k['work_J']:.2f} / {k['negative_work_J']:.2f} "
-                  f"| {'same' if r['half_step']['well'] else 'differs'} |")
+        sets = {}
         for r in rows:
-            if r["chord"] == name and not r["kept"]:
-                why = "out of reach" if not r["closest"] else ", ".join(flaws(r["closest"]))
-                print(f"| {name} | {label(r['fingers'])} | 0 of {r['tries']} | – ({why}) | | | |")
+            if r["chord"] == name:
+                sets.setdefault(tuple(r["fingers"]), []).append(r)
+        least = {f: min((r["kept"] for r in both if r["kept"]), key=lambda k: k["arm_effort"], default=None) for f, both in sets.items()}
+        for f in sorted(sets, key=lambda f: (least[f] is None, least[f]["arm_effort"] if least[f] else 0, f)):
+            both, k = sets[f], least[f]
+            tried = f"| {name} | {label(f)} | {sum(len(r['arm_efforts']) for r in both)} of {sum(r['tries'] for r in both)} | "
+            failed = sum(not p["well"] for r in both for p in r["replays"])
+            if k:
+                efforts = " / ".join(f"{r['kept']['arm_effort']:.2f}" if r["kept"] else "–" for r in both)
+                print(tried + f"{efforts} | {k['effort']:.2f} | {k['work_J']:.2f} / {k['negative_work_J']:.2f} | {failed or ''} |")
+            elif failed:
+                print(tried + f"– (only with the coarser time step) | | | {failed} |")
+            else:
+                closest = [r["closest"] for r in both if r["closest"]]
+                why = ", ".join(wrong(min(closest, key=lambda t: sum(wrong(t).values())))) if closest else "out of reach"
+                print(tried + f"– ({why}) | | | |")
     print()
 
 

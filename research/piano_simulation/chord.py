@@ -12,102 +12,98 @@ from itertools import combinations
 import json
 import os
 from pathlib import Path
-import re
 import sys
 import time
 
 os.environ.setdefault("OMP_NUM_THREADS", "1")      # one core per worker process
 
+import mujoco                                                           # noqa: E402
 import numpy as np                                                      # noqa: E402
 
-from body_piano import ARM_JOINTS, HAND_JOINTS, WRIST_JOINTS, BodyPiano, Performer, Place, plain     # noqa: E402
-from control import Stroke, moment_arms                                 # noqa: E402
+from body_piano import BodyPiano, Performer, Place, finger_shapes, own_muscles     # noqa: E402
+from control import Stroke                                              # noqa: E402
+from posture import clear_starts                                    # noqa: E402
 from runs import finished, revision                                     # noqa: E402
 
 CHORDS = {
     "C E G": (72, 76, 79), "E G C": (76, 79, 84), "G C E": (79, 84, 88), "D F# A": (74, 78, 81),
     "C E G Bb": (72, 76, 79, 82), "C C": (72, 84)}
-# Whether the hand keeps its usual tilt, and how much further into the keys it is (m).
-STARTS = ((True, 0.0), (True, 0.01), (False, 0.0), (False, 0.01))
-ROUNDS = 8                                         # tries per start
-ASIDE, FURTHEST = 0.003, 0.006                      # m, a step away from a neighbour key, and all steps together
+STARTS = 6                                         # the usual hand, and hands with room beside the neighbour keys
+SEEDS = (0, 1)                                     # the hands with room are drawn anew for each
+ROUNDS = 6                                         # tries per start
+ASIDE, FURTHEST = 0.003, 0.009                      # m, a step away from a neighbour key, and all steps together
 ONSET, SPEED, END = 0.3, 0.25, 0.65                 # s, m/s, s
 LIFT, UP, RELEASE = 0.4, 0.16, 0.48                 # s: a finger starts up, takes this long, and its key counts as let go
 FASTEST = 0.5                                       # m/s, the most that a finger is asked for
 LATE, UNEVEN = 0.005, 0.1                           # a chord counts within these: s, share of SPEED
-TOGETHER = 0.05                                     # s, between the first and the last key that is let go
-OVER = 0.05                                         # rad, how far a joint of the arm may go beyond its range
-GAIN = 0.7                                          # share of an error that the next try corrects
+LET_GO = 0.025                                      # s, how far from RELEASE any of its keys may be let go
+# What the body may do meanwhile. rad: any joint beyond its range; m: a part of the body into another, a finger into a key.
+OVER, OVERLAP, DEEP = 0.05, 0.001, 0.003
+HALF = {"late": 0.02, "uneven": 0.2, "let_go": 0.05}    # the same try at half the time step counts within these
+GAIN = 0.6                                          # share of an error that the next try corrects
 REVISION = revision("body.py", "body_piano.py", "keys.py", "keyboard.py", "keyboard.json", "parameters.json", "control.py",
-                    "model.py", "chord.py", budget=len(STARTS) * ROUNDS)
+                    "model.py", "posture.py", "chord.py", budget=STARTS * ROUNDS)
 
 
 class Meter:
-    """Counts what the muscles of the right arm and hand do, and how far the simulation is strained."""
+    """Counts what the muscles of the right arm and hand do, and how far the whole body is strained."""
 
     def __init__(self, piano):
         self.piano, m = piano, piano.model
-        names = [m.joint(j).name for j in m.dof_jntid]
-        arm = np.array([not n.endswith("_l") and plain(n).startswith((*HAND_JOINTS, *WRIST_JOINTS, *ARM_JOINTS)) for n in names])
-        # "flexion" starts the wrist's name and "flex_extension" the back's, so no trunk joint is among them.
-        self.dofs, (self.low, self.high) = np.flatnonzero(arm), m.jnt_range[m.dof_jntid[arm]].T
-        self.at, self.own = m.jnt_qposadr[m.dof_jntid[arm]], None
-        self.arm, self.step = arm, piano.step
-        self.clear()
-
-        # Which key or finger of the right hand each shape belongs to.
-        self.key, self.finger = {}, {}
-        for shape in range(m.ngeom):
-            body = m.body(m.geom_bodyid[shape]).name
-            if body.startswith("key"):
-                self.key[shape] = piano.keys[int(body[3:].split("_")[0])]
-            elif body.endswith("thumb_r"):
-                self.finger[shape] = 1
-            elif (found := re.fullmatch(r"(?:(\d)proxph|(?:mid|dist)ph(\d))_r", body)):
-                self.finger[shape] = int(found[1] or found[2])
+        joints = m.dof_jntid[piano.free[6:]]        # all that move by themselves; the pelvis has no range
+        self.names, self.at = [m.joint(j).name for j in joints], m.jnt_qposadr[joints]
+        self.low, self.high = m.jnt_range[joints].T
+        self.own, self.step = own_muscles(m), piano.step
+        self.key, self.finger = finger_shapes(piano)
         self.clear()
 
     def clear(self):
-        self.effort = self.arm_effort = self.gave = self.took = self.over = self.deep = 0.0
+        self.effort = self.arm_effort = self.gave = self.took = self.overlap = self.deep = 0.0
+        self.over = np.zeros(len(self.at))
         self.touched = set()                        # (finger, key)
 
     def __call__(self, excitation):
         events, d, dt = self.step(excitation), self.piano.data, self.piano.timestep
-        if self.own is None:
-            strength = np.abs(moment_arms(self.piano.model, d))
-            self.own = strength[:, self.arm].max(1) > strength[:, ~self.arm].max(1)
         power = (d.actuator_force * d.actuator_velocity)[self.own]
         self.effort += float((d.act ** 2).sum()) * dt
         self.arm_effort += float((d.act[self.own] ** 2).sum()) * dt
         self.gave += float(np.clip(power, 0, None).sum()) * dt
         self.took += float(np.clip(-power, 0, None).sum()) * dt
-        for one, other in d.contact.geom[:d.ncon].tolist():
+        self.look()
+        return events
+
+    def look(self):
+        """Take in the state as it is. np.maximum keeps what is not a number, max() might drop it."""
+        d = self.piano.data
+        for (one, other), distance in zip(d.contact.geom[:d.ncon].tolist(), d.contact.dist[:d.ncon].tolist()):
             for key, finger in ((one, other), (other, one)):
                 if key in self.key and finger in self.finger:
                     self.touched.add((self.finger[finger], self.key[key]))
+                    self.deep = float(np.maximum(self.deep, -distance))
         q = d.qpos[self.at]
-        self.over = max(self.over, float(np.maximum(self.low - q, q - self.high).max()))
-        self.deep = max(self.deep, float(-d.contact.dist.min(initial=0.0)))
-        return events
+        self.over = np.maximum(self.over, np.maximum(self.low - q, q - self.high))
+        self.overlap = float(np.maximum(self.overlap, self.piano.overlap(d)))
 
     def read(self):
-        return {"effort": self.effort, "arm_effort": self.arm_effort, "work_J": self.gave, "negative_work_J": self.took,
-                "limit_overshoot": self.over, "penetration_m": self.deep}
+        found = {"effort": self.effort, "arm_effort": self.arm_effort, "work_J": self.gave, "negative_work_J": self.took,
+                 "over_rad": float(self.over.max()), "overlap_m": self.overlap, "penetration_m": self.deep}
+        if not np.isfinite(list(found.values())).all():
+            raise FloatingPointError("the body could not be measured")
+        return {**found, "over_joint": self.names[int(self.over.argmax())]}
 
 
 class Hand:
     """One chord with one set of fingers at one place on the keys, ready to be played."""
 
-    def __init__(self, chord, fingers, level=True, shift=0.0, aside=None, **body):
+    def __init__(self, chord, fingers, aside=None, deeper=None, begin=None, **body):
         self.chord = tuple(chord)
         self.piano = BodyPiano(tuple(Place("r", f, n) for f, n in zip(fingers, chord)), **body)
-        for name in ("INTO_WHITE", "INTO_BLACK"):
-            setattr(self.piano, name, getattr(BodyPiano, name) + shift)
-        self.piano.INTO_WITH_THUMB = {f: into + shift for f, into in BodyPiano.INTO_WITH_THUMB.items()}
         self.fingers = tuple(fingers)
         if aside is not None:
             self.piano.aside[:] = aside
-        self.ready = self.piano.ready(level=level, aim=True)
+        if deeper is not None:
+            self.piano.deeper[:] = deeper
+        self.ready = self.piano.ready(aim=True, begin=begin)
         self.meter = self.piano.step = Meter(self.piano)
 
     def play(self, onsets, speeds, lifts):
@@ -116,7 +112,11 @@ class Hand:
                    for i, (finger, t, v, up) in enumerate(zip(self.fingers, onsets, speeds, lifts))}
         player = Performer(self.piano, self.ready, strokes, END)
         self.meter.clear()
+        self.piano.start(*self.ready)
+        self.meter.look()                                   # the first state, and below the contacts of the last
         player.play()
+        mujoco.mj_forward(self.piano.model, self.piano.data)
+        self.meter.look()
         struck = [(self.piano.keys[e.key], round(e.time, 5), round(e.velocity, 4))
                   for e in self.piano.events if e.kind == "onset"]
         notes = [next(((t, v) for key, t, v in struck if key == note), None) for note in self.chord]
@@ -128,12 +128,25 @@ class Hand:
                 "touched": sorted(self.meter.touched), "unmet_Nm": player.unmet, **self.meter.read()}
 
 
-def well(found, late=LATE, uneven=UNEVEN):
-    """All notes once, no other, in time and at the wanted speed, and no joint far beyond its range."""
-    if found["missed"] or None in found["releases"] or np.ptp(found["releases"]) > TOGETHER:
-        return False
-    return found["limit_overshoot"] <= OVER and not found["extra"] and not found["repeated"] and all(
-        abs(t - ONSET) <= late and abs(v / SPEED - 1) <= uneven for t, v in found["notes"])
+def flaws(found, late=LATE, uneven=UNEVEN, let_go=LET_GO):
+    """What is wrong with the notes, and how far beyond its limit it is (1: at the limit; empty: all is well)."""
+    heard, released = [n for n in found["notes"] if n], [t for t in found["releases"] if t is not None]
+    size = {"missed notes": 10 * found["missed"], "extra notes": 5 * len(found["extra"]), "repeated": 5 * found["repeated"],
+            "time": max((abs(t - ONSET) / late for t, _ in heard), default=0),
+            "speed": max((abs(v / SPEED - 1) / uneven for _, v in heard), default=0),
+            "release": 10 if len(released) < len(heard) else max((abs(t - RELEASE) / let_go for t in released), default=0)}
+    return {k: float(v) for k, v in size.items() if not v <= 1}
+
+
+def strain(found):
+    """The same for the body: joints beyond their range, a part inside another, a finger inside a key."""
+    size = {"joint limit": found["over_rad"] / OVER, "body in itself": found["overlap_m"] / OVERLAP, "finger in key": found["penetration_m"] / DEEP}
+    return {k: float(v) for k, v in size.items() if not v <= 1}
+
+
+def well(found, **within):
+    """All notes once, no other, struck and let go in time and at the wanted speed, by a body within its limits."""
+    return not flaws(found, **within) and not strain(found)
 
 
 def correct(found, chord, fingers):
@@ -155,44 +168,64 @@ def correct(found, chord, fingers):
     return onsets, speeds, lifts, aside
 
 
-def tune(name, fingers):
-    """Try a chord with these fingers. Keeps the try with the least arm effort among those that are played well."""
+def tune(name, fingers, seed=0):
+    """Try a chord with these fingers. Keeps the try with the least arm effort among those that are played well at both time steps.
+
+    Only the best try from each start is played again with half the time step, in the order of their effort, until one is still
+    played well. The others stay in `replays`, also those that broke off.
+    """
     began, chord, tries = time.time(), CHORDS[name], []
-    for level, shift in STARTS:
-        start, hand = {"level": level, "shift": shift}, None
-        onsets, speeds, lifts, aside = ([value] * len(chord) for value in (ONSET, SPEED, LIFT, 0.0))
+    piano = BodyPiano(tuple(Place("r", f, n) for f, n in zip(fingers, chord)))
+    starts = [{"begin": None, "aside": [0.0] * len(chord), "deeper": [0.0] * len(chord), "room": None}]
+    starts += clear_starts(piano, STARTS - 1, seed=seed)
+    for number, start in enumerate(starts):
+        begin, deeper, hand = start["begin"], start["deeper"], None
+        about = {"start": number, "deeper": deeper, "room_m": start["room"]}
+        onsets, speeds, lifts, aside = [ONSET] * len(chord), [SPEED] * len(chord), [LIFT] * len(chord), start["aside"]
         for _ in range(ROUNDS):
             try:
                 if hand is None or aside != hand.piano.aside.tolist():
-                    hand = Hand(chord, fingers, level, shift, aside)
+                    hand = Hand(chord, fingers, aside, deeper, begin)
                 found = hand.play(onsets, speeds, lifts)
             except (ArithmeticError, ValueError) as error:
-                tries.append({**start, "aside": aside, "error": str(error)})
+                tries.append({**about, "aside": aside, "error": str(error)})
                 break
-            tries.append({**start, "well": well(found), **found})
+            tries.append({**about, "well": well(found), **found})
             onsets, speeds, lifts, aside = correct(found, chord, fingers)
-    kept = min((t for t in tries if t.get("well")), key=lambda t: t["arm_effort"], default=None)
-    record = {"chord": name, "fingers": list(fingers), "tries": tries, "kept": kept, "half_step": None}
-    if kept:
-        hand = Hand(chord, fingers, kept["level"], kept["shift"], kept["aside"], timestep=0.0005)
-        again = hand.play(kept["onsets"], kept["speeds"], kept["lifts"])
-        record["half_step"] = {"well": well(again, 0.02, 0.2), **again}
-    return {**record, "wall_s": round(time.time() - began, 1)}
+    best = {}
+    for t in tries:
+        if t.get("well") and t["arm_effort"] < best.get(t["start"], {"arm_effort": np.inf})["arm_effort"]:
+            best[t["start"]] = t
+    kept, replays = None, []
+    for t in sorted(best.values(), key=lambda t: t["arm_effort"]):
+        try:
+            hand = Hand(chord, fingers, t["aside"], t["deeper"], starts[t["start"]]["begin"], timestep=0.0005)
+            again = hand.play(t["onsets"], t["speeds"], t["lifts"])
+            replays.append({"start": t["start"], "coarse_arm_effort": t["arm_effort"], "well": well(again, **HALF), **again})
+        except (ArithmeticError, ValueError) as error:
+            replays.append({"start": t["start"], "coarse_arm_effort": t["arm_effort"], "well": False, "error": str(error)})
+        if replays[-1]["well"]:
+            kept = t
+            break
+    muscles = [piano.model.actuator(i).name for i in np.flatnonzero(own_muscles(piano.model))]
+    return {"chord": name, "fingers": list(fingers), "seed": seed, "muscles": muscles,
+            "begin": [s["begin"] if s["begin"] is None else np.round(s["begin"], 5).tolist() for s in starts],
+            "tries": tries, "kept": kept, "replays": replays, "wall_s": round(time.time() - began, 1)}
 
 
 def cases():
-    return [(name, fingers) for name, chord in CHORDS.items() for fingers in combinations((1, 2, 3, 4, 5), len(chord))]
+    return [(name, fingers, seed) for seed in SEEDS for name, chord in CHORDS.items() for fingers in combinations((1, 2, 3, 4, 5), len(chord))]
 
 
 def main(path):
     path = Path(path)
-    done = {(r["chord"], tuple(r["fingers"])) for r in finished(path, REVISION)}
+    done = {(r["chord"], tuple(r["fingers"]), r["seed"]) for r in finished(path, REVISION)}
     with ProcessPoolExecutor(int(os.environ.get("WORKERS", os.cpu_count()))) as pool, path.open("a", encoding="utf-8") as out:
         for future in as_completed([pool.submit(tune, *case) for case in cases() if case not in done]):
             r = future.result()
             out.write(json.dumps({"revision": REVISION, **r}) + "\n")
             out.flush()
-            print(r["chord"], r["fingers"], r["kept"] and round(r["kept"]["arm_effort"], 3), r["wall_s"], flush=True)
+            print(r["chord"], r["fingers"], r["seed"], r["kept"] and round(r["kept"]["arm_effort"], 3), r["wall_s"], flush=True)
 
 
 if __name__ == "__main__":

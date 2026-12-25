@@ -4,7 +4,7 @@ import mujoco
 import numpy as np
 from scipy.optimize import lsq_linear
 
-from body import MASS, Holder, SeatedBody, share
+from body import FIBRES, KNUCKLES, MASS, Holder, SeatedBody, share
 from model import FINGER_SEGMENTS
 
 
@@ -48,6 +48,26 @@ class BodyTest(unittest.TestCase):
                 self.assertAlmostEqual(got[0, 0], 1, delta=0.05)
                 # The centre of mass is half-way to the next joint, not on the joint.
                 np.testing.assert_allclose(m.body_ipos[bodies[0]], m.body_pos[bodies[1]] / 2, atol=1e-12)
+
+    def test_a_spread_little_finger_is_not_pulled_back_by_a_short_muscle(self):
+        """The fibres have their measured length, and passive tension at 35 degrees of spread is small on both hands."""
+        for as_shipped in (True, False):
+            body = SeatedBody(as_shipped=as_shipped)
+            m, d = body.model, body.data
+            for side, end in (("r", ""), ("l", "_l")):
+                knuckle, (low, high) = m.joint(f"mcp5_abduction_{side}"), m.jnt_range[m.joint(f"mcp5_abduction_{side}").id]
+                d.qpos[:], d.qpos[knuckle.qposadr[0]] = self.q, -0.6
+                slack, _, levers = body.muscles(d)
+                muscles = [m.actuator(name + end).id for name in FIBRES]
+                pull = abs(float(slack[muscles] @ levers[muscles, knuckle.dofadr[0]]))
+                if as_shipped:
+                    self.assertGreater(pull, 0.03)
+                    self.assertGreater(low, -0.3)
+                    continue
+                self.assertLess(pull, 0.005)
+                np.testing.assert_allclose(np.degrees([-low, high]), KNUCKLES[5][1:])
+                shortest, longest = m.actuator_gainprm[muscles, :2].T
+                np.testing.assert_allclose(np.diff(m.actuator_lengthrange[muscles])[:, 0] / (longest - shortest), list(FIBRES.values()))
 
     def test_tied_joints(self):
         """The tangent is the slope of the tied joints, against finite differences."""

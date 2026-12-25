@@ -24,6 +24,16 @@ SEGMENTS = {"neck": "head", "humerus": "arm", "ulna": "forearm", "lunate": "hand
             "femur": "thigh", "tibia": "shank", "talus": "foot"}
 # These carry 104% and 226% of their strength as passive tension in relaxed standing.
 OVERSTRETCHED = ("rect_abd_r", "rect_abd_l", "EO1_r", "EO1_l")
+# Degrees that a knuckle extends beyond straight, and turns to the little finger's and to the thumb's side: means of 31
+# adults who moved them themselves, wrist straight (Latz et al. 2017, PMC6436119). The middle finger's turns are the
+# means for a wrist bent by 40 degrees either way; the table repeats another finger's row for the straight one.
+# MyoSim stops at 0 and 15 degrees.
+KNUCKLES = {2: (23, 20.7, 31.2), 3: (26, 20.0, 12.9), 4: (22, 28.0, 8.1), 5: (31, 48.5, 14.8)}
+# m, fibres of the little finger's own muscles. MyoSim has 11, 13 and 22 mm, where those of its other fingers have 33 to 54.
+# So short, they pull the finger back with more than all its other muscles once it spreads. The lumbrical and the palmar
+# interosseous were measured by Jacobson et al. 1992 (as listed in PMC4155599), the abductor in one hand by Mirakhorlo et
+# al. 2016 (International Biomechanics 3:40).
+FIBRES = {"LU_RB5": 0.0501, "RI5": 0.0236, "UI_UB5": 0.0377}
 
 
 def share(A, b, effort=1e-3, start=None, top=1.0, bottom=0.0, tolerance=1e-8):
@@ -94,7 +104,8 @@ class SeatedBody:
     def __init__(self, bench=0.46, edge=-0.02, timestep=0.001, as_shipped=False):
         """bench: height of the seat. edge: y of its front edge; the hips are near y = 0.06.
 
-        as_shipped keeps MyoSim's segment masses, sluggish fingers and its overstretched abdominal muscles.
+        as_shipped keeps MyoSim's segment masses, sluggish fingers, narrow knuckles, short little-finger muscles and
+        overstretched abdominal muscles.
         """
         import myo_sim
 
@@ -122,6 +133,7 @@ class SeatedBody:
             # Published fingers. Below they grow by 3%, with the whole hand, to fit this body's mass.
             for side in SIDES:
                 set_finger_inertia(m, side)
+                self._free_knuckles(side)
             now = self.segments()
             for body in range(1, m.nbody):
                 name = self.segment(body)
@@ -132,6 +144,20 @@ class SeatedBody:
             mujoco.mj_setConst(m, self.data)
             for name in OVERSTRETCHED:
                 m.actuator_biasprm[m.actuator(name).id, 7] = 0   # no passive force
+
+    def _free_knuckles(self, side):
+        """Give the knuckles the range of KNUCKLES and the little finger's own muscles the fibres of FIBRES."""
+        m = self.model
+        for finger, degrees in KNUCKLES.items():
+            back, outwards, inwards = np.radians(degrees)
+            m.jnt_range[m.joint(f"mcp{finger}_flexion_{side}").id, 0] = -back
+            m.jnt_range[m.joint(f"mcp{finger}_abduction_{side}").id] = -outwards, inwards
+        for name, fibre in FIBRES.items():
+            i = m.actuator(name if side == "r" else name + "_l").id
+            # MuJoCo takes the fibre's length from the lengths of the whole muscle at two given stretches. The middle stays.
+            shortest, longest = m.actuator_gainprm[i, :2]
+            half = fibre * (longest - shortest) / 2
+            m.actuator_lengthrange[i] = m.actuator_lengthrange[i].mean() + np.array([-half, half])
 
     def _extend(self, spec):
         """For subclasses: add to the model before it is compiled."""
@@ -167,6 +193,16 @@ class SeatedBody:
             x = self.ties(q)
             q[tied] = m.qpos0[tied] + sum(m.eq_data[:, k] * x ** k for k in range(5))
         return q
+
+    def overlap(self, data):
+        """How deep (m) the deepest contact between two parts of the body is.
+
+        Sees only what MuJoCo reports as contacts: the pairs of simple shapes that MyoSim lists, such as an
+        upper arm and the torso. Other pairs may pass through each other unnoticed.
+        """
+        bodies = self.model.geom_bodyid[data.contact.geom]
+        own = (self.model.body_rootid[bodies] == self.model.body("Full Body").id).all(1)
+        return float(-data.contact.dist[own].min(initial=0.0))          # not a number stays that
 
     def drift(self, q, speed):
         """Acceleration of the tied joints when the free ones keep their speed.

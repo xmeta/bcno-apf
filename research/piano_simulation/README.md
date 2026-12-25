@@ -17,7 +17,7 @@ python -m unittest test_piano_simulation test_keyboard    # about 10 s
 python validate.py                           # about 30 s on 4 cores, writes reference/validation.json
 python make_reference.py                     # writes reference/stroke.json
 python -m unittest test_body test_body_piano test_pedal  # about 2 min
-python -m unittest test_repetition test_leap test_chord  # about 2 min
+python -m unittest test_repetition test_leap test_chord  # about 4 min
 python validate_body.py                      # about 10 s, writes reference/body.json
 ```
 
@@ -43,7 +43,7 @@ sim.state(); sim.contacts(); sim.diagnostics(); sim.provenance()
 | `validate_body.py` | Balance, segment masses and holding still in numbers |
 | `repetition.py`, `study.py` | Repeated notes: one plan, one search, all searches (#228) |
 | `leap.py`, `leap_angles.py` | Leaps with a fixed and with a moving trunk, and their joint angles by the definitions of #165 (#228) |
-| `chord.py` | Chords with every set of fingers (#228) |
+| `chord.py`, `posture.py` | Chords with every set of fingers, and hands that leave the neighbour keys alone (#228) |
 | `report.py` | Tables of the searches |
 | `choice.py` | Repeated notes where the search picks the finger of every note (#228) |
 | `transfer.py` | Kept plans at tempos and speeds that were not searched (#228) |
@@ -170,6 +170,8 @@ rows = Holder(body, q).hold(2.0)           # simulate; muscles alone keep the po
 - *Segment masses.* MyoSim's head and neck are 2.8% of the body and the trunk 56%. We scale each segment to the measured shares for men, for example 6.9% and 43.5% ([de Leva 1996](https://ebm.ufabc.edu.br/wp-content/uploads/2013/12/Leva-1996.pdf), table 4). The total stays 84.3 kg. Centres of mass within segments stay as they are.
 - *Finger inertia.* The fingers other than the thumb get the published values of the single hand (see above), 3% more after the scaling of the hand.
 - *Overstretched abdominal muscles.* In plain standing, rectus abdominis and one external oblique bundle pull passively with 104% and 226% of their strength. The back muscles must fight this all the time. We remove the passive force of these four muscles.
+- *Knuckles.* MyoSim's knuckles stop when straight and turn at most 15° sideways. We take the means that 31 adults reached by themselves ([Latz et al. 2017](https://pmc.ncbi.nlm.nih.gov/articles/PMC6436119/)): 22 to 31° beyond straight, and up to 48.5° outwards for the little finger. The study does not say from where it counts sideways turns, and its row for the middle finger with a straight wrist repeats another row, so we use the rows for a bent wrist there.
+- *The little finger's own muscles.* MuJoCo derives the length of a muscle's fibres from the range over which it is said to work. For three small muscles of the little finger that range is only a few millimetres, so their fibres came out at 11, 13 and 22 mm. The lumbrical alone then pulled a finger spread by 35° back with 0.09 to 0.17 N m, more than the finger's other muscles could hold in most of the postures we tried. We use 50.1 and 23.6 mm (Jacobson et al. 1992, as listed by [Wang et al. 2014](https://pmc.ncbi.nlm.nih.gov/articles/PMC4155599/)) and 37.7 mm ([Mirakhorlo et al. 2016](https://research.tudelft.nl/files/4755868/Anatomical_parameters_for_musculoskeletal_modeling_of_the_hand_and_wrist.pdf), one hand of an 87-year-old woman). The single hand of `model.py` still has MyoSim's values; it was only used with fingers that hardly spread.
 
 The upper thigh's contact shape is also 1.5 cm slimmer, because it hung below the pelvis shape and tipped the body off the bench.
 
@@ -213,14 +215,14 @@ Wanted speed 0.25 m/s; "2" to "5" are fingers, "1" the thumb. No wrong key sound
 | Third E flat 5 and G5 (2 on black, 4 on white) | 0.300 | 0.297, 0.292 | 0.26, 0.30 |
 | Trill E5, G5, E5 (2, 4, 2) | 0.300, 0.465, 0.630 | 0.302, 0.465, 0.625 | 0.20, 0.25, 0.27 |
 | C5 alone (thumb) | 0.300 | 0.302 | 0.22 |
-| C5 E5 G5 (1, 3, 5) in the right hand | 0.300 | 0.306, 0.292, 0.295 | 0.19, 0.31, 0.26 |
-| then C3 E3 G3 (5, 3, 1) in the left | 0.400 | 0.397, 0.393, 0.405 | 0.25, 0.31, 0.22 |
+| C5 E5 G5 (1, 3, 5) in the right hand | 0.300 | 0.301, 0.293, 0.301 | 0.24, 0.31, 0.21 |
+| then C3 E3 G3 (5, 3, 1) in the left | 0.400 | 0.407, 0.394, 0.401 | 0.12, 0.31, 0.24 |
 
-Two things failed. The leap from G5 to G6 in 0.5 s struck both keys (0.248 and 0.759 s, 0.27 and 0.19 m/s), but an idle finger then also sounded F6 softly (0.06 m/s). In a trill with fingers 3 and 5 on F5 and A5 the idle ring finger sounded the key between them.
+Two things failed. The leap from G5 to G6 in 0.5 s struck both keys (0.248 and 0.761 s, 0.27 and 0.17 m/s), but an idle finger then also sounded F6 softly (0.11 m/s). In a trill with fingers 3 and 5 on F5 and A5 the idle ring finger sounded the key between them.
 
 What made several fingers of one hand work:
 
-- Idle fingers and thumbs are held 8 mm higher. At the 25 mm used before, with the knuckle nearly straight, no set of muscle activations holds the fingers still; heavy fingers only hid that.
+- Idle fingers and thumbs are held 8 mm higher, also above a black key that lies below them. At the 25 mm used before, with the knuckle nearly straight, no set of muscle activations holds the fingers still; heavy fingers only hid that.
 - The controller plans with activations that a muscle can reach within five intervals of 2 ms, follows the plan 8 ms ahead of time and counts 30% of the key's inertia when a finger on a key is off its plan.
 - Muscle activity has a price of its own (see above). With less, all muscles strained to remove small errors that they cannot remove, and light fingers were flung aside.
 - The end joints of the fingers count as if they were 30 times heavier. No muscle moves them alone, and being light they would count most, so the rest of the finger was bent to serve them and curled up.
@@ -233,17 +235,22 @@ What made several fingers of one hand work:
 
 This shows that the model can play while it balances. It says nothing yet about good technique: which joints move is our choice (`FROM_THE_FINGER`, `FROM_THE_ARM`), the trunk only holds still, and holding idle fingers up costs effort that a pianist may not spend. Passing the thumb under has not been tried.
 
+**Wide hands.** Chords and octaves need more than a usual hand at the right place. `posture.py` finds hands whose playing fingers have room beside the neighbour keys, `ready(begin=...)` starts from them, and `aim=True` keeps the tips over their keys while the body settles. With them thumb and little finger play an octave without touching a key between. [EXPERIMENTS.md](EXPERIMENTS.md) tells which fingers can play which chord.
+
 **Damper pedal.** With `pedal=DamperPedal()` the right foot stands with its heel on the floor and its ball over the pedal. The ankle and the rest of the leg press it with muscles, while the other foot and the bench carry the body.
 
 ```python
 from pedal import DamperPedal, Press
+from posture import clear_starts
 piano = BodyPiano((Place("r", 1, 72), Place("r", 3, 76), Place("r", 5, 79)), pedal=DamperPedal())
 chord = {i: [Stroke(3, t, 0.25, hold=0.25, up=0.08) for t in (0.3, 0.95)] for i in range(3)}
-Performer(piano, piano.ready(), chord, 1.3, pedal=[Press(0.42, 0.95, move=0.12)]).play()
+start = clear_starts(piano, 1)[0]                              # about a minute
+piano.aside[:], piano.deeper[:] = start["aside"], start["deeper"]
+Performer(piano, piano.ready(begin=start["begin"], aim=True), chord, 1.3, pedal=[Press(0.42, 0.95, move=0.12)]).play()
 piano.pedal.events
 ```
 
-The triad is struck twice. The pedal passes the depth at which the dampers count as lifted at 0.436 s (wanted 0.420), after the first chord, and passes it again on its way up at 0.957 s (wanted 0.950), with the second one. No wrong key is struck. These are times of events, not sound: there are no strings, no dampers and no ringing in the model, so it cannot show whether the chords are heard as joined.
+The triad is struck twice, by a hand chosen for the room it leaves beside the neighbour keys; with the usual hand the idle ring finger also sounds the F. The pedal passes the depth at which the dampers count as lifted at 0.436 s (wanted 0.420), after the first chord, and passes it again on its way up at 0.957 s (wanted 0.950), with the second one. No wrong key is struck. These are times of events, not sound: there are no strings, no dampers and no ringing in the model, so it cannot show whether the chords are heard as joined.
 
 Depths and forces hold at the load point, `load_inset` behind the front end. The foot rests on the end itself, which moves further with less force; the plan converts both. The time at which the dampers come down again must lie within the simulated time; the foot may still be rising when the simulation ends. A press that ends later is refused, and so is a pedal that the foot cannot reach or would only meet beside its end.
 

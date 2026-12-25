@@ -6,7 +6,7 @@ import mujoco
 import numpy as np
 
 from body import SINK, Holder, SeatedBody, whole
-from control import Stroke, smooth
+from control import Stroke, moment_arms, smooth
 from keyboard import KeyboardGeometry
 from keys import KeyMechanics, resolve
 from model import POSTURE, _joint_settings
@@ -30,6 +30,38 @@ class Place:
     side: str            # "r" or "l"
     finger: int          # 1 (thumb) to 5
     note: int            # MIDI number of the key
+
+
+def finger_shapes(piano):
+    """({shape: MIDI note of its key}, {shape: finger of the right hand}) of a BodyPiano's model."""
+    m, keys, fingers = piano.model, {}, {}
+    for shape in range(m.ngeom):
+        body = m.body(m.geom_bodyid[shape]).name
+        if body.startswith("key"):
+            keys[shape] = piano.keys[int(body[3:].split("_")[0])]
+        elif body.endswith("thumb_r"):
+            fingers[shape] = 1
+        elif found := re.fullmatch(r"(?:(\d)proxph|(?:mid|dist)ph(\d))_r", body):
+            fingers[shape] = int(found[1] or found[2])
+    return keys, fingers
+
+
+def right_arm(model):
+    """Which speeds of the model belong to the right arm, wrist and hand."""
+    # "flexion" starts the wrist's name and "flex_extension" the back's, so no trunk joint is among them.
+    names = [model.joint(j).name for j in model.dof_jntid]
+    return np.array([not n.endswith("_l") and plain(n).startswith((*HAND_JOINTS, *WRIST_JOINTS, *ARM_JOINTS)) for n in names])
+
+
+def own_muscles(model):
+    """Which muscles have their longest lever at a joint of the right arm or hand in the model's zero posture.
+
+    The posture is always the same, so the muscles are too, whatever is played.
+    """
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    arm, strength = right_arm(model), np.abs(moment_arms(model, data))
+    return strength[:, arm].max(1) > strength[:, ~arm].max(1)
 
 
 class FootOffPedal(ArithmeticError):
@@ -61,7 +93,8 @@ class BodyPiano(SeatedBody, KeyMechanics):
             raise ValueError("a place needs side r or l and a finger from 1 to 5")
         self.keyboard = keyboard or KeyboardGeometry()
         self.places, self.p, keys = tuple(places), resolve(overrides), set()
-        self.aside = np.zeros(len(self.places))      # m, how far right of its key's middle each place goes down
+        # m, how far right of its key's middle, and how much further into the keys than usual, each place goes down.
+        self.aside, self.deeper = np.zeros(len(self.places)), np.zeros(len(self.places))
         for side in {p.side for p in places}:
             notes = [p.note for p in places if p.side == side]
             if not self.keyboard.lowest <= min(notes) <= max(notes) <= self.keyboard.highest:
@@ -114,7 +147,7 @@ class BodyPiano(SeatedBody, KeyMechanics):
             # The thumb is short: where it plays, the longer fingers reach further into the keys.
             thumb = any(p.side == place.side and p.finger == 1 for p in self.places)
             into = self.INTO_WITH_THUMB[place.finger] if thumb else self.INTO_WHITE
-        into += self.keyboard.front(note)
+        into += self.keyboard.front(note) + self.deeper[i]
         return np.array([self.key_x(note) - self.aside[i], self.key_front - into, self.key_height + self.keyboard.height(note, into)])
 
     def start(self, q, activation):
@@ -128,12 +161,13 @@ class BodyPiano(SeatedBody, KeyMechanics):
             self.pedal.events = []
         mujoco.mj_forward(self.model, d)
 
-    def ready(self, reach=0.46, height=None, level=True, aim=False, **posture):
+    def ready(self, reach=0.46, height=None, level=True, aim=False, begin=None, **posture):
         """Sit with every playing finger over its first key and settle.
 
         level: the hands keep the tilt they have when each finger has a white key of its own. Without it
         they may roll and pitch, which spreads the tips further. aim: put the tips back over their keys
-        while the body settles. A hand that is spread wide drifts off them otherwise.
+        while the body settles. A hand that is spread wide drifts off them otherwise. begin: joint positions to
+        start from, instead of sitting down with the usual hand.
 
         Returns joint positions and activations. Thumbs and fingers that play nothing are held
         CLEAR above the others, or they would press keys too.
@@ -143,7 +177,7 @@ class BodyPiano(SeatedBody, KeyMechanics):
         # Where the middle finger would be if each finger had a white key of its own.
         middle = [abs(self.spot(i)[0]) - (self.places[i].finger - 3) * self.keyboard.pitch for i in first]
         posture.setdefault("spread", float(np.mean(middle)))
-        q, miss = self.sit(key=self.key_height + above, reach=reach, **posture)
+        q, miss = (begin, 0.0) if begin is not None else self.sit(key=self.key_height + above, reach=reach, **posture)
         if miss > 0.005:
             raise ValueError(f"the posture misses its contacts by {1000 * miss:.0f} mm")
         goal = np.array([self.spot(i) for i in first]) + [0, 0, above]
@@ -367,7 +401,7 @@ class BodyPiano(SeatedBody, KeyMechanics):
         return stiff, np.where(stiff == 100, 20.0, 1.6 * np.sqrt(stiff))
 
     def _raise_idle(self, q, height):
-        """Stretch idle fingers and thumbs until their tips are CLEAR above `height`, if they can."""
+        """Stretch idle fingers and thumbs until their tips are CLEAR above `height` and above any black key below, if they can."""
         d, q = self.data, q.copy()
         for side in {p.side for p in self.places}:
             for finger in {1, 2, 3, 4, 5} - {p.finger for p in self.places if p.side == side}:
@@ -378,11 +412,19 @@ class BodyPiano(SeatedBody, KeyMechanics):
                     q[joint.qposadr[0]] = (low + high) / 2
                     d.qpos[:] = q
                     mujoco.mj_kinematics(self.model, d)
-                    if self.tip_of(side, finger)[2] > height + self.CLEAR:
+                    x, y, z = self.tip_of(side, finger)
+                    if z > max(height, self._black_top(x, y)) + self.CLEAR:
                         low = (low + high) / 2
                     else:
                         high = (low + high) / 2
         return q
+
+    def _black_top(self, x, y, beside=0.010):
+        """Height of the resting black key under a tip at (x, y), or less than `beside` (m) from it; 0 where there is none."""
+        k, into = self.keyboard, self.key_front - y
+        heights = [k.height(n, max(into, k.front(n))) for n in self.keys if k.is_black(n)
+                   and abs(x - self.key_x(n)) < k.black_width / 2 + beside and into > k.front(n) - beside]
+        return self.key_height + max(heights) if heights else 0.0
 
     def step(self, excitation):
         """Advance one time step with 416 excitations; return new events."""

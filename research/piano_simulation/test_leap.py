@@ -85,7 +85,7 @@ class LeapTest(unittest.TestCase):
         self.assertGreater(played["overlap_m"], OVERLAP)
         self.assertIn("overlap_m", strained(played))
         # A depth that is not a number must not pass for none.
-        leap.overlap = lambda data: float("nan")
+        leap.body.overlap = lambda data: float("nan")
         self.assertRaises(FloatingPointError, leap.check, x)
 
     def test_every_broken_limit_is_named(self):
