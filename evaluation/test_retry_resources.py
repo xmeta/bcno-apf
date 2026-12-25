@@ -4,6 +4,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import retry_resources
 
@@ -62,6 +63,55 @@ class Measure(unittest.TestCase):
         self.assertEqual(outcome[0], 1)
         self.assertIsNone(outcome[1])
         self.assertGreaterEqual(seconds, 0)
+
+
+@unittest.skipUnless(os.name == "posix" and shutil.which("cc"), "needs a POSIX shell and cc")
+class Stops(unittest.TestCase):
+    def fake(self, tmp, body):
+        path = Path(tmp, "fake")
+        path.write_text("#!/bin/sh\n" + body + "\n")
+        path.chmod(0o755)
+        return str(path)
+
+    def test_a_run_past_the_timeout_ends_the_measurement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            helper = retry_resources.build_helper(tmp)
+            slow = self.fake(tmp, "sleep 5")
+            with self.assertRaises(retry_resources.Stop) as stop:
+                retry_resources.once(helper, slow, "in.musicxml", "", timeout=0.5)
+        self.assertIn("still running", str(stop.exception))
+
+    def test_every_run_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            helper = retry_resources.build_helper(tmp)
+            quick = self.fake(tmp, "true")
+            row = retry_resources.measure_case(helper, quick, quick, "in.musicxml", "", 3)
+        self.assertEqual(len(row["before"]["runs_ms"]), 3)
+        self.assertEqual(len(row["after"]["runs_rss_kib"]), 3)
+
+    def test_binaries_and_scores_are_checked_first(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            quick = self.fake(tmp, "true")
+            missing = str(Path(tmp, "missing"))
+            out = str(Path(tmp, "out.json"))
+            with self.assertRaises(retry_resources.Stop):
+                retry_resources.measure(missing, quick, out, None, None, [], 1)
+            # A relative path is found from the current directory.
+            os.chdir(tmp)
+            try:
+                retry_resources.measure("fake", "./fake", out, None, None, [str(Path(tmp, "x")) + "::"], 1)
+            finally:
+                os.chdir(Path(__file__).resolve().parent)
+            self.assertEqual(json.loads(Path(out).read_text())["cases"][0]["input"], "x")
+            # The scores must be the files that `corpus` writes.
+            with self.assertRaises(retry_resources.Stop) as stop:
+                retry_resources.measure(quick, quick, out, tmp, None, [], 1)
+        self.assertIn("not the file", str(stop.exception))
+
+    def test_runs_on_linux_only(self):
+        with mock.patch.object(retry_resources.sys, "platform", "darwin"):
+            with self.assertRaises(retry_resources.Stop):
+                retry_resources.measure("a", "b", "out.json", None, None, [], 1)
 
 
 class Summary(unittest.TestCase):

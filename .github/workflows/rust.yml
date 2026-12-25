@@ -47,3 +47,13 @@ jobs:
           PY
           cargo run --locked --release -- "$RUNNER_TEMP/fingered.musicxml" "$RUNNER_TEMP/again.musicxml"
           cmp "$RUNNER_TEMP/fingered.musicxml" "$RUNNER_TEMP/again.musicxml"
+
+  msrv:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.89
+      - name: Build with the minimum Rust version
+        run: cargo build --locked --release --all-targets
