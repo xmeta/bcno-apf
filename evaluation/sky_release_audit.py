@@ -31,7 +31,7 @@ def interval_overlaps(rows):
         end = -math.inf
         count = 0
         for start, stop in sorted(intervals):
-            if start < end - .001:
+            if min(stop, end) - start > .001:
                 count += 1
             end = max(end, stop)
         overlapping += count
@@ -42,6 +42,7 @@ def interval_overlaps(rows):
 def audit(root):
     rows = []
     paths = set()
+    human_people, human_pieces, human_paths = set(), set(), set()
     for meta in read_csv(root / "metadata" / "performances.csv"):
         path = Path(meta["path"])
         if path.is_absolute() or ".." in path.parts or path.parts[:1] != ("data",):
@@ -50,6 +51,12 @@ def audit(root):
             raise ValueError("duplicate metadata path")
         paths.add(path)
         labels = root / path / "fingering_imputed.csv.gz"
+        if (labels.parent / "fingering_human.csv.gz").is_file():
+            if not meta["participant_id"] or not meta["piece_id"]:
+                raise ValueError("human reference without participant/piece ID")
+            human_people.add(meta["participant_id"])
+            human_pieces.add(meta["piece_id"])
+            human_paths.add(path)
         if not labels.is_file():
             continue
         participant, source = meta["participant_id"], meta["source_take"]
@@ -86,10 +93,10 @@ def audit(root):
         owners[row["source"]].add(row["participant"])
     if any(len(v) != 1 for v in owners.values()):
         raise ValueError("source reused across participants")
-    human_people = {r["participant"] for r in rows if r["human"]}
-    human_pieces = {r["piece"] for r in rows if r["human"]}
-    if "" in human_pieces:
-        raise ValueError("human reference without piece ID")
+    human_inventory = {p.parent.relative_to(root) for p in
+                       (root / "data").rglob("fingering_human.csv.gz")}
+    if human_inventory != human_paths:
+        raise ValueError("human label files absent from performance metadata")
 
     def totals(group):
         by_task = defaultdict(Counter)
@@ -103,7 +110,7 @@ def audit(root):
         "manifest_sha256": hashlib.sha256((root / "download_manifest.json").read_bytes()).hexdigest(),
         "label_files": len(rows), "source_takes": len(owners),
         "participants": len({r["participant"] for r in rows}),
-        "human_files": sum(r["human"] for r in rows),
+        "human_files": len(human_paths),
         "human_participants": len(human_people), "human_piece_ids": len(human_pieces),
         "raw_files": len(rows) - len(clipped),
         "raw_clipped_source_overlap": len({r["source"] for r in rows if r["raw"]} &

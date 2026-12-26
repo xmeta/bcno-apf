@@ -10,7 +10,7 @@ from sky_release_audit import audit, interval_overlaps
 class ReleaseAuditTest(unittest.TestCase):
     def test_interval_overlaps_nested_and_touching(self):
         rows = [dict(source="s", start=a, end=b)
-                for a, b in [(0, 10), (1, 2), (3, 4), (10, 11)]]
+                for a, b in [(0, 10), (1, 2), (3, 4), (5, 5.0005), (10, 11)]]
         rows.append(dict(source="other", start=1, end=2))
         self.assertEqual(interval_overlaps(rows), (2, 1))
 
@@ -41,7 +41,16 @@ class ReleaseAuditTest(unittest.TestCase):
             self.assertEqual(result["label_files"], 4)
             self.assertEqual(result["candidate_pool_excluding_human_people_and_exact_pieces"],
                              {"graded": {"A": 1}})
+            (root / "data/a/fingering_imputed.csv.gz").unlink()
+            result = audit(root)
+            self.assertEqual(result["human_files"], 1)
+            self.assertEqual(result["candidate_pool_excluding_human_people_and_exact_pieces"],
+                             {"graded": {"A": 1}})
             (root / "data/extra").mkdir()
+            (root / "data/extra/fingering_human.csv.gz").touch()
+            with self.assertRaisesRegex(ValueError, "human label files absent"):
+                audit(root)
+            (root / "data/extra/fingering_human.csv.gz").unlink()
             (root / "data/extra/fingering_imputed.csv.gz").touch()
             with self.assertRaisesRegex(ValueError, "absent"):
                 audit(root)
