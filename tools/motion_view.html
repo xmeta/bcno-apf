@@ -166,13 +166,15 @@ function parseMotionCsv(text, wantBody) {
   }
   if (!present) throw new Error('手の列 (LWrist_x など) がありません');
   const bodyIdx = [];
-  let bodyPresent = 0;
   for (const m of BODY_MARKERS) for (const a of ['x', 'y', 'z']) {
     const k = col.get(m + '_' + a);
     bodyIdx.push(k === undefined ? -1 : k);
-    if (k !== undefined) bodyPresent++;
   }
-  const wantB = Boolean(wantBody) && bodyPresent > 0;
+  const bodyPresent = bodyIdx.filter(k => k >= 0).length;
+  if (wantBody && bodyPresent > 0 && bodyPresent < bodyIdx.length) {
+    throw new Error('上半身の列が足りません（' + bodyPresent + ' / ' + bodyIdx.length + '）');
+  }
+  const wantB = Boolean(wantBody) && bodyPresent === bodyIdx.length;
   const ti = col.has('time_s') ? col.get('time_s') : -1;
   const rows = [], body = wantB ? [] : null, times = [];
   for (let li = hi + 1; li < lines.length; li++) {
@@ -187,7 +189,7 @@ function parseMotionCsv(text, wantBody) {
       for (let j = 0; j < 54; j++) b[j] = num(f, bodyIdx[j]);
       body.push(b);
     }
-    if (ti >= 0) times.push(Number(f[ti]));
+    if (ti >= 0) times.push(num(f, ti));
   }
   if (!rows.length) throw new Error('フレームがありません');
   return { rows, body, times: ti >= 0 ? times : null };
@@ -199,14 +201,14 @@ function parseMosaCsv(text) {
   const { lines, hi } = csvLines(text);
   const header = lines[hi].split(',').map(s => s.trim().toLowerCase());
   const col = new Map(header.map((n, k) => [n, k]));
-  const find = (marker, axis) => {
-    const k = col.get((marker + '_' + axis).toLowerCase());
-    if (k === undefined) throw new Error('MOSA の列 ' + marker + '_' + axis.toUpperCase() + ' がありません');
+  const find = name => {
+    const k = col.get(name.toLowerCase());
+    if (k === undefined) throw new Error('MOSA の列がありません: ' + name);
     return k;
   };
   const idx = [], pIdx = [];
-  for (const m of BODY_MARKERS) for (const a of ['x', 'y', 'z']) idx.push(find(m, a));
-  for (const m of PNO_MARKERS) for (const a of ['x', 'y', 'z']) pIdx.push(find(m, a));
+  for (const m of BODY_MARKERS) for (const a of ['X', 'Y', 'Z']) idx.push(find(m + '_' + a));
+  for (const m of PNO_MARKERS) for (const a of ['X', 'Y', 'Z']) pIdx.push(find(m + '_' + a));
   const raw = [];
   for (let li = hi + 1; li < lines.length; li++) {
     const line = lines[li];
@@ -511,7 +513,7 @@ function setFrame(k) {
 }
 
 function refresh() {
-  const nP = pred ? Math.max(pred.rows.length, pred.body ? pred.body.length : 0) : 0;
+  const nP = pred ? pred.rows.length : 0;
   const nG = gt ? gt.rows.length : 0;
   const nM = mosa ? mosa.length : 0;
   total = Math.max(nP, nG, nM);

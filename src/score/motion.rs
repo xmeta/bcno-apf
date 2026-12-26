@@ -441,6 +441,28 @@ fn build_hand(notes: &[PlayNote], hand: usize, model: &Model) -> HandNotes {
     hn
 }
 
+// BEM joint cost is symmetric under swapping the hands (left pitches are
+// reflected), so a tied solution can come out mirrored. Keep the lower average
+// pitch in the left hand (PlayNote hand 0).
+fn orient_hands(notes: &mut [PlayNote]) {
+    let (mut sl, mut nl, mut sr, mut nr) = (0i64, 0i64, 0i64, 0i64);
+    for n in notes.iter() {
+        let p = i64::from(n.pitch);
+        if n.hand == 0 {
+            sl += p;
+            nl += 1;
+        } else {
+            sr += p;
+            nr += 1;
+        }
+    }
+    if nl > 0 && nr > 0 && sl * nr > sr * nl {
+        for n in notes.iter_mut() {
+            n.hand = 1 - n.hand;
+        }
+    }
+}
+
 fn decay(dt: f64, tau: f64) -> f64 {
     (-dt.max(0.0) / tau).exp()
 }
@@ -1041,6 +1063,8 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
                     finger: f,
                 });
             }
+            // The tied joint solution can be mirrored, so fix the hand labels.
+            orient_hands(&mut out);
         }
         out.sort_by(|a, b| a.on.total_cmp(&b.on).then(a.pitch.cmp(&b.pitch)));
         if out.is_empty() {
@@ -1156,6 +1180,143 @@ mod tests {
         }
         assert!(csv_header(true).contains("RFIN_z"));
         assert!(!csv_header(false).contains("RFIN_z"));
+    }
+
+    // Expected rows were generated with tools/body_train.py feats_trial on the
+    // same notes (T = 180 frames at 120 Hz, stride 1, KEYX_A/B from body_train.py).
+    // Keep this in sync with body_train.py if the feature layout changes.
+    #[test]
+    fn body_features_match_python() {
+        let m = BodyModel::parse(BODY_MODEL).unwrap();
+        let notes = vec![
+            PlayNote { hand: 1, pitch: 60, on: 0.10, off: 0.45, velocity: 64, finger: 0 },
+            PlayNote { hand: 1, pitch: 64, on: 0.10, off: 0.30, velocity: 64, finger: 0 },
+            PlayNote { hand: 0, pitch: 48, on: 0.20, off: 0.70, velocity: 64, finger: 0 },
+            PlayNote { hand: 1, pitch: 67, on: 0.60, off: 1.00, velocity: 64, finger: 0 },
+            PlayNote { hand: 0, pitch: 43, on: 0.85, off: 1.20, velocity: 64, finger: 0 },
+            PlayNote { hand: 1, pitch: 62, on: 1.05, off: 1.25, velocity: 64, finger: 0 },
+            PlayNote { hand: 0, pitch: 55, on: 1.30, off: 1.45, velocity: 64, finger: 0 },
+        ];
+        let expected: [(usize, [f32; BODY_FEATS]); 9] = [
+            (0, [0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.08208, 18.44588, 0.44933, 100.97176, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.28650, 17.55885, 0.67032, 41.08150, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000]),
+            (12, [0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.28650, 64.38244, 0.67032, 150.63217, 0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 2.00000, 68.09600, 34.04800, 54.47680, 1.00000, 6.80960, 1.00000, 6.80960, 1.00000, 61.28640, 1.00000, 61.28640, 0.00000, 0.00000, 0.00000, 0.00000, 2.00000, 0.00000, 0.00000, 2.00000, 1.00000, 6.80960, 1.00000, 6.80960]),
+            (24, [1.00000, 224.71680, 224.71680, 0.00000, 1.00000, 224.71680, 1.00000, 224.71680, 1.00000, 224.71680, 1.00000, 224.71680, 0.00000, 0.00000, 0.00000, 0.00000, 1.00000, 2.00000, 68.09600, 34.04800, 54.47680, 0.08208, 0.55897, 0.51342, 3.49617, 0.00674, -0.22941, 0.20190, -6.87417, 0.00000, 0.00000, 0.00000, 0.00000, 2.00000, 1.00000, -190.66879, 3.00000, 1.00000, 224.71680, 1.00000, 224.71680]),
+            (45, [1.00000, 224.71680, 224.71680, 0.00000, 0.01259, 2.82877, 0.31140, 69.97754, 0.00264, 0.77262, 0.14957, 43.79560, 0.00000, 0.00000, 0.00000, 0.00000, 1.00000, 1.00000, 61.28640, 61.28640, 0.00000, 0.00103, 0.00704, 0.15988, 1.08872, 0.06005, -2.04474, 0.40657, -13.84288, 0.53526, 3.64492, 0.77880, 5.30332, 2.00000, 1.00000, -163.43040, 2.00000, 0.11220, 25.21253, 0.49659, 111.59106]),
+            (72, [1.00000, 224.71680, 224.71680, 0.00000, 0.00005, 0.01020, 0.06948, 15.61410, 0.04394, 12.86530, 0.36788, 107.71981, 0.00000, 0.00000, 0.00000, 0.00000, 1.00000, 1.00000, -34.04800, -34.04800, 0.00000, 1.00000, -34.04800, 1.00000, -34.04800, 1.00000, -34.04800, 1.00000, -34.04800, 0.28650, 17.55885, 0.60653, 37.17208, 3.00000, 1.00000, -258.76480, 2.00000, 1.00000, -34.04800, 1.00000, -34.04800]),
+            (96, [0.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00007, 0.01832, 4.11583, 0.53526, 156.73140, 0.81873, 239.73485, 0.43460, 97.66152, 0.71653, 161.01662, 0.00000, 1.00000, -34.04800, -34.04800, 0.00000, 0.00674, -0.22941, 0.26360, -8.97496, 0.04394, 1.49596, 0.36788, 12.52556, 0.05411, 3.31644, 0.31140, 19.08478, 1.00000, 0.00000, 0.00000, 1.00000, 0.08208, -2.79483, 0.44933, -15.29875]),
+            (126, [1.00000, 292.81281, 292.81281, 0.00000, 0.00674, 1.97296, 0.26360, 77.18462, 0.04394, 5.68467, 0.36788, 47.59713, 0.05411, 12.16027, 0.31140, 69.97754, 1.00000, 1.00000, 34.04800, 34.04800, 0.00000, 1.00000, 34.04800, 1.00000, 34.04800, 1.00000, 34.04800, 1.00000, 34.04800, 0.65924, -22.44583, 0.84648, -28.82101, 2.00000, 1.00000, -258.76480, 2.00000, 1.00000, 34.04800, 1.00000, 34.04800]),
+            (150, [0.00000, 0.00000, 0.00000, 0.00000, 0.00005, 0.01329, 0.06948, 20.34564, 0.53526, 69.25341, 0.81873, 105.92935, 0.65924, 193.03409, 0.84648, 247.86069, 1.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00674, 0.22941, 0.26360, 8.97496, 0.00000, 0.00000, 0.00000, 0.00000, 1.00000, 34.04800, 1.00000, 34.04800, 1.00000, 0.00000, 0.00000, 0.00000, 0.08208, 2.79483, 0.44933, 15.29875]),
+            (170, [1.00000, 129.38240, 129.38240, 0.00000, 0.05411, 7.00137, 0.45943, 59.44162, 0.00000, 0.00000, 0.00000, 0.00000, 0.16438, 48.13348, 0.48567, 142.21092, 1.00000, 0.00000, 0.00000, 0.00000, 0.00000, 0.00010, 0.00356, 0.08677, 2.95449, 0.00000, 0.00000, 0.00000, 0.00000, 0.24935, 8.48994, 0.57375, 19.53516, 1.00000, 0.00000, 0.00000, 1.00000, 0.23262, 30.09741, 0.62709, 81.13429]),
+        ];
+        let mut st = BodyState::new(&notes, &m);
+        let mut feat = [0f32; BODY_FEATS];
+        let mut next = 0;
+        for k in 0..180 {
+            st.fill(k as f64 / 120.0, &mut feat);
+            if next < expected.len() && k == expected[next].0 {
+                let row = expected[next].1;
+                for (i, (&got, &want)) in feat.iter().zip(row.iter()).enumerate() {
+                    assert!(
+                        (got - want).abs() < 1e-3,
+                        "frame {k} feature {i}: got {got}, want {want}"
+                    );
+                }
+                next += 1;
+            }
+        }
+        assert_eq!(next, expected.len());
+    }
+
+    #[test]
+    fn joint_hand_orientation_follows_register() {
+        let note = |hand, pitch| PlayNote { hand, pitch, on: 0.0, off: 0.1, velocity: 64, finger: 0 };
+        let mut mirrored = vec![note(0, 72), note(1, 48)];
+        orient_hands(&mut mirrored);
+        assert_eq!(mirrored.iter().map(|n| n.hand).collect::<Vec<_>>(), vec![1, 0]);
+        let mut normal = vec![note(0, 48), note(1, 72)];
+        orient_hands(&mut normal);
+        assert_eq!(normal.iter().map(|n| n.hand).collect::<Vec<_>>(), vec![0, 1]);
+        let mut one = vec![note(1, 60)];
+        orient_hands(&mut one);
+        assert_eq!(one[0].hand, 1);
+    }
+
+    // Small MIDI: low chord (55, 59, 62), then high notes (74, 67+69, 71).
+    // The joint search can return a mirrored assignment for this pattern.
+    #[test]
+    fn auto_hand_assignment_keeps_left_and_right_sides() {
+        fn vlq(mut v: u32) -> Vec<u8> {
+            let mut out = vec![(v & 0x7f) as u8];
+            v >>= 7;
+            while v > 0 {
+                out.push(((v & 0x7f) as u8) | 0x80);
+                v >>= 7;
+            }
+            out.reverse();
+            out
+        }
+        let mut ev: Vec<(u32, [u8; 3])> = Vec::new();
+        for (tick, msg) in [
+            (0, [0x90, 55, 64]),
+            (0, [0x90, 59, 64]),
+            (0, [0x90, 62, 64]),
+            (96, [0x80, 55, 0]),
+            (96, [0x80, 59, 0]),
+            (96, [0x80, 62, 0]),
+            (96, [0x90, 74, 64]),
+            (120, [0x80, 74, 0]),
+            (120, [0x90, 67, 64]),
+            (120, [0x90, 69, 64]),
+            (216, [0x80, 67, 0]),
+            (216, [0x80, 69, 0]),
+            (216, [0x90, 71, 64]),
+            (312, [0x80, 71, 0]),
+        ] {
+            ev.push((tick, msg));
+        }
+        ev.sort_by_key(|e| e.0);
+        let mut track = Vec::new();
+        let mut last = 0u32;
+        for (tick, msg) in ev {
+            track.extend(vlq(tick - last));
+            track.extend(msg);
+            last = tick;
+        }
+        track.extend(vlq(0));
+        track.extend([0xff, 0x2f, 0x00]);
+        let mut midi = b"MThd".to_vec();
+        midi.extend_from_slice(&6u32.to_be_bytes());
+        midi.extend_from_slice(&0u16.to_be_bytes());
+        midi.extend_from_slice(&1u16.to_be_bytes());
+        midi.extend_from_slice(&96u16.to_be_bytes());
+        midi.extend_from_slice(b"MTrk");
+        midi.extend_from_slice(&(track.len() as u32).to_be_bytes());
+        midi.extend_from_slice(&track);
+        let stem = format!("bcno_apf_motion_hands_{}", std::process::id());
+        let mid = std::env::temp_dir().join(format!("{stem}.mid"));
+        let out = std::env::temp_dir().join(format!("{stem}.csv"));
+        let _ = fs::remove_file(&mid);
+        let _ = fs::remove_file(&out);
+        fs::write(&mid, midi).unwrap();
+        let res = run(&[mid.to_string_lossy().into_owned(), out.to_string_lossy().into_owned()]);
+        let text = fs::read_to_string(&out).ok();
+        let _ = fs::remove_file(&mid);
+        let _ = fs::remove_file(&out);
+        let text = text.unwrap_or_else(|| panic!("motion failed: {res:?}"));
+        let mut lines = text.lines();
+        let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+        let il = header.iter().position(|c| *c == "LWrist_x").unwrap();
+        let ir = header.iter().position(|c| *c == "RWrist_x").unwrap();
+        let mut frames = 0usize;
+        for line in lines.filter(|l| !l.trim().is_empty()) {
+            let f: Vec<&str> = line.split(',').collect();
+            let lx: f64 = f[il].parse().unwrap();
+            let rx: f64 = f[ir].parse().unwrap();
+            assert!(lx > 0.0, "frame {frames}: LWrist_x = {lx} is not on the low-pitch side");
+            assert!(rx < 0.0, "frame {frames}: RWrist_x = {rx} is not on the high-pitch side");
+            frames += 1;
+        }
+        assert!(frames > 100);
     }
 
     #[test]

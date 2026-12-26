@@ -85,7 +85,7 @@ cargo build --release
 ```powershell
 python tools\motion_train.py --data O:\SKY-Piano --out models\sky-motion.model --stride 2
 python tools\motion_eval.py --data O:\SKY-Piano --model models\sky-motion.model --binary target\release\bcno-apf.exe --participants 7
-python tools\motion_eval.py --data O:\SKY-Piano --model models\sky-motion.model --binary target\release\bcno-apf.exe --participants 7 --from-midi
+python tools\motion_eval.py --data O:\SKY-Piano --model models\sky-motion.model --binary target\release\bcno-apf.exe --participants 7 --from-midi --max-per-participant 4
 ```
 
 - `motion_train.py` は metadata/performances.csv から hand_imputed・fingering・midi がある演奏を選び、鍵盤位置 x(pitch)、指の骨長、休み姿勢、打鍵点オフセットを集計し、手ごとに MLP を学習します。`--participants`、`--exclude`、`--max-per-participant`、`--epochs`、`--hidden` を指定できます。同梱モデルは17人・1111演奏を学習しました（ストライド2、10エポック、約3分）。
@@ -96,7 +96,7 @@ python tools\motion_eval.py --data O:\SKY-Piano --model models\sky-motion.model 
 | 入力の運指 | MPJPE | 手首誤差 | 指先誤差 | 打鍵点に指先がある割合 |
 |---|---:|---:|---:|---:|
 | SKY-Piano の fingering（--fingering） | 38.2 mm | 41.8 mm | 37.8 mm | 82.3% |
-| MIDI から BEM-1（--from-midi、P07 の4演奏） | 75.5 mm | 74.8 mm | 79.4 mm | 60.0% |
+| MIDI から BEM-1（--from-midi、P07 の4演奏） | 72.9 mm | 71.6 mm | 77.6 mm | 62.0% |
 
 ### 上半身の動きを追加する（MOSA）
 
