@@ -2719,6 +2719,19 @@ fn train_crf(args: &[String]) -> Result<()> {
             refs.insert(pins);
         }
         let (notes, clock) = piece.ok_or(HELP)?;
+        for (ref_index, pins) in refs.iter().enumerate() {
+            let single = std::collections::BTreeSet::from([pins.clone()]);
+            match bem::crf::Example::new_limited(
+                &notes,
+                &clock,
+                single,
+                bem::crf::MAX_NODES,
+                bem::crf::MAX_EDGES,
+            ) {
+                Ok(_) => eprintln!("CRF_REFERENCE {} ref {}: feasible", first, ref_index + 1),
+                Err(e) => eprintln!("CRF_REFERENCE {} ref {}: {}", first, ref_index + 1, e),
+            }
+        }
         let example = bem::crf::Example::new_limited(&notes, &clock, refs, nodes, edges)
             .map_err(|e| format!("{first}: {e}"))?;
         let (n, e) = example.size();
