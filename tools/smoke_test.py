@@ -61,8 +61,8 @@ def main():
         blender = shutil.which("blender")
     except Exception:
         pass
-    if blender and os.path.exists(bvh):
-        ok &= run([PYTHON, os.path.join(HERE, "bvh_to_fbx.py"), bvh, fbx, "--blender", blender])
+    if os.path.exists(bvh):
+        ok &= run([PYTHON, os.path.join(HERE, "bvh_to_fbx.py"), bvh, fbx])
         ok &= os.path.exists(fbx)
 
     print("SMOKE TEST:", "PASS" if ok else "FAIL")
