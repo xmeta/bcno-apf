@@ -25,6 +25,32 @@ def main():
             assert page.locator("#status").inner_text() == "4 MiB以下の空でないファイルを選択してください"
             assert page.locator('label[for="file"]').inner_text() == "楽譜ファイル（最大4 MiB）"
             assert "??" not in page.locator("body").inner_text()
+            def track(hex_data):
+                data = bytes.fromhex(hex_data)
+                return b"MTrk" + len(data).to_bytes(4, "big") + data
+            overlap = (bytes.fromhex("4d546864000000060001000201e0")
+                       + track("00903d408360803d0000ff2f00")
+                       + track("8170903d408360803d0000ff2f00"))
+            page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})
+            page.locator("#run").click()
+            page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+            assert not page.locator("#save").is_disabled()
+            with page.expect_download() as download:
+                page.locator("#save").click()
+            import json
+            result = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
+            assert len(result["notes"]) == 2
+            assert result["notes"][0]["physical_end_tick"] == result["notes"][1]["onset_tick"]
+            page.locator("#midi-options summary").click()
+            page.locator("#reattack").uncheck()
+            page.locator("#run").click()
+            page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+            assert page.locator("#save").is_disabled()
+            assert not page.locator("#file").is_disabled()
+            page.locator("#reattack").check()
+            page.locator("#run").click()
+            page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+            assert not page.locator("#save").is_disabled()
             page.goto(f"http://127.0.0.1:{server.server_port}/ivory/")
             page.wait_for_function("!!window.ivory", timeout=120000)
             for mode in ("0", "1"):

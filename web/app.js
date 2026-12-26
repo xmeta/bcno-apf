@@ -28,11 +28,13 @@ $('run').onclick=async()=>{
   worker.onmessage=({data})=>{
    if(id!==generation)return;
    if(data.error){stop(data.error);return;}
+   try {
    output=data.result; name=f.name.replace(/\.[^.]+$/,'')+'.fingered.'+(format===2?'json':'musicxml');
    let diagnostics='';
    if(format===2){const report=JSON.parse(output); const shortened=report.notes.filter(n=>n.physical_end_tick<n.end_tick).length; diagnostics='MIDI repairs: '+JSON.stringify(report.midi_repairs||{})+'; shortened notes: '+shortened+'; beams: '+JSON.stringify(report.attempted_beams)+'\n';}
    $('save').disabled=false; $('preview').textContent=diagnostics+output.slice(0,4000); $('preview').hidden=false;
    stop('完了 ・ '+(data.ms/1000).toFixed(2)+' 秒 ・ WASM '+(data.memory/1048576).toFixed(2)+' MiB');
+   } catch(error){output=null; $('save').disabled=true; $('preview').hidden=true; stop(String(error));}
   };
   worker.postMessage({input,format,mode:mode+(format===2?(($('reattack').checked?512:0)+($('repair').checked?1024:0)+($('adaptive').checked?2048:0)):0)},[input]);
  }catch(error){if(id===generation)stop(String(error));}
