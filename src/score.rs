@@ -1311,6 +1311,7 @@ struct Model {
     // Caps the joint search's transitions below its usual budget. No CLI
     // option sets it; tests use it to reach a real resource stop.
     joint_budget: Option<usize>,
+    browser_adaptive_budget: Option<usize>,
 }
 // A fixed staff split can put two voices of one staff in the same hand. If
 // their intervals overlap beyond the playable span, move the later voice to
@@ -4375,7 +4376,7 @@ fn search_joint(
             width: w,
             // The adaptive retry with kept holdings gets a fixed width's budget.
             budget: model.joint_budget.unwrap_or(if adaptive && !diverse {
-                5_000_000
+                model.browser_adaptive_budget.unwrap_or(5_000_000)
             } else if model.release_on_block {
                 10_000_000
             } else {

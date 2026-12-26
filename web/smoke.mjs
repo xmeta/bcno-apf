@@ -88,6 +88,30 @@ for(const flags of [512,512+1024+2048]){
  assert.equal(notes[0].end_tick,480);
 }
 assert.equal((await run(input,0,512)).ok,0);
+// Synthetic long chord sequence: the former 5M adaptive budget stopped at tick 10560.
+function repeatedChord(count) {
+ const pitches=[48,52,55,60,64,67], bytes=[];
+ for(let i=0;i<count;i++) {
+  for(const pitch of pitches) bytes.push(0,144,pitch,64);
+  for(let k=0;k<pitches.length;k++) bytes.push(k?0:120,128,pitches[k],0);
+ }
+ bytes.push(0,255,47,0);
+ return Buffer.concat([Buffer.from('4d546864000000060000000101e0','hex'),track(Buffer.from(bytes).toString('hex'))]);
+}
+const longMidi=repeatedChord(100);
+for(const mode of [1,2049]) {
+ const long=await run(longMidi,2,mode);
+ assert.equal(long.ok,1,long.result);
+ const plan=JSON.parse(long.result);
+ assert.equal(plan.notes.length,600);
+ assert.equal(plan.finger_overlap_pairs,0);
+ assert.ok(long.memory<=32*1024*1024);
+ for(let i=0;i<100;i++) assert.deepEqual(plan.notes.filter(n=>n.onset_tick===120*i).map(n=>n.pitch).sort((a,b)=>a-b),[48,52,55,60,64,67]);
+}
+const tooLong=await run(repeatedChord(683),2,2049);
+assert.equal(tooLong.ok,0);
+assert.match(tooLong.result,/4096 attacks/);
+console.log('Long MIDI adaptive budget regression passed');
 console.log('WASM smoke tests passed');
 
 if(process.argv[3]){
