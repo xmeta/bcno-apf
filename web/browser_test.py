@@ -42,6 +42,15 @@ def main():
             assert len(result["notes"]) == 2
             assert result["notes"][0]["physical_end_tick"] == result["notes"][1]["onset_tick"]
             page.locator("#midi-options summary").click()
+            # A stale/corrupted WASM must fail before inference, then recover.
+            def corrupt_wasm(route):
+                route.fulfill(status=200, content_type="application/wasm", body=b"stale")
+            page.route("**/bcno-apf.wasm?*", corrupt_wasm)
+            page.locator("#run").click()
+            page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+            assert "Runtime version mismatch" in page.locator("#status").inner_text()
+            assert page.locator("#save").is_disabled()
+            page.unroute("**/bcno-apf.wasm?*", corrupt_wasm)
             page.locator("#reattack").uncheck()
             page.locator("#run").click()
             page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)

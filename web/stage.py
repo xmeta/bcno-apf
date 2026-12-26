@@ -39,6 +39,36 @@ def stage(archive, wasm, output):
     shutil.copyfile(ROOT / "distribution/MODEL_CARD.md", output / "MODEL_CARD.md")
     shutil.copyfile(wasm, output / "bcno-apf.wasm")
     (output / "event.packed").write_bytes(model)
+    # Bind runtime URLs to the staged inputs and staging implementation.
+    runtime = hashlib.sha256()
+    for asset in (output / "app.js", output / "worker.js",
+                  output / "ivory/index.html", output / "index.html",
+                  Path(__file__), wasm):
+        runtime.update(hashlib.sha256(asset.read_bytes()).digest())
+    version = runtime.hexdigest()
+    for root in (output, output / "ivory"):
+        worker = root / "worker.js"
+        source = worker.read_text(encoding="utf-8")
+        source = source.replace("'bcno-apf.wasm'", f"'bcno-apf.wasm?v={version}'")
+        wasm_sha = hashlib.sha256(wasm.read_bytes()).hexdigest()
+        marker = "  const {instance:{exports:e}} = await WebAssembly.instantiate(wasm);"
+        if source.count(marker) != 1:
+            raise ValueError("Worker WASM verification marker missing")
+        source = source.replace(marker,
+            "  const wasmHash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',wasm)),b=>b.toString(16).padStart(2,'0')).join('');\n"
+            f"  if(wasmHash !== '{wasm_sha}') throw new Error('Runtime version mismatch. Reload the page.');\n"
+            + marker)
+        worker.write_text(source, encoding="utf-8")
+        page = root / "index.html"
+        source = page.read_text(encoding="utf-8")
+        if root == output:
+            source = source.replace('src="app.js"', f'src="app.js?v={version}"')
+            app = root / "app.js"
+            app.write_text(app.read_text(encoding="utf-8").replace(
+                "new Worker('worker.js')", f"new Worker('worker.js?v={version}')"), encoding="utf-8")
+        else:
+            source = source.replace("new Worker('./worker.js')", f"new Worker('./worker.js?v={version}')")
+        page.write_text(source, encoding="utf-8")
     (output / ".nojekyll").touch()
 
 if __name__ == "__main__":
