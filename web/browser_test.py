@@ -101,6 +101,23 @@ def main():
             same = sample_spread([64,55], [1,1])["rows"]
             assert abs(same[-1]["wrist"][0] - same[0]["wrist"][0]) > .05
             assert all(r["error"] <= 4 and not r["missed"] for r in same), same
+            # The rest interpolator must use the station as its endpoint; otherwise
+            # the first attack and last release introduce new wrist teleports.
+            gaps = page.evaluate("""() => {
+                ivory.loadJoint({schema:"joint-attack-v1",status:"feasible",
+                    divisions:4,default_bpm:120,notes:[
+                    {pitch:60,hand:"left",finger:3,onset_tick:0,physical_end_tick:2},
+                    {pitch:64,hand:"left",finger:1,onset_tick:4,physical_end_tick:6},
+                    {pitch:55,hand:"left",finger:5,onset_tick:6,physical_end_tick:8},
+                    {pitch:67,hand:"left",finger:2,onset_tick:10,physical_end_tick:12}]});
+                return [.499999,.5,.749999,.75,.999999,1].map(t=>{
+                    ivory.time=t;ivory.pose(ivory.notes.filter(n=>n.t<=t&&n.e>t));
+                    return ivory.hands[0].group.position.toArray();
+                });
+            }""")
+            for i in (0, 2, 4):
+                assert sum((a-b)**2 for a,b in zip(gaps[i],gaps[i+1])) < 1e-10, gaps
+
             # Real MXL upload with fixed fingers and two separate parts.
             xml = b"""<score-partwise version="4.0"><part-list><score-part id="R"><part-name>Right</part-name></score-part><score-part id="L"><part-name>Left</part-name></score-part></part-list><part id="R"><measure number="1"><attributes><divisions>4</divisions></attributes><direction><sound tempo="120"/></direction><note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><notations><technical><fingering>3</fingering></technical></notations></note></measure></part><part id="L"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration><notations><technical><fingering>2</fingering></technical></notations></note></measure></part></score-partwise>"""
             buf = io.BytesIO()

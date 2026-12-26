@@ -280,6 +280,8 @@ function gapPose(active,preSolved=null){
   if(!pair){
    const current=hands.map(x=>({p:x.group.position.clone(),q:x.group.quaternion.clone(),b:x.bones.map(y=>y.quaternion.clone()),a:x.angles.map(f=>f.map(j=>j.slice()))}));
    const capture=time=>{
+ const spread=captureSpreadPose(time,hi);
+ if(spread)return spread;
  if(!location.search.includes('stationGap=1')||!stationPlan)return capturePose(time)[hi];
  const saved=t;t=time;
  const active=notes.filter(n=>n.t<=time&&n.e>time);
@@ -431,8 +433,20 @@ function buildStationPlan(){
   motionStats={minGapMm,collisionPairs,missed};
   return gapPose(active,errors);
  }
-function pose(active){
-  if(!location.search.match(/(?:[?&])(?:spread=off|station=1|trajectory=experimental|hold=|wristSearch=|jointRefine=|neutralWrist=|ergonomic=|contactPriority=|finalContact=|contactPolish=|releasePlan=)/))return spreadPose(active);
+function spreadEnabled(){
+  return !location.search.match(/(?:[?&])(?:spread=off|station=1|trajectory=experimental|hold=|wristSearch=|jointRefine=|neutralWrist=|ergonomic=|contactPriority=|finalContact=|contactPolish=|releasePlan=)/);
+ }
+ function captureSpreadPose(time,hi){
+  if(!spreadEnabled()||spreadNotes!==notes)return null;
+  const run=spreadRuns[hi].find(r=>r.start<=time&&time<r.end);
+  if(!run)return null;
+  if(run.station===undefined)run.station=findSpreadStation(hi,run);
+  const ns=notes.filter(n=>n.h===hi&&n.t<=time&&time<n.e);
+  const cached=ns.length===1?run.station?.get(ns[0].f):null;
+  return cached&&cached.pitch===ns[0].p?cached:null;
+ }
+ function pose(active){
+  if(spreadEnabled())return spreadPose(active);
  if(location.search.includes('station=1')&&notes.length){
  if(stationNotes!==notes){stationNotes=notes;stationPlan=buildStationPlan();}
  let k=0;while(k+1<stationPlan.length&&stationPlan[k+1].time<=t)k++;
