@@ -91,7 +91,7 @@ let synth=null;
 function sound(n){synth?.play(n,+$('speed').value);}
 function stop(){playing=false;synth?.stopAll();}
 $('speed').onchange=()=>{if(playing&&ac){base=t;anchor=ac.currentTime;}};
-$('play').onclick=async()=>{if(playing){stop();return}ac??=new AudioContext();synth??=new PianoSynthesis(ac);await ac.resume();if(t>=duration)t=0;base=t;anchor=ac.currentTime;next=notes.findIndex(n=>n.t>=t);if(next<0)next=notes.length;playing=true};$('seek').oninput=e=>{stop();t=+e.target.value};
+$('play').onclick=async()=>{if(playing){stop();return}ac??=new AudioContext();synth??=new PianoSynthesis(ac);await ac.resume();if(t>=duration)t=0;base=t;anchor=ac.currentTime;next=notes.findIndex(n=>n.t>=t);if(next<0)next=notes.length;lastMotion=performance.now();playing=true};$('seek').oninput=e=>{stop();t=+e.target.value};
 const ease=u=>{u=T.MathUtils.clamp(u,0,1);return u*u*u*(10+u*(-15+6*u));};
 const target=n=>{const k=keys.get(n.p);return V(k.x,k.y+(k.b?.012:.009)-.003+.003,k.z+.035)};
 let motionStats={};

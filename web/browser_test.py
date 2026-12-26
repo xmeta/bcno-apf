@@ -40,6 +40,9 @@ def main():
             # Exercise the actual playback clock, then seek while paused.
             page.locator("#play").click()
             page.wait_for_function("Number(document.querySelector('#seek').value) > 0.1", timeout=15000)
+            # Wake the auto-hidden cinema controls with real pointer movement.
+            page.mouse.move(0, 0)
+            page.wait_for_function("!document.body.classList.contains('cinema')")
             page.locator("#play").click()
             page.locator("#seek").evaluate("(e) => { e.value = 0.5; e.dispatchEvent(new Event('input')); }")
             page.wait_for_function("Math.abs(Number(document.querySelector('#seek').value)-0.5)<0.02")
