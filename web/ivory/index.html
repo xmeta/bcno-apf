@@ -438,7 +438,8 @@ function buildStationPlan(){
   return gapPose(active,errors);
  }
 function spreadEnabled(){
-  return !location.search.match(/(?:[?&])(?:spread=off|station=1|trajectory=experimental|hold=|wristSearch=|jointRefine=|neutralWrist=|ergonomic=|contactPriority=|finalContact=|contactPolish=|releasePlan=)/);
+  // Discrete contact poses are experimental until continuous motion is validated.
+  return new URLSearchParams(location.search).get("spread")==="on" && !location.search.match(/(?:[?&])(?:spread=off|station=1|trajectory=experimental|hold=|wristSearch=|jointRefine=|neutralWrist=|ergonomic=|contactPriority=|finalContact=|contactPolish=|releasePlan=)/);
  }
  function captureSpreadPose(time,hi){
   if(!spreadEnabled()||spreadNotes!==notes)return null;

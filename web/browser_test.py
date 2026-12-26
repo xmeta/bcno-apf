@@ -84,6 +84,11 @@ def main():
                     return {rows,reverse};
                 }""", {"pitches":pitches,"fingers":fingers,"hand":hand})
 
+            # Default playback must not activate the discrete experimental station.
+            default_rows = sample_spread([64,55], [1,5])["rows"]
+            assert abs(default_rows[-1]["wrist"][0] - default_rows[0]["wrist"][0]) > .005
+            page.evaluate("history.replaceState(null, '', '?spread=on')")
+
             for pitches, fingers, hand in [
                     ([64,55,64,55], [1,5,1,5], "left"),
                     ([65,55], [1,5], "left"),
@@ -128,6 +133,8 @@ def main():
             }""")
             for i in (0, 2, 4):
                 assert sum((a-b)**2 for a,b in zip(gaps[i],gaps[i+1])) < 1e-10, gaps
+
+            page.evaluate("history.replaceState(null, '', location.pathname)")
 
             # Real MXL upload with fixed fingers and two separate parts.
             xml = b"""<score-partwise version="4.0"><part-list><score-part id="R"><part-name>Right</part-name></score-part><score-part id="L"><part-name>Left</part-name></score-part></part-list><part id="R"><measure number="1"><attributes><divisions>4</divisions></attributes><direction><sound tempo="120"/></direction><note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><notations><technical><fingering>3</fingering></technical></notations></note></measure></part><part id="L"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration><notations><technical><fingering>2</fingering></technical></notations></note></measure></part></score-partwise>"""
