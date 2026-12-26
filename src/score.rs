@@ -6512,7 +6512,11 @@ pub(crate) fn browser_generate(
         return Err("Browser input exceeds 4 MiB".into());
     }
     let playback = mode & 256 != 0;
-    let mode = mode & !256;
+    let midi_options = mode & (512 | 1024 | 2048);
+    let mode = mode & !(256 | 512 | 1024 | 2048);
+    if format != 2 && midi_options != 0 {
+        return Err("MIDI options require MIDI input".into());
+    }
     let model = Model {
         browser_playback: playback,
         history: Some(history),
@@ -6524,7 +6528,7 @@ pub(crate) fn browser_generate(
         if mode != 1 {
             return Err("MIDI requires automatic hands".into());
         }
-        return midi::browser_joint(input, browser_midi_model(model));
+        return midi::browser_joint(input, browser_midi_model(model), midi_options);
     }
     let xml = match format {
         0 => std::str::from_utf8(input)

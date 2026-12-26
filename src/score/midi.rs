@@ -1300,8 +1300,9 @@ mod repair_tests {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(super) fn browser_joint(bytes: &[u8], model: Model) -> Result<String> {
-    let (events, clock, repairs) = parse(bytes, false)?;
+pub(super) fn browser_joint(bytes: &[u8], mut model: Model, options: u32) -> Result<String> {
+    model.repair_midi = options & 1024 != 0;
+    let (events, clock, repairs) = parse(bytes, model.repair_midi)?;
     if events.len() > 4096 {
         return Err("Browser limit: 4096 attacks".into());
     }
@@ -1309,9 +1310,9 @@ pub(super) fn browser_joint(bytes: &[u8], model: Model) -> Result<String> {
         (events, clock, repairs),
         model,
         16,
-        false,
+        options & 512 != 0,
         DEFAULT_CROSS_WEIGHT,
-        false,
+        options & 2048 != 0,
     )
 }
 

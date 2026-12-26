@@ -74,6 +74,20 @@ assert.equal(r.ok,1);
 assert.equal(JSON.parse(r.result).notes.length,2);
 assert.equal((await run(input,0,0,Buffer.from('invalid'))).ok,0);
 assert.equal((await run(Buffer.from('invalid xml'),0,0)).ok,0);
+// Format 1: two tracks strike the same key at different ticks.
+const track = hex => {const bytes=Buffer.from(hex,'hex');const header=Buffer.alloc(8);header.write('MTrk');header.writeUInt32BE(bytes.length,4);return Buffer.concat([header,bytes]);};
+const overlap=Buffer.concat([Buffer.from('4d546864000000060001000201e0','hex'),track('00903d408360803d0000ff2f00'),track('8170903d408360803d0000ff2f00')]);
+assert.equal((await run(overlap,2,1)).ok,0);
+for(const flags of [512,512+1024+2048]){
+ const repaired=await run(overlap,2,1+flags);
+ assert.equal(repaired.ok,1,repaired.result);
+ const notes=JSON.parse(repaired.result).notes;
+ assert.equal(notes.length,2);
+ assert.deepEqual(notes.map(n=>n.pitch),[61,61]);
+ assert.equal(notes[0].physical_end_tick,notes[1].onset_tick);
+ assert.equal(notes[0].end_tick,480);
+}
+assert.equal((await run(input,0,512)).ok,0);
 console.log('WASM smoke tests passed');
 
 if(process.argv[3]){
