@@ -1325,7 +1325,9 @@ pub(super) fn browser_joint(bytes: &[u8], mut model: Model, options: u32) -> Res
     if events.len() > 4096 {
         return Err("Browser limit: 4096 attacks".into());
     }
-    // Scale the browser budget with input size, bounded by the CLI fixed-width ceiling.
+    // Scale only non-diverse adaptive attempts, at most 20M each.
+    // Four ordinary attempts, one diverse attempt and two releasing attempts
+    // give a conservative aggregate ceiling of 140M transitions.
     model.browser_adaptive_budget = Some(browser_joint_budget(events.len()));
     joint_events(
         (events, clock, repairs),
