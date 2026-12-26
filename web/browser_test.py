@@ -65,12 +65,14 @@ def main():
                         ivory.time=time;
                         const active=ivory.notes.filter(n=>n.t<=time&&n.e>time);
                         const errors=ivory.pose(active),h=ivory.hands[hi],n=active[0];
-                        // Independent white-key contact check after restoring cached bones.
+                        // Independent key contact check after restoring cached bones.
                         const tip=h.tips[n.f-1].getWorldPosition(h.group.position.clone());
                         let white=0;
                         for(let p=21;p<n.p;p++)if(![1,3,6,8,10].includes(p%12))white++;
-                        const x=(white-26)*.0235;
-                        const error=1000*Math.hypot(tip.x-x,tip.y-.009,tip.z-.05);
+                        const black=[1,3,6,8,10].includes(n.p%12);
+                        const x=(white-(black?.5:0)-26)*.0235;
+                        const error=1000*Math.hypot(tip.x-x,tip.y-(black?.026:.009),
+                            tip.z-(black?-.01:.05));
                         const other=n.f===1?5:1;
                         const hover=h.tips[other-1].getWorldPosition(h.group.position.clone());
                         return {wrist:h.group.position.toArray(),error,errors,hoverY:hover.y,
@@ -101,6 +103,15 @@ def main():
             same = sample_spread([64,55], [1,1])["rows"]
             assert abs(same[-1]["wrist"][0] - same[0]["wrist"][0]) > .05
             assert all(r["error"] <= 4 and not r["missed"] for r in same), same
+            # At the exact 94 mm white-key boundary, rounding must not disable the station.
+            boundary = sample_spread([62,55], [1,5])["rows"]
+            assert all(r["wrist"] == boundary[0]["wrist"] and r["error"] <= 3.01
+                       for r in boundary), boundary
+            # Black-key depth is not yet calibrated for shared stations.
+            black = sample_spread([66,56], [1,5])["rows"]
+            assert abs(black[-1]["wrist"][0] - black[0]["wrist"][0]) > .025
+            assert all(r["error"] <= 4 and not r["missed"] for r in black), black
+
             # The rest interpolator must use the station as its endpoint; otherwise
             # the first attack and last release introduce new wrist teleports.
             gaps = page.evaluate("""() => {

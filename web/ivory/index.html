@@ -360,9 +360,11 @@ function buildStationPlan(){
    let occupied=-Infinity;
    for(let i=0;i+1<ns.length;i++){
     const a=ns[i],b=ns[i+1],before=occupied;occupied=Math.max(occupied,a.e);
-    if(before>a.t+1e-7||Math.abs(a.e-b.t)>1e-7||a.e-a.t>.65||b.e-b.t>.65||
+    // Black-key depth needs its own reach calibration; use the established solver for it.
+    const ka=keys.get(a.p),kb=keys.get(b.p),dx=Math.abs(ka.x-kb.x);
+    if(before>a.t+1e-7||Math.abs(a.e-b.t)>1e-7||a.e-a.t>.65||b.e-b.t>.65||ka.b||kb.b||
        !((a.f===1&&b.f===5)||(a.f===5&&b.f===1))||
-       (Math.abs(keys.get(a.p).x-keys.get(b.p).x)>.145||Math.abs(keys.get(a.p).x-keys.get(b.p).x)<.094)||
+       (dx>.145+1e-7||dx<.094-1e-7)||
        (hi===0?(a.f===1?a.p<=b.p:b.p<=a.p):(a.f===1?a.p>=b.p:b.p>=a.p)))continue;
     if(ns[i+2]&&ns[i+2].t<b.e-1e-7)continue;
     const run={start:a.t,end:b.e,notes:[a,b],station:undefined};
@@ -387,7 +389,9 @@ function buildStationPlan(){
    // Search nearby physical wrist positions, prioritising a relaxed forward/raised placement.
    // A guaranteed fixed station is preferable to individually optimal but moving wrists.
    const sign=hi===0?-1:1;
-   for(const z of [.135,.13,.145,.15])for(const y of [.075,.065,.08])for(const dx of [20,10,0,15,-5]){
+   // Bound foreground search work: at most six nearby stations, not a Cartesian grid.
+   for(const [dx,y,z] of [[20,.075,.135],[10,.075,.135],[10,.075,.13],
+                          [15,.075,.135],[0,.075,.135],[20,.075,.145]]){
     w[hi]=V(center.x+sign*dx/1000,y,z);
     const poses=new Map();
     for(const n of contacts){
