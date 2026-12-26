@@ -99,12 +99,14 @@ def main():
             page.mouse.move(10, 10)
             page.wait_for_function("!document.body.classList.contains('cinema')")
             play.click()
+            page.wait_for_function("document.querySelector('#play').textContent.includes('\\u518d\\u751f')", timeout=15000)
             assert "\u518d\u751f" in play.inner_text()
             page.mouse.move(10, 10)
             page.wait_for_function("!document.body.classList.contains('cinema')")
             play.click()
             page.wait_for_function("document.querySelector('#play').textContent.includes('\\u505c\\u6b62')")
             page.evaluate("document.querySelector('#seek').dispatchEvent(new Event('input'))")
+            page.wait_for_function("document.querySelector('#play').textContent.includes('\\u518d\\u751f')", timeout=15000)
             assert "\u518d\u751f" in play.inner_text()
             # Cross-track MIDI overlap must load with the default repair settings.
             def track(hex_data):
