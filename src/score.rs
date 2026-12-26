@@ -3712,6 +3712,7 @@ fn fake_search(path: &[(usize, usize)]) -> JointSearch {
         width: 16,
         attempts: vec![16],
         diverse_beam: None,
+        compared: None,
         releases: vec![],
         blocked: None,
     }
@@ -4328,6 +4329,9 @@ struct JointSearch {
     width: usize,
     attempts: Vec<usize>,
     diverse_beam: Option<usize>,
+    // --adaptive-beam: the wider beam searched again after a solve, and whether
+    // it was cheaper (and used), not cheaper, or stopped (#313).
+    compared: Option<(usize, &'static str)>,
     releases: Vec<String>,
     // Held notes let go where they blocked an attack, when every search had
     // stopped and the search that may let them go solved it.
@@ -4365,7 +4369,13 @@ fn search_joint(
     let mut attempts = vec![];
     let mut diverse_beam = None;
     let mut result = None;
+    // --adaptive-beam: a beam that hit a resource limit; the wider ones would
+    // too, so the search goes straight to the retry that keeps holdings (#313).
+    let mut limited: Option<(usize, bem::joint::Failure)> = None;
     for (step, (w, diverse)) in widths.into_iter().enumerate() {
+        if limited.is_some() && !diverse {
+            continue;
+        }
         if diverse {
             diverse_beam = Some(w);
         } else {
@@ -4420,10 +4430,21 @@ fn search_joint(
             {
                 continue
             }
+            Err(
+                e @ (bem::joint::Failure::TransitionLimit { .. }
+                | bem::joint::Failure::StateLimit { .. }
+                | bem::joint::Failure::TraceLimit { .. }),
+            ) if adaptive && !diverse && step < last => {
+                limited = Some((w, e));
+                continue;
+            }
             Err(e) => {
-                let diverse = diverse_beam.map_or(String::new(), |w| {
+                let mut diverse = diverse_beam.map_or(String::new(), |w| {
                     format!(", then {w} keeping each way to hold the keys")
                 });
+                if let Some((w, limit)) = &limited {
+                    diverse = format!(" ({w} stopped at {limit:?}){diverse}");
+                }
                 if !(matches!(e, bem::joint::Failure::BeamExhausted { .. })
                     && model.release_blocked)
                 {
@@ -4454,6 +4475,7 @@ fn search_joint(
                             width: w,
                             attempts,
                             diverse_beam: None,
+                            compared: None,
                             releases,
                             blocked: Some(Blocked {
                                 releases: blocked,
@@ -4475,16 +4497,50 @@ fn search_joint(
             }
         }
     }
-    let (paths, width) = result.ok_or("joint search exhausted")?;
+    let (mut paths, mut width) = result.ok_or("joint search exhausted")?;
+    // --adaptive-beam stops at the first beam that solves, which can keep a
+    // costlier path than a wider beam finds (#313): search once more at the
+    // widest beam and keep the cheaper of the two.
+    let mut compared = None;
+    if adaptive && diverse_beam.is_none() && width < ADAPTIVE_COMPARE_BEAM {
+        let limits = bem::joint::JointLimits {
+            width: ADAPTIVE_COMPARE_BEAM,
+            budget: model.joint_budget.unwrap_or(20_000_000),
+            candidates: model.hand_candidates.unwrap_or(1),
+            diverse: false,
+        };
+        let outcome = match bem::joint::joint_candidates_with_hands(
+            physical,
+            fixed,
+            hand_pins,
+            clock,
+            model.weights.unwrap_or(bem::DEFAULT),
+            cross_weight,
+            limits,
+        ) {
+            Ok(wider) if wider[0].0 < paths[0].0 => {
+                paths = wider;
+                width = ADAPTIVE_COMPARE_BEAM;
+                "cheaper"
+            }
+            Ok(_) => "not_cheaper",
+            Err(_) => "stopped",
+        };
+        compared = Some((ADAPTIVE_COMPARE_BEAM, outcome));
+    }
     Ok(JointSearch {
         paths,
         width,
         attempts,
         diverse_beam,
+        compared,
         releases,
         blocked: None,
     })
 }
+
+// The beam that --adaptive-beam searches again with after a narrower one solved.
+const ADAPTIVE_COMPARE_BEAM: usize = 128;
 
 // Widths of the search that lets go of held notes: 16 and then 64 for the
 // adaptive search, a fixed width only itself.
@@ -4791,6 +4847,7 @@ fn solve_joint(
         width,
         attempts,
         diverse_beam,
+        compared,
         releases,
         blocked,
     } = search;
@@ -4916,6 +4973,11 @@ fn solve_joint(
         bem::joint::finger_overlaps(&physical, &path).ok_or("invalid joint diagnostic")?;
     if let Some(w) = diverse_beam {
         fields.push_str(&format!(r#""diverse_beam":{w},"#));
+    }
+    if let Some((w, outcome)) = compared {
+        fields.push_str(&format!(
+            r#""compared_beam":{w},"compared_beam_result":"{outcome}","#
+        ));
     }
     fields.push_str(&span_model_field());
     fields.push_str(&format!(
@@ -6263,12 +6325,65 @@ fn a_resource_limit_stops_the_search_without_a_retry() {
         retry.contains("TransitionLimit { tick: 20 }; attempted beams [16], then 16 keeping each way to hold the keys"),
         "{retry}"
     );
-    // --adaptive-beam stops at the beam that ran out of transitions.
+    // --adaptive-beam widens no further than the beam that ran out of
+    // transitions and goes on to the retry that keeps holdings (#313).
     let adaptive = run(80_000, true);
     assert!(
-        adaptive.contains("TransitionLimit { tick: 12 }; attempted beams [16, 32]")
-            && !adaptive.contains("keeping"),
+        adaptive.contains("TransitionLimit { tick: 20 }; attempted beams [16, 32] (32 stopped at TransitionLimit { tick: 12 }), then 16 keeping each way to hold the keys"),
         "{adaptive}"
+    );
+}
+
+#[test]
+fn adaptive_beam_retries_keeping_holdings_after_a_resource_limit() {
+    let run = |budget| {
+        let model = Model {
+            joint_budget: Some(budget),
+            ..Default::default()
+        };
+        joint_output(&tie_into_chord(), model, 16, false, false, 20, true)
+    };
+    // Beam 32 runs out of transitions; the wider beams are skipped and the
+    // retry at 16 that keeps each way to hold the keys solves it.
+    let json = run(50_000).unwrap();
+    assert!(
+        json.contains(r#""diverse_beam":16,"#)
+            && json.contains(r#""beam":16,"attempted_beams":[16, 32],"#)
+            && !json.contains("compared_beam"),
+        "{json}"
+    );
+}
+
+#[test]
+fn adaptive_beam_keeps_the_cheaper_of_its_first_solve_and_beam_128() {
+    let run = |budget: Option<usize>| {
+        let model = Model {
+            joint_budget: budget,
+            ..Default::default()
+        };
+        joint_output(&held_chord_under_run(), model, 16, false, false, 20, true).unwrap()
+    };
+    // Beam 32 solves it and beam 128 finds a cheaper path, which is used.
+    let wider = run(None);
+    assert!(
+        wider.contains(r#""compared_beam":128,"compared_beam_result":"cheaper","#)
+            && wider.contains(r#""beam":128,"attempted_beams":[16, 32],"#),
+        "{wider}"
+    );
+    // When beam 128 stops, the first solve stands.
+    let stopped = run(Some(10_000));
+    assert!(
+        stopped.contains(r#""compared_beam":128,"compared_beam_result":"stopped","#)
+            && stopped.contains(r#""beam":32,"attempted_beams":[16, 32],"#),
+        "{stopped}"
+    );
+    // A score that beam 16 already solves at its best keeps that path.
+    let xml = one_measure(&(pinned_note("C", 4, false, None) + &pinned_note("E", 4, false, None)));
+    let same = joint_output(&xml, Model::default(), 16, false, false, 20, true).unwrap();
+    assert!(
+        same.contains(r#""compared_beam":128,"compared_beam_result":"not_cheaper","#)
+            && same.contains(r#""beam":16,"#),
+        "{same}"
     );
 }
 
