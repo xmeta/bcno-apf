@@ -85,6 +85,17 @@ def main():
             assert len(notes) == 2 and all(n["p"] == 61 for n in notes)
             assert abs(notes[0]["e"] - notes[1]["t"]) < 1e-9
             assert not page.locator("#play").is_disabled()
+            page.route("**/ivory/bcno-apf.wasm?*", corrupt_wasm)
+            page.locator("#file").set_input_files([])
+            page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})
+            page.wait_for_function("document.querySelector('#status').textContent.includes('Runtime version mismatch')", timeout=120000)
+            assert page.locator("#play").is_disabled()
+            assert page.locator("#saveResult").is_disabled()
+            page.unroute("**/ivory/bcno-apf.wasm?*", corrupt_wasm)
+            page.locator("#file").set_input_files([])
+            page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})
+            page.wait_for_function("!document.querySelector('#saveResult').disabled", timeout=120000)
+            assert page.evaluate("ivory.notes") == notes
             page.locator("#midiReattack").evaluate("(e) => e.checked = false")
             page.locator("#file").set_input_files([])
             page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})

@@ -69,6 +69,13 @@ def stage(archive, wasm, output):
         else:
             source = source.replace("new Worker('./worker.js')", f"new Worker('./worker.js?v={version}')")
         page.write_text(source, encoding="utf-8")
+    ivory = output / "ivory"
+    manifest = ivory / "SHA256SUMS.txt"
+    manifest.write_text("".join(
+        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(ivory).as_posix()}\n"
+        for p in sorted(ivory.rglob("*")) if p.is_file() and p != manifest
+    ), encoding="utf-8")
+    verify_assets(ivory)
     (output / ".nojekyll").touch()
 
 if __name__ == "__main__":
