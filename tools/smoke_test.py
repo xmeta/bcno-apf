@@ -8,7 +8,18 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 PYTHON = sys.executable
-BINARY = os.path.join(ROOT, "target", "release", "bcno-apf.exe")
+def find_binary():
+    import shutil
+    p = shutil.which("bcno-apf")
+    if p:
+        return p
+    for cand in (os.path.join(ROOT, "target", "release", "bcno-apf.exe"),
+                 os.path.join(ROOT, "target", "release", "bcno-apf")):
+        if os.path.exists(cand):
+            return cand
+    return None
+
+BINARY = find_binary()
 SAMPLE_MIDI = r"O:/SKY-Piano/data/P07/graded/bach_minuet_g/r1/midi.mid"
 
 def run(cmd):
@@ -21,6 +32,9 @@ def run(cmd):
 def main():
     if not os.path.exists(SAMPLE_MIDI):
         print("Sample MIDI not found, skipping.")
+        return 0
+    if not BINARY:
+        print("bcno-apf binary not found, skipping.")
         return 0
     tmp = tempfile.mkdtemp()
     fing = os.path.join(tmp, "fingering.csv")

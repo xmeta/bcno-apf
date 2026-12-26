@@ -47,6 +47,10 @@ jobs:
           PY
           cargo run --locked --release -- "$RUNNER_TEMP/fingered.musicxml" "$RUNNER_TEMP/again.musicxml"
           cmp "$RUNNER_TEMP/fingered.musicxml" "$RUNNER_TEMP/again.musicxml"
+      - name: Python helper smoke test
+        run: |
+          cargo build --locked --release
+          python3 -B tools/smoke_test.py
 
   msrv:
     runs-on: ubuntu-latest
