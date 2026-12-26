@@ -40,6 +40,9 @@ def main():
             # Exercise the actual playback clock, then seek while paused.
             page.locator("#play").click()
             page.wait_for_function("Number(document.querySelector('#seek').value) > 0.1", timeout=15000)
+            # Wake the auto-hidden cinema controls with real pointer movement.
+            page.mouse.move(0, 0)
+            page.wait_for_function("!document.body.classList.contains('cinema')")
             page.locator("#play").click()
             page.locator("#seek").evaluate("(e) => { e.value = 0.5; e.dispatchEvent(new Event('input')); }")
             page.wait_for_function("Math.abs(Number(document.querySelector('#seek').value)-0.5)<0.02")
@@ -52,6 +55,92 @@ def main():
                 {"p":60,"h":0,"f":2,"t":0,"e":1.5},
                 {"p":64,"h":1,"f":3,"t":0.5,"e":1.5},
             ]
+
+            # Short thumb/little-finger passages must share a wrist station, while
+            # each assigned finger still reaches its own key. Use synthetic fixtures.
+            def sample_spread(pitches, fingers, hand="left"):
+                return page.evaluate("""({pitches,fingers,hand}) => {
+                    const hi=hand==="left"?0:1;
+                    ivory.loadJoint({schema:"joint-attack-v1",status:"feasible",
+                        divisions:4,default_bpm:120,notes:pitches.map((pitch,i)=>({
+                        pitch,hand,finger:fingers[i],onset_tick:i*2,physical_end_tick:(i+1)*2}))});
+                    const sample=time=>{
+                        ivory.time=time;
+                        const active=ivory.notes.filter(n=>n.t<=time&&n.e>time);
+                        const errors=ivory.pose(active),h=ivory.hands[hi],n=active[0];
+                        // Independent key contact check after restoring cached bones.
+                        const tip=h.tips[n.f-1].getWorldPosition(h.group.position.clone());
+                        let white=0;
+                        for(let p=21;p<n.p;p++)if(![1,3,6,8,10].includes(p%12))white++;
+                        const black=[1,3,6,8,10].includes(n.p%12);
+                        const x=(white-(black?.5:0)-26)*.02358;
+                        const angle=Math.asin(.010/.180),pivot=.015+.075-.180;
+                        const y=black?.026:.009*Math.cos(angle)-(.05-pivot)*Math.sin(angle)+.003;
+                        const z=black?-.01:pivot+.009*Math.sin(angle)+(.05-pivot)*Math.cos(angle);
+                        const error=1000*Math.hypot(tip.x-x,tip.y-y,tip.z-z);
+                        const other=n.f===1?5:1;
+                        const hover=h.tips[other-1].getWorldPosition(h.group.position.clone());
+                        return {wrist:h.group.position.toArray(),error,errors,hoverY:hover.y,
+                            span:Math.abs(tip.x-hover.x),
+                            collisions:ivory.motionStats.collisionPairs,missed:ivory.motionStats.missed};
+                    };
+                    const times=Array.from({length:pitches.length*4},(_,i)=>i/16);
+                    const rows=times.map(sample),reverse=[...times].reverse().map(sample).reverse();
+                    return {rows,reverse};
+                }""", {"pitches":pitches,"fingers":fingers,"hand":hand})
+
+            # Default playback must not activate the discrete experimental station.
+            default_rows = sample_spread([64,55], [1,5])["rows"]
+            assert abs(default_rows[-1]["wrist"][0] - default_rows[0]["wrist"][0]) > .005
+            page.evaluate("history.replaceState(null, '', '?spread=on')")
+
+            for pitches, fingers, hand in [
+                    ([64,55,64,55], [1,5,1,5], "left"),
+                    ([65,55], [1,5], "left"),
+                    ([60,69], [1,5], "right")]:
+                result = sample_spread(pitches, fingers, hand)
+                rows = result["rows"]
+                assert result["reverse"] == rows, "Non-deterministic seek"
+                assert all(r["wrist"] == rows[0]["wrist"] for r in rows), rows
+                assert all(r["error"] <= 3.01 and max(r["errors"]) <= 3.01
+                           and r["hoverY"] >= .015 and r["span"] >= .105
+                           and not r["collisions"] and not r["missed"] for r in rows), rows
+
+            # A large reversed leap must not be forced into a stationary wrist.
+            leap = sample_spread([60,76], [1,5])["rows"]
+            assert abs(leap[-1]["wrist"][0] - leap[0]["wrist"][0]) > .1
+            assert all(r["error"] <= 4 and not r["missed"] for r in leap), leap
+            same = sample_spread([64,55], [1,1])["rows"]
+            assert abs(same[-1]["wrist"][0] - same[0]["wrist"][0]) > .05
+            assert all(r["error"] <= 4 and not r["missed"] for r in same), same
+            # At the four-white-key-pitch boundary (94.32 mm), rounding must not disable the station.
+            boundary = sample_spread([62,55], [1,5])["rows"]
+            assert all(r["wrist"] == boundary[0]["wrist"] and r["error"] <= 3.01
+                       for r in boundary), boundary
+            # Black-key depth is not yet calibrated for shared stations.
+            black = sample_spread([66,56], [1,5])["rows"]
+            assert abs(black[-1]["wrist"][0] - black[0]["wrist"][0]) > .025
+            assert all(r["error"] <= 4 and not r["missed"] for r in black), black
+
+            # The rest interpolator must use the station as its endpoint; otherwise
+            # the first attack and last release introduce new wrist teleports.
+            gaps = page.evaluate("""() => {
+                ivory.loadJoint({schema:"joint-attack-v1",status:"feasible",
+                    divisions:4,default_bpm:120,notes:[
+                    {pitch:60,hand:"left",finger:3,onset_tick:0,physical_end_tick:2},
+                    {pitch:64,hand:"left",finger:1,onset_tick:4,physical_end_tick:6},
+                    {pitch:55,hand:"left",finger:5,onset_tick:6,physical_end_tick:8},
+                    {pitch:67,hand:"left",finger:2,onset_tick:10,physical_end_tick:12}]});
+                return [.499999,.5,.749999,.75,.999999,1].map(t=>{
+                    ivory.time=t;ivory.pose(ivory.notes.filter(n=>n.t<=t&&n.e>t));
+                    return ivory.hands[0].group.position.toArray();
+                });
+            }""")
+            for i in (0, 2, 4):
+                assert sum((a-b)**2 for a,b in zip(gaps[i],gaps[i+1])) < 1e-10, gaps
+
+            page.evaluate("history.replaceState(null, '', location.pathname)")
+
             # Real MXL upload with fixed fingers and two separate parts.
             xml = b"""<score-partwise version="4.0"><part-list><score-part id="R"><part-name>Right</part-name></score-part><score-part id="L"><part-name>Left</part-name></score-part></part-list><part id="R"><measure number="1"><attributes><divisions>4</divisions></attributes><direction><sound tempo="120"/></direction><note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><notations><technical><fingering>3</fingering></technical></notations></note></measure></part><part id="L"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration><notations><technical><fingering>2</fingering></technical></notations></note></measure></part></score-partwise>"""
             buf = io.BytesIO()
@@ -79,3 +168,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
