@@ -61,6 +61,24 @@ def main():
             page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
             assert not page.locator("#save").is_disabled()
             page.goto(f"http://127.0.0.1:{server.server_port}/ivory/")
+            # Inspect actual Web Audio oscillator parameters and scheduled stops.
+            audio = page.evaluate("""async () => {
+                const {PianoSynthesis}=await import('./ivory-audio.js');
+                return [0.5,1,2].map(rate=>{
+                    const ac=new OfflineAudioContext(2,48000,48000), oscillators=[], stops=[];
+                    const create=ac.createOscillator.bind(ac);
+                    ac.createOscillator=()=>{
+                        const o=create(), stop=o.stop.bind(o);
+                        o.stop=t=>{stops.push(t);stop(t)};
+                        oscillators.push(o);return o;
+                    };
+                    new PianoSynthesis(ac).play({p:69,t:0,e:1,h:1},rate);
+                    return {frequencies:oscillators.map(o=>o.frequency.value),stops};
+                });
+            }""")
+            assert audio[0]["frequencies"] == audio[1]["frequencies"] == audio[2]["frequencies"], audio
+            assert abs(audio[1]["frequencies"][0] - 440) < .02, audio
+            assert audio[0]["stops"][0] > audio[1]["stops"][0] > audio[2]["stops"][0], audio
             page.wait_for_function("!!window.ivory", timeout=120000)
             for mode in ("0", "1"):
                 page.locator("#handMode").select_option(mode)
@@ -72,6 +90,22 @@ def main():
                 with page.expect_download() as download:
                     page.locator("#saveResult").click()
                 assert "<fingering" in Path(download.value.path()).read_text(encoding="utf-8")
+            play = page.locator("#play")
+            assert "\u518d\u751f" in play.inner_text()
+            page.mouse.move(10, 10)
+            page.wait_for_function("!document.body.classList.contains('cinema')")
+            play.click()
+            page.wait_for_function("document.querySelector('#play').textContent.includes('\\u505c\\u6b62')")
+            page.mouse.move(10, 10)
+            page.wait_for_function("!document.body.classList.contains('cinema')")
+            play.click()
+            assert "\u518d\u751f" in play.inner_text()
+            page.mouse.move(10, 10)
+            page.wait_for_function("!document.body.classList.contains('cinema')")
+            play.click()
+            page.wait_for_function("document.querySelector('#play').textContent.includes('\\u505c\\u6b62')")
+            page.evaluate("document.querySelector('#seek').dispatchEvent(new Event('input'))")
+            assert "\u518d\u751f" in play.inner_text()
             # Cross-track MIDI overlap must load with the default repair settings.
             def track(hex_data):
                 data = bytes.fromhex(hex_data)
