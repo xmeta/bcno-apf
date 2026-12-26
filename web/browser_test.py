@@ -1,0 +1,272 @@
+"""Exercise the staged IVORY application in Chromium."""
+import sys
+import io
+import zipfile
+from pathlib import Path
+from functools import partial
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from threading import Thread
+from playwright.sync_api import sync_playwright
+
+def main():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=sys.argv[1]))
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, args=["--enable-unsafe-swiftshader"])
+            page = browser.new_page()
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.on("response", lambda r: errors.append(f"{r.status} {r.url}") if r.status >= 400 else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            assert page.locator("h1").inner_text() == "ピアノ自動運指生成"
+            assert page.locator("#run").inner_text() == "運指を生成"
+            page.locator("#run").click()
+            assert page.locator("#status").inner_text() == "4 MiB以下の空でないファイルを選択してください"
+            assert page.locator('label[for="file"]').inner_text() == "楽譜ファイル（最大4 MiB）"
+            assert "??" not in page.locator("body").inner_text()
+            def track(hex_data):
+                data = bytes.fromhex(hex_data)
+                return b"MTrk" + len(data).to_bytes(4, "big") + data
+            overlap = (bytes.fromhex("4d546864000000060001000201e0")
+                       + track("00903d408360803d0000ff2f00")
+                       + track("8170903d408360803d0000ff2f00"))
+            page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})
+            page.locator("#run").click()
+            page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+            assert not page.locator("#save").is_disabled()
+            with page.expect_download() as download:
+                page.locator("#save").click()
+            import json
+            result = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
+            assert len(result["notes"]) == 2
+            assert result["notes"][0]["physical_end_tick"] == result["notes"][1]["onset_tick"]
+            page.locator("#midi-options summary").click()
+            # A stale/corrupted WASM must fail before inference, then recover.
+            def corrupt_wasm(route):
+                route.fulfill(status=200, content_type="application/wasm", body=b"stale")
+            page.route("**/bcno-apf.wasm?*", corrupt_wasm)
+            page.locator("#run").click()
+            page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+            assert "Runtime version mismatch" in page.locator("#status").inner_text()
+            assert page.locator("#save").is_disabled()
+            page.unroute("**/bcno-apf.wasm?*", corrupt_wasm)
+            page.locator("#reattack").uncheck()
+            page.locator("#run").click()
+            page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+            assert page.locator("#save").is_disabled()
+            assert not page.locator("#file").is_disabled()
+            page.locator("#reattack").check()
+            page.locator("#run").click()
+            page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+            assert not page.locator("#save").is_disabled()
+            page.goto(f"http://127.0.0.1:{server.server_port}/ivory/")
+            # Inspect actual Web Audio oscillator parameters and scheduled stops.
+            audio = page.evaluate("""async () => {
+                const {PianoSynthesis}=await import('./ivory-audio.js');
+                return [0.5,1,2].map(rate=>{
+                    const ac=new OfflineAudioContext(2,48000,48000), oscillators=[], stops=[];
+                    const create=ac.createOscillator.bind(ac);
+                    ac.createOscillator=()=>{
+                        const o=create(), stop=o.stop.bind(o);
+                        o.stop=t=>{stops.push(t);stop(t)};
+                        oscillators.push(o);return o;
+                    };
+                    new PianoSynthesis(ac).play({p:69,t:0,e:1,h:1},rate);
+                    return {frequencies:oscillators.map(o=>o.frequency.value),stops};
+                });
+            }""")
+            assert audio[0]["frequencies"] == audio[1]["frequencies"] == audio[2]["frequencies"], audio
+            assert abs(audio[1]["frequencies"][0] - 440) < .02, audio
+            assert audio[0]["stops"][0] > audio[1]["stops"][0] > audio[2]["stops"][0], audio
+            page.wait_for_function("!!window.ivory", timeout=120000)
+            for mode in ("0", "1"):
+                page.locator("#handMode").select_option(mode)
+                page.locator("#demo").click()
+                page.wait_for_function("!document.querySelector('#saveResult').disabled", timeout=120000)
+                notes = page.evaluate("ivory.notes")
+                assert len(notes) == 144
+                assert all(1 <= n["f"] <= 5 and n["e"] > n["t"] for n in notes)
+                with page.expect_download() as download:
+                    page.locator("#saveResult").click()
+                assert "<fingering" in Path(download.value.path()).read_text(encoding="utf-8")
+            play = page.locator("#play")
+            assert "\u518d\u751f" in play.inner_text()
+            page.mouse.move(10, 10)
+            page.wait_for_function("!document.body.classList.contains('cinema')")
+            play.click()
+            page.wait_for_function("document.querySelector('#play').textContent.includes('\\u505c\\u6b62')")
+            page.mouse.move(10, 10)
+            page.wait_for_function("!document.body.classList.contains('cinema')")
+            play.click()
+            assert "\u518d\u751f" in play.inner_text()
+            page.mouse.move(10, 10)
+            page.wait_for_function("!document.body.classList.contains('cinema')")
+            play.click()
+            page.wait_for_function("document.querySelector('#play').textContent.includes('\\u505c\\u6b62')")
+            page.evaluate("document.querySelector('#seek').dispatchEvent(new Event('input'))")
+            assert "\u518d\u751f" in play.inner_text()
+            # Cross-track MIDI overlap must load with the default repair settings.
+            def track(hex_data):
+                data = bytes.fromhex(hex_data)
+                return b"MTrk" + len(data).to_bytes(4, "big") + data
+            overlap = (bytes.fromhex("4d546864000000060001000201e0")
+                       + track("00903d408360803d0000ff2f00")
+                       + track("8170903d408360803d0000ff2f00"))
+            page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})
+            page.wait_for_function("!document.querySelector('#saveResult').disabled", timeout=120000)
+            notes = page.evaluate("ivory.notes")
+            assert len(notes) == 2 and all(n["p"] == 61 for n in notes)
+            assert abs(notes[0]["e"] - notes[1]["t"]) < 1e-9
+            assert not page.locator("#play").is_disabled()
+            page.route("**/ivory/bcno-apf.wasm?*", corrupt_wasm)
+            page.locator("#file").set_input_files([])
+            page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})
+            page.wait_for_function("document.querySelector('#status').textContent.includes('Runtime version mismatch')", timeout=120000)
+            assert page.locator("#play").is_disabled()
+            assert page.locator("#saveResult").is_disabled()
+            page.unroute("**/ivory/bcno-apf.wasm?*", corrupt_wasm)
+            page.locator("#file").set_input_files([])
+            page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})
+            page.wait_for_function("!document.querySelector('#saveResult').disabled", timeout=120000)
+            assert page.evaluate("ivory.notes") == notes
+            page.locator("#midiReattack").evaluate("(e) => e.checked = false")
+            page.locator("#file").set_input_files([])
+            page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})
+            page.wait_for_function("document.querySelector('#cancelInference').disabled", timeout=120000)
+            assert page.locator("#play").is_disabled()
+            page.locator("#midiReattack").evaluate("(e) => e.checked = true")
+            page.locator("#demo").click()
+            page.wait_for_function("!document.querySelector('#saveResult').disabled", timeout=120000)
+            # Exercise the actual playback clock, then seek while paused.
+            page.locator("#play").click()
+            page.wait_for_function("Number(document.querySelector('#seek').value) > 0.1", timeout=15000)
+            # Wake the auto-hidden cinema controls with real pointer movement.
+            page.mouse.move(0, 0)
+            page.wait_for_function("!document.body.classList.contains('cinema')")
+            page.locator("#play").click()
+            page.locator("#seek").evaluate("(e) => { e.value = 0.5; e.dispatchEvent(new Event('input')); }")
+            page.wait_for_function("Math.abs(Number(document.querySelector('#seek').value)-0.5)<0.02")
+            # Independent expected values for a tempo-changing canonical plan.
+            page.evaluate("""ivory.loadJoint({schema:'joint-attack-v1',status:'feasible',
+                divisions:4,default_bpm:120,override_bpm:null,tempo_changes:[[4,60]],
+                notes:[{pitch:60,hand:'left',finger:2,onset_tick:0,physical_end_tick:8},
+                       {pitch:64,hand:'right',finger:3,onset_tick:4,physical_end_tick:8}]})""")
+            assert page.evaluate("ivory.notes") == [
+                {"p":60,"h":0,"f":2,"t":0,"e":1.5},
+                {"p":64,"h":1,"f":3,"t":0.5,"e":1.5},
+            ]
+
+            # Short thumb/little-finger passages must share a wrist station, while
+            # each assigned finger still reaches its own key. Use synthetic fixtures.
+            def sample_spread(pitches, fingers, hand="left"):
+                return page.evaluate("""({pitches,fingers,hand}) => {
+                    const hi=hand==="left"?0:1;
+                    ivory.loadJoint({schema:"joint-attack-v1",status:"feasible",
+                        divisions:4,default_bpm:120,notes:pitches.map((pitch,i)=>({
+                        pitch,hand,finger:fingers[i],onset_tick:i*2,physical_end_tick:(i+1)*2}))});
+                    const sample=time=>{
+                        ivory.time=time;
+                        const active=ivory.notes.filter(n=>n.t<=time&&n.e>time);
+                        const errors=ivory.pose(active),h=ivory.hands[hi],n=active[0];
+                        // Independent key contact check after restoring cached bones.
+                        const tip=h.tips[n.f-1].getWorldPosition(h.group.position.clone());
+                        let white=0;
+                        for(let p=21;p<n.p;p++)if(![1,3,6,8,10].includes(p%12))white++;
+                        const black=[1,3,6,8,10].includes(n.p%12);
+                        const x=(white-(black?.5:0)-26)*.02358;
+                        const angle=Math.asin(.010/.180),pivot=.015+.075-.180;
+                        const y=black?.026:.009*Math.cos(angle)-(.05-pivot)*Math.sin(angle)+.003;
+                        const z=black?-.01:pivot+.009*Math.sin(angle)+(.05-pivot)*Math.cos(angle);
+                        const error=1000*Math.hypot(tip.x-x,tip.y-y,tip.z-z);
+                        const other=n.f===1?5:1;
+                        const hover=h.tips[other-1].getWorldPosition(h.group.position.clone());
+                        return {wrist:h.group.position.toArray(),error,errors,hoverY:hover.y,
+                            span:Math.abs(tip.x-hover.x),
+                            collisions:ivory.motionStats.collisionPairs,missed:ivory.motionStats.missed};
+                    };
+                    const times=Array.from({length:pitches.length*4},(_,i)=>i/16);
+                    const rows=times.map(sample),reverse=[...times].reverse().map(sample).reverse();
+                    return {rows,reverse};
+                }""", {"pitches":pitches,"fingers":fingers,"hand":hand})
+
+            # Default playback must not activate the discrete experimental station.
+            default_rows = sample_spread([64,55], [1,5])["rows"]
+            assert abs(default_rows[-1]["wrist"][0] - default_rows[0]["wrist"][0]) > .005
+            page.evaluate("history.replaceState(null, '', '?spread=on')")
+
+            for pitches, fingers, hand in [
+                    ([64,55,64,55], [1,5,1,5], "left"),
+                    ([65,55], [1,5], "left"),
+                    ([60,69], [1,5], "right")]:
+                result = sample_spread(pitches, fingers, hand)
+                rows = result["rows"]
+                assert result["reverse"] == rows, "Non-deterministic seek"
+                assert all(r["wrist"] == rows[0]["wrist"] for r in rows), rows
+                assert all(r["error"] <= 3.01 and max(r["errors"]) <= 3.01
+                           and r["hoverY"] >= .015 and r["span"] >= .105
+                           and not r["collisions"] and not r["missed"] for r in rows), rows
+
+            # A large reversed leap must not be forced into a stationary wrist.
+            leap = sample_spread([60,76], [1,5])["rows"]
+            assert abs(leap[-1]["wrist"][0] - leap[0]["wrist"][0]) > .1
+            assert all(r["error"] <= 4 and not r["missed"] for r in leap), leap
+            same = sample_spread([64,55], [1,1])["rows"]
+            assert abs(same[-1]["wrist"][0] - same[0]["wrist"][0]) > .05
+            assert all(r["error"] <= 4 and not r["missed"] for r in same), same
+            # At the four-white-key-pitch boundary (94.32 mm), rounding must not disable the station.
+            boundary = sample_spread([62,55], [1,5])["rows"]
+            assert all(r["wrist"] == boundary[0]["wrist"] and r["error"] <= 3.01
+                       for r in boundary), boundary
+            # Black-key depth is not yet calibrated for shared stations.
+            black = sample_spread([66,56], [1,5])["rows"]
+            assert abs(black[-1]["wrist"][0] - black[0]["wrist"][0]) > .025
+            assert all(r["error"] <= 4 and not r["missed"] for r in black), black
+
+            # The rest interpolator must use the station as its endpoint; otherwise
+            # the first attack and last release introduce new wrist teleports.
+            gaps = page.evaluate("""() => {
+                ivory.loadJoint({schema:"joint-attack-v1",status:"feasible",
+                    divisions:4,default_bpm:120,notes:[
+                    {pitch:60,hand:"left",finger:3,onset_tick:0,physical_end_tick:2},
+                    {pitch:64,hand:"left",finger:1,onset_tick:4,physical_end_tick:6},
+                    {pitch:55,hand:"left",finger:5,onset_tick:6,physical_end_tick:8},
+                    {pitch:67,hand:"left",finger:2,onset_tick:10,physical_end_tick:12}]});
+                return [.499999,.5,.749999,.75,.999999,1].map(t=>{
+                    ivory.time=t;ivory.pose(ivory.notes.filter(n=>n.t<=t&&n.e>t));
+                    return ivory.hands[0].group.position.toArray();
+                });
+            }""")
+            for i in (0, 2, 4):
+                assert sum((a-b)**2 for a,b in zip(gaps[i],gaps[i+1])) < 1e-10, gaps
+
+            page.evaluate("history.replaceState(null, '', location.pathname)")
+
+            # Real MXL upload with fixed fingers and two separate parts.
+            xml = b"""<score-partwise version="4.0"><part-list><score-part id="R"><part-name>Right</part-name></score-part><score-part id="L"><part-name>Left</part-name></score-part></part-list><part id="R"><measure number="1"><attributes><divisions>4</divisions></attributes><direction><sound tempo="120"/></direction><note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><notations><technical><fingering>3</fingering></technical></notations></note></measure></part><part id="L"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration><notations><technical><fingering>2</fingering></technical></notations></note></measure></part></score-partwise>"""
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="score.musicxml"/></rootfiles></container>')
+                z.writestr("score.musicxml", xml)
+            page.locator("#handMode").select_option("2")
+            page.locator("#file").set_input_files({"name":"two.mxl","mimeType":"application/zip","buffer":buf.getvalue()})
+            page.wait_for_function("!document.querySelector('#saveResult').disabled", timeout=120000)
+            assert sorted(page.evaluate("ivory.notes"), key=lambda n:n["p"]) == [
+                {"p":48,"h":0,"f":2,"t":0,"e":0.5},
+                {"p":64,"h":1,"f":3,"t":0,"e":0.5},
+            ]
+            # Reject oversized files before reading, and cancel a new request synchronously.
+            page.locator("#file").set_input_files({"name":"large.xml","mimeType":"application/xml","buffer":b"x"*4194305})
+            page.wait_for_function("document.querySelector('#status').textContent.includes('4 MiB')")
+            assert page.locator("#saveResult").is_disabled()
+            page.evaluate("document.querySelector('#demo').click(); document.querySelector('#cancelInference').click()")
+            page.wait_for_function("document.querySelector('#status').textContent==='Cancelled'")
+            assert page.locator("#saveResult").is_disabled()
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.shutdown()
+
+if __name__ == "__main__":
+    main()
+

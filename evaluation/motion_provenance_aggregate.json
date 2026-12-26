@@ -1,0 +1,12 @@
+{
+  "protocol": "legacy manifest regeneration and selection audit v1",
+  "regenerated": 11551,
+  "selected": 9993,
+  "notes": 64523,
+  "recordings": 30,
+  "duplicate_content_excess": 91,
+  "list_sha256": "5af0a5c02151af5ca081acf22f0a766920fbdc49363377d15876d436794b468d",
+  "manifest_sha256": "51685f7b8314d4cf39c59b400afe36da7a4b2284f50310d7aea692f684867ed5",
+  "ordered_xml_sha256": "f2a52693c038ecc21c7698d5a498f7640e47acf85dbb80349b9d627d6be09d67",
+  "legacy_manifest_missing_source_hashes": true
+}

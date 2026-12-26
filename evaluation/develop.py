@@ -10,7 +10,7 @@ from pathlib import Path
 from statistics import mean
 
 from batch import measure
-from compare import bootstrap, load_manifest
+from compare import bootstrap, freeze_references, load_manifest
 from pig import read
 from predict import score
 
@@ -40,15 +40,15 @@ def parse_crf_diagnostics(stderr):
     return row
 
 
-def train_model(train, binary, model, crf=False):
+def train_model(train, binary, model, crf=False, context=False, *, reference_digests=None):
     with tempfile.TemporaryDirectory() as tmp:
         files = []
         for piece, refs in sorted(train.items()):
-            if crf and files:
+            if (crf or context) and files:
                 files.append("--next")
-            keys = read(refs[0])[0]
-            for ref in refs:
-                notes, labels = read(ref)
+            _, frozen = freeze_references(piece, refs, reference_digests)
+            keys = frozen[0][1]
+            for ref, notes, labels in frozen:
                 if notes != keys or any("_" in f for f in labels):
                     raise ValueError(f"{piece}: unaligned or substitution training reference")
                 root = ET.fromstring(score(notes))
@@ -58,23 +58,48 @@ def train_model(train, binary, model, crf=False):
                 path = Path(tmp)/f"{len(files)}.xml"
                 ET.ElementTree(root).write(path)
                 files.append(path)
-        result = subprocess.run([binary, "train-crf" if crf else "train", model, *files],
+        result = subprocess.run([binary, "train-context" if context else "train-crf" if crf else "train", model, *files],
                                 check=True, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.PIPE if crf else None,
+                                stderr=subprocess.PIPE if crf or context else None,
                                 encoding="utf-8", errors="replace")
+        if context:
+            rows = [line[8:] for line in result.stderr.splitlines() if line.startswith("CONTEXT ")]
+            if len(rows) != 1:
+                raise ValueError("expected exactly one CONTEXT diagnostic")
+            row = json.loads(rows[0])
+            if not isinstance(row, dict) or row.get("model_version") != "BEM-2-context-v1":
+                raise ValueError("invalid context diagnostic")
+            for key in ("initial_objective", "final_objective", "quantized_objective"):
+                if type(row.get(key)) not in (int, float) or not math.isfinite(row[key]):
+                    raise ValueError("invalid context objective")
+            if row["final_objective"] > row["initial_objective"]:
+                raise ValueError("context objective increased")
+            return row
         return parse_crf_diagnostics(result.stderr) if crf else None
 
 
-def develop(manifest, binary, model, crf_model=None):
-    dataset, digest, train, validation = load_manifest(manifest, development=True)
+def develop(manifest, binary, model, crf_model=None, context_model=None):
+    reference_digests = {}
+    dataset, digest, train, validation = load_manifest(
+        manifest, development=True, reference_digests=reference_digests)
     binary = binary.resolve(strict=True)
     before = hashlib.sha256(binary.read_bytes()).hexdigest()
-    train_model(train, binary, model)
+    train_model(train, binary, model, reference_digests=reference_digests)
+    # Capture each successful training artifact before starting another model.
+    expected_model_digests = {"perceptron": hashlib.sha256(model.read_bytes()).hexdigest()}
     configs = {"classic": None, "bem": None, "perceptron": model}
     if crf_model is not None:
-        diagnostics = train_model(train, binary, crf_model, crf=True)
+        diagnostics = train_model(train, binary, crf_model, crf=True, reference_digests=reference_digests)
+        expected_model_digests["crf"] = hashlib.sha256(crf_model.read_bytes()).hexdigest()
         configs["crf"] = crf_model
-    report = measure(validation, binary, configs)
+    if context_model is not None:
+        context_diagnostics = train_model(train, binary, context_model, context=True, reference_digests=reference_digests)
+        expected_model_digests["context"] = hashlib.sha256(context_model.read_bytes()).hexdigest()
+        configs["context"] = context_model
+    report = measure(validation, binary, configs, reference_digests=reference_digests,
+                     expected_model_digests=expected_model_digests)
+    if context_model is not None:
+        report["context_training"] = context_diagnostics
     if crf_model is not None:
         report["crf_training"] = diagnostics
     if before != report["binary_sha256"]:
@@ -99,8 +124,14 @@ def develop(manifest, binary, model, crf_model=None):
             if crf_model is not None:
                 intervals["crf_minus_perceptron"] = bootstrap(
                     {p: [r[2], r[3]] for p, r in rows.items()})
+            if context_model is not None:
+                for baseline in ("perceptron", "crf"):
+                    if baseline in configs:
+                        j = list(configs).index(baseline)
+                        intervals["context_minus_" + baseline] = bootstrap(
+                            {p: [r[j], r[-1]] for p, r in rows.items()})
         report[name] = dict(count=len(rows), means=means, comparisons=intervals)
-    return dict(protocol="development-crf-v1" if crf_model else "development-v1", dataset=dataset, manifest_sha256=digest,
+    return dict(protocol="development-context-v1" if context_model else "development-crf-v1" if crf_model else "development-v1", dataset=dataset, manifest_sha256=digest,
                 train_pieces=len(train), **report)
 
 
@@ -110,8 +141,9 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--crf-model", type=Path)
+    parser.add_argument("--context-model", type=Path)
     args = parser.parse_args()
-    report = develop(args.manifest, args.binary, args.model, args.crf_model)
+    report = develop(args.manifest, args.binary, args.model, args.crf_model, args.context_model)
     print(json.dumps(report, indent=2))
     if report["paired_count"] != report["total"]:
         raise SystemExit(1)

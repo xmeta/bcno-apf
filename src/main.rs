@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod allocations;
 mod bem;
 #[cfg(test)]
 mod legacy;
@@ -333,3 +335,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+mod browser;

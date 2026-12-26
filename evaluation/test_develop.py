@@ -52,6 +52,20 @@ class Development(unittest.TestCase):
                 load_manifest(path, development=True)
 
     @unittest.skipUnless(os.getenv("BCNO_BIN"), "requires release binary")
+    def test_context_comparison(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = develop(fixture(root), Path(os.environ["BCNO_BIN"]),
+                             root/"perceptron", root/"crf", root/"context")
+            self.assertEqual(result["protocol"], "development-context-v1")
+            self.assertEqual(set(result["model_hashes"]), {"perceptron", "crf", "context"})
+            self.assertEqual(result["context_training"]["model_version"], "BEM-2-context-v1")
+            self.assertEqual(result["common"]["count"], 2)
+            self.assertEqual(result["models"]["context"]["failures"], 1)
+            self.assertIn("context_minus_crf", result["common"]["comparisons"])
+            self.assertIn("context_minus_bem", result["zero_on_failure"]["comparisons"])
+
+    @unittest.skipUnless(os.getenv("BCNO_BIN"), "requires release binary")
     def test_crf_comparison(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -21,3 +21,4 @@ Cargo.lock linguist-generated=false
 *.ico binary
 *.woff binary
 *.woff2 binary
+/distribution/*.sh text eol=lf

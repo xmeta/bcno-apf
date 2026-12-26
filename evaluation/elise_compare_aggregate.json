@@ -1,0 +1,209 @@
+{
+ "corpus_revision": "ea14b581cbc33d8f2d0aca8e609e3e5c62423e50",
+ "sha256": {
+  "key_bounds": "1c54cec5133119d48bf43b594e19e09f7199d9940f909561ba2876341bdba753",
+  "index": "3ac323ed2640d29359b537ade9302d28bc7ffca70e429dc4464129711c257cd3",
+  "elise_compare.py": "4a45ff02ff2487e1ae5bb0ac874589e67c2a344c6606fe5e08dee18c8558fc9f",
+  "elise_labels.py": "fcc57c2d53b9f0f2c8ba0b78c1f34ef1803521b88187d9f372994b66c39804b3",
+  "elise_contact.py": "950388d3d10570211f5dd117fd85fdf9e27038eadfed03cbcbf1d87635cc5ebe",
+  "for_elise.py": "07931cf8b98f1243f71182cb71395f1def1c13cbdce8cb613f063536a8b52a84"
+ },
+ "counts": {
+  "all": {
+   "added": 22028,
+   "both": 275279,
+   "labelled": 278281,
+   "notes": 339987,
+   "other_hand": 180,
+   "same": 272173,
+   "sure": 253338,
+   "sure_same": 252461,
+   "unmatched": 1166
+  },
+  "development": {
+   "added": 1212,
+   "both": 15447,
+   "labelled": 15572,
+   "notes": 18767,
+   "other_hand": 10,
+   "same": 15279,
+   "sure": 14377,
+   "sure_same": 14334,
+   "unmatched": 67
+  },
+  "pianist 0": {
+   "added": 3036,
+   "both": 30966,
+   "labelled": 31707,
+   "notes": 39193,
+   "other_hand": 20,
+   "same": 30324,
+   "sure": 27738,
+   "sure_same": 27574,
+   "unmatched": 236
+  },
+  "pianist 1": {
+   "added": 1919,
+   "both": 23509,
+   "labelled": 23678,
+   "notes": 28205,
+   "other_hand": 7,
+   "same": 23344,
+   "sure": 22071,
+   "sure_same": 22029,
+   "unmatched": 75
+  },
+  "pianist 10": {
+   "added": 699,
+   "both": 5916,
+   "labelled": 5955,
+   "notes": 8872,
+   "other_hand": 11,
+   "same": 5846,
+   "sure": 5373,
+   "sure_same": 5340,
+   "unmatched": 21
+  },
+  "pianist 11": {
+   "added": 754,
+   "both": 17540,
+   "labelled": 17603,
+   "notes": 19181,
+   "other_hand": 6,
+   "same": 17443,
+   "sure": 16910,
+   "sure_same": 16875,
+   "unmatched": 27
+  },
+  "pianist 12": {
+   "added": 2059,
+   "both": 21796,
+   "labelled": 22062,
+   "notes": 27884,
+   "other_hand": 45,
+   "same": 21516,
+   "sure": 20196,
+   "sure_same": 20125,
+   "unmatched": 130
+  },
+  "pianist 13": {
+   "added": 1589,
+   "both": 17294,
+   "labelled": 17390,
+   "notes": 20850,
+   "other_hand": 9,
+   "same": 17061,
+   "sure": 15896,
+   "sure_same": 15822,
+   "unmatched": 35
+  },
+  "pianist 14": {
+   "added": 1519,
+   "both": 24916,
+   "labelled": 25188,
+   "notes": 30962,
+   "other_hand": 13,
+   "same": 24728,
+   "sure": 22224,
+   "sure_same": 22175,
+   "unmatched": 153
+  },
+  "pianist 2": {
+   "added": 1546,
+   "both": 15298,
+   "labelled": 15502,
+   "notes": 22345,
+   "other_hand": 10,
+   "same": 15088,
+   "sure": 14101,
+   "sure_same": 14055,
+   "unmatched": 63
+  },
+  "pianist 3": {
+   "added": 617,
+   "both": 7152,
+   "labelled": 7242,
+   "notes": 8631,
+   "same": 7072,
+   "sure": 6514,
+   "sure_same": 6488,
+   "unmatched": 66
+  },
+  "pianist 4": {
+   "added": 203,
+   "both": 6156,
+   "labelled": 6299,
+   "notes": 8157,
+   "same": 6117,
+   "sure": 4720,
+   "sure_same": 4717,
+   "unmatched": 25
+  },
+  "pianist 5": {
+   "added": 858,
+   "both": 10449,
+   "labelled": 10527,
+   "notes": 12641,
+   "other_hand": 8,
+   "same": 10311,
+   "sure": 9776,
+   "sure_same": 9734,
+   "unmatched": 37
+  },
+  "pianist 6": {
+   "added": 1938,
+   "both": 18443,
+   "labelled": 18626,
+   "notes": 24381,
+   "other_hand": 23,
+   "same": 18208,
+   "sure": 17245,
+   "sure_same": 17173,
+   "unmatched": 78
+  },
+  "pianist 7": {
+   "added": 2599,
+   "both": 31858,
+   "labelled": 32186,
+   "notes": 37804,
+   "other_hand": 9,
+   "same": 31516,
+   "sure": 29763,
+   "sure_same": 29681,
+   "unmatched": 89
+  },
+  "pianist 8": {
+   "added": 1161,
+   "both": 19458,
+   "labelled": 19615,
+   "notes": 23023,
+   "other_hand": 12,
+   "same": 19297,
+   "sure": 17871,
+   "sure_same": 17824,
+   "unmatched": 92
+  },
+  "pianist 9": {
+   "added": 1531,
+   "both": 24528,
+   "labelled": 24701,
+   "notes": 27858,
+   "other_hand": 7,
+   "same": 24302,
+   "sure": 22940,
+   "sure_same": 22849,
+   "unmatched": 39
+  },
+  "second test": {
+   "added": 6819,
+   "both": 80212,
+   "labelled": 81026,
+   "notes": 101204,
+   "other_hand": 90,
+   "same": 79296,
+   "sure": 73414,
+   "sure_same": 73159,
+   "unmatched": 396
+  }
+ }
+}

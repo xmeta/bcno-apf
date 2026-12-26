@@ -1,0 +1,40 @@
+{
+  "inventory": 879,
+  "statuses": {
+    "guard_short": 78,
+    "insufficient": 32,
+    "midi_rejected": 2,
+    "ok": 754,
+    "short": 13
+  },
+  "complete": 707,
+  "excluded": 172,
+  "metrics": {
+    "left_corr": {
+      "mean": 0.19457302157422837,
+      "median": 0.18025098219702426,
+      "positive": 581,
+      "at_least_09": 0
+    },
+    "right_corr": {
+      "mean": 0.17945369167544817,
+      "median": 0.16251361440071313,
+      "positive": 572,
+      "at_least_09": 0
+    },
+    "center_corr": {
+      "mean": 0.2366547422219411,
+      "median": 0.2310818757869455,
+      "positive": 610,
+      "at_least_09": 0
+    },
+    "ordered_fraction": {
+      "mean": 0.8999370267124419,
+      "median": 0.9467455621301775,
+      "positive": 706,
+      "at_least_09": 465
+    }
+  },
+  "summary_sha256": "a2e424f0ad5480d309a08780bc7f5c04c8f2976d42049b74053e848600ec4fe2",
+  "pipeline_sha256": "88e852b33cbf6f7a459dbc0602748b1f89ef76e3bc03e9a5118a8ba18d58637c"
+}

@@ -1,6 +1,6 @@
 use super::*;
 use midly::{Format, MetaMessage, MidiMessage, Smf, Timing, TrackEventKind};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 #[derive(Clone, Copy)]
 struct Event {
@@ -31,7 +31,7 @@ pub(crate) fn read_notes(input: &str, bpm: Option<f64>) -> Result<(Vec<TimedNote
     if bytes.len() > 16 * 1024 * 1024 {
         return Err("MIDI input exceeds 16 MiB".into());
     }
-    let (events, mut clock) = parse(&bytes)?;
+    let (events, mut clock, _repairs) = parse(&bytes, false)?;
     clock.override_bpm = bpm;
     let notes = events
         .iter()
@@ -54,7 +54,74 @@ pub(super) fn is_midi(path: &str) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case("mid") || s.eq_ignore_ascii_case("midi"))
 }
 
-fn parse(bytes: &[u8]) -> Result<(Vec<Event>, bem::Clock)> {
+/// Counts of `--repair-midi` normalizations. Without the option the parser
+/// rejects these inputs instead (#28); with it every change is counted.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(super) struct Repairs {
+    /// Note-ons while the same key was still sounding in that track and channel.
+    overlapping_note_ons: u32,
+    /// Earlier notes cut at the onset of a later strike of the same key.
+    retriggered_notes: u32,
+    /// Struck again at the same tick as an earlier strike of the same key.
+    duplicate_notes: u32,
+    unmatched_note_offs: u32,
+    zero_length_notes: u32,
+    /// Still open at the end of the track: closed at the track's last event, or
+    /// also counted in `zero_length_notes` when that leaves no duration.
+    unclosed_notes: u32,
+    /// Tempo events replaced by a later different tempo at the same tick
+    /// (later track, or later in the same track).
+    tempo_overrides: u32,
+    percussion_notes: u32,
+    out_of_range_notes: u32,
+}
+
+impl Repairs {
+    fn json(&self) -> String {
+        format!(
+            r#"{{"overlapping_note_ons":{},"retriggered_notes":{},"duplicate_notes":{},"unmatched_note_offs":{},"zero_length_notes":{},"unclosed_notes":{},"tempo_overrides":{},"percussion_notes":{},"out_of_range_notes":{}}}"#,
+            self.overlapping_note_ons,
+            self.retriggered_notes,
+            self.duplicate_notes,
+            self.unmatched_note_offs,
+            self.zero_length_notes,
+            self.unclosed_notes,
+            self.tempo_overrides,
+            self.percussion_notes,
+            self.out_of_range_notes
+        )
+    }
+}
+
+fn parse(bytes: &[u8], repair: bool) -> Result<(Vec<Event>, bem::Clock, Repairs)> {
+    parse_with_tempos(bytes, repair, None)
+}
+
+// Optional metadata observer uses the same validated native event loop. It
+// stores only effective raw tempo values, not reconstructed BPM or lost data.
+fn parse_with_tempos(
+    bytes: &[u8],
+    repair: bool,
+    effective_tempos: Option<&mut BTreeMap<i32, u32>>,
+) -> Result<(Vec<Event>, bem::Clock, Repairs)> {
+    parse_native(bytes, repair, effective_tempos, false)
+}
+
+// Within a track ticks only advance, and each open queue is appended in
+// that order. If the front began before this tick, it is the oldest eligible
+// strike; otherwise all open strikes began at this tick. Either way the old
+// search selected the front (same-tick strikes are handled as zero-length
+// by the caller). Avoid rescanning a same-tick queue for every note-off.
+fn take_open(open: &mut VecDeque<(i32, u8)>) -> Option<(i32, u8)> {
+    open.pop_front()
+}
+
+fn parse_native(
+    bytes: &[u8],
+    repair: bool,
+    mut effective_tempos: Option<&mut BTreeMap<i32, u32>>,
+    reject_pedal: bool,
+) -> Result<(Vec<Event>, bem::Clock, Repairs)> {
     let smf = Smf::parse(bytes).map_err(|e| e.to_string())?;
     if smf.header.format == Format::Sequential {
         return Err("MIDI type 2 unsupported".into());
@@ -69,10 +136,14 @@ fn parse(bytes: &[u8]) -> Result<(Vec<Event>, bem::Clock)> {
         divisions: i32::from(ppqn.as_int()),
         ..Default::default()
     };
+    let mut repairs = Repairs::default();
     let mut events = vec![];
     for (track, ts) in smf.tracks.iter().enumerate() {
         let mut tick = 0i32;
-        let mut active = BTreeMap::new();
+        // Open strikes per (channel, key), oldest first. Without repair at
+        // most one strike is open per key.
+        let mut active: BTreeMap<(u8, u8), VecDeque<(i32, u8)>> = BTreeMap::new();
+        let mut track_events = vec![];
         for ev in ts {
             tick = tick
                 .checked_add(ev.delta.as_int() as i32)
@@ -88,7 +159,13 @@ fn parse(bytes: &[u8]) -> Result<(Vec<Event>, bem::Clock)> {
                         .insert(tick, bpm)
                         .is_some_and(|old| old != bpm)
                     {
-                        return Err("conflicting MIDI tempos".into());
+                        if !repair {
+                            return Err("conflicting MIDI tempos".into());
+                        }
+                        repairs.tempo_overrides += 1;
+                    }
+                    if let Some(tempos) = effective_tempos.as_deref_mut() {
+                        tempos.insert(tick, t.as_int());
                     }
                 }
                 TrackEventKind::Midi { channel, message } => {
@@ -98,63 +175,123 @@ fn parse(bytes: &[u8]) -> Result<(Vec<Event>, bem::Clock)> {
                             (key.as_int(), vel.as_int(), vel.as_int() != 0)
                         }
                         MidiMessage::NoteOff { key, .. } => (key.as_int(), 0, false),
+                        MidiMessage::Controller { controller, .. }
+                            if reject_pedal && matches!(controller.as_int(), 64 | 66 | 67 | 69) =>
+                        {
+                            return Err("pedal controller in fixed-hand comparison".into());
+                        }
                         _ => continue,
                     };
                     if ch == 9 || !(21..=108).contains(&key) {
-                        return Err("non-piano-range or percussion note".into());
-                    }
-                    if on {
-                        if active.insert((ch, key), (tick, vel)).is_some() {
-                            return Err("overlapping MIDI note-on".into());
+                        if !repair {
+                            return Err("non-piano-range or percussion note".into());
                         }
-                    } else {
-                        let (start, velocity) =
-                            active.remove(&(ch, key)).ok_or("unmatched MIDI note-off")?;
-                        if tick <= start {
+                        if on && ch == 9 {
+                            repairs.percussion_notes += 1;
+                        } else if on {
+                            repairs.out_of_range_notes += 1;
+                        }
+                        continue;
+                    }
+                    let open = active.entry((ch, key)).or_default();
+                    if on {
+                        if !open.is_empty() {
+                            if !repair {
+                                return Err("overlapping MIDI note-on".into());
+                            }
+                            repairs.overlapping_note_ons += 1;
+                        }
+                        open.push_back((tick, vel));
+                        continue;
+                    }
+                    let Some((start, velocity)) = take_open(open) else {
+                        if !repair {
+                            return Err("unmatched MIDI note-off".into());
+                        }
+                        repairs.unmatched_note_offs += 1;
+                        continue;
+                    };
+                    if tick <= start {
+                        if !repair {
                             return Err("nonpositive MIDI note duration".into());
                         }
-                        events.push(Event {
-                            note: Note {
-                                p: i32::from(key),
-                                on: start,
-                                off: tick,
-                            },
-                            track,
-                            channel: ch,
-                            velocity,
-                        });
+                        repairs.zero_length_notes += 1;
+                        continue;
                     }
+                    track_events.push(Event {
+                        note: Note {
+                            p: i32::from(key),
+                            on: start,
+                            off: tick,
+                        },
+                        track,
+                        channel: ch,
+                        velocity,
+                    });
                 }
                 _ => {}
             }
         }
-        if !active.is_empty() {
-            return Err("unclosed MIDI note".into());
+        for (&(ch, key), open) in &active {
+            for &(start, velocity) in open {
+                if !repair {
+                    return Err("unclosed MIDI note".into());
+                }
+                repairs.unclosed_notes += 1;
+                if tick <= start {
+                    repairs.zero_length_notes += 1;
+                    continue;
+                }
+                track_events.push(Event {
+                    note: Note {
+                        p: i32::from(key),
+                        on: start,
+                        off: tick,
+                    },
+                    track,
+                    channel: ch,
+                    velocity,
+                });
+            }
         }
+        if repair {
+            // One key cannot sound twice: a later strike ends the earlier one.
+            // Only notes of the same track and channel are compared; the same
+            // key sounding in two tracks or channels is left as it is.
+            // Strikes at one tick merge into one note with the longest end
+            // and the highest velocity.
+            track_events.sort_by_key(|e| (e.channel, e.note.p, e.note.on, e.note.off));
+            let mut kept: Vec<Event> = Vec::with_capacity(track_events.len());
+            for e in track_events {
+                if let Some(prev) = kept.last_mut() {
+                    if prev.channel == e.channel
+                        && prev.note.p == e.note.p
+                        && e.note.on < prev.note.off
+                    {
+                        if e.note.on == prev.note.on {
+                            repairs.duplicate_notes += 1;
+                            prev.note.off = prev.note.off.max(e.note.off);
+                            prev.velocity = prev.velocity.max(e.velocity);
+                            continue;
+                        }
+                        repairs.retriggered_notes += 1;
+                        prev.note.off = e.note.on;
+                    }
+                }
+                kept.push(e);
+            }
+            track_events = kept;
+        }
+        events.extend(track_events);
     }
     events.sort_by_key(|e| (e.note.on, e.note.p, e.track, e.channel));
     if events.is_empty() {
         return Err("no MIDI notes".into());
     }
-    Ok((events, clock))
+    Ok((events, clock, repairs))
 }
 
-pub(super) fn run(
-    input: &str,
-    output: &str,
-    left: bool,
-    width: Option<usize>,
-    model: Model,
-) -> Result<()> {
-    if !output.to_ascii_lowercase().ends_with(".json") {
-        return Err("MIDI output must be JSON".into());
-    }
-    if !left && model.split.is_none() {
-        return Err("MIDI requires --left or --split-midi N".into());
-    }
-    if model.classic {
-        return Err("MIDI supports BEM only".into());
-    }
+fn read_events(input: &str, model: &Model) -> Result<(Vec<Event>, bem::Clock, Repairs)> {
     use std::io::Read;
     let mut bytes = vec![];
     fs::File::open(input)
@@ -165,14 +302,248 @@ pub(super) fn run(
     if bytes.len() > 16 * 1024 * 1024 {
         return Err("MIDI input exceeds 16 MiB".into());
     }
-    let (events, mut clock) = parse(&bytes)?;
+    let (events, mut clock, repairs) = parse(&bytes, model.repair_midi)?;
     clock.override_bpm = model.bpm;
+    Ok((events, clock, repairs))
+}
+
+// Strict native parsed attack/clock snapshot for read-only paired comparison.
+// No repair, no BPM override, and no alternate note parser.
+pub(super) fn comparison_snapshot(
+    input: &str,
+    left: bool,
+    split: Option<i32>,
+) -> Result<super::timeline_compare::Snapshot> {
+    use super::timeline_compare::{incomparable, snapshot, Attack};
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    fs::File::open(input)
+        .map_err(|_| incomparable("cannot read MIDI input"))?
+        .take(16 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| incomparable("cannot read MIDI input"))?;
+    if bytes.len() > 16 * 1024 * 1024 {
+        return Err(incomparable("MIDI input size limit"));
+    }
+    let (events, clock, _) =
+        parse_native(&bytes, false, None, true).map_err(|e| match e.as_str() {
+            "conflicting MIDI tempos" => incomparable("conflicting MIDI tempos"),
+            "pedal controller in fixed-hand comparison" => incomparable("MIDI pedal controller"),
+            _ => incomparable("native strict MIDI parser rejected input"),
+        })?;
+    let attacks = events
+        .into_iter()
+        .map(|e| Attack {
+            on: e.note.on,
+            off: e.note.off,
+            pitch: e.note.p,
+            left: left || split.is_some_and(|s| e.note.p < s),
+        })
+        .collect();
+    snapshot(&clock, attacks)
+}
+
+pub(super) fn joint(
+    input: &str,
+    output: &str,
+    model: Model,
+    width: usize,
+    reattack: bool,
+    cross_weight: i64,
+    adaptive: bool,
+) -> Result<()> {
+    if !output.to_ascii_lowercase().ends_with(".json") {
+        return Err("MIDI output must be JSON".into());
+    }
+    let (events, clock, repairs) = read_events(input, &model)?;
+    let json = joint_events(
+        (events, clock, repairs),
+        model,
+        width,
+        reattack,
+        cross_weight,
+        adaptive,
+    )?;
+    write_new_atomic(output, json.as_bytes())
+}
+
+fn joint_events(
+    parsed: (Vec<Event>, bem::Clock, Repairs),
+    model: Model,
+    width: usize,
+    reattack: bool,
+    cross_weight: i64,
+    adaptive: bool,
+) -> Result<String> {
+    let (events, clock, repairs) = parsed;
+    let notes: Vec<_> = events.iter().map(|e| e.note).collect();
+    let JointPlan {
+        physical,
+        map,
+        path,
+        fields,
+        details,
+        overlaps,
+    } = solve_joint(
+        &notes,
+        &vec![None; notes.len()],
+        &[],
+        &clock,
+        &model,
+        width,
+        reattack,
+        cross_weight,
+        adaptive,
+    )
+    .map_err(|e| e.message)?;
+    if let Some(notice) = overlap_notice(overlaps.len(), "") {
+        eprintln!("{notice}");
+    }
+    let rows = events.iter().zip(map).map(|(e,j)| {
+        let (h,f)=path[j];
+        format!(r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"physical_end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}{}}}"#,
+            e.note.p,e.note.on,e.note.off,physical[j].off,e.track,e.channel,e.velocity,["right","left"][h],f+1,candidate_field(&details,j))
+    }).collect::<Vec<_>>().join(",");
+    let repair = if model.repair_midi {
+        format!(r#""midi_repairs":{},"#, repairs.json())
+    } else {
+        String::new()
+    };
+    let json = format!(
+        r#"{{{fields},"ppqn":{},{repair}"notes":[{rows}]}}"#,
+        clock.divisions
+    );
+    Ok(json)
+}
+
+// Keep one shared MIDI output representation for old and opt-in inference.
+fn fingering_row(e: &Event, left: bool, finger: usize) -> (i32, i32, usize, u8, String) {
+    (
+        e.note.on,
+        e.note.p,
+        e.track,
+        e.channel,
+        format!(
+            r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}}}"#,
+            e.note.p,
+            e.note.on,
+            e.note.off,
+            e.track,
+            e.channel,
+            e.velocity,
+            if left { "left" } else { "right" },
+            finger + 1
+        ),
+    )
+}
+
+pub(super) fn run(
+    input: &str,
+    output: &str,
+    left: bool,
+    width: Option<usize>,
+    model: Model,
+    report_file: Option<&String>,
+) -> Result<()> {
+    if !output.to_ascii_lowercase().ends_with(".json") {
+        return Err("MIDI output must be JSON".into());
+    }
+    if !left && model.split.is_none() && model.hands.is_none() {
+        return Err(
+            "MIDI requires --left, --split-midi N, --hand-model FILE or --auto-hands".into(),
+        );
+    }
+    if model.classic {
+        return Err("MIDI supports BEM only".into());
+    }
+    let (events, clock, repairs) = read_events(input, &model)?;
+    if model.context_model.is_some() {
+        // Contextual MIDI inference uses the same tempo range as MusicXML.
+        if clock
+            .changes
+            .values()
+            .any(|bpm| !(1.0..=1000.0).contains(bpm))
+        {
+            return Err("context MIDI tempo outside 1..1000 BPM".into());
+        }
+        // Strict SMF pairing is per track/channel. Reject overlapping copies
+        // of the same physical key across them instead of silently collapsing
+        // or shortening events before contextual inference.
+        let mut ends = BTreeMap::new();
+        for e in &events {
+            if ends
+                .insert(e.note.p, e.note.off)
+                .is_some_and(|end| end > e.note.on)
+            {
+                return Err("context MIDI overlapping copies of the same key".into());
+            }
+        }
+    }
+    if let Some(budget) = model.learned_repair_budget {
+        super::learned_repair::mode(model.hands.is_some(), !model.relaxed, width)?;
+        if report_file.is_some() {
+            return Err("learned-hand repair does not support a relaxation report".into());
+        }
+        let learned = model.hands.as_ref().ok_or("missing hand model")?;
+        let inputs = events
+            .iter()
+            .map(|e| super::learned_repair::Input {
+                note: e.note,
+                pin: None,
+            })
+            .collect::<Vec<_>>();
+        super::learned_repair::validate_midi(&inputs)?;
+        let (choices, diagnostic) = super::learned_repair::solve(
+            &inputs,
+            learned,
+            model.history,
+            &clock,
+            model.weights.unwrap_or(bem::DEFAULT),
+            budget,
+        )?;
+        if choices.len() != events.len() {
+            return Err("hand repair event count mismatch".into());
+        }
+        let mut rows = events
+            .iter()
+            .zip(choices)
+            .map(|(e, choice)| fingering_row(e, choice.left, choice.finger))
+            .collect::<Vec<_>>();
+        rows.sort();
+        let text = format!(
+            r#"{{{}"ppqn":{},{}"notes":[{}]}}"#,
+            span_model_field(),
+            clock.divisions,
+            if model.repair_midi {
+                format!(r#""midi_repairs":{},"#, repairs.json())
+            } else {
+                String::new()
+            },
+            rows.into_iter().map(|r| r.4).collect::<Vec<_>>().join(",")
+        ) + "\n";
+        super::write_new_atomic(output, text.as_bytes())?;
+        eprintln!("{}", diagnostic.line());
+        return Ok(());
+    }
+    let mut report = super::RelaxationReport {
+        divisions: clock.divisions,
+        ..Default::default()
+    };
+    let played: Vec<_> = events.iter().map(|e| e.note).collect();
+    let lefts = match &model.hands {
+        Some(learned) => super::learned_hands(&played, learned, &clock)?,
+        None => played
+            .iter()
+            .map(|n| left || model.split.is_some_and(|s| n.p < s))
+            .collect(),
+    };
     let mut rows = vec![];
-    for hand in 0..2 {
+    let groups = [0, 1].map(|hand| {
         let mut group: Vec<_> = events
             .iter()
-            .filter(|e| usize::from(left || model.split.is_some_and(|s| e.note.p < s)) == hand)
-            .map(|e| {
+            .zip(&lefts)
+            .filter(|(_, &l)| usize::from(l) == hand)
+            .map(|(e, _)| {
                 let mut n = e.note;
                 if hand == 1 {
                     n.p = 124 - n.p;
@@ -181,41 +552,871 @@ pub(super) fn run(
             })
             .collect();
         group.sort_by_key(|(_, n)| (n.on, n.p));
+        group
+    });
+    let parts = [0, 1].map(|hand| groups[hand].iter().map(|(_, n)| *n).collect::<Vec<_>>());
+    for (hand, group) in groups.iter().enumerate() {
         if group.is_empty() {
             continue;
         }
-        let notes: Vec<_> = group.iter().map(|(_, n)| *n).collect();
-        let plan = bem::solve(
-            &notes,
-            &vec![None; notes.len()],
-            &clock,
-            width,
-            model.weights.unwrap_or(bem::DEFAULT),
-        )
-        .ok_or_else(|| format!("MIDI hand {hand}: no fingering (or beam exhausted)"))?;
-        for ((e, _), f) in group.iter().zip(plan.path) {
-            rows.push((e.note.on,e.note.p,e.track,e.channel,format!(
-                r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}}}"#,
-                e.note.p,e.note.on,e.note.off,e.track,e.channel,e.velocity,if hand==0{"right"}else{"left"},f+1)));
+        let notes = &parts[hand];
+        let pins = vec![None; notes.len()];
+        let (path, relaxed) = if let Some(weights) = model.context_model {
+            bem::context::solve_with(notes, &pins, &clock, width, weights, model.relaxed)
+                .map(|p| (p.path, p.relaxed))
+                .map_err(|e| format!("MIDI hand {hand}: BEM-2: {e}"))?
+        } else {
+            let plan = bem::solve_history(
+                notes,
+                &pins,
+                &clock,
+                width,
+                model.weights.unwrap_or(bem::DEFAULT),
+                model.relaxed,
+                model.history.map(|h| (h, &parts[1 - hand][..])),
+            )
+            .map_err(|e| format!("MIDI hand {hand}: no fingering (or beam exhausted): {e}"))?;
+            (plan.path, plan.relaxed)
+        };
+        report.add(hand, notes, &path, &relaxed, &[]);
+        for ((e, _), f) in group.iter().zip(path) {
+            rows.push(fingering_row(e, hand == 1, f));
         }
     }
     rows.sort();
     let mut file = fs::File::create_new(output).map_err(|e| e.to_string())?;
     writeln!(
         file,
-        r#"{{"ppqn":{},"notes":[{}]}}"#,
+        r#"{{{}"ppqn":{},{}{}"notes":[{}]}}"#,
+        span_model_field(),
         clock.divisions,
+        if model.repair_midi {
+            format!(r#""midi_repairs":{},"#, repairs.json())
+        } else {
+            String::new()
+        },
+        if report.is_empty() {
+            String::new()
+        } else {
+            format!(r#""relaxation":{{{}}},"#, report.fields())
+        },
         rows.into_iter().map(|r| r.4).collect::<Vec<_>>().join(",")
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    if let Some(path) = report_file {
+        report.write(path, input, output)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+const SINGLE_EVENT_FIXTURE: &[u8] = b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00\x0c\x00\x90\x3c\x40\x60\x90\x3c\x00\x00\xff\x2f\x00";
+
+#[test]
+fn learned_repair_preserves_midi_json_and_refuses_failed_output() {
+    // Reuse the existing opaque single-event SMF parser test fixture bytes.
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("bcno-hand-repair-{}-{stamp}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let input = root.join("input.mid");
+    fs::write(&input, SINGLE_EVENT_FIXTURE).unwrap();
+    let old = root.join("old.json");
+    let new = root.join("new.json");
+    let failed = root.join("failed.json");
+    let run_test = |path: &std::path::Path, repair| {
+        run(
+            input.to_str().unwrap(),
+            path.to_str().unwrap(),
+            false,
+            None,
+            Model {
+                hands: Some(super::learned_repair::test_model()),
+                learned_repair_budget: repair,
+                relaxed: false,
+                ..Default::default()
+            },
+            None,
+        )
+    };
+    run_test(&old, None).unwrap();
+    run_test(&new, Some(1000)).unwrap();
+    let expected = fs::read(&old).unwrap();
+    assert_eq!(fs::read(&new).unwrap(), expected);
+    assert!(run_test(&failed, Some(1)).is_err());
+    assert!(!failed.exists());
+    assert!(run_test(&new, Some(1000)).is_err());
+    assert_eq!(fs::read(&new).unwrap(), expected);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn parse_velocity_zero() {
-    let bytes=b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00\x0c\x00\x90\x3c\x40\x60\x90\x3c\x00\x00\xff\x2f\x00";
-    let (events, clock) = parse(bytes).unwrap();
+    let bytes = SINGLE_EVENT_FIXTURE;
+    let (events, clock, _) = parse(bytes, false).unwrap();
     assert_eq!(clock.divisions, 96);
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].note.off, 96);
-    assert!(parse(&bytes[..10]).is_err());
+    assert!(parse(&bytes[..10], false).is_err());
+}
+
+/// Absolute elapsed seconds without the ergonomic duration clamp.
+fn timeline_seconds(clock: &bem::Clock, ticks: &[i32]) -> Vec<f64> {
+    let mut changes = clock.changes.iter().peekable();
+    let mut pos = 0;
+    let mut bpm = 120.;
+    let mut seconds = 0.;
+    let mut result = Vec::with_capacity(ticks.len());
+    for &tick in ticks {
+        while let Some(&(&at, &next)) = changes.peek() {
+            if at > tick {
+                break;
+            }
+            seconds += f64::from(at - pos) * 60. / (bpm * f64::from(clock.divisions));
+            pos = at;
+            bpm = next;
+            changes.next();
+        }
+        seconds += f64::from(tick - pos) * 60. / (bpm * f64::from(clock.divisions));
+        pos = tick;
+        result.push(seconds);
+    }
+    result
+}
+
+#[test]
+fn absolute_timeline_is_not_clamped() {
+    let mut clock = bem::Clock {
+        divisions: 480,
+        ..Default::default()
+    };
+    clock.changes.insert(480, 60.);
+    let actual = timeline_seconds(&clock, &[0, 480, 480, 960, 48000]);
+    assert_eq!(actual, vec![0., 0.5, 0.5, 1.5, 99.5]);
+}
+
+// Same-tick duplicates have already been resolved by the existing parser.
+// Include the implicit SMF default only if no explicit tempo exists at tick 0.
+fn tempo_map_field(tempos: &BTreeMap<i32, u32>) -> String {
+    let mut rows = Vec::new();
+    if !tempos.contains_key(&0) {
+        rows.push(r#"{"tick":0,"microseconds_per_quarter":500000,"explicit":false}"#.to_string());
+    }
+    rows.extend(tempos.iter().map(|(tick, tempo)| {
+        format!(r#"{{"tick":{tick},"microseconds_per_quarter":{tempo},"explicit":true}}"#)
+    }));
+    format!(r#""tempo_map":[{}],"#, rows.join(","))
+}
+
+pub(super) fn export_timeline(
+    input: &str,
+    output: &str,
+    repair: bool,
+    include_tempo_map: bool,
+) -> Result<()> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    fs::File::open(input)
+        .map_err(|e| e.to_string())?
+        .take(16 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > 16 * 1024 * 1024 {
+        return Err("MIDI input exceeds 16 MiB".into());
+    }
+    let mut effective_tempos = BTreeMap::new();
+    let (events, clock, repairs) = parse_with_tempos(
+        &bytes,
+        repair,
+        include_tempo_map.then_some(&mut effective_tempos),
+    )?;
+    let mut ticks: Vec<_> = events
+        .iter()
+        .flat_map(|e| [e.note.on, e.note.off])
+        .collect();
+    ticks.sort_unstable();
+    ticks.dedup();
+    let seconds = timeline_seconds(&clock, &ticks);
+    let times: BTreeMap<_, _> = ticks.into_iter().zip(seconds).collect();
+    let rows: Vec<_> = events.iter().map(|e| format!(
+        r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"onset_seconds":{},"end_seconds":{},"track":{},"channel":{},"velocity":{}}}"#,
+        e.note.p, e.note.on, e.note.off, times[&e.note.on], times[&e.note.off],
+        e.track, e.channel, e.velocity
+    )).collect();
+    let json = format!(
+        r#"{{"version":1,"ppqn":{},{}{}"notes":[{}]}}"#,
+        clock.divisions,
+        if repair {
+            format!(r#""midi_repairs":{},"#, repairs.json())
+        } else {
+            String::new()
+        },
+        if include_tempo_map {
+            tempo_map_field(&effective_tempos)
+        } else {
+            String::new()
+        },
+        rows.join(",")
+    );
+    super::write_new_atomic(output, json.as_bytes())
+}
+
+#[test]
+fn timeline_integrates_multiple_fractional_tempo_intervals() {
+    let mut clock = bem::Clock {
+        divisions: 480,
+        ..Default::default()
+    };
+    clock.changes.insert(0, 90.);
+    clock.changes.insert(120, 120.);
+    clock.changes.insert(240, 60.);
+    let actual = timeline_seconds(&clock, &[0, 60, 360, 480]);
+    let expected = [
+        0.,
+        1. / 12.,
+        1. / 6. + 1. / 8. + 1. / 4.,
+        1. / 6. + 1. / 8. + 1. / 2.,
+    ];
+    for (a, b) in actual.iter().zip(expected) {
+        assert!((a - b).abs() < 1e-12);
+    }
+}
+
+#[cfg(test)]
+mod repair_tests {
+    use super::*;
+
+    #[test]
+    fn fifo_open_queue_matches_old_tick_selection() {
+        // Abstract ordered timestamp/payload queues only; no MIDI material.
+        fn old(open: &mut VecDeque<(i32, u8)>, tick: i32) -> Option<(i32, u8)> {
+            let i = open
+                .iter()
+                .position(|&(start, _)| start < tick)
+                .or((!open.is_empty()).then_some(0))?;
+            open.remove(i)
+        }
+        fn check(values: &[(i32, u8)], tick: i32) {
+            let mut a: VecDeque<_> = values.iter().copied().collect();
+            let mut b = a.clone();
+            loop {
+                let x = old(&mut a, tick);
+                let y = take_open(&mut b);
+                assert_eq!(x, y);
+                assert_eq!(a, b);
+                if x.is_none() {
+                    break;
+                }
+            }
+        }
+        fn enumerate(buf: &mut Vec<(i32, u8)>, first: i32, count: &mut usize) {
+            for tick in first..=4 {
+                check(buf, tick);
+                *count += 1;
+            }
+            if buf.len() == 6 {
+                return;
+            }
+            for t in first..=4 {
+                buf.push((t, buf.len() as u8));
+                enumerate(buf, t, count);
+                buf.pop();
+            }
+        }
+        let mut count = 0;
+        enumerate(&mut vec![], 0, &mut count);
+        assert_eq!(count, 791);
+
+        // Interleaved push/pop makes the deque wrap and reuse storage; the
+        // timestamp invariant and exact pair identity must still hold.
+        let mut a = VecDeque::with_capacity(5);
+        let mut b = VecDeque::with_capacity(5);
+        for tick in 0..100 {
+            for tag in 0..3 {
+                a.push_back((tick, tag));
+                b.push_back((tick, tag));
+            }
+            for _ in 0..2 {
+                assert_eq!(old(&mut a, tick), take_open(&mut b));
+            }
+            assert_eq!(a, b);
+        }
+        while !a.is_empty() {
+            assert_eq!(old(&mut a, 100), take_open(&mut b));
+        }
+        assert_eq!(take_open(&mut b), None);
+    }
+
+    fn vlq(mut n: u32) -> Vec<u8> {
+        let mut b = vec![(n & 0x7f) as u8];
+        n >>= 7;
+        while n > 0 {
+            b.push((n & 0x7f) as u8 | 0x80);
+            n >>= 7;
+        }
+        b.reverse();
+        b
+    }
+
+    /// An SMF with PPQN 480; each track is a list of (delta, raw event).
+    fn smf(format: u16, tracks: &[&[(u32, &[u8])]]) -> Vec<u8> {
+        let mut out = b"MThd\x00\x00\x00\x06".to_vec();
+        out.extend(format.to_be_bytes());
+        out.extend((tracks.len() as u16).to_be_bytes());
+        out.extend(480u16.to_be_bytes());
+        for track in tracks {
+            let mut body = vec![];
+            for (delta, ev) in *track {
+                body.extend(vlq(*delta));
+                body.extend(*ev);
+            }
+            body.extend(b"\x00\xff\x2f\x00");
+            out.extend(b"MTrk");
+            out.extend((body.len() as u32).to_be_bytes());
+            out.extend(body);
+        }
+        out
+    }
+
+    const ON60: &[u8] = b"\x90\x3c\x40";
+    const OFF60: &[u8] = b"\x80\x3c\x00";
+    const ON62: &[u8] = b"\x90\x3e\x40";
+    const OFF62: &[u8] = b"\x80\x3e\x00";
+    const T120: &[u8] = b"\xff\x51\x03\x07\xa1\x20";
+    const T100: &[u8] = b"\xff\x51\x03\x09\x27\xc0";
+
+    // Keep the preexisting valid one-event technical fixture's note track
+    // exactly (ON60 at 0, OFF60 at 480). Only prepend tempo metadata tracks.
+    fn tempo_fixture(tempo_tracks: &[&[(u32, &[u8])]]) -> Vec<u8> {
+        let existing = [(0, ON60), (480, OFF60)];
+        let mut tracks = tempo_tracks.to_vec();
+        tracks.push(&existing);
+        smf(1, &tracks)
+    }
+
+    #[test]
+    fn comparison_rejects_pedal_metadata_without_changing_ordinary_parser() {
+        let source = tempo_fixture(&[&[(0, b"\xb0\x40\x7f")]]);
+        let (ordinary, _, _) = parse(&source, false).unwrap();
+        assert_eq!(ordinary.len(), 1);
+        assert_eq!(
+            parse_native(&source, false, None, true).err().as_deref(),
+            Some("pedal controller in fixed-hand comparison")
+        );
+    }
+
+    #[test]
+    fn raw_effective_tempos_distinguish_equal_endpoint_seconds() {
+        // Both use the same preexisting technical note track; only the tempo metadata differs.
+        const T80: &[u8] = b"\xff\x51\x03\x0b\x71\xb0"; // 750000 us
+        const T96: &[u8] = b"\xff\x51\x03\x09\x89\x68"; // 625000 us
+        let a = tempo_fixture(&[&[(0, T120), (240, T80), (240, T100)]]);
+        let b = tempo_fixture(&[&[(0, T96), (480, T100)]]);
+        let mut ma = BTreeMap::new();
+        let mut mb = BTreeMap::new();
+        let (na, ca, _) = parse_with_tempos(&a, false, Some(&mut ma)).unwrap();
+        let (nb, cb, _) = parse_with_tempos(&b, false, Some(&mut mb)).unwrap();
+        assert_eq!(na.len(), 1);
+        assert_eq!(nb.len(), 1);
+        assert_eq!((na[0].note.on, na[0].note.off, na[0].note.p), (0, 480, 60));
+        assert_eq!((nb[0].note.on, nb[0].note.off, nb[0].note.p), (0, 480, 60));
+        let left = timeline_seconds(&ca, &[0, 480]);
+        let right = timeline_seconds(&cb, &[0, 480]);
+        assert!((left[1] - right[1]).abs() < 1e-12);
+        assert!((left[1] - 0.625).abs() < 1e-12);
+        assert_eq!(
+            ma,
+            BTreeMap::from([(0, 500000), (240, 750000), (480, 600000)])
+        );
+        assert_eq!(mb, BTreeMap::from([(0, 625000), (480, 600000)]));
+        assert_ne!(tempo_map_field(&ma), tempo_map_field(&mb));
+        assert_eq!(
+            tempo_map_field(&ma),
+            r#""tempo_map":[{"tick":0,"microseconds_per_quarter":500000,"explicit":true},{"tick":240,"microseconds_per_quarter":750000,"explicit":true},{"tick":480,"microseconds_per_quarter":600000,"explicit":true}],"#
+        );
+    }
+
+    #[test]
+    fn tempo_map_default_duplicate_conflict_and_raw_extremes() {
+        // Tempo inputs differ only in metadata on the unchanged fixture.
+        const MIN: &[u8] = b"\xff\x51\x03\x00\x00\x01";
+        const MAX: &[u8] = b"\xff\x51\x03\xff\xff\xff";
+        let bytes = tempo_fixture(&[&[(123, MIN), (1, MAX)]]);
+        let mut tempos = BTreeMap::new();
+        let (_, _, _) = parse_with_tempos(&bytes, false, Some(&mut tempos)).unwrap();
+        assert_eq!(tempos, BTreeMap::from([(123, 1), (124, 16777215)]));
+        assert_eq!(
+            tempo_map_field(&tempos),
+            r#""tempo_map":[{"tick":0,"microseconds_per_quarter":500000,"explicit":false},{"tick":123,"microseconds_per_quarter":1,"explicit":true},{"tick":124,"microseconds_per_quarter":16777215,"explicit":true}],"#
+        );
+        assert_eq!(
+            tempo_map_field(&BTreeMap::new()),
+            r#""tempo_map":[{"tick":0,"microseconds_per_quarter":500000,"explicit":false}],"#
+        );
+
+        tempos.clear();
+        let equal = tempo_fixture(&[&[(0, T120)], &[(0, T120)]]);
+        let (_, _, repairs) = parse_with_tempos(&equal, false, Some(&mut tempos)).unwrap();
+        assert_eq!(repairs.tempo_overrides, 0);
+        assert_eq!(tempos, BTreeMap::from([(0, 500000)]));
+        tempos.clear();
+        let clash = tempo_fixture(&[&[(0, T120)], &[(0, T100)]]);
+        assert_eq!(
+            parse_with_tempos(&clash, false, Some(&mut tempos))
+                .err()
+                .as_deref(),
+            Some("conflicting MIDI tempos")
+        );
+        tempos.clear();
+        let (_, _, repairs) = parse_with_tempos(&clash, true, Some(&mut tempos)).unwrap();
+        assert_eq!(repairs.tempo_overrides, 1);
+        assert_eq!(tempos, BTreeMap::from([(0, 600000)]));
+        const ZERO: &[u8] = b"\xff\x51\x03\x00\x00\x00";
+        let zero = tempo_fixture(&[&[(0, ZERO)]]);
+        for repair in [false, true] {
+            tempos.clear();
+            assert_eq!(
+                parse_with_tempos(&zero, repair, Some(&mut tempos))
+                    .err()
+                    .as_deref(),
+                Some("zero MIDI tempo")
+            );
+        }
+    }
+
+    #[test]
+    fn timeline_tempo_map_is_opt_in_not_new_default() {
+        let root = std::env::temp_dir().join(format!(
+            "bcno-tempo-meta-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let input = root.join("metadata.mid");
+        let old = root.join("old.json");
+        let new = root.join("new.json");
+        // Retain the original "no MIDI notes" refusal for metadata-only
+        // input, no matter whether the optional report is requested.
+        fs::write(&input, smf(0, &[&[(123, T100)]])).unwrap();
+        for include in [false, true] {
+            assert_eq!(
+                export_timeline(
+                    input.to_str().unwrap(),
+                    old.to_str().unwrap(),
+                    false,
+                    include
+                )
+                .err()
+                .as_deref(),
+                Some("no MIDI notes")
+            );
+            assert!(!old.exists());
+        }
+        // Reuse the unchanged one-event technical fixture, adding tempo metadata only.
+        fs::write(&input, tempo_fixture(&[&[(123, T100)]])).unwrap();
+        export_timeline(input.to_str().unwrap(), old.to_str().unwrap(), false, false).unwrap();
+        export_timeline(input.to_str().unwrap(), new.to_str().unwrap(), false, true).unwrap();
+        let baseline = r#"{"version":1,"ppqn":480,"notes":[{"pitch":60,"onset_tick":0,"end_tick":480,"onset_seconds":0,"end_seconds":0.574375,"track":1,"channel":0,"velocity":64}]}"#;
+        assert_eq!(fs::read_to_string(&old).unwrap(), baseline);
+        let field = r#""tempo_map":[{"tick":0,"microseconds_per_quarter":500000,"explicit":false},{"tick":123,"microseconds_per_quarter":600000,"explicit":true}],"#;
+        let expected = baseline.replacen(r#""notes":"#, &format!(r#"{field}"notes":"#), 1);
+        assert_eq!(fs::read_to_string(&new).unwrap(), expected);
+        assert!(
+            export_timeline(input.to_str().unwrap(), new.to_str().unwrap(), false, true).is_err()
+        );
+        assert_eq!(fs::read_to_string(&new).unwrap(), expected);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn notes(bytes: &[u8]) -> (Vec<(i32, i32, i32)>, Repairs) {
+        let (events, _, repairs) = parse(bytes, true).unwrap();
+        (
+            events
+                .iter()
+                .map(|e| (e.note.p, e.note.on, e.note.off))
+                .collect(),
+            repairs,
+        )
+    }
+
+    fn check(bytes: &[u8], strict_error: &str, expected: &[(i32, i32, i32)], repairs: Repairs) {
+        assert_eq!(parse(bytes, false).err().as_deref(), Some(strict_error));
+        assert_eq!(notes(bytes), (expected.to_vec(), repairs));
+    }
+
+    #[test]
+    fn restrike_while_held_cuts_the_earlier_note() {
+        let bytes = smf(0, &[&[(0, ON60), (240, ON60), (240, OFF60), (240, OFF60)]]);
+        check(
+            &bytes,
+            "overlapping MIDI note-on",
+            &[(60, 0, 240), (60, 240, 720)],
+            Repairs {
+                overlapping_note_ons: 1,
+                retriggered_notes: 1,
+                ..Default::default()
+            },
+        );
+    }
+
+    #[test]
+    fn note_on_before_note_off_at_the_same_tick_pairs_oldest_first() {
+        let bytes = smf(0, &[&[(0, ON60), (480, ON60), (0, OFF60), (480, OFF60)]]);
+        check(
+            &bytes,
+            "overlapping MIDI note-on",
+            &[(60, 0, 480), (60, 480, 960)],
+            Repairs {
+                overlapping_note_ons: 1,
+                ..Default::default()
+            },
+        );
+    }
+
+    #[test]
+    fn duplicate_strikes_at_one_tick_become_one_note() {
+        let bytes = smf(0, &[&[(0, ON60), (0, ON60), (240, OFF60), (240, OFF60)]]);
+        check(
+            &bytes,
+            "overlapping MIDI note-on",
+            &[(60, 0, 480)],
+            Repairs {
+                overlapping_note_ons: 1,
+                duplicate_notes: 1,
+                ..Default::default()
+            },
+        );
+    }
+
+    #[test]
+    fn duplicate_strikes_keep_the_longest_end_and_highest_velocity() {
+        let soft = b"\x90\x3c\x20";
+        let loud = b"\x90\x3c\x70";
+        let bytes = smf(0, &[&[(0, soft), (0, loud), (240, OFF60), (240, OFF60)]]);
+        let (events, _, repairs) = parse(&bytes, true).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!((events[0].note.on, events[0].note.off), (0, 480));
+        assert_eq!(events[0].velocity, 0x70);
+        assert_eq!(repairs.duplicate_notes, 1);
+    }
+
+    #[test]
+    fn same_key_in_other_tracks_or_channels_is_not_repaired() {
+        let other_channel = smf(
+            0,
+            &[&[
+                (0, ON60),
+                (0, b"\x91\x3c\x40"),
+                (480, OFF60),
+                (0, b"\x81\x3c\x00"),
+            ]],
+        );
+        let other_track = smf(
+            1,
+            &[&[(0, ON60), (480, OFF60)], &[(240, ON60), (480, OFF60)]],
+        );
+        for bytes in [other_channel, other_track] {
+            let (events, _, repairs) = parse(&bytes, true).unwrap();
+            assert_eq!(events.len(), 2);
+            assert_eq!(repairs, Repairs::default());
+            let (strict, _, _) = parse(&bytes, false).unwrap();
+            assert_eq!(strict.len(), 2);
+        }
+    }
+
+    #[test]
+    fn mixed_malformed_events_are_each_repaired_and_counted() {
+        let bytes = smf(
+            1,
+            &[
+                &[(0, T120)],
+                &[
+                    (0, T100),
+                    (0, OFF62),
+                    (0, ON60),
+                    (240, ON60),
+                    (0, b"\x99\x24\x40"),
+                    (0, ON62),
+                    (0, OFF62),
+                    (240, OFF60),
+                    (240, OFF60),
+                    (0, b"\x89\x24\x00"),
+                    (0, ON62),
+                    (240, b"\xb0\x40\x00"),
+                ],
+            ],
+        );
+        assert_eq!(
+            parse(&bytes, false).err().as_deref(),
+            Some("conflicting MIDI tempos")
+        );
+        let (events, clock, repairs) = parse(&bytes, true).unwrap();
+        assert_eq!(clock.changes.get(&0), Some(&100.));
+        assert_eq!(
+            events
+                .iter()
+                .map(|e| (e.note.p, e.note.on, e.note.off))
+                .collect::<Vec<_>>(),
+            [(60, 0, 240), (60, 240, 720), (62, 720, 960)]
+        );
+        assert_eq!(
+            repairs,
+            Repairs {
+                overlapping_note_ons: 1,
+                retriggered_notes: 1,
+                duplicate_notes: 0,
+                unmatched_note_offs: 1,
+                zero_length_notes: 1,
+                unclosed_notes: 1,
+                tempo_overrides: 1,
+                percussion_notes: 1,
+                out_of_range_notes: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn later_tempo_at_the_same_tick_wins() {
+        let across = smf(1, &[&[(0, T120)], &[(0, T100), (0, ON60), (480, OFF60)]]);
+        let within = smf(0, &[&[(0, T120), (0, T100), (0, ON60), (480, OFF60)]]);
+        for bytes in [across, within] {
+            assert_eq!(
+                parse(&bytes, false).err().as_deref(),
+                Some("conflicting MIDI tempos")
+            );
+            let (_, clock, repairs) = parse(&bytes, true).unwrap();
+            assert_eq!(clock.changes.get(&0), Some(&100.));
+            assert_eq!(repairs.tempo_overrides, 1);
+        }
+        // An identical repeated tempo is not a conflict and is not counted.
+        let same = smf(1, &[&[(0, T120)], &[(0, T120), (0, ON60), (480, OFF60)]]);
+        assert_eq!(parse(&same, true).unwrap().2, Repairs::default());
+    }
+
+    #[test]
+    fn unmatched_note_off_is_ignored() {
+        let bytes = smf(0, &[&[(0, OFF62), (0, ON60), (480, OFF60)]]);
+        check(
+            &bytes,
+            "unmatched MIDI note-off",
+            &[(60, 0, 480)],
+            Repairs {
+                unmatched_note_offs: 1,
+                ..Default::default()
+            },
+        );
+    }
+
+    #[test]
+    fn zero_length_note_is_dropped() {
+        let bytes = smf(0, &[&[(0, ON60), (0, OFF60), (0, ON62), (480, OFF62)]]);
+        check(
+            &bytes,
+            "nonpositive MIDI note duration",
+            &[(62, 0, 480)],
+            Repairs {
+                zero_length_notes: 1,
+                ..Default::default()
+            },
+        );
+    }
+
+    #[test]
+    fn unclosed_note_ends_with_its_track() {
+        // The track ends 240 ticks after the open strike: it is closed there.
+        let closed = smf(
+            0,
+            &[&[(0, ON60), (480, OFF60), (0, ON62), (240, b"\xb0\x40\x00")]],
+        );
+        check(
+            &closed,
+            "unclosed MIDI note",
+            &[(60, 0, 480), (62, 480, 720)],
+            Repairs {
+                unclosed_notes: 1,
+                ..Default::default()
+            },
+        );
+        // The track ends at the strike itself: nothing remains to keep.
+        let empty = smf(0, &[&[(0, ON60), (480, OFF60), (0, ON62)]]);
+        check(
+            &empty,
+            "unclosed MIDI note",
+            &[(60, 0, 480)],
+            Repairs {
+                unclosed_notes: 1,
+                zero_length_notes: 1,
+                ..Default::default()
+            },
+        );
+    }
+
+    #[test]
+    fn percussion_and_out_of_range_notes_are_dropped() {
+        let bytes = smf(
+            1,
+            &[
+                &[(0, ON60), (480, OFF60)],
+                &[
+                    (0, b"\x99\x24\x40"),
+                    (120, b"\x89\x24\x00"),
+                    (0, b"\x90\x14\x40"),
+                    (120, b"\x80\x14\x00"),
+                ],
+            ],
+        );
+        check(
+            &bytes,
+            "non-piano-range or percussion note",
+            &[(60, 0, 480)],
+            Repairs {
+                percussion_notes: 1,
+                out_of_range_notes: 1,
+                ..Default::default()
+            },
+        );
+    }
+
+    #[test]
+    fn repair_keeps_rejecting_type_2_smpte_and_empty_input() {
+        let type2 = smf(2, &[&[(0, ON60), (480, OFF60)]]);
+        assert_eq!(
+            parse(&type2, true).err().as_deref(),
+            Some("MIDI type 2 unsupported")
+        );
+        let mut smpte = smf(0, &[&[(0, ON60), (480, OFF60)]]);
+        smpte[12] = 0xe7; // -25 fps
+        smpte[13] = 40;
+        assert_eq!(
+            parse(&smpte, true).err().as_deref(),
+            Some("SMPTE timing unsupported")
+        );
+        let drums_only = smf(0, &[&[(0, b"\x99\x24\x40"), (120, b"\x89\x24\x00")]]);
+        assert_eq!(
+            parse(&drums_only, true).err().as_deref(),
+            Some("no MIDI notes")
+        );
+    }
+
+    #[test]
+    fn valid_input_is_identical_with_and_without_repair() {
+        let bytes = smf(
+            1,
+            &[
+                &[(0, T120)],
+                &[
+                    (0, ON60),
+                    (0, ON62),
+                    (480, OFF60),
+                    (0, OFF62),
+                    (0, ON60),
+                    (240, OFF60),
+                ],
+            ],
+        );
+        let (strict, strict_clock, _) = parse(&bytes, false).unwrap();
+        let (repaired, repaired_clock, repairs) = parse(&bytes, true).unwrap();
+        let key = |e: &Event| {
+            (
+                e.note.p, e.note.on, e.note.off, e.track, e.channel, e.velocity,
+            )
+        };
+        assert_eq!(
+            strict.iter().map(key).collect::<Vec<_>>(),
+            repaired.iter().map(key).collect::<Vec<_>>()
+        );
+        assert_eq!(strict_clock.changes, repaired_clock.changes);
+        assert_eq!(repairs, Repairs::default());
+    }
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn browser_joint_budget(attacks: usize) -> usize {
+    attacks.saturating_mul(20_000).clamp(5_000_000, 20_000_000)
+}
+
+#[test]
+fn browser_joint_budget_bounds() {
+    for (n, expected) in [
+        (0, 5_000_000),
+        (250, 5_000_000),
+        (251, 5_020_000),
+        (999, 19_980_000),
+        (1000, 20_000_000),
+        (4096, 20_000_000),
+    ] {
+        assert_eq!(browser_joint_budget(n), expected);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn browser_joint(bytes: &[u8], mut model: Model, options: u32) -> Result<String> {
+    model.repair_midi = options & 1024 != 0;
+    let (events, clock, repairs) = parse(bytes, model.repair_midi)?;
+    if events.len() > 4096 {
+        return Err("Browser limit: 4096 attacks".into());
+    }
+    // Scale only non-diverse adaptive attempts, at most 20M each.
+    // Four ordinary attempts, one diverse attempt and two releasing attempts
+    // give a conservative aggregate ceiling of 140M transitions.
+    model.browser_adaptive_budget = Some(browser_joint_budget(events.len()));
+    joint_events(
+        (events, clock, repairs),
+        model,
+        16,
+        options & 512 != 0,
+        DEFAULT_CROSS_WEIGHT,
+        options & 2048 != 0,
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn the_browser_lets_go_of_blocking_notes_as_the_cli_does() {
+    // The browser's MIDI path: joint_events at width 16 with a history model.
+    let zero = |n: usize| vec!["0"; n].join(" ");
+    let text = format!(
+        "BEM-1-history-v1\n{}\n{}\n",
+        zero(5 * 5 * 4 * bem::history::STEPS),
+        zero(5 * 5 * 5 * bem::history::STEPS)
+    );
+    let learned: &'static _ = Box::leak(Box::new(
+        bem::history::Learned::decode(text.as_bytes()).unwrap(),
+    ));
+    let bytes = super::midi_of(&super::held_into_a_leap());
+    let model = || Model {
+        history: Some(learned),
+        relaxed: true,
+        ..Default::default()
+    };
+    let json = joint_events(
+        parse(&bytes, false).unwrap(),
+        super::browser_midi_model(model()),
+        16,
+        false,
+        DEFAULT_CROSS_WEIGHT,
+        false,
+    )
+    .unwrap();
+    assert!(
+        json.contains(r#""blocked_releases":[{"pitch":53,"onset_tick":240,"previous_end_tick":557,"release_tick":480},"#),
+        "{json}"
+    );
+    assert!(json.contains(r#""blocked_release_beams":[16],"#), "{json}");
+    // Without it, the same search stops.
+    assert!(joint_events(
+        parse(&bytes, false).unwrap(),
+        model(),
+        16,
+        false,
+        DEFAULT_CROSS_WEIGHT,
+        false
+    )
+    .is_err());
 }

@@ -1,0 +1,70 @@
+{
+  "inventory": 879,
+  "complete": 737,
+  "statuses": {
+    "guard_short": 78,
+    "insufficient": 49,
+    "midi_rejected": 2,
+    "ok": 737,
+    "short": 13
+  },
+  "metrics": {
+    "mse_intercept": {
+      "mean": 1.1214010666994578,
+      "median": 0.8991843205026812
+    },
+    "mse_density": {
+      "mean": 1.0528215462254504,
+      "median": 0.8792508917017241
+    },
+    "mse_extended": {
+      "mean": 1.0298245273530222,
+      "median": 0.862103067141108
+    }
+  },
+  "comparisons": [
+    {
+      "baseline": "mse_intercept",
+      "candidate": "mse_density",
+      "mean": 0.06857952047400738,
+      "median": 0.023942554346240152,
+      "wins": 516,
+      "ties": 0,
+      "losses": 221,
+      "ci95": [
+        0.057261947530969186,
+        0.08062020728695131
+      ]
+    },
+    {
+      "baseline": "mse_density",
+      "candidate": "mse_extended",
+      "mean": 0.022997018872428245,
+      "median": 0.004615398040576979,
+      "wins": 436,
+      "ties": 0,
+      "losses": 301,
+      "ci95": [
+        0.01464467734991513,
+        0.031302346273803745
+      ]
+    },
+    {
+      "baseline": "mse_intercept",
+      "candidate": "mse_extended",
+      "mean": 0.09157653934643561,
+      "median": 0.033171345754550496,
+      "wins": 504,
+      "ties": 0,
+      "losses": 233,
+      "ci95": [
+        0.07473352903832833,
+        0.10950695625410252
+      ]
+    }
+  ],
+  "seed": 42,
+  "replicates": 10000,
+  "summary_sha256": "28c3b5e28d8add4529dba5854837456fc1622dd69cba79e17d948ced7103d345",
+  "pipeline_sha256": "0d7ecd35ea1c69fd304c27cda72e18291440d780f9bfc400e17a5d0437196f4c"
+}

@@ -1,0 +1,4041 @@
+{
+ "source": "https://zenodo.org/records/11393449 (MOSA, CC BY 4.0)",
+ "files_sha256": "dd4094274287241cd2ae86c883870ff09bdd30bcbefb913f363e823620a88a79",
+ "settings": {
+  "frames_per_second": 120.0,
+  "low_pass_hz": 6.0,
+  "longest_filled_gap_s": 0.2,
+  "lost_marker_mm": 60.0,
+  "lost_marker_margin_s": 0.25,
+  "excluded_takes": 1,
+  "takes_with_exchanged_names": 3,
+  "assumed_marker_placement_sd_mm": 10.0,
+  "placement_draws": 200,
+  "placement_frame_step": 10
+ },
+ "takes": 271,
+ "pianists": 8,
+ "hours": 11.2406,
+ "angles_deg": {
+  "trunk_flexion": {
+   "missing_fraction": 0.0002,
+   "mean": {
+    "pianists": {
+     "min": 3.8853,
+     "median": 12.097,
+     "max": 22.8681
+    },
+    "takes": {
+     "p5": 3.2,
+     "median": 11.9242,
+     "p95": 25.4556
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 7.5006,
+    "between_takes_of_a_piece_sd": 1.8451,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      8.5087,
+      15.6852
+     ],
+     "piece": [
+      11.9169,
+      12.2649
+     ]
+    },
+    "piece_medians": {
+     "ba1": 10.9375,
+     "ba2": 11.9788,
+     "be1": 14.2124,
+     "br1": 12.0913,
+     "br2": 12.8292,
+     "ch1": 11.6832,
+     "ch2": 11.1627,
+     "de1": 11.1052,
+     "de2": 9.9136,
+     "mo1": 12.423,
+     "mo2": 10.6926,
+     "mo3": 12.9914,
+     "mo4": 13.8021,
+     "tc1": 11.0452
+    }
+   },
+   "p5_from_mean": {
+    "pianists": {
+     "min": -9.0624,
+     "median": -5.1362,
+     "max": -3.4231
+    },
+    "takes": {
+     "p5": -9.9896,
+     "median": -5.1597,
+     "p95": -2.2242
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 1.7058,
+    "between_takes_of_a_piece_sd": 1.0677,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      -5.2099,
+      -5.0625
+     ],
+     "piece": [
+      -5.3456,
+      -5.0289
+     ]
+    },
+    "piece_medians": {
+     "ba1": -4.8077,
+     "ba2": -3.8881,
+     "be1": -7.108,
+     "br1": -6.1681,
+     "br2": -5.2902,
+     "ch1": -3.5543,
+     "ch2": -4.9195,
+     "de1": -6.0533,
+     "de2": -5.7486,
+     "mo1": -5.0304,
+     "mo2": -6.1365,
+     "mo3": -6.7486,
+     "mo4": -2.8747,
+     "tc1": -5.27
+    }
+   },
+   "p95_from_mean": {
+    "pianists": {
+     "min": 4.3336,
+     "median": 6.1325,
+     "max": 10.9061
+    },
+    "takes": {
+     "p5": 2.2873,
+     "median": 5.8384,
+     "p95": 11.8938
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 1.9776,
+    "between_takes_of_a_piece_sd": 1.3836,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      6.0195,
+      6.2455
+     ],
+     "piece": [
+      5.9625,
+      6.3924
+     ]
+    },
+    "piece_medians": {
+     "ba1": 5.9488,
+     "ba2": 4.4412,
+     "be1": 4.9048,
+     "br1": 7.0148,
+     "br2": 6.6046,
+     "ch1": 4.0987,
+     "ch2": 6.5891,
+     "de1": 7.5618,
+     "de2": 5.3855,
+     "mo1": 6.0827,
+     "mo2": 7.2195,
+     "mo3": 7.1505,
+     "mo4": 2.8706,
+     "tc1": 7.6279
+    }
+   },
+   "range_5_95": {
+    "pianists": {
+     "min": 7.7567,
+     "median": 11.2687,
+     "max": 19.9685
+    },
+    "takes": {
+     "p5": 4.8115,
+     "median": 11.1641,
+     "p95": 22.2432
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 3.6486,
+    "between_takes_of_a_piece_sd": 2.1945,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      11.082,
+      11.4554
+     ],
+     "piece": [
+      10.9958,
+      11.7379
+     ]
+    },
+    "piece_medians": {
+     "ba1": 11.0085,
+     "ba2": 8.8266,
+     "be1": 11.9251,
+     "br1": 12.7896,
+     "br2": 11.7098,
+     "ch1": 7.6626,
+     "ch2": 11.3801,
+     "de1": 14.248,
+     "de2": 11.4897,
+     "mo1": 11.1131,
+     "mo2": 13.356,
+     "mo3": 14.0999,
+     "mo4": 5.9191,
+     "tc1": 12.7504
+    }
+   },
+   "speed_p95_deg_s": {
+    "pianists": {
+     "min": 5.3794,
+     "median": 9.4765,
+     "max": 12.0263
+    },
+    "takes": {
+     "p5": 4.3666,
+     "median": 8.6154,
+     "p95": 15.792
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 2.4327,
+    "between_takes_of_a_piece_sd": 1.3001,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      9.1197,
+      9.8333
+     ],
+     "piece": [
+      9.248,
+      9.7368
+     ]
+    },
+    "piece_medians": {
+     "ba1": 7.0905,
+     "ba2": 7.5879,
+     "be1": 8.5461,
+     "br1": 10.9343,
+     "br2": 9.5258,
+     "ch1": 7.4904,
+     "ch2": 9.337,
+     "de1": 9.8699,
+     "de2": 7.9853,
+     "mo1": 9.3946,
+     "mo2": 11.7459,
+     "mo3": 9.1953,
+     "mo4": 7.4329,
+     "tc1": 9.8312
+    }
+   },
+   "placement_mean_sd": {
+    "pianists": {
+     "min": 2.6031,
+     "median": 2.7463,
+     "max": 2.9535
+    },
+    "takes": {
+     "p5": 2.4691,
+     "median": 2.7677,
+     "p95": 2.9926
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.147,
+    "between_takes_of_a_piece_sd": 0.0495,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      2.7209,
+      2.7718
+     ],
+     "piece": [
+      2.7331,
+      2.7547
+     ]
+    },
+    "piece_medians": {
+     "ba1": 2.8255,
+     "ba2": 2.8858,
+     "be1": 2.746,
+     "br1": 2.8515,
+     "br2": 2.7569,
+     "ch1": 2.6851,
+     "ch2": 2.7829,
+     "de1": 2.7753,
+     "de2": 2.6783,
+     "mo1": 2.735,
+     "mo2": 2.8084,
+     "mo3": 2.7841,
+     "mo4": 2.7113,
+     "tc1": 2.7467
+    }
+   },
+   "placement_range_5_95_sd": {
+    "pianists": {
+     "min": 0.4068,
+     "median": 0.5339,
+     "max": 0.9193
+    },
+    "takes": {
+     "p5": 0.1511,
+     "median": 0.4824,
+     "p95": 1.3874
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.1727,
+    "between_takes_of_a_piece_sd": 0.251,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      0.4938,
+      0.574
+     ],
+     "piece": [
+      0.4933,
+      0.5599
+     ]
+    },
+    "piece_medians": {
+     "ba1": 0.5769,
+     "ba2": 0.438,
+     "be1": 0.7106,
+     "br1": 0.4424,
+     "br2": 0.4767,
+     "ch1": 0.3632,
+     "ch2": 0.3655,
+     "de1": 0.4423,
+     "de2": 0.6015,
+     "mo1": 0.5218,
+     "mo2": 1.191,
+     "mo3": 0.269,
+     "mo4": 0.3256,
+     "tc1": 0.5424
+    }
+   }
+  },
+  "trunk_lean_right": {
+   "missing_fraction": 0.0002,
+   "mean": {
+    "pianists": {
+     "min": -3.9349,
+     "median": -0.4531,
+     "max": 3.0744
+    },
+    "takes": {
+     "p5": -4.9074,
+     "median": -0.5181,
+     "p95": 3.9897
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 2.5268,
+    "between_takes_of_a_piece_sd": 0.6931,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      -0.5165,
+      -0.3898
+     ],
+     "piece": [
+      -0.6282,
+      -0.2662
+     ]
+    },
+    "piece_medians": {
+     "ba1": -1.9688,
+     "ba2": -3.1596,
+     "be1": -0.2346,
+     "br1": -1.7619,
+     "br2": -1.0384,
+     "ch1": -0.3051,
+     "ch2": 1.1794,
+     "de1": -0.6489,
+     "de2": 0.8291,
+     "mo1": -0.4397,
+     "mo2": 2.1632,
+     "mo3": -0.1263,
+     "mo4": -0.0857,
+     "tc1": -0.7343
+    }
+   },
+   "p5_from_mean": {
+    "pianists": {
+     "min": -7.3364,
+     "median": -5.5507,
+     "max": -4.7862
+    },
+    "takes": {
+     "p5": -8.9571,
+     "median": -5.7338,
+     "p95": -2.9062
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.9983,
+    "between_takes_of_a_piece_sd": 0.8612,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      -5.6375,
+      -5.4638
+     ],
+     "piece": [
+      -5.6917,
+      -5.358
+     ]
+    },
+    "piece_medians": {
+     "ba1": -5.6801,
+     "ba2": -5.4884,
+     "be1": -8.1597,
+     "br1": -5.8232,
+     "br2": -5.3051,
+     "ch1": -3.7112,
+     "ch2": -5.0331,
+     "de1": -7.1,
+     "de2": -6.3298,
+     "mo1": -5.8876,
+     "mo2": -7.6122,
+     "mo3": -5.1789,
+     "mo4": -3.4688,
+     "tc1": -6.3769
+    }
+   },
+   "p95_from_mean": {
+    "pianists": {
+     "min": 5.061,
+     "median": 6.1498,
+     "max": 7.0882
+    },
+    "takes": {
+     "p5": 3.1919,
+     "median": 5.7629,
+     "p95": 8.8819
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.6749,
+    "between_takes_of_a_piece_sd": 0.8292,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      6.1125,
+      6.187
+     ],
+     "piece": [
+      5.7634,
+      6.3719
+     ]
+    },
+    "piece_medians": {
+     "ba1": 5.9362,
+     "ba2": 4.7286,
+     "be1": 7.8049,
+     "br1": 5.8888,
+     "br2": 5.6993,
+     "ch1": 4.636,
+     "ch2": 5.0079,
+     "de1": 7.0871,
+     "de2": 6.7749,
+     "mo1": 5.9449,
+     "mo2": 10.4235,
+     "mo3": 5.4242,
+     "mo4": 3.4885,
+     "tc1": 6.61
+    }
+   },
+   "range_5_95": {
+    "pianists": {
+     "min": 10.002,
+     "median": 11.8059,
+     "max": 14.4246
+    },
+    "takes": {
+     "p5": 6.4944,
+     "median": 11.4972,
+     "p95": 17.4796
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 1.6346,
+    "between_takes_of_a_piece_sd": 1.4972,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      11.5763,
+      12.0355
+     ],
+     "piece": [
+      11.3436,
+      12.0845
+     ]
+    },
+    "piece_medians": {
+     "ba1": 11.8334,
+     "ba2": 10.3872,
+     "be1": 16.214,
+     "br1": 11.5757,
+     "br2": 10.9541,
+     "ch1": 7.9845,
+     "ch2": 9.6189,
+     "de1": 14.6084,
+     "de2": 13.236,
+     "mo1": 11.8324,
+     "mo2": 17.663,
+     "mo3": 10.6031,
+     "mo4": 6.5871,
+     "tc1": 12.9868
+    }
+   },
+   "speed_p95_deg_s": {
+    "pianists": {
+     "min": 6.3979,
+     "median": 9.7976,
+     "max": 11.3786
+    },
+    "takes": {
+     "p5": 5.082,
+     "median": 8.0551,
+     "p95": 15.1467
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 1.8619,
+    "between_takes_of_a_piece_sd": 1.2147,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      9.4856,
+      10.1097
+     ],
+     "piece": [
+      9.1518,
+      10.1138
+     ]
+    },
+    "piece_medians": {
+     "ba1": 5.6949,
+     "ba2": 7.3191,
+     "be1": 8.692,
+     "br1": 9.2928,
+     "br2": 8.7525,
+     "ch1": 7.7659,
+     "ch2": 7.9184,
+     "de1": 8.4978,
+     "de2": 8.2064,
+     "mo1": 9.3879,
+     "mo2": 16.874,
+     "mo3": 8.3693,
+     "mo4": 6.0904,
+     "tc1": 9.5682
+    }
+   },
+   "placement_mean_sd": {
+    "pianists": {
+     "min": 2.6837,
+     "median": 3.6188,
+     "max": 4.6009
+    },
+    "takes": {
+     "p5": 2.6017,
+     "median": 3.5548,
+     "p95": 4.6755
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.6357,
+    "between_takes_of_a_piece_sd": 0.2209,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      3.5864,
+      3.6513
+     ],
+     "piece": [
+      3.5875,
+      3.648
+     ]
+    },
+    "piece_medians": {
+     "ba1": 3.5005,
+     "ba2": 3.8044,
+     "be1": 3.9353,
+     "br1": 3.5738,
+     "br2": 3.7819,
+     "ch1": 3.5757,
+     "ch2": 3.4334,
+     "de1": 3.4063,
+     "de2": 3.34,
+     "mo1": 3.5123,
+     "mo2": 3.4826,
+     "mo3": 3.7151,
+     "mo4": 3.9521,
+     "tc1": 3.4603
+    }
+   },
+   "placement_range_5_95_sd": {
+    "pianists": {
+     "min": 0.4679,
+     "median": 0.5338,
+     "max": 0.7903
+    },
+    "takes": {
+     "p5": 0.1654,
+     "median": 0.4668,
+     "p95": 1.1939
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.1122,
+    "between_takes_of_a_piece_sd": 0.2729,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      0.5152,
+      0.5523
+     ],
+     "piece": [
+      0.4925,
+      0.559
+     ]
+    },
+    "piece_medians": {
+     "ba1": 0.5532,
+     "ba2": 0.4562,
+     "be1": 0.7106,
+     "br1": 0.6008,
+     "br2": 0.5561,
+     "ch1": 0.3921,
+     "ch2": 0.4904,
+     "de1": 0.3781,
+     "de2": 0.5552,
+     "mo1": 0.4909,
+     "mo2": 1.0697,
+     "mo3": 0.289,
+     "mo4": 0.3582,
+     "tc1": 0.5374
+    }
+   }
+  },
+  "trunk_turn_left": {
+   "missing_fraction": 0.0002,
+   "mean": {
+    "pianists": {
+     "min": -3.6314,
+     "median": 1.994,
+     "max": 5.3271
+    },
+    "takes": {
+     "p5": -3.9123,
+     "median": 1.7205,
+     "p95": 6.8864
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 3.3548,
+    "between_takes_of_a_piece_sd": 0.9885,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      1.4482,
+      2.5397
+     ],
+     "piece": [
+      1.792,
+      2.2649
+     ]
+    },
+    "piece_medians": {
+     "ba1": 3.5122,
+     "ba2": 0.5483,
+     "be1": 2.134,
+     "br1": 4.6196,
+     "br2": 3.7546,
+     "ch1": 1.1467,
+     "ch2": 1.9054,
+     "de1": 1.5272,
+     "de2": 1.5557,
+     "mo1": 1.3236,
+     "mo2": -1.5277,
+     "mo3": 0.6629,
+     "mo4": 1.6551,
+     "tc1": 2.2956
+    }
+   },
+   "p5_from_mean": {
+    "pianists": {
+     "min": -4.7339,
+     "median": -3.9659,
+     "max": -3.0764
+    },
+    "takes": {
+     "p5": -6.8994,
+     "median": -3.284,
+     "p95": -1.8911
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.6165,
+    "between_takes_of_a_piece_sd": 0.6857,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      -4.2241,
+      -3.7077
+     ],
+     "piece": [
+      -4.0655,
+      -3.6808
+     ]
+    },
+    "piece_medians": {
+     "ba1": -3.5373,
+     "ba2": -2.5416,
+     "be1": -5.5836,
+     "br1": -3.0908,
+     "br2": -2.8632,
+     "ch1": -3.1417,
+     "ch2": -3.3561,
+     "de1": -4.6571,
+     "de2": -5.2731,
+     "mo1": -2.9162,
+     "mo2": -7.673,
+     "mo3": -2.6241,
+     "mo4": -2.0676,
+     "tc1": -3.7209
+    }
+   },
+   "p95_from_mean": {
+    "pianists": {
+     "min": 2.963,
+     "median": 3.6538,
+     "max": 4.0748
+    },
+    "takes": {
+     "p5": 2.0167,
+     "median": 3.3493,
+     "p95": 6.2504
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.4175,
+    "between_takes_of_a_piece_sd": 0.5512,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      3.5958,
+      3.7118
+     ],
+     "piece": [
+      3.4675,
+      3.7395
+     ]
+    },
+    "piece_medians": {
+     "ba1": 3.2509,
+     "ba2": 2.4934,
+     "be1": 6.6848,
+     "br1": 3.4018,
+     "br2": 3.3239,
+     "ch1": 2.876,
+     "ch2": 3.2866,
+     "de1": 4.2864,
+     "de2": 3.7104,
+     "mo1": 3.6424,
+     "mo2": 4.2019,
+     "mo3": 2.6964,
+     "mo4": 2.4118,
+     "tc1": 3.4617
+    }
+   },
+   "range_5_95": {
+    "pianists": {
+     "min": 6.2741,
+     "median": 7.7802,
+     "max": 8.6954
+    },
+    "takes": {
+     "p5": 4.0707,
+     "median": 6.6888,
+     "p95": 12.7725
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.9624,
+    "between_takes_of_a_piece_sd": 1.0817,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      7.624,
+      7.9364
+     ],
+     "piece": [
+      7.4034,
+      7.9947
+     ]
+    },
+    "piece_medians": {
+     "ba1": 6.9089,
+     "ba2": 5.0515,
+     "be1": 12.6006,
+     "br1": 6.4326,
+     "br2": 6.3187,
+     "ch1": 5.9837,
+     "ch2": 6.489,
+     "de1": 9.2965,
+     "de2": 8.9835,
+     "mo1": 6.5586,
+     "mo2": 12.2842,
+     "mo3": 5.2993,
+     "mo4": 4.4794,
+     "tc1": 7.3043
+    }
+   },
+   "speed_p95_deg_s": {
+    "pianists": {
+     "min": 7.7937,
+     "median": 10.0597,
+     "max": 14.8788
+    },
+    "takes": {
+     "p5": 5.259,
+     "median": 9.2133,
+     "p95": 16.7995
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 2.2898,
+    "between_takes_of_a_piece_sd": 0.9508,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      9.6247,
+      10.4947
+     ],
+     "piece": [
+      9.078,
+      10.5286
+     ]
+    },
+    "piece_medians": {
+     "ba1": 4.7253,
+     "ba2": 7.0841,
+     "be1": 8.8293,
+     "br1": 9.4206,
+     "br2": 9.1135,
+     "ch1": 12.7554,
+     "ch2": 9.4914,
+     "de1": 10.0063,
+     "de2": 8.8368,
+     "mo1": 8.8105,
+     "mo2": 26.3597,
+     "mo3": 7.1977,
+     "mo4": 9.9366,
+     "tc1": 9.7058
+    }
+   },
+   "placement_mean_sd": {
+    "pianists": {
+     "min": 8.3659,
+     "median": 9.8957,
+     "max": 19.9893
+    },
+    "takes": {
+     "p5": 8.1083,
+     "median": 9.8937,
+     "p95": 20.0699
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 4.2622,
+    "between_takes_of_a_piece_sd": 1.1677,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      9.6122,
+      10.1793
+     ],
+     "piece": [
+      9.8847,
+      9.9097
+     ]
+    },
+    "piece_medians": {
+     "ba1": 10.0391,
+     "ba2": 9.9168,
+     "be1": 9.8987,
+     "br1": 9.8269,
+     "br2": 9.8265,
+     "ch1": 9.9652,
+     "ch2": 9.8232,
+     "de1": 9.9229,
+     "de2": 9.8564,
+     "mo1": 9.8742,
+     "mo2": 9.9136,
+     "mo3": 9.8078,
+     "mo4": 9.8705,
+     "tc1": 9.958
+    }
+   },
+   "placement_range_5_95_sd": {
+    "pianists": {
+     "min": 0.2224,
+     "median": 0.3268,
+     "max": 0.5692
+    },
+    "takes": {
+     "p5": 0.1021,
+     "median": 0.2662,
+     "p95": 0.7107
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.1071,
+    "between_takes_of_a_piece_sd": 0.1086,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      0.3243,
+      0.3293
+     ],
+     "piece": [
+      0.2961,
+      0.3377
+     ]
+    },
+    "piece_medians": {
+     "ba1": 0.2152,
+     "ba2": 0.2652,
+     "be1": 0.5607,
+     "br1": 0.2465,
+     "br2": 0.2032,
+     "ch1": 0.2594,
+     "ch2": 0.2785,
+     "de1": 0.2868,
+     "de2": 0.3326,
+     "mo1": 0.323,
+     "mo2": 0.5972,
+     "mo3": 0.2245,
+     "mo4": 0.1973,
+     "tc1": 0.3787
+    }
+   }
+  },
+  "left_girdle_elevation": {
+   "missing_fraction": 0.0002,
+   "mean": {
+    "pianists": {
+     "min": 0.674,
+     "median": 7.1083,
+     "max": 12.205
+    },
+    "takes": {
+     "p5": 0.6265,
+     "median": 7.2348,
+     "p95": 12.5956
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 3.8676,
+    "between_takes_of_a_piece_sd": 0.7186,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      7.0382,
+      7.1785
+     ],
+     "piece": [
+      6.9968,
+      7.2318
+     ]
+    },
+    "piece_medians": {
+     "ba1": 7.5267,
+     "ba2": 6.0563,
+     "be1": 6.8982,
+     "br1": 8.2667,
+     "br2": 8.1885,
+     "ch1": 6.5732,
+     "ch2": 7.599,
+     "de1": 8.5585,
+     "de2": 7.7385,
+     "mo1": 6.4324,
+     "mo2": 7.6041,
+     "mo3": 6.5329,
+     "mo4": 6.1253,
+     "tc1": 8.1169
+    }
+   },
+   "p5_from_mean": {
+    "pianists": {
+     "min": -3.8858,
+     "median": -1.84,
+     "max": -1.1601
+    },
+    "takes": {
+     "p5": -4.1418,
+     "median": -1.713,
+     "p95": -0.8472
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.9479,
+    "between_takes_of_a_piece_sd": 0.3747,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      -2.0448,
+      -1.6351
+     ],
+     "piece": [
+      -1.9067,
+      -1.7815
+     ]
+    },
+    "piece_medians": {
+     "ba1": -1.6282,
+     "ba2": -1.3437,
+     "be1": -1.4749,
+     "br1": -2.203,
+     "br2": -2.154,
+     "ch1": -1.2549,
+     "ch2": -1.7608,
+     "de1": -2.0697,
+     "de2": -2.0597,
+     "mo1": -1.5902,
+     "mo2": -2.9322,
+     "mo3": -1.3124,
+     "mo4": -1.1105,
+     "tc1": -2.5044
+    }
+   },
+   "p95_from_mean": {
+    "pianists": {
+     "min": 1.3783,
+     "median": 2.2111,
+     "max": 5.0541
+    },
+    "takes": {
+     "p5": 0.9529,
+     "median": 1.8522,
+     "p95": 5.8346
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 1.2445,
+    "between_takes_of_a_piece_sd": 0.5002,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      1.9363,
+      2.4859
+     ],
+     "piece": [
+      1.9761,
+      2.3054
+     ]
+    },
+    "piece_medians": {
+     "ba1": 2.0514,
+     "ba2": 1.4175,
+     "be1": 2.1204,
+     "br1": 2.0731,
+     "br2": 2.2912,
+     "ch1": 1.205,
+     "ch2": 1.8008,
+     "de1": 2.6102,
+     "de2": 1.8295,
+     "mo1": 1.9979,
+     "mo2": 5.2051,
+     "mo3": 1.596,
+     "mo4": 1.0253,
+     "tc1": 2.533
+    }
+   },
+   "range_5_95": {
+    "pianists": {
+     "min": 2.5384,
+     "median": 4.0441,
+     "max": 8.9399
+    },
+    "takes": {
+     "p5": 1.8789,
+     "median": 3.653,
+     "p95": 9.8281
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 2.1892,
+    "between_takes_of_a_piece_sd": 0.8087,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      3.5575,
+      4.5307
+     ],
+     "piece": [
+      3.806,
+      4.2097
+     ]
+    },
+    "piece_medians": {
+     "ba1": 3.576,
+     "ba2": 2.5569,
+     "be1": 3.5841,
+     "br1": 4.5789,
+     "br2": 4.389,
+     "ch1": 2.4625,
+     "ch2": 3.5615,
+     "de1": 4.6073,
+     "de2": 3.8658,
+     "mo1": 3.568,
+     "mo2": 8.8339,
+     "mo3": 2.9084,
+     "mo4": 2.1146,
+     "tc1": 5.2194
+    }
+   },
+   "speed_p95_deg_s": {
+    "pianists": {
+     "min": 3.4186,
+     "median": 4.5354,
+     "max": 12.5051
+    },
+    "takes": {
+     "p5": 2.5658,
+     "median": 4.3144,
+     "p95": 15.0046
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 3.4614,
+    "between_takes_of_a_piece_sd": 0.8813,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      4.4568,
+      4.614
+     ],
+     "piece": [
+      4.1522,
+      4.6704
+     ]
+    },
+    "piece_medians": {
+     "ba1": 3.6286,
+     "ba2": 3.0809,
+     "be1": 3.9771,
+     "br1": 4.699,
+     "br2": 4.3367,
+     "ch1": 4.5265,
+     "ch2": 5.2127,
+     "de1": 4.3331,
+     "de2": 3.5407,
+     "mo1": 4.3663,
+     "mo2": 12.14,
+     "mo3": 4.5463,
+     "mo4": 3.5017,
+     "tc1": 5.6395
+    }
+   },
+   "placement_mean_sd": {
+    "pianists": {
+     "min": 4.6002,
+     "median": 4.9445,
+     "max": 5.2896
+    },
+    "takes": {
+     "p5": 4.5996,
+     "median": 4.9476,
+     "p95": 5.3135
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.2788,
+    "between_takes_of_a_piece_sd": 0.0383,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      4.8428,
+      5.0462
+     ],
+     "piece": [
+      4.9412,
+      4.9481
+     ]
+    },
+    "piece_medians": {
+     "ba1": 4.977,
+     "ba2": 4.9231,
+     "be1": 4.9349,
+     "br1": 4.9793,
+     "br2": 4.9716,
+     "ch1": 4.9494,
+     "ch2": 4.9467,
+     "de1": 4.9873,
+     "de2": 4.937,
+     "mo1": 4.9282,
+     "mo2": 4.986,
+     "mo3": 4.9156,
+     "mo4": 4.9047,
+     "tc1": 4.9333
+    }
+   },
+   "placement_range_5_95_sd": {
+    "pianists": {
+     "min": 0.1836,
+     "median": 0.3202,
+     "max": 0.661
+    },
+    "takes": {
+     "p5": 0.1432,
+     "median": 0.2652,
+     "p95": 0.7387
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.1736,
+    "between_takes_of_a_piece_sd": 0.0607,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      0.2856,
+      0.3548
+     ],
+     "piece": [
+      0.2866,
+      0.3329
+     ]
+    },
+    "piece_medians": {
+     "ba1": 0.3066,
+     "ba2": 0.188,
+     "be1": 0.2583,
+     "br1": 0.3506,
+     "br2": 0.3089,
+     "ch1": 0.1699,
+     "ch2": 0.2474,
+     "de1": 0.3399,
+     "de2": 0.2846,
+     "mo1": 0.2771,
+     "mo2": 0.6937,
+     "mo3": 0.2138,
+     "mo4": 0.1813,
+     "tc1": 0.3797
+    }
+   }
+  },
+  "left_girdle_protraction": {
+   "missing_fraction": 0.0002,
+   "mean": {
+    "pianists": {
+     "min": -35.1532,
+     "median": -23.8131,
+     "max": -11.7941
+    },
+    "takes": {
+     "p5": -35.728,
+     "median": -24.0969,
+     "p95": -11.7581
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 7.0259,
+    "between_takes_of_a_piece_sd": 0.9896,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      -24.884,
+      -22.7423
+     ],
+     "piece": [
+      -23.8969,
+      -23.724
+     ]
+    },
+    "piece_medians": {
+     "ba1": -23.1037,
+     "ba2": -24.4581,
+     "be1": -25.2116,
+     "br1": -24.5397,
+     "br2": -23.522,
+     "ch1": -24.3182,
+     "ch2": -24.1548,
+     "de1": -24.0174,
+     "de2": -23.2968,
+     "mo1": -24.351,
+     "mo2": -23.1215,
+     "mo3": -24.729,
+     "mo4": -24.5995,
+     "tc1": -23.6081
+    }
+   },
+   "p5_from_mean": {
+    "pianists": {
+     "min": -3.0752,
+     "median": -2.1581,
+     "max": -1.5567
+    },
+    "takes": {
+     "p5": -3.6956,
+     "median": -2.0196,
+     "p95": -1.1445
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.5531,
+    "between_takes_of_a_piece_sd": 0.2769,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      -2.1759,
+      -2.1403
+     ],
+     "piece": [
+      -2.2109,
+      -2.0784
+     ]
+    },
+    "piece_medians": {
+     "ba1": -1.8507,
+     "ba2": -1.4814,
+     "be1": -2.2125,
+     "br1": -2.1384,
+     "br2": -2.0783,
+     "ch1": -1.5595,
+     "ch2": -2.3277,
+     "de1": -2.6159,
+     "de2": -2.6546,
+     "mo1": -2.1692,
+     "mo2": -2.8553,
+     "mo3": -1.5878,
+     "mo4": -1.7447,
+     "tc1": -1.9129
+    }
+   },
+   "p95_from_mean": {
+    "pianists": {
+     "min": 1.7359,
+     "median": 2.195,
+     "max": 3.3609
+    },
+    "takes": {
+     "p5": 1.1553,
+     "median": 2.0603,
+     "p95": 4.0561
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.6506,
+    "between_takes_of_a_piece_sd": 0.3724,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      2.1829,
+      2.207
+     ],
+     "piece": [
+      2.0513,
+      2.2587
+     ]
+    },
+    "piece_medians": {
+     "ba1": 1.9571,
+     "ba2": 1.6482,
+     "be1": 2.7906,
+     "br1": 2.2094,
+     "br2": 2.1806,
+     "ch1": 2.0254,
+     "ch2": 1.7198,
+     "de1": 2.7601,
+     "de2": 3.2054,
+     "mo1": 1.8198,
+     "mo2": 4.9662,
+     "mo3": 1.8086,
+     "mo4": 1.6794,
+     "tc1": 2.0813
+    }
+   },
+   "range_5_95": {
+    "pianists": {
+     "min": 3.3807,
+     "median": 4.3531,
+     "max": 6.4361
+    },
+    "takes": {
+     "p5": 2.3708,
+     "median": 4.1021,
+     "p95": 7.4302
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 1.1792,
+    "between_takes_of_a_piece_sd": 0.5243,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      4.3232,
+      4.383
+     ],
+     "piece": [
+      4.1651,
+      4.4696
+     ]
+    },
+    "piece_medians": {
+     "ba1": 3.872,
+     "ba2": 3.2253,
+     "be1": 4.9074,
+     "br1": 4.2087,
+     "br2": 4.2211,
+     "ch1": 3.6689,
+     "ch2": 4.0475,
+     "de1": 5.2496,
+     "de2": 5.8274,
+     "mo1": 3.8532,
+     "mo2": 7.8214,
+     "mo3": 3.2579,
+     "mo4": 3.4129,
+     "tc1": 3.9942
+    }
+   },
+   "speed_p95_deg_s": {
+    "pianists": {
+     "min": 4.0943,
+     "median": 6.9039,
+     "max": 9.0463
+    },
+    "takes": {
+     "p5": 2.8353,
+     "median": 5.6766,
+     "p95": 10.4468
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 1.8881,
+    "between_takes_of_a_piece_sd": 0.482,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      6.4482,
+      7.3597
+     ],
+     "piece": [
+      5.9285,
+      7.2082
+     ]
+    },
+    "piece_medians": {
+     "ba1": 3.0772,
+     "ba2": 3.6393,
+     "be1": 5.1295,
+     "br1": 6.665,
+     "br2": 6.5759,
+     "ch1": 8.5926,
+     "ch2": 8.3824,
+     "de1": 6.4041,
+     "de2": 5.8935,
+     "mo1": 5.7264,
+     "mo2": 17.3207,
+     "mo3": 4.4717,
+     "mo4": 5.331,
+     "tc1": 6.8152
+    }
+   },
+   "placement_mean_sd": {
+    "pianists": {
+     "min": 3.8448,
+     "median": 4.4115,
+     "max": 5.1408
+    },
+    "takes": {
+     "p5": 3.835,
+     "median": 4.3902,
+     "p95": 5.1406
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.4068,
+    "between_takes_of_a_piece_sd": 0.032,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      4.3731,
+      4.4499
+     ],
+     "piece": [
+      4.4077,
+      4.4158
+     ]
+    },
+    "piece_medians": {
+     "ba1": 4.4353,
+     "ba2": 4.3792,
+     "be1": 4.3636,
+     "br1": 4.405,
+     "br2": 4.4328,
+     "ch1": 4.4001,
+     "ch2": 4.4304,
+     "de1": 4.4402,
+     "de2": 4.4132,
+     "mo1": 4.423,
+     "mo2": 4.4603,
+     "mo3": 4.3683,
+     "mo4": 4.3553,
+     "tc1": 4.4445
+    }
+   },
+   "placement_range_5_95_sd": {
+    "pianists": {
+     "min": 0.2788,
+     "median": 0.3646,
+     "max": 0.6338
+    },
+    "takes": {
+     "p5": 0.2011,
+     "median": 0.3289,
+     "p95": 0.6769
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.1215,
+    "between_takes_of_a_piece_sd": 0.0484,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      0.3634,
+      0.3657
+     ],
+     "piece": [
+      0.3317,
+      0.3759
+     ]
+    },
+    "piece_medians": {
+     "ba1": 0.3207,
+     "ba2": 0.2401,
+     "be1": 0.3686,
+     "br1": 0.3526,
+     "br2": 0.3467,
+     "ch1": 0.2605,
+     "ch2": 0.3128,
+     "de1": 0.4201,
+     "de2": 0.4576,
+     "mo1": 0.3261,
+     "mo2": 0.7357,
+     "mo3": 0.25,
+     "mo4": 0.2873,
+     "tc1": 0.3365
+    }
+   }
+  },
+  "left_arm_elevation": {
+   "missing_fraction": 0.0002,
+   "mean": {
+    "pianists": {
+     "min": 19.2243,
+     "median": 34.4259,
+     "max": 44.372
+    },
+    "takes": {
+     "p5": 17.968,
+     "median": 34.9333,
+     "p95": 46.7627
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 9.0013,
+    "between_takes_of_a_piece_sd": 2.1057,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      31.9369,
+      36.915
+     ],
+     "piece": [
+      34.2102,
+      34.5843
+     ]
+    },
+    "piece_medians": {
+     "ba1": 34.6649,
+     "ba2": 35.5413,
+     "be1": 37.231,
+     "br1": 33.243,
+     "br2": 33.0057,
+     "ch1": 35.996,
+     "ch2": 32.9115,
+     "de1": 34.3523,
+     "de2": 33.4611,
+     "mo1": 35.192,
+     "mo2": 35.7619,
+     "mo3": 32.7811,
+     "mo4": 35.8198,
+     "tc1": 31.653
+    }
+   },
+   "p5_from_mean": {
+    "pianists": {
+     "min": -10.2098,
+     "median": -7.6595,
+     "max": -5.8691
+    },
+    "takes": {
+     "p5": -12.3613,
+     "median": -7.3657,
+     "p95": -4.7032
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 1.7406,
+    "between_takes_of_a_piece_sd": 1.1674,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      -8.2889,
+      -7.0301
+     ],
+     "piece": [
+      -7.8156,
+      -7.4787
+     ]
+    },
+    "piece_medians": {
+     "ba1": -7.4313,
+     "ba2": -6.1932,
+     "be1": -8.7463,
+     "br1": -7.8455,
+     "br2": -7.9436,
+     "ch1": -6.7783,
+     "ch2": -7.6814,
+     "de1": -8.1744,
+     "de2": -7.9278,
+     "mo1": -7.2357,
+     "mo2": -10.4272,
+     "mo3": -6.1824,
+     "mo4": -5.6301,
+     "tc1": -6.8663
+    }
+   },
+   "p95_from_mean": {
+    "pianists": {
+     "min": 7.4438,
+     "median": 9.5696,
+     "max": 12.4768
+    },
+    "takes": {
+     "p5": 5.2007,
+     "median": 8.7518,
+     "p95": 15.0738
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 1.7959,
+    "between_takes_of_a_piece_sd": 1.6726,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      8.9174,
+      10.2219
+     ],
+     "piece": [
+      8.7954,
+      9.8866
+     ]
+    },
+    "piece_medians": {
+     "ba1": 8.9302,
+     "ba2": 7.7882,
+     "be1": 9.9993,
+     "br1": 9.3178,
+     "br2": 8.6983,
+     "ch1": 5.6886,
+     "ch2": 9.766,
+     "de1": 9.6485,
+     "de2": 10.117,
+     "mo1": 7.8069,
+     "mo2": 17.8613,
+     "mo3": 6.886,
+     "mo4": 7.7555,
+     "tc1": 9.6473
+    }
+   },
+   "range_5_95": {
+    "pianists": {
+     "min": 13.3129,
+     "median": 17.2291,
+     "max": 21.8996
+    },
+    "takes": {
+     "p5": 10.3554,
+     "median": 16.0619,
+     "p95": 26.3377
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 3.4387,
+    "between_takes_of_a_piece_sd": 2.4419,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      15.9474,
+      18.5108
+     ],
+     "piece": [
+      16.2741,
+      17.6318
+     ]
+    },
+    "piece_medians": {
+     "ba1": 16.3797,
+     "ba2": 14.0043,
+     "be1": 19.2765,
+     "br1": 17.1279,
+     "br2": 16.68,
+     "ch1": 12.4588,
+     "ch2": 17.4474,
+     "de1": 17.4914,
+     "de2": 17.9276,
+     "mo1": 14.888,
+     "mo2": 26.4247,
+     "mo3": 13.0684,
+     "mo4": 13.5974,
+     "tc1": 16.7611
+    }
+   },
+   "speed_p95_deg_s": {
+    "pianists": {
+     "min": 24.1582,
+     "median": 32.0928,
+     "max": 43.4733
+    },
+    "takes": {
+     "p5": 18.7732,
+     "median": 29.4742,
+     "p95": 51.7174
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 7.1247,
+    "between_takes_of_a_piece_sd": 2.7527,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      29.7381,
+      34.4475
+     ],
+     "piece": [
+      30.5777,
+      32.7474
+     ]
+    },
+    "piece_medians": {
+     "ba1": 20.5121,
+     "ba2": 23.9625,
+     "be1": 28.5043,
+     "br1": 30.7879,
+     "br2": 30.8751,
+     "ch1": 29.681,
+     "ch2": 32.9547,
+     "de1": 29.6772,
+     "de2": 24.702,
+     "mo1": 34.5601,
+     "mo2": 59.9636,
+     "mo3": 29.4792,
+     "mo4": 29.5087,
+     "tc1": 30.9579
+    }
+   },
+   "placement_mean_sd": {
+    "pianists": {
+     "min": 3.159,
+     "median": 3.7983,
+     "max": 4.3271
+    },
+    "takes": {
+     "p5": 3.1257,
+     "median": 3.7975,
+     "p95": 4.3827
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.3623,
+    "between_takes_of_a_piece_sd": 0.0568,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      3.7746,
+      3.8219
+     ],
+     "piece": [
+      3.7945,
+      3.81
+     ]
+    },
+    "piece_medians": {
+     "ba1": 3.8236,
+     "ba2": 3.8236,
+     "be1": 3.7934,
+     "br1": 3.7976,
+     "br2": 3.7531,
+     "ch1": 3.8468,
+     "ch2": 3.795,
+     "de1": 3.7486,
+     "de2": 3.783,
+     "mo1": 3.8272,
+     "mo2": 3.6458,
+     "mo3": 3.8397,
+     "mo4": 3.8218,
+     "tc1": 3.8007
+    }
+   },
+   "placement_range_5_95_sd": {
+    "pianists": {
+     "min": 0.9429,
+     "median": 1.1601,
+     "max": 1.6361
+    },
+    "takes": {
+     "p5": 0.5796,
+     "median": 0.97,
+     "p95": 1.8694
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.2316,
+    "between_takes_of_a_piece_sd": 0.2238,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      1.1164,
+      1.2039
+     ],
+     "piece": [
+      1.0102,
+      1.1822
+     ]
+    },
+    "piece_medians": {
+     "ba1": 0.9147,
+     "ba2": 0.9627,
+     "be1": 0.9226,
+     "br1": 0.9603,
+     "br2": 0.904,
+     "ch1": 0.8033,
+     "ch2": 0.9374,
+     "de1": 1.3087,
+     "de2": 1.4253,
+     "mo1": 0.8442,
+     "mo2": 2.9714,
+     "mo3": 0.9825,
+     "mo4": 0.9142,
+     "tc1": 1.0877
+    }
+   }
+  },
+  "left_arm_plane": {
+   "missing_fraction": 0.0469,
+   "mean": {
+    "pianists": {
+     "min": 46.5804,
+     "median": 66.634,
+     "max": 71.5566
+    },
+    "takes": {
+     "p5": 43.4614,
+     "median": 64.8083,
+     "p95": 76.4783
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 8.6629,
+    "between_takes_of_a_piece_sd": 3.5755,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      66.2023,
+      67.0656
+     ],
+     "piece": [
+      65.6414,
+      67.8609
+     ]
+    },
+    "piece_medians": {
+     "ba1": 65.0584,
+     "ba2": 61.4599,
+     "be1": 63.6258,
+     "br1": 51.538,
+     "br2": 58.6061,
+     "ch1": 74.5113,
+     "ch2": 68.0763,
+     "de1": 65.4669,
+     "de2": 66.5007,
+     "mo1": 68.1616,
+     "mo2": 76.309,
+     "mo3": 66.4867,
+     "mo4": 68.572,
+     "tc1": 64.397
+    }
+   },
+   "p5_from_mean": {
+    "pianists": {
+     "min": -36.2336,
+     "median": -21.0231,
+     "max": -14.7031
+    },
+    "takes": {
+     "p5": -40.016,
+     "median": -20.4296,
+     "p95": -12.0229
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 6.6324,
+    "between_takes_of_a_piece_sd": 2.6702,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      -21.2813,
+      -20.7648
+     ],
+     "piece": [
+      -21.4252,
+      -20.2088
+     ]
+    },
+    "piece_medians": {
+     "ba1": -19.458,
+     "ba2": -16.0384,
+     "be1": -21.7463,
+     "br1": -18.3449,
+     "br2": -20.5115,
+     "ch1": -18.9776,
+     "ch2": -23.481,
+     "de1": -26.9865,
+     "de2": -28.7002,
+     "mo1": -23.012,
+     "mo2": -33.5747,
+     "mo3": -19.4496,
+     "mo4": -16.7016,
+     "tc1": -20.3599
+    }
+   },
+   "p95_from_mean": {
+    "pianists": {
+     "min": 15.588,
+     "median": 19.8201,
+     "max": 31.4587
+    },
+    "takes": {
+     "p5": 10.9505,
+     "median": 18.7251,
+     "p95": 37.8764
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 5.9583,
+    "between_takes_of_a_piece_sd": 2.3957,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      19.6553,
+      19.9848
+     ],
+     "piece": [
+      18.3701,
+      20.2984
+     ]
+    },
+    "piece_medians": {
+     "ba1": 15.7369,
+     "ba2": 14.4031,
+     "be1": 23.415,
+     "br1": 19.0939,
+     "br2": 23.035,
+     "ch1": 16.2396,
+     "ch2": 18.5033,
+     "de1": 24.795,
+     "de2": 26.2163,
+     "mo1": 15.4853,
+     "mo2": 37.3724,
+     "mo3": 14.9138,
+     "mo4": 12.4957,
+     "tc1": 21.6838
+    }
+   },
+   "range_5_95": {
+    "pianists": {
+     "min": 30.2911,
+     "median": 40.8431,
+     "max": 67.6923
+    },
+    "takes": {
+     "p5": 23.7741,
+     "median": 40.1599,
+     "p95": 76.1678
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 12.4112,
+    "between_takes_of_a_piece_sd": 4.4978,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      40.4202,
+      41.2661
+     ],
+     "piece": [
+      38.5789,
+      41.6432
+     ]
+    },
+    "piece_medians": {
+     "ba1": 33.2909,
+     "ba2": 30.4416,
+     "be1": 44.4708,
+     "br1": 37.6216,
+     "br2": 42.992,
+     "ch1": 35.1913,
+     "ch2": 40.541,
+     "de1": 51.5486,
+     "de2": 53.4187,
+     "mo1": 37.0833,
+     "mo2": 72.9113,
+     "mo3": 33.3225,
+     "mo4": 29.437,
+     "tc1": 42.0437
+    }
+   },
+   "speed_p95_deg_s": {
+    "pianists": {
+     "min": 36.7578,
+     "median": 65.6803,
+     "max": 92.8035
+    },
+    "takes": {
+     "p5": 22.2836,
+     "median": 58.6713,
+     "p95": 125.7809
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 17.6319,
+    "between_takes_of_a_piece_sd": 5.4741,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      64.6284,
+      66.7321
+     ],
+     "piece": [
+      59.3633,
+      68.8405
+     ]
+    },
+    "piece_medians": {
+     "ba1": 28.5002,
+     "ba2": 39.9698,
+     "be1": 50.1206,
+     "br1": 67.1481,
+     "br2": 63.8853,
+     "ch1": 82.702,
+     "ch2": 88.4327,
+     "de1": 67.7295,
+     "de2": 57.5738,
+     "mo1": 48.2324,
+     "mo2": 137.8264,
+     "mo3": 46.2523,
+     "mo4": 53.3007,
+     "tc1": 69.7165
+    }
+   },
+   "placement_mean_sd": {
+    "pianists": {
+     "min": 5.3296,
+     "median": 7.0872,
+     "max": 12.2464
+    },
+    "takes": {
+     "p5": 5.164,
+     "median": 6.9646,
+     "p95": 12.6842
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 2.5063,
+    "between_takes_of_a_piece_sd": 0.8378,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      6.4514,
+      7.723
+     ],
+     "piece": [
+      7.059,
+      7.1136
+     ]
+    },
+    "piece_medians": {
+     "ba1": 6.8833,
+     "ba2": 7.0953,
+     "be1": 6.7437,
+     "br1": 7.2152,
+     "br2": 7.2275,
+     "ch1": 6.8559,
+     "ch2": 7.3522,
+     "de1": 7.0591,
+     "de2": 7.3445,
+     "mo1": 7.0673,
+     "mo2": 6.7727,
+     "mo3": 7.2049,
+     "mo4": 7.0264,
+     "tc1": 7.6623
+    }
+   },
+   "placement_range_5_95_sd": {
+    "pianists": {
+     "min": 2.7777,
+     "median": 4.7056,
+     "max": 12.0315
+    },
+    "takes": {
+     "p5": 2.0268,
+     "median": 4.5637,
+     "p95": 13.7285
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 3.4067,
+    "between_takes_of_a_piece_sd": 1.1649,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      4.2644,
+      5.1468
+     ],
+     "piece": [
+      4.5199,
+      4.8148
+     ]
+    },
+    "piece_medians": {
+     "ba1": 3.8421,
+     "ba2": 3.5613,
+     "be1": 4.933,
+     "br1": 4.2928,
+     "br2": 5.0511,
+     "ch1": 4.2009,
+     "ch2": 4.7011,
+     "de1": 5.7826,
+     "de2": 6.3597,
+     "mo1": 4.2055,
+     "mo2": 7.6314,
+     "mo3": 4.1402,
+     "mo4": 3.5455,
+     "tc1": 5.2028
+    }
+   }
+  },
+  "left_elbow_flexion": {
+   "missing_fraction": 0.0001,
+   "mean": {
+    "pianists": {
+     "min": 66.8391,
+     "median": 76.3378,
+     "max": 96.6972
+    },
+    "takes": {
+     "p5": 63.2631,
+     "median": 76.4788,
+     "p95": 98.1264
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 9.1102,
+    "between_takes_of_a_piece_sd": 2.4435,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      76.0528,
+      76.6228
+     ],
+     "piece": [
+      75.9978,
+      76.6734
+     ]
+    },
+    "piece_medians": {
+     "ba1": 75.823,
+     "ba2": 80.1809,
+     "be1": 77.3193,
+     "br1": 77.5347,
+     "br2": 77.7586,
+     "ch1": 72.5027,
+     "ch2": 75.6358,
+     "de1": 75.2642,
+     "de2": 74.2369,
+     "mo1": 76.6006,
+     "mo2": 71.034,
+     "mo3": 78.4863,
+     "mo4": 80.1484,
+     "tc1": 74.8698
+    }
+   },
+   "p5_from_mean": {
+    "pianists": {
+     "min": -21.0512,
+     "median": -13.4854,
+     "max": -11.9472
+    },
+    "takes": {
+     "p5": -23.6838,
+     "median": -12.4953,
+     "p95": -7.9643
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 2.8451,
+    "between_takes_of_a_piece_sd": 2.1436,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      -13.5187,
+      -13.452
+     ],
+     "piece": [
+      -13.8449,
+      -12.5052
+     ]
+    },
+    "piece_medians": {
+     "ba1": -10.6821,
+     "ba2": -10.7853,
+     "be1": -12.95,
+     "br1": -13.5803,
+     "br2": -12.4411,
+     "ch1": -9.6744,
+     "ch2": -13.4103,
+     "de1": -15.5839,
+     "de2": -16.9098,
+     "mo1": -10.5991,
+     "mo2": -30.4895,
+     "mo3": -12.8135,
+     "mo4": -9.0107,
+     "tc1": -14.3943
+    }
+   },
+   "p95_from_mean": {
+    "pianists": {
+     "min": 9.9493,
+     "median": 11.3899,
+     "max": 20.9683
+    },
+    "takes": {
+     "p5": 6.9595,
+     "median": 11.0762,
+     "p95": 21.6453
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 3.4849,
+    "between_takes_of_a_piece_sd": 1.7946,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      11.262,
+      11.5179
+     ],
+     "piece": [
+      11.0649,
+      11.7363
+     ]
+    },
+    "piece_medians": {
+     "ba1": 12.4151,
+     "ba2": 7.9884,
+     "be1": 10.4881,
+     "br1": 12.4036,
+     "br2": 11.4226,
+     "ch1": 9.412,
+     "ch2": 11.396,
+     "de1": 13.6372,
+     "de2": 13.8804,
+     "mo1": 11.5647,
+     "mo2": 15.7569,
+     "mo3": 12.1758,
+     "mo4": 7.0521,
+     "tc1": 11.9117
+    }
+   },
+   "range_5_95": {
+    "pianists": {
+     "min": 22.9787,
+     "median": 25.374,
+     "max": 42.0195
+    },
+    "takes": {
+     "p5": 15.5208,
+     "median": 23.9269,
+     "p95": 44.9531
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 6.2012,
+    "between_takes_of_a_piece_sd": 3.4328,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      25.2432,
+      25.5048
+     ],
+     "piece": [
+      24.1604,
+      26.1722
+     ]
+    },
+    "piece_medians": {
+     "ba1": 23.1722,
+     "ba2": 19.1636,
+     "be1": 22.8881,
+     "br1": 26.7264,
+     "br2": 23.589,
+     "ch1": 18.7796,
+     "ch2": 24.9058,
+     "de1": 29.221,
+     "de2": 29.7005,
+     "mo1": 21.85,
+     "mo2": 47.8253,
+     "mo3": 24.2502,
+     "mo4": 16.4307,
+     "tc1": 26.5193
+    }
+   },
+   "speed_p95_deg_s": {
+    "pianists": {
+     "min": 48.2657,
+     "median": 52.0381,
+     "max": 62.9594
+    },
+    "takes": {
+     "p5": 28.9861,
+     "median": 50.1079,
+     "p95": 80.0697
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 5.2614,
+    "between_takes_of_a_piece_sd": 3.1193,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      49.6832,
+      54.3929
+     ],
+     "piece": [
+      49.4663,
+      53.7514
+     ]
+    },
+    "piece_medians": {
+     "ba1": 29.5163,
+     "ba2": 43.1749,
+     "be1": 49.1298,
+     "br1": 46.6958,
+     "br2": 49.6267,
+     "ch1": 67.1483,
+     "ch2": 72.2252,
+     "de1": 50.46,
+     "de2": 40.8559,
+     "mo1": 49.303,
+     "mo2": 94.8622,
+     "mo3": 44.4012,
+     "mo4": 54.628,
+     "tc1": 50.3533
+    }
+   },
+   "placement_mean_sd": {
+    "pianists": {
+     "min": 4.2344,
+     "median": 4.6525,
+     "max": 6.0268
+    },
+    "takes": {
+     "p5": 4.1969,
+     "median": 4.6302,
+     "p95": 6.0297
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.5527,
+    "between_takes_of_a_piece_sd": 0.0698,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      4.587,
+      4.718
+     ],
+     "piece": [
+      4.6467,
+      4.6568
+     ]
+    },
+    "piece_medians": {
+     "ba1": 4.6454,
+     "ba2": 4.6468,
+     "be1": 4.6358,
+     "br1": 4.6805,
+     "br2": 4.7303,
+     "ch1": 4.7101,
+     "ch2": 4.6704,
+     "de1": 4.6167,
+     "de2": 4.6517,
+     "mo1": 4.6327,
+     "mo2": 4.5996,
+     "mo3": 4.5919,
+     "mo4": 4.663,
+     "tc1": 4.6401
+    }
+   },
+   "placement_range_5_95_sd": {
+    "pianists": {
+     "min": 1.0743,
+     "median": 1.138,
+     "max": 2.1151
+    },
+    "takes": {
+     "p5": 0.6399,
+     "median": 1.0674,
+     "p95": 2.2285
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.3501,
+    "between_takes_of_a_piece_sd": 0.2171,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      1.1213,
+      1.1547
+     ],
+     "piece": [
+      1.0647,
+      1.1684
+     ]
+    },
+    "piece_medians": {
+     "ba1": 1.1629,
+     "ba2": 0.8515,
+     "be1": 0.9735,
+     "br1": 1.197,
+     "br2": 1.1634,
+     "ch1": 0.8548,
+     "ch2": 1.2938,
+     "de1": 1.0933,
+     "de2": 1.2686,
+     "mo1": 1.0178,
+     "mo2": 1.9074,
+     "mo3": 1.1174,
+     "mo4": 0.6993,
+     "tc1": 1.0308
+    }
+   }
+  },
+  "right_girdle_elevation": {
+   "missing_fraction": 0.0002,
+   "mean": {
+    "pianists": {
+     "min": 1.427,
+     "median": 7.6683,
+     "max": 14.7313
+    },
+    "takes": {
+     "p5": 1.3183,
+     "median": 7.3246,
+     "p95": 15.2373
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 4.4119,
+    "between_takes_of_a_piece_sd": 0.7099,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      6.2445,
+      9.0922
+     ],
+     "piece": [
+      7.6115,
+      7.7592
+     ]
+    },
+    "piece_medians": {
+     "ba1": 6.5088,
+     "ba2": 6.4877,
+     "be1": 7.4064,
+     "br1": 7.7949,
+     "br2": 7.7241,
+     "ch1": 7.4491,
+     "ch2": 7.7279,
+     "de1": 8.332,
+     "de2": 8.1144,
+     "mo1": 7.3585,
+     "mo2": 7.8882,
+     "mo3": 7.3757,
+     "mo4": 7.1432,
+     "tc1": 7.7472
+    }
+   },
+   "p5_from_mean": {
+    "pianists": {
+     "min": -2.809,
+     "median": -1.4792,
+     "max": -1.0901
+    },
+    "takes": {
+     "p5": -2.9893,
+     "median": -1.4518,
+     "p95": -0.7475
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.6038,
+    "between_takes_of_a_piece_sd": 0.2763,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      -1.502,
+      -1.4565
+     ],
+     "piece": [
+      -1.512,
+      -1.4404
+     ]
+    },
+    "piece_medians": {
+     "ba1": -1.449,
+     "ba2": -1.1165,
+     "be1": -1.5908,
+     "br1": -1.9239,
+     "br2": -1.7733,
+     "ch1": -1.174,
+     "ch2": -1.1555,
+     "de1": -1.7197,
+     "de2": -1.7539,
+     "mo1": -1.4515,
+     "mo2": -1.6327,
+     "mo3": -1.4461,
+     "mo4": -1.025,
+     "tc1": -1.8956
+    }
+   },
+   "p95_from_mean": {
+    "pianists": {
+     "min": 1.2218,
+     "median": 1.4708,
+     "max": 3.3578
+    },
+    "takes": {
+     "p5": 0.8069,
+     "median": 1.5126,
+     "p95": 3.7496
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.7828,
+    "between_takes_of_a_piece_sd": 0.2834,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      1.4376,
+      1.5039
+     ],
+     "piece": [
+      1.4327,
+      1.5032
+     ]
+    },
+    "piece_medians": {
+     "ba1": 1.3472,
+     "ba2": 1.3388,
+     "be1": 1.6712,
+     "br1": 1.5943,
+     "br2": 1.7786,
+     "ch1": 1.1246,
+     "ch2": 1.436,
+     "de1": 1.5843,
+     "de2": 1.4256,
+     "mo1": 1.3581,
+     "mo2": 1.8719,
+     "mo3": 1.1924,
+     "mo4": 1.1066,
+     "tc1": 1.7733
+    }
+   },
+   "range_5_95": {
+    "pianists": {
+     "min": 2.3118,
+     "median": 3.0116,
+     "max": 6.1667
+    },
+    "takes": {
+     "p5": 1.6342,
+     "median": 2.9687,
+     "p95": 6.5847
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 1.373,
+    "between_takes_of_a_piece_sd": 0.4559,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      2.9604,
+      3.0628
+     ],
+     "piece": [
+      2.9394,
+      3.0638
+     ]
+    },
+    "piece_medians": {
+     "ba1": 3.0594,
+     "ba2": 2.4903,
+     "be1": 3.3128,
+     "br1": 3.5073,
+     "br2": 3.5519,
+     "ch1": 2.2583,
+     "ch2": 2.6265,
+     "de1": 3.2853,
+     "de2": 3.1756,
+     "mo1": 2.798,
+     "mo2": 3.6242,
+     "mo3": 2.6183,
+     "mo4": 2.1316,
+     "tc1": 3.9501
+    }
+   },
+   "speed_p95_deg_s": {
+    "pianists": {
+     "min": 2.6611,
+     "median": 3.6399,
+     "max": 10.8337
+    },
+    "takes": {
+     "p5": 2.3325,
+     "median": 3.7522,
+     "p95": 11.2284
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 2.6685,
+    "between_takes_of_a_piece_sd": 0.5687,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      3.559,
+      3.7208
+     ],
+     "piece": [
+      3.5551,
+      3.6934
+     ]
+    },
+    "piece_medians": {
+     "ba1": 2.4955,
+     "ba2": 3.1973,
+     "be1": 4.0236,
+     "br1": 4.0505,
+     "br2": 4.1982,
+     "ch1": 3.9971,
+     "ch2": 3.1455,
+     "de1": 3.364,
+     "de2": 3.3583,
+     "mo1": 3.5941,
+     "mo2": 4.1111,
+     "mo3": 3.6634,
+     "mo4": 4.7422,
+     "tc1": 3.7215
+    }
+   },
+   "placement_mean_sd": {
+    "pianists": {
+     "min": 4.3682,
+     "median": 4.7144,
+     "max": 5.3853
+    },
+    "takes": {
+     "p5": 4.3507,
+     "median": 4.7023,
+     "p95": 5.4051
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.331,
+    "between_takes_of_a_piece_sd": 0.0468,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      4.6687,
+      4.76
+     ],
+     "piece": [
+      4.7128,
+      4.7166
+     ]
+    },
+    "piece_medians": {
+     "ba1": 4.6988,
+     "ba2": 4.6851,
+     "be1": 4.7262,
+     "br1": 4.6987,
+     "br2": 4.7237,
+     "ch1": 4.7311,
+     "ch2": 4.7004,
+     "de1": 4.7313,
+     "de2": 4.7124,
+     "mo1": 4.7188,
+     "mo2": 4.7339,
+     "mo3": 4.7299,
+     "mo4": 4.7145,
+     "tc1": 4.6963
+    }
+   },
+   "placement_range_5_95_sd": {
+    "pianists": {
+     "min": 0.1777,
+     "median": 0.2242,
+     "max": 0.5396
+    },
+    "takes": {
+     "p5": 0.1253,
+     "median": 0.2326,
+     "p95": 0.5657
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.1264,
+    "between_takes_of_a_piece_sd": 0.0361,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      0.2185,
+      0.2299
+     ],
+     "piece": [
+      0.2183,
+      0.2304
+     ]
+    },
+    "piece_medians": {
+     "ba1": 0.2558,
+     "ba2": 0.1847,
+     "be1": 0.2504,
+     "br1": 0.2591,
+     "br2": 0.2485,
+     "ch1": 0.182,
+     "ch2": 0.2095,
+     "de1": 0.2512,
+     "de2": 0.2519,
+     "mo1": 0.2154,
+     "mo2": 0.2803,
+     "mo3": 0.1891,
+     "mo4": 0.1646,
+     "tc1": 0.2957
+    }
+   }
+  },
+  "right_girdle_protraction": {
+   "missing_fraction": 0.0002,
+   "mean": {
+    "pianists": {
+     "min": -35.6563,
+     "median": -27.2851,
+     "max": -18.0362
+    },
+    "takes": {
+     "p5": -35.9763,
+     "median": -26.8639,
+     "p95": -17.7405
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 6.547,
+    "between_takes_of_a_piece_sd": 0.8193,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      -28.9171,
+      -25.6531
+     ],
+     "piece": [
+      -27.3435,
+      -27.2027
+     ]
+    },
+    "piece_medians": {
+     "ba1": -26.8456,
+     "ba2": -28.2368,
+     "be1": -27.0193,
+     "br1": -27.0876,
+     "br2": -26.5262,
+     "ch1": -27.5643,
+     "ch2": -27.4082,
+     "de1": -27.2236,
+     "de2": -27.0141,
+     "mo1": -27.6118,
+     "mo2": -26.6583,
+     "mo3": -28.3509,
+     "mo4": -27.2376,
+     "tc1": -27.2022
+    }
+   },
+   "p5_from_mean": {
+    "pianists": {
+     "min": -2.6842,
+     "median": -1.8699,
+     "max": -1.2965
+    },
+    "takes": {
+     "p5": -3.0209,
+     "median": -1.7428,
+     "p95": -1.0534
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.4795,
+    "between_takes_of_a_piece_sd": 0.2571,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      -1.8727,
+      -1.8672
+     ],
+     "piece": [
+      -1.9181,
+      -1.8056
+     ]
+    },
+    "piece_medians": {
+     "ba1": -2.205,
+     "ba2": -1.2442,
+     "be1": -2.5691,
+     "br1": -1.8127,
+     "br2": -1.652,
+     "ch1": -1.4803,
+     "ch2": -2.2781,
+     "de1": -1.9502,
+     "de2": -1.7119,
+     "mo1": -1.5294,
+     "mo2": -2.3188,
+     "mo3": -1.7175,
+     "mo4": -1.4072,
+     "tc1": -1.6357
+    }
+   },
+   "p95_from_mean": {
+    "pianists": {
+     "min": 1.3135,
+     "median": 1.9184,
+     "max": 2.6849
+    },
+    "takes": {
+     "p5": 1.0025,
+     "median": 1.8217,
+     "p95": 3.4065
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.5018,
+    "between_takes_of_a_piece_sd": 0.2909,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      1.744,
+      2.0928
+     ],
+     "piece": [
+      1.8221,
+      1.9609
+     ]
+    },
+    "piece_medians": {
+     "ba1": 1.5715,
+     "ba2": 1.4323,
+     "be1": 3.1103,
+     "br1": 1.7095,
+     "br2": 1.8184,
+     "ch1": 1.3563,
+     "ch2": 1.8469,
+     "de1": 2.2052,
+     "de2": 1.9126,
+     "mo1": 1.7897,
+     "mo2": 2.5585,
+     "mo3": 1.7833,
+     "mo4": 1.4402,
+     "tc1": 2.3499
+    }
+   },
+   "range_5_95": {
+    "pianists": {
+     "min": 2.61,
+     "median": 3.816,
+     "max": 5.3601
+    },
+    "takes": {
+     "p5": 2.0891,
+     "median": 3.6219,
+     "p95": 6.1939
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.9588,
+    "between_takes_of_a_piece_sd": 0.4678,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      3.6167,
+      4.0153
+     ],
+     "piece": [
+      3.6789,
+      3.8874
+     ]
+    },
+    "piece_medians": {
+     "ba1": 3.8869,
+     "ba2": 2.7542,
+     "be1": 5.5033,
+     "br1": 3.6269,
+     "br2": 3.3753,
+     "ch1": 2.8051,
+     "ch2": 3.9993,
+     "de1": 4.0411,
+     "de2": 3.9318,
+     "mo1": 3.4671,
+     "mo2": 4.8233,
+     "mo3": 3.5007,
+     "mo4": 2.8367,
+     "tc1": 4.171
+    }
+   },
+   "speed_p95_deg_s": {
+    "pianists": {
+     "min": 3.6349,
+     "median": 4.3549,
+     "max": 6.958
+    },
+    "takes": {
+     "p5": 2.6497,
+     "median": 4.0837,
+     "p95": 7.8825
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 1.2698,
+    "between_takes_of_a_piece_sd": 0.4158,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      4.3269,
+      4.383
+     ],
+     "piece": [
+      4.1032,
+      4.4371
+     ]
+    },
+    "piece_medians": {
+     "ba1": 2.7958,
+     "ba2": 3.5489,
+     "be1": 4.4441,
+     "br1": 4.159,
+     "br2": 4.2403,
+     "ch1": 5.2002,
+     "ch2": 3.749,
+     "de1": 4.1799,
+     "de2": 3.5686,
+     "mo1": 3.8979,
+     "mo2": 7.8667,
+     "mo3": 3.7583,
+     "mo4": 4.5873,
+     "tc1": 3.9109
+    }
+   },
+   "placement_mean_sd": {
+    "pianists": {
+     "min": 4.3655,
+     "median": 4.896,
+     "max": 5.6335
+    },
+    "takes": {
+     "p5": 4.3469,
+     "median": 4.8958,
+     "p95": 5.6655
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.4216,
+    "between_takes_of_a_piece_sd": 0.0465,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      4.8693,
+      4.9226
+     ],
+     "piece": [
+      4.8909,
+      4.8996
+     ]
+    },
+    "piece_medians": {
+     "ba1": 4.8609,
+     "ba2": 4.8492,
+     "be1": 4.9121,
+     "br1": 4.8708,
+     "br2": 4.8755,
+     "ch1": 4.9053,
+     "ch2": 4.89,
+     "de1": 4.8851,
+     "de2": 4.9316,
+     "mo1": 4.8971,
+     "mo2": 4.9614,
+     "mo3": 4.9404,
+     "mo4": 4.8785,
+     "tc1": 4.8854
+    }
+   },
+   "placement_range_5_95_sd": {
+    "pianists": {
+     "min": 0.263,
+     "median": 0.3011,
+     "max": 0.6142
+    },
+    "takes": {
+     "p5": 0.1815,
+     "median": 0.304,
+     "p95": 0.6569
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.1251,
+    "between_takes_of_a_piece_sd": 0.0449,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      0.2997,
+      0.3025
+     ],
+     "piece": [
+      0.2896,
+      0.3064
+     ]
+    },
+    "piece_medians": {
+     "ba1": 0.3242,
+     "ba2": 0.2268,
+     "be1": 0.406,
+     "br1": 0.2989,
+     "br2": 0.2761,
+     "ch1": 0.2491,
+     "ch2": 0.3363,
+     "de1": 0.3303,
+     "de2": 0.3355,
+     "mo1": 0.2868,
+     "mo2": 0.402,
+     "mo3": 0.2535,
+     "mo4": 0.273,
+     "tc1": 0.3329
+    }
+   }
+  },
+  "right_arm_elevation": {
+   "missing_fraction": 0.0002,
+   "mean": {
+    "pianists": {
+     "min": 23.6271,
+     "median": 33.9956,
+     "max": 47.1093
+    },
+    "takes": {
+     "p5": 22.0382,
+     "median": 34.4905,
+     "p95": 48.895
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 6.9512,
+    "between_takes_of_a_piece_sd": 1.8999,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      32.026,
+      35.9651
+     ],
+     "piece": [
+      33.7819,
+      34.2802
+     ]
+    },
+    "piece_medians": {
+     "ba1": 32.5567,
+     "ba2": 35.3268,
+     "be1": 36.8537,
+     "br1": 30.898,
+     "br2": 32.6215,
+     "ch1": 36.5277,
+     "ch2": 33.5287,
+     "de1": 33.7789,
+     "de2": 34.8758,
+     "mo1": 33.9307,
+     "mo2": 34.0131,
+     "mo3": 33.4664,
+     "mo4": 36.903,
+     "tc1": 31.1661
+    }
+   },
+   "p5_from_mean": {
+    "pianists": {
+     "min": -9.8247,
+     "median": -6.6662,
+     "max": -6.0781
+    },
+    "takes": {
+     "p5": -11.3088,
+     "median": -6.7514,
+     "p95": -4.6012
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 1.399,
+    "between_takes_of_a_piece_sd": 1.0113,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      -6.8056,
+      -6.5267
+     ],
+     "piece": [
+      -6.7782,
+      -6.5038
+     ]
+    },
+    "piece_medians": {
+     "ba1": -6.1966,
+     "ba2": -5.7337,
+     "be1": -8.6944,
+     "br1": -6.6591,
+     "br2": -6.4987,
+     "ch1": -5.8699,
+     "ch2": -6.9754,
+     "de1": -7.3812,
+     "de2": -7.8588,
+     "mo1": -6.9185,
+     "mo2": -6.8143,
+     "mo3": -5.9634,
+     "mo4": -7.1907,
+     "tc1": -7.6317
+    }
+   },
+   "p95_from_mean": {
+    "pianists": {
+     "min": 6.7259,
+     "median": 7.8418,
+     "max": 11.4624
+    },
+    "takes": {
+     "p5": 5.2634,
+     "median": 7.9845,
+     "p95": 13.4412
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 1.6796,
+    "between_takes_of_a_piece_sd": 1.2619,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      7.7819,
+      7.9016
+     ],
+     "piece": [
+      7.6086,
+      7.9555
+     ]
+    },
+    "piece_medians": {
+     "ba1": 7.0849,
+     "ba2": 5.9972,
+     "be1": 9.855,
+     "br1": 8.9797,
+     "br2": 6.7922,
+     "ch1": 6.6048,
+     "ch2": 11.202,
+     "de1": 8.1295,
+     "de2": 8.7274,
+     "mo1": 7.2194,
+     "mo2": 7.1565,
+     "mo3": 6.6132,
+     "mo4": 7.1355,
+     "tc1": 10.3206
+    }
+   },
+   "range_5_95": {
+    "pianists": {
+     "min": 12.8041,
+     "median": 14.5773,
+     "max": 21.2871
+    },
+    "takes": {
+     "p5": 10.0309,
+     "median": 15.0598,
+     "p95": 24.4158
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 3.0705,
+    "between_takes_of_a_piece_sd": 1.9059,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      14.567,
+      14.5875
+     ],
+     "piece": [
+      14.2539,
+      14.8443
+     ]
+    },
+    "piece_medians": {
+     "ba1": 13.7616,
+     "ba2": 11.6389,
+     "be1": 18.7004,
+     "br1": 15.882,
+     "br2": 13.2229,
+     "ch1": 12.3155,
+     "ch2": 18.3424,
+     "de1": 15.4234,
+     "de2": 16.8091,
+     "mo1": 14.3416,
+     "mo2": 13.866,
+     "mo3": 12.4784,
+     "mo4": 14.1948,
+     "tc1": 17.7925
+    }
+   },
+   "speed_p95_deg_s": {
+    "pianists": {
+     "min": 22.2448,
+     "median": 25.1837,
+     "max": 40.4288
+    },
+    "takes": {
+     "p5": 15.7894,
+     "median": 25.6514,
+     "p95": 44.6632
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 6.009,
+    "between_takes_of_a_piece_sd": 2.2386,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      24.7908,
+      25.5765
+     ],
+     "piece": [
+      24.3112,
+      26.0044
+     ]
+    },
+    "piece_medians": {
+     "ba1": 15.736,
+     "ba2": 27.3657,
+     "be1": 27.3918,
+     "br1": 26.4647,
+     "br2": 25.6702,
+     "ch1": 29.6445,
+     "ch2": 20.9351,
+     "de1": 22.4558,
+     "de2": 24.2502,
+     "mo1": 26.318,
+     "mo2": 25.6045,
+     "mo3": 26.0677,
+     "mo4": 37.3169,
+     "tc1": 26.1749
+    }
+   },
+   "placement_mean_sd": {
+    "pianists": {
+     "min": 3.51,
+     "median": 3.6607,
+     "max": 4.2345
+    },
+    "takes": {
+     "p5": 3.4512,
+     "median": 3.7109,
+     "p95": 4.249
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.2431,
+    "between_takes_of_a_piece_sd": 0.0353,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      3.6096,
+      3.7119
+     ],
+     "piece": [
+      3.6476,
+      3.6757
+     ]
+    },
+    "piece_medians": {
+     "ba1": 3.5848,
+     "ba2": 3.735,
+     "be1": 3.5891,
+     "br1": 3.6354,
+     "br2": 3.608,
+     "ch1": 3.7521,
+     "ch2": 3.8114,
+     "de1": 3.6196,
+     "de2": 3.7028,
+     "mo1": 3.7506,
+     "mo2": 3.5661,
+     "mo3": 3.7942,
+     "mo4": 3.8312,
+     "tc1": 3.6679
+    }
+   },
+   "placement_range_5_95_sd": {
+    "pianists": {
+     "min": 0.854,
+     "median": 1.0898,
+     "max": 1.5122
+    },
+    "takes": {
+     "p5": 0.6022,
+     "median": 0.9976,
+     "p95": 1.9768
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.2358,
+    "between_takes_of_a_piece_sd": 0.1891,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      1.0329,
+      1.1466
+     ],
+     "piece": [
+      1.0007,
+      1.1225
+     ]
+    },
+    "piece_medians": {
+     "ba1": 1.0739,
+     "ba2": 0.8698,
+     "be1": 1.4874,
+     "br1": 1.1342,
+     "br2": 1.1375,
+     "ch1": 0.757,
+     "ch2": 1.0852,
+     "de1": 1.0213,
+     "de2": 0.9653,
+     "mo1": 0.8515,
+     "mo2": 1.4383,
+     "mo3": 0.7229,
+     "mo4": 0.8377,
+     "tc1": 1.0155
+    }
+   }
+  },
+  "right_arm_plane": {
+   "missing_fraction": 0.0165,
+   "mean": {
+    "pianists": {
+     "min": 23.3087,
+     "median": 52.8598,
+     "max": 78.7606
+    },
+    "takes": {
+     "p5": 19.3929,
+     "median": 53.2818,
+     "p95": 78.3851
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 15.5145,
+    "between_takes_of_a_piece_sd": 4.0228,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      51.0834,
+      54.6362
+     ],
+     "piece": [
+      51.9099,
+      53.8333
+     ]
+    },
+    "piece_medians": {
+     "ba1": 65.1994,
+     "ba2": 53.2499,
+     "be1": 52.8137,
+     "br1": 59.2623,
+     "br2": 61.821,
+     "ch1": 50.5726,
+     "ch2": 41.9084,
+     "de1": 56.6506,
+     "de2": 54.1848,
+     "mo1": 50.5601,
+     "mo2": 56.5893,
+     "mo3": 44.0987,
+     "mo4": 41.8005,
+     "tc1": 54.1818
+    }
+   },
+   "p5_from_mean": {
+    "pianists": {
+     "min": -28.7256,
+     "median": -20.0786,
+     "max": -15.074
+    },
+    "takes": {
+     "p5": -32.7084,
+     "median": -19.0946,
+     "p95": -12.0007
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 4.1636,
+    "between_takes_of_a_piece_sd": 2.1311,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      -21.3785,
+      -18.7788
+     ],
+     "piece": [
+      -20.468,
+      -19.5079
+     ]
+    },
+    "piece_medians": {
+     "ba1": -18.9859,
+     "ba2": -15.863,
+     "be1": -28.3644,
+     "br1": -21.1599,
+     "br2": -22.2563,
+     "ch1": -16.7691,
+     "ch2": -19.3244,
+     "de1": -22.0024,
+     "de2": -21.6558,
+     "mo1": -15.5541,
+     "mo2": -23.3512,
+     "mo3": -17.666,
+     "mo4": -14.3784,
+     "tc1": -22.7691
+    }
+   },
+   "p95_from_mean": {
+    "pianists": {
+     "min": 13.9826,
+     "median": 19.7237,
+     "max": 36.2573
+    },
+    "takes": {
+     "p5": 11.2722,
+     "median": 18.3256,
+     "p95": 41.3829
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 6.8505,
+    "between_takes_of_a_piece_sd": 3.054,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      18.858,
+      20.5894
+     ],
+     "piece": [
+      18.989,
+      20.1263
+     ]
+    },
+    "piece_medians": {
+     "ba1": 14.4737,
+     "ba2": 16.0369,
+     "be1": 30.3794,
+     "br1": 19.0735,
+     "br2": 20.6867,
+     "ch1": 14.4898,
+     "ch2": 21.197,
+     "de1": 24.4369,
+     "de2": 17.6647,
+     "mo1": 16.461,
+     "mo2": 27.7216,
+     "mo3": 18.846,
+     "mo4": 14.7048,
+     "tc1": 21.061
+    }
+   },
+   "range_5_95": {
+    "pianists": {
+     "min": 29.0567,
+     "median": 39.8023,
+     "max": 64.9829
+    },
+    "takes": {
+     "p5": 23.6733,
+     "median": 37.2007,
+     "p95": 78.8032
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 10.9453,
+    "between_takes_of_a_piece_sd": 4.4095,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      37.6368,
+      41.9678
+     ],
+     "piece": [
+      38.5427,
+      40.5777
+     ]
+    },
+    "piece_medians": {
+     "ba1": 33.4596,
+     "ba2": 31.8973,
+     "be1": 57.4003,
+     "br1": 39.6125,
+     "br2": 41.9994,
+     "ch1": 32.0937,
+     "ch2": 40.5184,
+     "de1": 46.4393,
+     "de2": 39.6005,
+     "mo1": 32.375,
+     "mo2": 51.9337,
+     "mo3": 37.0228,
+     "mo4": 29.7221,
+     "tc1": 44.1725
+    }
+   },
+   "speed_p95_deg_s": {
+    "pianists": {
+     "min": 29.104,
+     "median": 47.7004,
+     "max": 82.4895
+    },
+    "takes": {
+     "p5": 23.9967,
+     "median": 47.6258,
+     "p95": 86.4007
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 14.7962,
+    "between_takes_of_a_piece_sd": 4.6846,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      46.8219,
+      48.5789
+     ],
+     "piece": [
+      46.5782,
+      49.6383
+     ]
+    },
+    "piece_medians": {
+     "ba1": 23.7868,
+     "ba2": 52.9411,
+     "be1": 55.0029,
+     "br1": 51.768,
+     "br2": 46.0859,
+     "ch1": 54.6821,
+     "ch2": 43.9307,
+     "de1": 41.934,
+     "de2": 42.6841,
+     "mo1": 42.7755,
+     "mo2": 58.3672,
+     "mo3": 43.3234,
+     "mo4": 56.3135,
+     "tc1": 46.4338
+    }
+   },
+   "placement_mean_sd": {
+    "pianists": {
+     "min": 5.2664,
+     "median": 7.0494,
+     "max": 10.6976
+    },
+    "takes": {
+     "p5": 5.1306,
+     "median": 6.9762,
+     "p95": 10.9792
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 1.5547,
+    "between_takes_of_a_piece_sd": 0.5653,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      6.9449,
+      7.1538
+     ],
+     "piece": [
+      6.9844,
+      7.1008
+     ]
+    },
+    "piece_medians": {
+     "ba1": 7.4002,
+     "ba2": 6.7999,
+     "be1": 6.2762,
+     "br1": 7.8937,
+     "br2": 7.4348,
+     "ch1": 6.6847,
+     "ch2": 6.9399,
+     "de1": 7.1874,
+     "de2": 7.1478,
+     "mo1": 7.0595,
+     "mo2": 6.7054,
+     "mo3": 7.0225,
+     "mo4": 6.4506,
+     "tc1": 7.5758
+    }
+   },
+   "placement_range_5_95_sd": {
+    "pianists": {
+     "min": 2.3643,
+     "median": 4.7409,
+     "max": 11.4721
+    },
+    "takes": {
+     "p5": 2.1175,
+     "median": 4.5453,
+     "p95": 12.8395
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 2.7265,
+    "between_takes_of_a_piece_sd": 1.0481,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      4.5498,
+      4.932
+     ],
+     "piece": [
+      4.6519,
+      4.8666
+     ]
+    },
+    "piece_medians": {
+     "ba1": 4.1888,
+     "ba2": 3.5731,
+     "be1": 5.7216,
+     "br1": 5.2956,
+     "br2": 4.9873,
+     "ch1": 3.4555,
+     "ch2": 4.6486,
+     "de1": 5.8002,
+     "de2": 4.9221,
+     "mo1": 3.8168,
+     "mo2": 6.0088,
+     "mo3": 4.5168,
+     "mo4": 3.107,
+     "tc1": 5.8977
+    }
+   }
+  },
+  "right_elbow_flexion": {
+   "missing_fraction": 0.0001,
+   "mean": {
+    "pianists": {
+     "min": 64.8499,
+     "median": 78.2283,
+     "max": 94.4576
+    },
+    "takes": {
+     "p5": 62.6994,
+     "median": 78.9412,
+     "p95": 95.1919
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 10.501,
+    "between_takes_of_a_piece_sd": 2.3978,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      74.7786,
+      81.678
+     ],
+     "piece": [
+      77.8021,
+      78.5365
+     ]
+    },
+    "piece_medians": {
+     "ba1": 74.2216,
+     "ba2": 80.3081,
+     "be1": 77.6131,
+     "br1": 79.2336,
+     "br2": 79.3129,
+     "ch1": 76.3977,
+     "ch2": 80.4531,
+     "de1": 78.4002,
+     "de2": 75.1673,
+     "mo1": 80.0368,
+     "mo2": 77.8043,
+     "mo3": 83.2765,
+     "mo4": 81.0284,
+     "tc1": 77.3546
+    }
+   },
+   "p5_from_mean": {
+    "pianists": {
+     "min": -17.9976,
+     "median": -12.1585,
+     "max": -11.2744
+    },
+    "takes": {
+     "p5": -19.1768,
+     "median": -12.1818,
+     "p95": -7.2179
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 2.212,
+    "between_takes_of_a_piece_sd": 2.2003,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      -12.2778,
+      -12.0393
+     ],
+     "piece": [
+      -12.4432,
+      -11.7697
+     ]
+    },
+    "piece_medians": {
+     "ba1": -11.5207,
+     "ba2": -10.0369,
+     "be1": -12.7703,
+     "br1": -14.4949,
+     "br2": -12.394,
+     "ch1": -8.5143,
+     "ch2": -12.0176,
+     "de1": -13.8123,
+     "de2": -13.5838,
+     "mo1": -11.1332,
+     "mo2": -17.4431,
+     "mo3": -11.9776,
+     "mo4": -11.39,
+     "tc1": -15.9618
+    }
+   },
+   "p95_from_mean": {
+    "pianists": {
+     "min": 9.7536,
+     "median": 10.5146,
+     "max": 18.687
+    },
+    "takes": {
+     "p5": 6.5547,
+     "median": 10.7642,
+     "p95": 19.6578
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 2.9856,
+    "between_takes_of_a_piece_sd": 1.6918,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      10.1593,
+      10.8699
+     ],
+     "piece": [
+      10.3183,
+      10.8227
+     ]
+    },
+    "piece_medians": {
+     "ba1": 11.3407,
+     "ba2": 7.6602,
+     "be1": 11.247,
+     "br1": 13.1428,
+     "br2": 12.4098,
+     "ch1": 8.9045,
+     "ch2": 10.2332,
+     "de1": 12.6416,
+     "de2": 11.4357,
+     "mo1": 9.768,
+     "mo2": 13.4128,
+     "mo3": 10.5589,
+     "mo4": 9.053,
+     "tc1": 11.9364
+    }
+   },
+   "range_5_95": {
+    "pianists": {
+     "min": 21.7404,
+     "median": 22.7289,
+     "max": 36.6846
+    },
+    "takes": {
+     "p5": 14.3081,
+     "median": 23.4568,
+     "p95": 38.9308
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 5.0879,
+    "between_takes_of_a_piece_sd": 3.2498,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      22.6846,
+      22.7732
+     ],
+     "piece": [
+      22.0593,
+      23.3048
+     ]
+    },
+    "piece_medians": {
+     "ba1": 23.2099,
+     "ba2": 17.8456,
+     "be1": 23.4834,
+     "br1": 27.812,
+     "br2": 23.82,
+     "ch1": 17.1688,
+     "ch2": 21.2176,
+     "de1": 26.6674,
+     "de2": 25.7915,
+     "mo1": 20.6889,
+     "mo2": 31.0467,
+     "mo3": 22.014,
+     "mo4": 20.443,
+     "tc1": 29.6298
+    }
+   },
+   "speed_p95_deg_s": {
+    "pianists": {
+     "min": 35.9879,
+     "median": 43.3774,
+     "max": 57.9564
+    },
+    "takes": {
+     "p5": 23.8318,
+     "median": 40.2586,
+     "p95": 75.8535
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 7.7476,
+    "between_takes_of_a_piece_sd": 2.9012,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      40.4968,
+      46.2579
+     ],
+     "piece": [
+      40.218,
+      45.1153
+     ]
+    },
+    "piece_medians": {
+     "ba1": 22.2631,
+     "ba2": 43.6066,
+     "be1": 49.6049,
+     "br1": 39.0218,
+     "br2": 37.0598,
+     "ch1": 50.396,
+     "ch2": 32.54,
+     "de1": 34.1201,
+     "de2": 30.6031,
+     "mo1": 36.2727,
+     "mo2": 54.6168,
+     "mo3": 36.2182,
+     "mo4": 84.482,
+     "tc1": 42.6138
+    }
+   },
+   "placement_mean_sd": {
+    "pianists": {
+     "min": 3.6435,
+     "median": 4.2341,
+     "max": 5.0822
+    },
+    "takes": {
+     "p5": 3.6227,
+     "median": 4.2411,
+     "p95": 5.1013
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.4346,
+    "between_takes_of_a_piece_sd": 0.0552,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      4.2269,
+      4.2412
+     ],
+     "piece": [
+      4.2293,
+      4.2384
+     ]
+    },
+    "piece_medians": {
+     "ba1": 4.1965,
+     "ba2": 4.1779,
+     "be1": 4.2324,
+     "br1": 4.2374,
+     "br2": 4.2257,
+     "ch1": 4.2964,
+     "ch2": 4.2781,
+     "de1": 4.2466,
+     "de2": 4.2746,
+     "mo1": 4.2074,
+     "mo2": 4.2041,
+     "mo3": 4.1845,
+     "mo4": 4.2544,
+     "tc1": 4.2679
+    }
+   },
+   "placement_range_5_95_sd": {
+    "pianists": {
+     "min": 0.8944,
+     "median": 1.0076,
+     "max": 1.6195
+    },
+    "takes": {
+     "p5": 0.5694,
+     "median": 0.9478,
+     "p95": 1.7542
+    },
+    "takes_not_finite": 0,
+    "between_pianists_sd": 0.231,
+    "between_takes_of_a_piece_sd": 0.1835,
+    "median_when_one_is_left_out": {
+     "pianist": [
+      0.9863,
+      1.0289
+     ],
+     "piece": [
+      0.9328,
+      1.0354
+     ]
+    },
+    "piece_medians": {
+     "ba1": 1.0364,
+     "ba2": 0.7802,
+     "be1": 1.0857,
+     "br1": 0.9936,
+     "br2": 0.9294,
+     "ch1": 0.6592,
+     "ch2": 0.8292,
+     "de1": 1.0041,
+     "de2": 1.0168,
+     "mo1": 0.8182,
+     "mo2": 1.8852,
+     "mo3": 0.9495,
+     "mo4": 0.872,
+     "tc1": 1.1349
+    }
+   }
+  }
+ },
+ "thorax_rigidity": {
+  "marker_residual_rms_mm": {
+   "min": 1.1067,
+   "median": 1.625,
+   "max": 2.0544
+  },
+  "worst_three_marker_rms_deg": {
+   "min": 0.9792,
+   "median": 1.3366,
+   "max": 1.6083
+  }
+ },
+ "checks": {
+  "thorax_distance_error_mm": {
+   "note": "largest of six distances against the pianist's median over takes",
+   "exchanged_takes_before": [
+    80.1931,
+    80.2621,
+    106.5843
+   ],
+   "exchanged_takes_after": [
+    1.1578,
+    1.6839,
+    1.7377
+   ],
+   "excluded_takes": [
+    146.4237
+   ],
+   "other_takes": {
+    "min": 0.5151,
+    "p5": 1.1297,
+    "median": 2.3983,
+    "p95": 5.1273,
+    "max": 13.1916
+   }
+  },
+  "correlation_with_c7_over_pelvis": {
+   "trunk_lean_right": {
+    "min": 0.7702,
+    "p5": 0.903,
+    "median": 0.9642,
+    "p95": 0.9862,
+    "max": 0.9958
+   },
+   "trunk_flexion": {
+    "min": 0.425,
+    "p5": 0.7508,
+    "median": 0.9343,
+    "p95": 0.9785,
+    "max": 0.9967
+   }
+  },
+  "range_without_first_and_last_5_s_over_full": {
+   "trunk_flexion": {
+    "min": 0.5748,
+    "p5": 0.8619,
+    "median": 0.9886,
+    "p95": 1.0357,
+    "max": 1.0693
+   },
+   "trunk_lean_right": {
+    "min": 0.5917,
+    "p5": 0.902,
+    "median": 1.005,
+    "p95": 1.0339,
+    "max": 1.059
+   },
+   "trunk_turn_left": {
+    "min": 0.695,
+    "p5": 0.8278,
+    "median": 0.9707,
+    "p95": 1.0227,
+    "max": 1.2057
+   },
+   "left_girdle_elevation": {
+    "min": 0.6999,
+    "p5": 0.7987,
+    "median": 0.9697,
+    "p95": 1.0194,
+    "max": 1.0612
+   },
+   "left_girdle_protraction": {
+    "min": 0.5847,
+    "p5": 0.827,
+    "median": 0.9666,
+    "p95": 1.0235,
+    "max": 1.1341
+   },
+   "left_arm_elevation": {
+    "min": 0.4269,
+    "p5": 0.8395,
+    "median": 0.9662,
+    "p95": 1.012,
+    "max": 1.0431
+   },
+   "left_arm_plane": {
+    "min": 0.6117,
+    "p5": 0.8841,
+    "median": 0.9943,
+    "p95": 1.0203,
+    "max": 1.0457
+   },
+   "left_elbow_flexion": {
+    "min": 0.5272,
+    "p5": 0.8006,
+    "median": 0.9611,
+    "p95": 1.019,
+    "max": 1.0407
+   },
+   "right_girdle_elevation": {
+    "min": 0.4864,
+    "p5": 0.7528,
+    "median": 0.9492,
+    "p95": 1.0155,
+    "max": 1.0472
+   },
+   "right_girdle_protraction": {
+    "min": 0.4489,
+    "p5": 0.7854,
+    "median": 0.9598,
+    "p95": 1.0187,
+    "max": 1.0812
+   },
+   "right_arm_elevation": {
+    "min": 0.5662,
+    "p5": 0.8195,
+    "median": 0.9743,
+    "p95": 1.0176,
+    "max": 1.2339
+   },
+   "right_arm_plane": {
+    "min": 0.5686,
+    "p5": 0.9136,
+    "median": 0.9908,
+    "p95": 1.024,
+    "max": 1.0425
+   },
+   "right_elbow_flexion": {
+    "min": 0.3642,
+    "p5": 0.7983,
+    "median": 0.9606,
+    "p95": 1.0165,
+    "max": 1.0471
+   }
+  },
+  "range_5_95_without_any_repair": {
+   "trunk_flexion": {
+    "min": 7.7706,
+    "median": 11.3591,
+    "max": 22.0818
+   },
+   "trunk_lean_right": {
+    "min": 10.0047,
+    "median": 11.9757,
+    "max": 15.1221
+   },
+   "trunk_turn_left": {
+    "min": 6.3953,
+    "median": 7.915,
+    "max": 10.1872
+   },
+   "left_girdle_elevation": {
+    "min": 2.5462,
+    "median": 4.0524,
+    "max": 9.2434
+   },
+   "left_girdle_protraction": {
+    "min": 3.3707,
+    "median": 4.3712,
+    "max": 8.0604
+   },
+   "left_arm_elevation": {
+    "min": 14.8053,
+    "median": 17.8543,
+    "max": 24.917
+   },
+   "left_arm_plane": {
+    "min": 30.9573,
+    "median": 41.0358,
+    "max": 68.26
+   },
+   "left_elbow_flexion": {
+    "min": 23.0491,
+    "median": 26.227,
+    "max": 44.8834
+   },
+   "right_girdle_elevation": {
+    "min": 2.344,
+    "median": 2.9992,
+    "max": 7.5644
+   },
+   "right_girdle_protraction": {
+    "min": 2.6307,
+    "median": 3.8241,
+    "max": 7.5279
+   },
+   "right_arm_elevation": {
+    "min": 13.8003,
+    "median": 14.9096,
+    "max": 26.1356
+   },
+   "right_arm_plane": {
+    "min": 29.7221,
+    "median": 40.1653,
+    "max": 66.1134
+   },
+   "right_elbow_flexion": {
+    "min": 22.4,
+    "median": 23.4129,
+    "max": 37.7032
+   }
+  },
+  "lost_marker_threshold_mm": {
+   "60.0": {
+    "takes_with_blanks": 10,
+    "blank_frame_fraction": 0.0004,
+    "largest_change_of_a_take_range_deg": 0.0,
+    "largest_change_of_a_pianist_median_deg": 0.0
+   },
+   "40.0": {
+    "takes_with_blanks": 28,
+    "blank_frame_fraction": 0.001,
+    "largest_change_of_a_take_range_deg": 3.9459,
+    "largest_change_of_a_pianist_median_deg": 0.1232
+   },
+   "50.0": {
+    "takes_with_blanks": 14,
+    "blank_frame_fraction": 0.0005,
+    "largest_change_of_a_take_range_deg": 2.7316,
+    "largest_change_of_a_pianist_median_deg": 0.0621
+   },
+   "80.0": {
+    "takes_with_blanks": 10,
+    "blank_frame_fraction": 0.0004,
+    "largest_change_of_a_take_range_deg": 0.5334,
+    "largest_change_of_a_pianist_median_deg": 0.0007
+   },
+   "100.0": {
+    "takes_with_blanks": 10,
+    "blank_frame_fraction": 0.0003,
+    "largest_change_of_a_take_range_deg": 0.5334,
+    "largest_change_of_a_pianist_median_deg": 0.0017
+   }
+  },
+  "placement_frame_step": {
+   "takes": 8,
+   "largest_difference_of_placement_mean_sd_deg": 0.01,
+   "largest_difference_of_placement_range_5_95_sd_deg": 0.1248
+  }
+ }
+}

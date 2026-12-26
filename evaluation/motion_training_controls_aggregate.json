@@ -1,0 +1,131 @@
+{
+  "protocol": "strict fixed-hand exploratory training sweep v2",
+  "source_commit": "e7e30c11e7545d25cf72bd44ee72fa2f3aa39af1",
+  "windows": 9993,
+  "notes": 64523,
+  "hands": 15220,
+  "elapsed_seconds": 56.41,
+  "results": [
+    {
+      "variant": 0,
+      "weight": 0,
+      "matches": 40767,
+      "solved_notes": 64523,
+      "infeasible_hands": 0,
+      "search_ns": 413376000
+    },
+    {
+      "variant": 1,
+      "weight": 1,
+      "matches": 40950,
+      "solved_notes": 64523,
+      "infeasible_hands": 0,
+      "search_ns": 314309400
+    },
+    {
+      "variant": 1,
+      "weight": 2,
+      "matches": 41186,
+      "solved_notes": 64523,
+      "infeasible_hands": 0,
+      "search_ns": 284958500
+    },
+    {
+      "variant": 1,
+      "weight": 4,
+      "matches": 41210,
+      "solved_notes": 64523,
+      "infeasible_hands": 0,
+      "search_ns": 276780000
+    },
+    {
+      "variant": 1,
+      "weight": 8,
+      "matches": 41055,
+      "solved_notes": 64523,
+      "infeasible_hands": 0,
+      "search_ns": 272724400
+    },
+    {
+      "variant": 2,
+      "weight": 0,
+      "matches": 40629,
+      "solved_notes": 64523,
+      "infeasible_hands": 0,
+      "search_ns": 270245100
+    },
+    {
+      "variant": 2,
+      "weight": 1,
+      "matches": 40893,
+      "solved_notes": 64523,
+      "infeasible_hands": 0,
+      "search_ns": 267004600
+    },
+    {
+      "variant": 2,
+      "weight": 2,
+      "matches": 41161,
+      "solved_notes": 64523,
+      "infeasible_hands": 0,
+      "search_ns": 264442400
+    },
+    {
+      "variant": 2,
+      "weight": 4,
+      "matches": 41196,
+      "solved_notes": 64523,
+      "infeasible_hands": 0,
+      "search_ns": 264124600
+    },
+    {
+      "variant": 2,
+      "weight": 8,
+      "matches": 41055,
+      "solved_notes": 64523,
+      "infeasible_hands": 0,
+      "search_ns": 263883400
+    },
+    {
+      "variant": 3,
+      "weight": 0,
+      "matches": 37479,
+      "solved_notes": 64523,
+      "infeasible_hands": 0,
+      "search_ns": 268445800
+    },
+    {
+      "variant": 3,
+      "weight": 1,
+      "matches": 39282,
+      "solved_notes": 64523,
+      "infeasible_hands": 0,
+      "search_ns": 265884200
+    },
+    {
+      "variant": 3,
+      "weight": 2,
+      "matches": 39738,
+      "solved_notes": 64523,
+      "infeasible_hands": 0,
+      "search_ns": 263467400
+    },
+    {
+      "variant": 3,
+      "weight": 4,
+      "matches": 40235,
+      "solved_notes": 64523,
+      "infeasible_hands": 0,
+      "search_ns": 263357300
+    },
+    {
+      "variant": 3,
+      "weight": 8,
+      "matches": 40462,
+      "solved_notes": 64523,
+      "infeasible_hands": 0,
+      "search_ns": 262293300
+    }
+  ],
+  "prior_run_list_sha256": "5af0a5c02151af5ca081acf22f0a766920fbdc49363377d15876d436794b468d"
+}

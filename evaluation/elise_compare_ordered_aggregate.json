@@ -1,0 +1,65 @@
+{
+  "corpus_revision": "ea14b581cbc33d8f2d0aca8e609e3e5c62423e50",
+  "sha256": {
+    "key_bounds": "1c54cec5133119d48bf43b594e19e09f7199d9940f909561ba2876341bdba753",
+    "index": "3ac323ed2640d29359b537ade9302d28bc7ffca70e429dc4464129711c257cd3",
+    "elise_compare.py": "be2b3533acc259ed9340d584b34633d258158df76d884da534ed309397f406dc",
+    "elise_labels.py": "fcc57c2d53b9f0f2c8ba0b78c1f34ef1803521b88187d9f372994b66c39804b3",
+    "elise_contact.py": "950388d3d10570211f5dd117fd85fdf9e27038eadfed03cbcbf1d87635cc5ebe",
+    "for_elise.py": "07931cf8b98f1243f71182cb71395f1def1c13cbdce8cb613f063536a8b52a84"
+  },
+  "counts": {
+    "all": {
+      "absolute_offset_us": 2829765008,
+      "added": 22028,
+      "both": 275279,
+      "labelled": 278281,
+      "matched": 338821,
+      "notes": 339987,
+      "other_hand": 180,
+      "presses": 338821,
+      "same": 272173,
+      "sure": 253338,
+      "sure_same": 252461,
+      "unmatched": 1166,
+      "unmatched_presses": 0
+    },
+    "development": {
+      "absolute_offset_us": 155769476,
+      "added": 1212,
+      "both": 15447,
+      "labelled": 15572,
+      "matched": 18700,
+      "notes": 18767,
+      "other_hand": 10,
+      "presses": 18700,
+      "same": 15279,
+      "sure": 14377,
+      "sure_same": 14334,
+      "unmatched": 67,
+      "unmatched_presses": 0
+    },
+    "second test": {
+      "absolute_offset_us": 842690592,
+      "added": 6819,
+      "both": 80212,
+      "labelled": 81026,
+      "matched": 100808,
+      "notes": 101204,
+      "other_hand": 90,
+      "presses": 100808,
+      "same": 79296,
+      "sure": 73414,
+      "sure_same": 73159,
+      "unmatched": 396,
+      "unmatched_presses": 0
+    }
+  },
+  "method": "ordered maximum-cardinality per pitch; strict 50ms; regenerated proxies",
+  "metadata_mapping_audit": {
+    "groups": 15,
+    "one_to_one": true,
+    "metadata_sha256": "2bb65b24ec6dddd391333b14eb3e2a3203bd4d857d9a9f503e8188aec59feade"
+  },
+  "historical_label_count_difference": 58
+}

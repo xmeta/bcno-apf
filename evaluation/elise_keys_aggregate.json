@@ -1,0 +1,10 @@
+{
+  "recordings": 153,
+  "<f8": 99,
+  "<f4": 54,
+  "frames": 2563447,
+  "pressed_cells": 5339647,
+  "rising_edges": 338821,
+  "initial_pressed": 0,
+  "ordered_input_sha256": "b543adebe26de30592f8dfba23ca1a641e4d9955a79f2c4044ef816f8dafa165"
+}

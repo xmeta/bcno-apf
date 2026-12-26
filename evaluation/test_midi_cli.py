@@ -36,6 +36,79 @@ class MidiCLI(unittest.TestCase):
                 self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
                 self.assertEqual(dst.read_bytes(), raw)
 
+    def test_auto_hands_releases_a_blocking_key(self):
+        # Three widely separated keys cannot all be held. The last two fit two hands.
+        track = bytes.fromhex("00 90 30 40 30 90 48 41 00 90 60 42 "
+                              "30 80 30 00 00 80 48 00 00 80 60 00")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = pathlib.Path(tmp) / "input.midi"
+            dst = pathlib.Path(tmp) / "output.json"
+            src.write_bytes(smf(1, EOT, track + EOT))
+            cmd = [BIN, src, dst, "--auto-hands", "--repair-midi", "--cross-weight", "20"]
+            for extra in (["--split-midi", "60"], ["--left"],
+                          ["--release-on-block", "--adaptive-beam"]):
+                self.assertNotEqual(subprocess.run(cmd + extra, capture_output=True).returncode, 0)
+                self.assertFalse(dst.exists())
+            # Every search stops, so the last one lets go of the blocking key (#333).
+            for extra in ([], ["--adaptive-beam"]):
+                subprocess.run(cmd + extra, check=True, capture_output=True)
+                data = json.loads(dst.read_bytes())
+                self.assertEqual(data["blocked_releases"], [
+                    {"pitch": 48, "onset_tick": 0, "previous_end_tick": 96, "release_tick": 48}])
+                self.assertNotIn("early_releases", data)
+                self.assertEqual((data["notes"][0]["end_tick"], data["notes"][0]["physical_end_tick"]), (96, 48))
+                dst.unlink()
+            # --release-on-block keeps its own single retry instead.
+            subprocess.run(cmd + ["--release-on-block"], check=True, capture_output=True)
+            data = json.loads(dst.read_bytes())
+            self.assertEqual(data["early_releases"], [
+                {"pitch": 48, "onset_tick": 0, "previous_end_tick": 96, "release_tick": 48}])
+            self.assertEqual(data["ppqn"], 96)
+            self.assertIn("midi_repairs", data)
+            self.assertEqual(data["attempted_beams"], [16, 16])
+            self.assertNotIn("blocked_releases", data)
+            first, low, high = data["notes"]
+            self.assertEqual((first["end_tick"], first["physical_end_tick"]), (96, 48))
+            self.assertEqual((low["hand"], high["hand"]), ("left", "right"))
+            self.assertEqual((high["track"], high["channel"], high["velocity"]), (1, 0, 66))
+            self.assertNotEqual(subprocess.run(cmd + ["--release-on-block"], capture_output=True).returncode, 0)
+
+    def test_relaxed_output_records_broken_limits(self):
+        # C4 and G5 together: 19 semitones, 4 beyond the practical maximum.
+        chord = bytes.fromhex("00 90 3c 40 00 90 4f 40 60 80 3c 00 00 80 4f 00")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = pathlib.Path(tmp) / "input.mid"
+            dst = pathlib.Path(tmp) / "output.json"
+            report = pathlib.Path(tmp) / "report.json"
+            src.write_bytes(smf(0, chord + EOT))
+            cmd = [BIN, str(src), str(dst), "--split-midi", "60"]
+            self.assertNotEqual(subprocess.run(cmd + ["--strict"], capture_output=True).returncode, 0)
+            subprocess.run(cmd + ["--relaxation-report", str(report)], check=True, capture_output=True)
+            record = json.loads(dst.read_bytes())["relaxation"]
+            self.assertEqual(record, {"ticks_per_quarter": 96, "released": [], "stretched": [
+                {"hand": "right", "onset_tick": 0, "pitches": [60, 79], "fingers": [1, 5],
+                 "excess_semitones": 4}]})
+            full = json.loads(report.read_bytes())
+            self.assertEqual({k: full[k] for k in record}, record)
+            # Independent FNV-1a over existing bytes; no change to the fixture.
+            def fingerprint(data):
+                h = 0xcbf29ce484222325
+                for byte in data:
+                    h = ((h ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+                return f"fnv1a64:{h:016x}"
+            self.assertEqual(full["schema"], "relaxation-report-v1")
+            self.assertEqual(full["input"], fingerprint(src.read_bytes()))
+            self.assertEqual(full["output"], fingerprint(dst.read_bytes()))
+            # An existing report must still cause the newly created output
+            # to be rolled back, without replacing the original report.
+            existing_report = report.read_bytes()
+            second = pathlib.Path(tmp) / "second.json"
+            failed = subprocess.run([BIN, str(src), str(second), "--split-midi", "60",
+                                     "--relaxation-report", str(report)], capture_output=True)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertFalse(second.exists())
+            self.assertEqual(report.read_bytes(), existing_report)
+
     def test_malformed_after_complete_notes(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = pathlib.Path(tmp) / "bad.mid"
@@ -43,4 +116,26 @@ class MidiCLI(unittest.TestCase):
             src.write_bytes(smf(0, NOTES + bytes.fromhex("00 ff 51 03 07")))
             result = subprocess.run([BIN, str(src), str(dst), "--split-midi", "60"], capture_output=True)
             self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(dst.exists())
+
+    def test_timeline_tempo_and_no_overwrite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = pathlib.Path(tmp) / "input.mid"
+            dst = pathlib.Path(tmp) / "output.json"
+            tempo = bytes.fromhex("00 ff 51 03 07 a1 20 60 ff 51 03 0f 42 40")
+            src.write_bytes(smf(1, tempo + EOT, NOTES + EOT))
+            cmd = [BIN, "midi-timeline", str(src), str(dst)]
+            subprocess.run(cmd, check=True, capture_output=True)
+            raw = dst.read_bytes()
+            self.assertEqual(json.loads(raw), {"version": 1, "ppqn": 96, "notes": [
+                {"pitch": 48, "onset_tick": 0, "end_tick": 96, "onset_seconds": 0,
+                 "end_seconds": 0.5, "track": 1, "channel": 0, "velocity": 64},
+                {"pitch": 60, "onset_tick": 96, "end_tick": 192, "onset_seconds": 0.5,
+                 "end_seconds": 1.5, "track": 1, "channel": 1, "velocity": 80},
+            ]})
+            self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            self.assertEqual(dst.read_bytes(), raw)
+            dst.unlink()
+            src.write_bytes(b"invalid")
+            self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
             self.assertFalse(dst.exists())
