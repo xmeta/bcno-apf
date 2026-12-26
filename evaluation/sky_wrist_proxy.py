@@ -28,15 +28,15 @@ def huber_fit(x, y, delta=10., iterations=100):
     return beta
 
 
-def evaluate(x, y, bem, subjects):
-    x, y, bem, subjects = map(np.asarray, (x,y,bem,subjects))
-    if len(np.unique(subjects)) < 2 or x.shape != (len(y),4) or bem.shape != y.shape or subjects.shape != y.shape or not np.isfinite(bem).all():
+def evaluate(x, y, bem, groups):
+    x, y, bem, groups = map(np.asarray, (x,y,bem,groups))
+    if y.ndim != 1 or not np.isfinite(x).all() or not np.isfinite(y).all() or len(np.unique(groups)) < 2 or x.shape != (len(y),4) or bem.shape != y.shape or groups.shape != y.shape or not np.isfinite(bem).all():
         raise ValueError('invalid holdout input')
     result = {}
     for mode in ('zero','bem_fixed','bem_scale','huber'):
         pred = np.zeros(len(y)); folds = []
-        for subject in np.unique(subjects):
-            te = subjects == subject; tr = ~te
+        for group in np.unique(groups):
+            te = groups == group; tr = ~te
             if mode == 'bem_fixed': pred[te] = bem[te]
             if mode == 'bem_scale':
                 den = bem[tr]@bem[tr]
@@ -58,7 +58,7 @@ def load_trials(root):
         f = pd.read_csv(d/'fingering_events.csv')
         m = pd.read_csv(d/'motion_hand_imputed.csv')
         t = pd.read_csv(d/'kinematics.csv').time_sec.to_numpy()
-        if len(t) != len(m) or not np.isfinite(t).all() or np.any(np.diff(t)<=0):
+        if not len(t) or len(t) != len(m) or not np.isfinite(t).all() or np.any(np.diff(t)<=0):
             raise ValueError('invalid motion timeline')
         f['side'] = f.hand.fillna(f.finger_name.str[0])
         unknown = f[~f.side.isin(['L','R'])].onset.to_numpy()
@@ -85,5 +85,5 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root')
     args = parser.parse_args()
-    x,y,bem,subjects = load_trials(args.root)
-    print(json.dumps(dict(transitions=len(y), performers=len(np.unique(subjects)), metrics=evaluate(x,y,bem,subjects)), indent=2))
+    x,y,bem,groups = load_trials(args.root)
+    print(json.dumps(dict(transitions=len(y), directory_groups=len(np.unique(groups)), coordinate_units="native mocap units; mm assumption unverified", fold_counts=[int((groups==g).sum()) for g in np.unique(groups)], metrics=evaluate(x,y,bem,groups)), indent=2))
