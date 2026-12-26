@@ -1299,6 +1299,25 @@ mod repair_tests {
     }
 }
 
+#[cfg(any(test, target_arch = "wasm32"))]
+fn browser_joint_budget(attacks: usize) -> usize {
+    attacks.saturating_mul(20_000).clamp(5_000_000, 20_000_000)
+}
+
+#[test]
+fn browser_joint_budget_bounds() {
+    for (n, expected) in [
+        (0, 5_000_000),
+        (250, 5_000_000),
+        (251, 5_020_000),
+        (999, 19_980_000),
+        (1000, 20_000_000),
+        (4096, 20_000_000),
+    ] {
+        assert_eq!(browser_joint_budget(n), expected);
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 pub(super) fn browser_joint(bytes: &[u8], mut model: Model, options: u32) -> Result<String> {
     model.repair_midi = options & 1024 != 0;
@@ -1306,6 +1325,8 @@ pub(super) fn browser_joint(bytes: &[u8], mut model: Model, options: u32) -> Res
     if events.len() > 4096 {
         return Err("Browser limit: 4096 attacks".into());
     }
+    // Scale the browser budget with input size, bounded by the CLI fixed-width ceiling.
+    model.browser_adaptive_budget = Some(browser_joint_budget(events.len()));
     joint_events(
         (events, clock, repairs),
         model,
