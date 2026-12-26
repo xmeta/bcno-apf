@@ -44,11 +44,25 @@ def model_mean(path):
     return None
 
 
+def pose_mean(path):
+    df = pd.read_csv(path)
+    cols = {c.strip().strip('"').lower(): c for c in df.columns}
+    out = []
+    for m in BODY_MARKERS:
+        for a in 'xyz':
+            k = '%s_%s' % (m, a)
+            if k.lower() not in cols:
+                raise SystemExit('%s: missing column %s' % (path, k))
+            out.append(float(np.nanmean(df[cols[k.lower()]].to_numpy(dtype=float))))
+    return np.array(out, dtype=np.float64)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--data', required=True)
     ap.add_argument('--model', default='', help='body model passed as --body-model (default: embedded)')
     ap.add_argument('--binary', required=True)
+    ap.add_argument('--body-pose', default='', help='performer base pose CSV passed as --body-pose')
     ap.add_argument('--participants', default='yp08', help='comma separated MOSA piano performers (default yp08)')
     ap.add_argument('--max-per-participant', type=int, default=0)
     args = ap.parse_args()
@@ -65,7 +79,10 @@ def main():
         trials = kept
     if not trials:
         raise SystemExit('no trials for %s' % args.participants)
-    ymu = model_mean(args.model) if args.model else None
+    if args.body_pose:
+        ymu = pose_mean(args.body_pose)
+    else:
+        ymu = model_mean(args.model) if args.model else None
     nm = len(BODY_MARKERS)
     err_sum = np.zeros(nm)
     err_cnt = np.zeros(nm)
@@ -90,6 +107,8 @@ def main():
             cmd = [args.binary, 'motion', notes_csv, out_csv, '--fingering', '--body']
             if args.model:
                 cmd += ['--body-model', args.model]
+            if args.body_pose:
+                cmd += ['--body-pose', args.body_pose]
             res = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
             if res.returncode != 0:
                 print('SKIP %s: %s' % (tdir, (res.stderr or res.stdout).strip().splitlines()[-1:]),

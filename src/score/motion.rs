@@ -37,7 +37,7 @@ const MARKERS: [&str; 21] = [
     "Wrist", "TC", "TM", "TD", "TF", "IM", "IP", "ID", "IF", "MM", "MP", "MD", "MF", "RM", "RP", "RD",
     "RF", "LM", "LP", "LD", "LF",
 ];
-const HELP: &str = "bcno-apf motion INPUT.{mid,midi,xml,musicxml,mxl} OUTPUT.csv [--model FILE] [--body [--body-model FILE]] [--split-midi N | --left] [--bpm N] [--fps N] [--beam N]\nbcno-apf motion FINGERING.csv OUTPUT.csv --fingering [--model FILE] [--body [--body-model FILE]] [--fps N]\n  MIDI または MusicXML/MXL の音符と運指から手と指の IK モーションを予測し、\n  120 Hz の CSV に書きます。出力は keyboard frame の 21 マーカー×両手（x,y,z mm）。\n  出力先は新規ファイル。--model 省略時は同梱の models/sky-motion.model を使います。\n  既定は BEM-1 の両手同時探索（自動の手・指の割り当て）。--split-midi N は閾値で\n  手を固定し、--left は左手単独譜用です。MusicXML/MXL では音符を楽譜から読み、\n  テンポは sound tempo（--bpm で固定）を使います。--fingering は SKY-Piano の\n  fingering.csv(.gz) と同じ列（onset,offset,pitch,hand,finger）を使います。\n  --body を付けると、肩・肘・手首・手・胴・頭の18マーカー（MOSA モデル）も\n  同じ keyboard frame で追記します。--body-model FILE でモデルを差し替えます。";
+const HELP: &str = "bcno-apf motion INPUT.{mid,midi,xml,musicxml,mxl} OUTPUT.csv [--model FILE] [--body [--body-model FILE] [--body-pose FILE.csv]] [--split-midi N | --left] [--bpm N] [--fps N] [--beam N]\nbcno-apf motion FINGERING.csv OUTPUT.csv --fingering [--model FILE] [--body [--body-model FILE] [--body-pose FILE.csv]] [--fps N]\n  MIDI または MusicXML/MXL の音符と運指から手と指の IK モーションを予測し、\n  120 Hz の CSV に書きます。出力は keyboard frame の 21 マーカー×両手（x,y,z mm）。\n  出力先は新規ファイル。--model 省略時は同梱の models/sky-motion.model を使います。\n  既定は BEM-1 の両手同時探索（自動の手・指の割り当て）。--split-midi N は閾値で\n  手を固定し、--left は左手単独譜用です。MusicXML/MXL では音符を楽譜から読み、\n  テンポは sound tempo（--bpm で固定）を使います。--fingering は SKY-Piano の\n  fingering.csv(.gz) と同じ列（onset,offset,pitch,hand,finger）を使います。\n  --body を付けると、肩・肘・手首・手・胴・頭の18マーカー（MOSA モデル）も\n  同じ keyboard frame で追記します。--body-model FILE でモデルを差し替えます。\n  --body-pose FILE.csv で奏者の基準姿勢を渡すと、モデルの平均姿勢の代わりに\n  その姿勢を使います。CSV には18マーカーの x,y,z 列が必要で、複数行の平均を使います。";
 const MODEL: &str = include_str!("../../models/sky-motion.model");
 const BODY_FEATS: usize = 41;
 const BODY_OUT: usize = 54;
@@ -267,6 +267,56 @@ impl BodyModel {
         let net = Net::parse(&mut tk, BODY_FEATS, BODY_OUT)?;
         tk.keyword("end")?;
         Ok(BodyModel { keyx_a, keyx_b, net })
+    }
+
+    // Replace the model mean pose (ymu) with the mean of a CSV that has the
+    // 18 body marker columns in x,y,z (the output format of --body).
+    fn set_pose_csv(&mut self, text: &str) -> Result<(), String> {
+        let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+        let head = lines.next().ok_or("pose CSV is empty")?;
+        let names: Vec<String> = head
+            .trim_start_matches('\u{feff}')
+            .split(',')
+            .map(|s| s.trim().trim_matches('"').to_ascii_lowercase())
+            .collect();
+        let mut cols = Vec::with_capacity(BODY_OUT);
+        for m in BODY_MARKERS {
+            for a in ["x", "y", "z"] {
+                let want = format!("{}_{}", m.to_ascii_lowercase(), a);
+                let k = names
+                    .iter()
+                    .position(|n| n == &want)
+                    .ok_or_else(|| format!("pose CSV: missing column {want}"))?;
+                cols.push(k);
+            }
+        }
+        let mut sum = [0.0f64; BODY_OUT];
+        let mut cnt = [0usize; BODY_OUT];
+        for (ln, line) in lines.enumerate() {
+            let f: Vec<&str> = line.split(',').collect();
+            if f.len() < names.len() {
+                return Err(format!("pose CSV: line {} has too few columns", ln + 2));
+            }
+            for j in 0..BODY_OUT {
+                let v = f[cols[j]].trim().trim_matches('"');
+                if v.is_empty() {
+                    continue;
+                }
+                if let Ok(x) = v.parse::<f64>() {
+                    if x.is_finite() {
+                        sum[j] += x;
+                        cnt[j] += 1;
+                    }
+                }
+            }
+        }
+        for j in 0..BODY_OUT {
+            if cnt[j] == 0 {
+                return Err(format!("pose CSV: no valid value for column {}", cols[j]));
+            }
+            self.net.ymu[j] = (sum[j] / cnt[j] as f64) as f32;
+        }
+        Ok(())
     }
 }
 
@@ -877,6 +927,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     let mut model_path: Option<String> = None;
     let mut body = false;
     let mut body_model_path: Option<String> = None;
+    let mut body_pose_path: Option<String> = None;
     let mut fingering = false;
     let mut left = false;
     let mut split: Option<i32> = None;
@@ -892,6 +943,10 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             "--body-model" => {
                 body = true;
                 body_model_path = Some(it.next().ok_or(HELP)?.clone());
+            }
+            "--body-pose" => {
+                body = true;
+                body_pose_path = Some(it.next().ok_or(HELP)?.clone());
             }
             "--fingering" => fingering = true,
             "--left" => left = true,
@@ -948,7 +1003,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         None => MODEL.to_string(),
     };
     let model = Model::parse(&text)?;
-    let body_model = if body {
+    let mut body_model = if body {
         let bt = match &body_model_path {
             Some(p) => fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?,
             None => BODY_MODEL.to_string(),
@@ -957,6 +1012,10 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     } else {
         None
     };
+    if let (Some(bm), Some(p)) = (&mut body_model, &body_pose_path) {
+        let pt = fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?;
+        bm.set_pose_csv(&pt).map_err(|e| format!("{p}: {e}"))?;
+    }
     let notes: Vec<PlayNote> = if fingering {
         read_fingering(input)?
     } else {
@@ -1156,6 +1215,33 @@ mod tests {
         assert_eq!(b.net.w3.len(), BODY_OUT * HIDDEN);
         let bbad = BODY_MODEL.replacen("MOSA-BODY-1", "MOSA-BODY-2", 1);
         assert!(BodyModel::parse(&bbad).is_err());
+    }
+
+    #[test]
+    fn body_pose_csv_replaces_mean_pose() {
+        let mut b = BodyModel::parse(BODY_MODEL).unwrap();
+        let before = b.net.ymu.clone();
+        let mut head = String::from("time_s");
+        for m in BODY_MARKERS {
+            for a in ["x", "y", "z"] {
+                head.push_str(&format!(",{m}_{a}"));
+            }
+        }
+        let mut row = |base: f64| {
+            let mut s = String::from("0");
+            for j in 0..BODY_OUT {
+                s.push_str(&format!(",{}", base + j as f64));
+            }
+            s
+        };
+        let csv = format!("{head}\n{}\n{}\n", row(10.0), row(20.0));
+        b.set_pose_csv(&csv).unwrap();
+        for j in 0..BODY_OUT {
+            assert!((b.net.ymu[j] as f64 - (15.0 + j as f64)).abs() < 1e-4);
+            assert_ne!(b.net.ymu[j], before[j]);
+        }
+        let bad = format!("time_s,RSHO_x\n0,1\n");
+        assert!(b.set_pose_csv(&bad).is_err());
     }
 
     #[test]

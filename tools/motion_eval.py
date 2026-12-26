@@ -52,6 +52,7 @@ def main():
     ap.add_argument('--split-midi', type=int, default=None,
                     help='with --from-midi: fixed hand split pitch (default: automatic hand assignment)')
     args = ap.parse_args()
+    args.binary = os.path.abspath(args.binary)
     keyx = model_keyx(args.model)
     meta = pd.read_csv(os.path.join(args.data, 'metadata', 'performances.csv'))
     sel = meta[meta.modalities.str.contains('hand_imputed') & meta.modalities.str.contains('midi')]
