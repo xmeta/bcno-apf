@@ -42,11 +42,13 @@ def main():
     ap.add_argument('--participants', default='yp01,yp02,yp03,yp04,yp05,yp06,yp07,yp08')
     ap.add_argument('--out', default='', help='optional file for the Rust constants')
     ap.add_argument('--json-out', default='', help='optional JSON file with calibrated constants')
+    ap.add_argument('--shrink', type=float, default=0.02, help='scale the residual prediction')
     args = ap.parse_args()
 
     trials = list_trials(args.data, args.participants, '')
     X = []
     Y = []
+    groups = []
     used = 0
     for tdir in trials:
         motion, align, note = find_trial_files(tdir)
@@ -59,20 +61,27 @@ def main():
         mean_pose = gt.reshape(len(gt), len(BODY_MARKERS), 3).mean(axis=0).reshape(-1)
         X.append(features(on, off, pitch, hand))
         Y.append(mean_pose)
+        groups.append(os.path.basename(os.path.dirname(tdir)))
         used += 1
     if used < 2:
         raise SystemExit('need at least two trials')
     X = np.asarray(X, dtype=float)
     Y = np.asarray(Y, dtype=float)
+    groups = np.asarray(groups)
+    # Train on residual from each performer's mean pose; add the global mean
+    # at inference time so the prediction targets a new, unseen performer.
+    perf_mean = {g: Y[groups == g].mean(axis=0) for g in np.unique(groups)}
+    Yres = Y - np.array([perf_mean[g] for g in groups])
+    global_mean = Y.mean(axis=0)
     mean = X.mean(axis=0)
     std = X.std(axis=0, ddof=0)
     std = np.where(np.abs(std) < 1e-12, 1.0, std)
     Xn = (X - mean) / std
     # Add intercept column.
     A = np.column_stack([np.ones(len(Xn)), Xn])
-    coef, *_ = np.linalg.lstsq(A, Y, rcond=None)
-    intercept = coef[0]
-    W = coef[1:]
+    coef, *_ = np.linalg.lstsq(A, Yres, rcond=None)
+    intercept = coef[0] * args.shrink + global_mean
+    W = coef[1:] * args.shrink
 
     lines = []
     lines.append('AUTO_POSE_MEAN: %s' % repr(mean.tolist()))
