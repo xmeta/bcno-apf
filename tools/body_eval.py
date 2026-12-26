@@ -63,6 +63,7 @@ def main():
     ap.add_argument('--model', default='', help='body model passed as --body-model (default: embedded)')
     ap.add_argument('--binary', required=True)
     ap.add_argument('--body-pose', default='', help='performer base pose CSV passed as --body-pose')
+    ap.add_argument('--body-auto', action='store_true', help='use --body-auto instead of a fixed base pose')
     ap.add_argument('--participants', default='yp08', help='comma separated MOSA piano performers (default yp08)')
     ap.add_argument('--max-per-participant', type=int, default=0)
     args = ap.parse_args()
@@ -109,6 +110,10 @@ def main():
                 cmd += ['--body-model', args.model]
             if args.body_pose:
                 cmd += ['--body-pose', args.body_pose]
+            if args.body_auto:
+                cmd += ['--body-auto']
+            if args.body_auto and args.body_pose:
+                raise SystemExit('--body-auto and --body-pose are mutually exclusive')
             res = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
             if res.returncode != 0:
                 print('SKIP %s: %s' % (tdir, (res.stderr or res.stdout).strip().splitlines()[-1:]),

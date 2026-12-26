@@ -1795,6 +1795,10 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             let feats = [
                 n, dur, pitch_min, pitch_max, pitch_mean, pitch_std, hand_ratio, density,
             ];
+            eprintln!(
+                "BODY_AUTO features n={:.0} dur={:.3} pitch_min={:.0} pitch_max={:.0} pitch_mean={:.2} pitch_std={:.2} hand_ratio={:.3} density={:.3}",
+                feats[0], feats[1], feats[2], feats[3], feats[4], feats[5], feats[6], feats[7]
+            );
             bm.set_pose_auto(&feats);
         }
     }
