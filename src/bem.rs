@@ -265,9 +265,7 @@ impl Clock {
         if end > pos {
             beats += f64::from(end - pos) / bpm;
         }
-        let beats = self
-            .override_bpm
-            .map_or(beats, |v| f64::from(end) / v);
+        let beats = self.override_bpm.map_or(beats, |v| f64::from(end) / v);
         beats * 60. / f64::from(self.divisions.max(1))
     }
     fn ms(&self, start: i32, end: i32) -> i64 {

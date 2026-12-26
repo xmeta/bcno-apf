@@ -413,6 +413,45 @@ cargo build --release
 - 1フレームの計算: 77特徴量（指ごとの押下・接近・離鍵の減衰カーネルなど）から、手ごとの MLP（77→256→256→18）で手首と5つの指の付け根を出します。押している指は打鍵点（x=鍵盤中心、y,z=指の付け根からのオフセット）、離鍵後80 ms と打鍵前100 ms は滑らかにつなぎます。押していない指は休み姿勢です。
 - `tools/motion_view.html` は手と上半身の動き CSV の簡易ビューアです。ブラウザで開き、予測 CSV と SKY-Piano の `hand_imputed.csv.gz` を選ぶと、鍵盤の上の手を上面と側面で重ねて再生できます。`--body` の予測 CSV では上半身の18マーカーも描きます。MOSA の `*_motion.csv` を選ぶと、上半身の正解を keyboard frame に直して重ねます。GT の `.gz` はブラウザ内で展開します。フレーム番号で対応付け、手と上半身の平均位置誤差（mm）を表示します。データは外部に送りません。
 
+### 出力形式の変換（BVH / MIDI / FBX）
+
+`tools/motion_to_bvh.py` は motion CSV を BVH に変換します。`tools/bvh_to_fbx.py` はその BVH を Blender で FBX に変換します。`tools/fingering_to_midi.py` は fingering CSV を MIDI に変換します。
+
+```powershell
+python tools\motion_to_bvh.py motion.csv motion.bvh
+python toolsvh_to_fbx.py motion.bvh motion.fbx
+python toolsingering_to_midi.py fingering.csv output.mid --bpm 120
+```
+
+
+`tools/motion_to_bvh.py` は motion CSV を BVH に変換します。`tools/fingering_to_midi.py` は fingering CSV を MIDI に変換します。
+
+```powershell
+python tools\motion_to_bvh.py motion.csv motion.bvh
+python toolsingering_to_midi.py fingering.csv output.mid --bpm 120
+```
+
+- BVH の各関節は position チャンネル（X/Y/Z position）を使います。FBX が必要な場合は、この BVH を Blender などの DCC ツールに読み込んで FBX に書き出してください。
+- MIDI は onset/offset と pitch/velocity から SMF type 0 を生成します。
+
+### MIDI から運指 CSV を作る（学習済みモデル）
+
+`tools/midi_fingering.py` は MIDI から SKY-Piano 形式の fingering CSV を作り、そのまま `bcno-apf motion --fingering` を呼べます。Rust バイナリは変更しません。モデルは `tools/midi_fingering_model.pkl` に同梱しています（scikit-learn の RandomForest、約 6.4 MB）。
+
+```powershell
+python tools\midi_fingering.py input.mid fingering.csv --binary .	arget
+eleasecno-apf.exe
+python tools\midi_fingering.py input.mid fingering.csv --binary .	arget
+eleasecno-apf.exe --run-motion --motion-output motion.csv
+python tools\midi_fingering.py input.mid fingering.csv --binary .	arget
+eleasecno-apf.exe --run-motion --motion-output motion.csv --body
+```
+
+- 第1引数は入力 MIDI、第2引数は出力 fingering CSV です。`--binary` で bcno-apf の実行ファイルを指定します（既定は PATH 上の `bcno-apf`）。
+- `--run-motion` を付けると、生成した fingering CSV を使って `bcno-apf motion FINGERING.csv OUTPUT.csv --fingering` を実行します。`--motion-output` で出力先を指定します。`--body` を付けると上半身も計算します。
+- `--model FILE` で別の学習済みモデルを指定できます。
+- fingering CSV の列は `onset,offset,pitch,hand,finger,velocity` です。手は L/R、指は 1-5 です。
+
 ### モデルの学習と評価
 
 学習と評価のスクリプトは Python 3（numpy、pandas、torch）で動きます。
