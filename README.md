@@ -415,7 +415,7 @@ cargo build --release
 
 ### 出力形式の変換（BVH / MIDI / FBX）
 
-`tools/motion_to_bvh.py` は motion CSV を BVH に変換します。`tools/bvh_to_fbx.py` はその BVH を Blender で FBX に変換します。`tools/fingering_to_midi.py` は fingering CSV を MIDI に変換します。
+`tools/motion_to_bvh.py` は motion CSV を BVH に変換します。`tools/bvh_to_fbx.py` はその BVH を FBX (ASCII) に直接変換します（Blender 不要）。`tools/fingering_to_midi.py` は fingering CSV を MIDI に変換します。
 
 ```powershell
 python tools\motion_to_bvh.py motion.csv motion.bvh
@@ -423,15 +423,7 @@ python toolsvh_to_fbx.py motion.bvh motion.fbx
 python toolsingering_to_midi.py fingering.csv output.mid --bpm 120
 ```
 
-
-`tools/motion_to_bvh.py` は motion CSV を BVH に変換します。`tools/fingering_to_midi.py` は fingering CSV を MIDI に変換します。
-
-```powershell
-python tools\motion_to_bvh.py motion.csv motion.bvh
-python toolsingering_to_midi.py fingering.csv output.mid --bpm 120
-```
-
-- BVH の各関節は position チャンネル（X/Y/Z position）を使います。FBX が必要な場合は、この BVH を Blender などの DCC ツールに読み込んで FBX に書き出してください。
+- BVH の各関節は position チャンネル（X/Y/Z position）を使います。
 - MIDI は onset/offset と pitch/velocity から SMF type 0 を生成します。
 
 ### MIDI から運指 CSV を作る（学習済みモデル）

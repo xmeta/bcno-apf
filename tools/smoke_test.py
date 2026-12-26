@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Smoke test for the Python helper tools."""
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -8,8 +9,11 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 PYTHON = sys.executable
+
+
 def find_binary():
     import shutil
+
     p = shutil.which("bcno-apf")
     if p:
         return p
@@ -19,8 +23,30 @@ def find_binary():
             return cand
     return None
 
+
 BINARY = find_binary()
-SAMPLE_MIDI = r"O:/SKY-Piano/data/P07/graded/bach_minuet_g/r1/midi.mid"
+
+
+def write_sample_midi(path):
+    # Minimal type-0 MIDI with a few notes; enough for the helpers to run.
+    ppqn = 480
+    track = bytearray()
+    track += b"\x00\xFF\x51\x03\x07\xA1\x20"  # 120 BPM
+    # C4
+    track += b"\x00\x90\x3C\x40"
+    track += b"\x83\x60\x80\x3C\x00"
+    # E4
+    track += b"\x00\x90\x40\x40"
+    track += b"\x83\x60\x80\x40\x00"
+    # G4
+    track += b"\x00\x90\x43\x40"
+    track += b"\x83\x60\x80\x43\x00"
+    track += b"\x00\xFF\x2F\x00"
+    data = b"MThd" + struct.pack(">IHHH", 6, 0, 1, ppqn)
+    data += b"MTrk" + struct.pack(">I", len(track)) + bytes(track)
+    with open(path, "wb") as f:
+        f.write(data)
+
 
 def run(cmd):
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -29,44 +55,39 @@ def run(cmd):
         print(r.stderr)
     return r.returncode == 0
 
+
 def main():
-    if not os.path.exists(SAMPLE_MIDI):
-        print("Sample MIDI not found, skipping.")
-        return 0
     if not BINARY:
-        print("bcno-apf binary not found, skipping.")
-        return 0
-    tmp = tempfile.mkdtemp()
-    fing = os.path.join(tmp, "fingering.csv")
-    mid = os.path.join(tmp, "out.mid")
-    motion = os.path.join(tmp, "motion.csv")
-    bvh = os.path.join(tmp, "motion.bvh")
-    fbx = os.path.join(tmp, "motion.fbx")
+        print("bcno-apf binary not found.")
+        return 1
 
-    ok = True
-    ok &= run([PYTHON, os.path.join(HERE, "midi_fingering.py"), SAMPLE_MIDI, fing, "--binary", BINARY])
-    ok &= os.path.exists(fing)
-    ok &= run([PYTHON, os.path.join(HERE, "fingering_to_midi.py"), fing, mid])
-    ok &= os.path.exists(mid)
-    if os.path.exists(BINARY):
-        ok &= run([BINARY, "motion", fing, motion, "--fingering"])
-        ok &= os.path.exists(motion)
-        if os.path.exists(motion):
-            ok &= run([PYTHON, os.path.join(HERE, "motion_to_bvh.py"), motion, bvh])
-            ok &= os.path.exists(bvh)
-    # FBX optional
-    blender = None
-    try:
-        import shutil
-        blender = shutil.which("blender")
-    except Exception:
-        pass
-    if os.path.exists(bvh):
-        ok &= run([PYTHON, os.path.join(HERE, "bvh_to_fbx.py"), bvh, fbx])
-        ok &= os.path.exists(fbx)
+    with tempfile.TemporaryDirectory() as tmp:
+        sample_midi = os.path.join(tmp, "sample.mid")
+        write_sample_midi(sample_midi)
+        fing = os.path.join(tmp, "fingering.csv")
+        mid = os.path.join(tmp, "out.mid")
+        motion = os.path.join(tmp, "motion.csv")
+        bvh = os.path.join(tmp, "motion.bvh")
+        fbx = os.path.join(tmp, "motion.fbx")
 
-    print("SMOKE TEST:", "PASS" if ok else "FAIL")
-    return 0 if ok else 1
+        ok = True
+        ok &= run([PYTHON, os.path.join(HERE, "midi_fingering.py"), sample_midi, fing, "--binary", BINARY])
+        ok &= os.path.exists(fing)
+        ok &= run([PYTHON, os.path.join(HERE, "fingering_to_midi.py"), fing, mid])
+        ok &= os.path.exists(mid)
+        if os.path.exists(BINARY):
+            ok &= run([BINARY, "motion", fing, motion, "--fingering"])
+            ok &= os.path.exists(motion)
+            if os.path.exists(motion):
+                ok &= run([PYTHON, os.path.join(HERE, "motion_to_bvh.py"), motion, bvh])
+                ok &= os.path.exists(bvh)
+        if os.path.exists(bvh):
+            ok &= run([PYTHON, os.path.join(HERE, "bvh_to_fbx.py"), bvh, fbx])
+            ok &= os.path.exists(fbx)
+
+        print("SMOKE TEST:", "PASS" if ok else "FAIL")
+        return 0 if ok else 1
+
 
 if __name__ == "__main__":
     sys.exit(main())
