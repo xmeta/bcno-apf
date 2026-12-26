@@ -29,7 +29,7 @@ export class PianoSynthesis {
   }
   play(note,rate=1) {
     const ac=this.ctx,now=ac.currentTime,pitch=note.p;
-    const fundamental=440*Math.pow(2,(pitch-69)/12)*rate;
+    const fundamental=440*Math.pow(2,(pitch-69)/12);
     const sustain=Math.max(.06,(note.e-note.t)/rate);
     const release=Math.min(3.4,sustain+.85);
     const pan=ac.createStereoPanner();

@@ -77,7 +77,7 @@ async function load(source,name){
  const result=format===2?raw:payload.xml;
  window.ivory.loadJoint(format===2?payload:payload.plan);
  if(!notes.length||notes.some(n=>!Number.isInteger(n.f)||n.f<1||n.f>5))throw Error('Missing fingering');
- piece.textContent=name;duration=notes.reduce((m,n)=>Math.max(m,n.e),0);t=0;playing=false;
+ piece.textContent=name;duration=notes.reduce((m,n)=>Math.max(m,n.e),0);t=0;stop();
  $('seek').max=duration;$('status').textContent=name+' / '+notes.length+' notes';
  if(format===2){const shortened=payload.notes.filter(n=>n.physical_end_tick<n.end_tick).length;const repairs=Object.values(payload.midi_repairs||{}).reduce((a,b)=>a+b,0);$('status').textContent+=' / 修復 '+repairs+' / 短縮 '+shortened;$('status').title=JSON.stringify({midi_repairs:payload.midi_repairs,shortened,attempted_beams:payload.attempted_beams});}else{$('status').title='';}
  savedResult={result,name:name.replace(/\.[^.]+$/,'')+'.fingered.'+(format===2?'json':'musicxml')};
@@ -91,9 +91,11 @@ $('demo').onclick=()=>load(async()=>{const r=await fetch('ivory-demo.musicxml');
 $('file').onchange=e=>{const f=e.target.files[0];if(f)load(()=>{if(!f.size||f.size>4194304)throw Error('Input limit: 4 MiB');return f.arrayBuffer()},f.name)};
 let synth=null;
 function sound(n){synth?.play(n,+$('speed').value);}
-function stop(){playing=false;synth?.stopAll();}
+let transportRequest=0;
+function setPlaying(value){playing=value;$("play").textContent=value?"\u25a0 \u505c\u6b62":"\u25b6 \u518d\u751f";}
+function stop(){transportRequest++;setPlaying(false);synth?.stopAll();}
 $('speed').onchange=()=>{if(playing&&ac){base=t;anchor=ac.currentTime;}};
-$('play').onclick=async()=>{if(playing){stop();return}ac??=new AudioContext();synth??=new PianoSynthesis(ac);await ac.resume();if(t>=duration)t=0;base=t;anchor=ac.currentTime;next=notes.findIndex(n=>n.t>=t);if(next<0)next=notes.length;lastMotion=performance.now();playing=true};$('seek').oninput=e=>{stop();t=+e.target.value};
+$('play').onclick=async()=>{if(playing){stop();return}const request=++transportRequest;ac??=new AudioContext();synth??=new PianoSynthesis(ac);await ac.resume();if(request!==transportRequest)return;if(t>=duration)t=0;base=t;anchor=ac.currentTime;next=notes.findIndex(n=>n.t>=t);if(next<0)next=notes.length;lastMotion=performance.now();setPlaying(true)};$('seek').oninput=e=>{stop();t=+e.target.value};
 const ease=u=>{u=T.MathUtils.clamp(u,0,1);return u*u*u*(10+u*(-15+6*u));};
 const KEY_TRAVEL=.010,TIP_PAD_OFFSET=.003;
 const WHITE_LEVER=.180,WHITE_ANGLE=Math.asin(KEY_TRAVEL/WHITE_LEVER);
