@@ -864,9 +864,7 @@ impl BodyModel {
     fn set_pose_auto(&mut self, features: &[f64; 8]) {
         let mut x = [0.0f64; 8];
         for i in 0..8 {
-            let sd = AUTO_POSE_STD[i];
-            let sd = if sd.abs() < 1e-12 { 1.0 } else { sd };
-            x[i] = (features[i] - AUTO_POSE_MEAN[i]) / sd;
+            x[i] = (features[i] - AUTO_POSE_MEAN[i]) / AUTO_POSE_STD[i];
         }
         for j in 0..BODY_OUT {
             let mut v = AUTO_POSE_INTERCEPT[j];
@@ -1795,10 +1793,6 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             let feats = [
                 n, dur, pitch_min, pitch_max, pitch_mean, pitch_std, hand_ratio, density,
             ];
-            eprintln!(
-                "BODY_AUTO features n={:.0} dur={:.3} pitch_min={:.0} pitch_max={:.0} pitch_mean={:.2} pitch_std={:.2} hand_ratio={:.3} density={:.3}",
-                feats[0], feats[1], feats[2], feats[3], feats[4], feats[5], feats[6], feats[7]
-            );
             bm.set_pose_auto(&feats);
         }
     }
