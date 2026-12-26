@@ -7,6 +7,7 @@
 ### 使い方が変わったもの
 
 - MIDI の `--auto-hands` で、どの幅の探索も BeamExhausted で止まったとき、押さえたままの音が次の打鍵を妨げる所でその音を離して解くようにしました。今まではエラーで止まっていた入力が結果を出し、離した音を JSON の `blocked_releases` と標準エラーに示します。今まで解けていた入力の出力は変わりません。MusicXML/MXL と `--release-on-block` を付けたときは今までどおりです。MIDI の `--auto-hands` で `--strict` を付けると、この探索をせずに以前と同じエラーで止まります（`--release-on-block`、`--release-legato`、`--allow-reattack` とは併用できません）。ブラウザ版の MIDI も同じように解きます。評価の記録は [evaluation/legato.md](evaluation/legato.md) にあります（#333）。
+- `--adaptive-beam` は、幅128より狭い幅で解けたあと、幅128でもう一度探して総コストの安いほうを使うようにしました。JSON に `compared_beam` と `compared_beam_result` を書きます。途中の幅が資源の上限に達したときは、止まらずに幅16の試し直しに進みます。これで `--beam 16` では解けるのに `--adaptive-beam` で止まっていた楽譜も解けます。`--adaptive-beam` を付けたときだけの変更で、時間はおよそ4倍になります（#313）。
 
 ### 追加
 
