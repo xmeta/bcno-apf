@@ -30,7 +30,7 @@ def features(on, off, pitch, hand):
     pitch_max = float(np.max(pitch))
     pitch_mean = float(np.mean(pitch))
     pitch_std = float(np.std(pitch, ddof=0))
-    hand_ratio = float(np.mean(np.asarray(hand) == 0))
+    hand_ratio = float(np.mean(np.asarray(hand) == 'L'))
     density = n / dur
     return np.array([n, dur, pitch_min, pitch_max, pitch_mean, pitch_std,
                      hand_ratio, density], dtype=float)
@@ -41,6 +41,7 @@ def main():
     ap.add_argument('--data', required=True)
     ap.add_argument('--participants', default='yp01,yp02,yp03,yp04,yp05,yp06,yp07,yp08')
     ap.add_argument('--out', default='', help='optional file for the Rust constants')
+    ap.add_argument('--json-out', default='', help='optional JSON file with calibrated constants')
     args = ap.parse_args()
 
     trials = list_trials(args.data, args.participants, '')
@@ -84,6 +85,15 @@ def main():
     if args.out:
         with open(args.out, 'w', encoding='utf-8') as fp:
             fp.write(text)
+    if args.json_out:
+        import json
+        with open(args.json_out, 'w', encoding='utf-8') as fp:
+            json.dump({
+                'mean': mean.tolist(),
+                'std': std.tolist(),
+                'coef': coef_flat.tolist(),
+                'intercept': intercept.tolist(),
+            }, fp)
     print('trials used: %d' % used)
     print('feature means: %s' % ' '.join('%.3f' % v for v in mean))
     print('R^2 (train): %.4f' % (1.0 - ((Y - (Xn @ W + intercept)) ** 2).sum()
@@ -93,13 +103,3 @@ def main():
 
 if __name__ == '__main__':
     main()
-```<|end|><|start|><|start|>assistant<|channel|>analysis<|message|>But the calibration tool may not be run in CI. It's okay.
-
-Now validation: body_eval.py already supports --body-auto. But maybe we want a separate summary metric comparing auto pose to ground truth. The body_eval baseline already prints constant mean-pose baseline. Good.
-
-Now "校正" could also mean apply calibration at runtime via a file. But we can leave constants. The tool prints constants; user can replace. Good.
-
-Should we also add a Rust-side diagnostic printing features/ymu when --body-auto? Could help validation. Let's add eprintln maybe. But not necessary. However "検証と校正" implies validation; adding a `--body-auto-report` flag that prints features and predicted pose to stderr would be useful. Let's add minimal: when --body-auto, print `BODY_AUTO features=...` to stderr. But motion command currently silent except errors. Adding stderr output is harmless. Let's add in motion.rs where set_pose_auto called: eprintln!("BODY_AUTO features={:?}", feats) and maybe ymu? Need format. We can print features. That helps validation. Also print ymu first few? Let's add eprintln with features. Keep concise.
-
-Let's edit.<|end|><|start|> fileList <|constrain|>xml<|message|><rfl:parameter name="command">
-cd /d/Codex/bcno-apf && grep -n "bm.set_pose_auto(&feats);" src/score/motion.rs
