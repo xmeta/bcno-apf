@@ -1,6 +1,6 @@
-"""Summarise the searches of study.py and leap.py: python report.py RUN_DIR
+"""Summarise the searches of study.py, leap.py and chord.py: python report.py RUN_DIR
 
-Writes reference/repetition.json and reference/leap.json (summaries) and prints Markdown tables.
+Writes reference/repetition.json, reference/leap.json and reference/chord.json (summaries) and prints Markdown tables.
 """
 import json
 from pathlib import Path
@@ -8,6 +8,7 @@ import sys
 
 import numpy as np
 
+from chord import CHORDS, LET_GO, flaws, strain
 from leap import START, accepted, failures, played_well, strained
 from repetition import TRIES
 from validate import REFERENCE
@@ -200,7 +201,7 @@ def performance_table(rows):
     lines = []
     for r in rows:
         if played := r.get("played"):
-            strain = [f"{played[k] * scale:.{digits}f}" + (" !" if k in strained(played) else "")
+            strain = [f"{abs(played[k]) * scale:.{digits}f}" + (" !" if k in strained(played) else "")
                       for k, scale, digits in (("overlap_m", 1000, 1), ("over_rad", 1, 2))] if "error" not in played else ["–", "–"]
             lines.append(f"| {r['note']} | {r['seconds']} | {r['way']} | {yes[not failures(r['result'])]} | {mark(r)} | "
                          + " | ".join(strain) + f" | {yes[accepted(r)]} |")
@@ -208,6 +209,56 @@ def performance_table(rows):
     count = [r for r in rows if r.get("played")]
     print(len(count), "played;", sum(not failures(r["result"]) for r in count), "possible plans;", sum(map(bool, map(played_well, count))),
           "with the right notes;", sum(map(accepted, count)), "accepted\n")
+
+
+def chords(results):
+    """The chord searches without the course of each try, in a fixed order."""
+    order = list(CHORDS)
+    rows = []
+    for r in sorted(results, key=lambda r: (order.index(r["chord"]), r["fingers"], r["seed"])):
+        tries = [t for t in r["tries"] if "error" not in t]
+        closest = min(tries, key=lambda t: (sum(wrong(t).values()), t["arm_effort"]), default=None)
+        # With other tolerances for the time at which each key is let go. "together" is the rule of an earlier round.
+        count = {f"{1000 * limit:.0f} ms": sum(not flaws(t, let_go=limit) and not strain(t) for t in tries) for limit in (0.01, LET_GO, 0.05)}
+        count["together"] = sum(not flaws(t, let_go=np.inf) and not strain(t) and max(t["releases"]) - min(t["releases"]) <= 0.05
+                                for t in tries)
+        rows.append({"chord": r["chord"], "fingers": r["fingers"], "seed": r["seed"], "revision": r["revision"], "tries": len(tries),
+                     "broke_off": len(r["tries"]) - len(tries), "count": count,
+                     "arm_efforts": sorted(round(t["arm_effort"], 4) for t in tries if t["well"]), "kept": r["kept"], "strict": r["strict"], "replays": r["replays"],
+                     "closest": None if r["kept"] else closest})
+    return rows
+
+
+def wrong(found):
+    """All that keeps a try from counting, in the notes and in the body."""
+    return {**flaws(found), **strain(found)}
+
+
+def chord_table(rows):
+    """Fingers that played a chord well at both time steps, least arm effort first, then the others and what was wrong."""
+    print("| Chord | Fingers | Tries that count | Arm effort, first and second search | The same at half the time step | Held to the same limits there | Whole-body effort | Muscle work + / − (J) | Failed at half the time step |")
+    print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    for name in dict.fromkeys(r["chord"] for r in rows):
+        sets = {}
+        for r in rows:
+            if r["chord"] == name:
+                sets.setdefault(tuple(r["fingers"]), []).append(r)
+        least = {f: min((r["kept"] for r in both if r["kept"]), key=lambda k: k["arm_effort"], default=None) for f, both in sets.items()}
+        for f in sorted(sets, key=lambda f: (least[f] is None, least[f]["arm_effort"] if least[f] else 0, f)):
+            both, k = sets[f], least[f]
+            tried = f"| {name} | {label(f)} | {sum(len(r['arm_efforts']) for r in both)} of {sum(r['tries'] for r in both)} | "
+            failed = sum(not p["well"] for r in both for p in r["replays"])
+            if k:
+                efforts = " | ".join(" / ".join(f"{r[rule][at]:.2f}" if r[rule] else "–" for r in both) for rule, at in
+                                     (("kept", "arm_effort"), ("kept", "fine_arm_effort"), ("strict", "arm_effort")))
+                print(tried + f"{efforts} | {k['effort']:.2f} | {k['work_J']:.2f} / {k['negative_work_J']:.2f} | {failed or ''} |")
+            elif failed:
+                print(tried + f"– (only with the coarser time step) | | | | | {failed} |")
+            else:
+                closest = [r["closest"] for r in both if r["closest"]]
+                why = ", ".join(wrong(min(closest, key=lambda t: sum(wrong(t).values())))) if closest else "out of reach"
+                print(tried + f"– ({why}) | | | | | |")
+    print()
 
 
 def choices(rows):
@@ -242,7 +293,7 @@ def choice_table(rows, grid):
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
     grid, ablations, sizes = (load(folder / f"{name}.jsonl") for name in ("grid", "ablations", "sizes"))
-    for name, rows in (("grid", grid), ("ablations", ablations), ("sizes", sizes), *((n, load(folder / f"{n}.jsonl")) for n in ("choice", "leap"))):
+    for name, rows in (("grid", grid), ("ablations", ablations), ("sizes", sizes), *((n, load(folder / f"{n}.jsonl")) for n in ("choice", "leap", "chord"))):
         if len({r.get("revision") for r in rows}) > 1:
             raise SystemExit(f"{name}: results of different code are mixed")
     summary = {"grid": summarise(grid), "ablations": summarise(ablations), "sizes": summarise(sizes)}
@@ -260,6 +311,10 @@ if __name__ == "__main__":
         (REFERENCE / "leap.json").write_text(json.dumps(jumps, separators=(",", ":")) + "\n", encoding="utf-8")
         leap_table(jumps)
         performance_table(jumps)
+    struck = chords(load(folder / "chord.jsonl"))
+    if struck:
+        (REFERENCE / "chord.json").write_text(json.dumps(struck, separators=(",", ":")) + "\n", encoding="utf-8")
+        chord_table(struck)
     picked = choices(load(folder / "choice.jsonl"))
     if picked:
         (REFERENCE / "choice.json").write_text(json.dumps(picked, separators=(",", ":")) + "\n", encoding="utf-8")

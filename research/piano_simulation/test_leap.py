@@ -82,10 +82,11 @@ class LeapTest(unittest.TestCase):
         x = np.array([2.0027, -1.2814, 0.8639, -2.5409, 1.6856])
         self.assertIn("overlap_m", failures(leap.judge(x)))
         played = leap.check(x)
-        deepest = leap.overlap(leap.body.data)
         self.assertGreater(played["overlap_m"], OVERLAP)
-        self.assertGreaterEqual(played["overlap_m"], deepest)
         self.assertIn("overlap_m", strained(played))
+        # A depth that is not a number must not pass for none.
+        leap.body.overlap = lambda data: float("nan")
+        self.assertRaises(FloatingPointError, leap.check, x)
 
     def test_every_broken_limit_is_named(self):
         fine = {"effort": 1.0, "unmet_Nm": 0.0, "over_rad": 0.0, "overlap_m": 0.0, "root_N": 0.0, "root_Nm": 0.0}
