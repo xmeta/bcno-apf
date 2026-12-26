@@ -11,7 +11,7 @@ function keyMicrotexture(){
  g.putImageData(im,0,0);const tx=new T.CanvasTexture(c);tx.wrapS=tx.wrapT=T.RepeatWrapping;tx.repeat.set(1,2);return tx;
 }
 const white=new T.MeshPhysicalMaterial({color:0xd8d4c8,roughness:.3,metalness:.02,clearcoat:.2,clearcoatRoughness:.37,bumpMap:keyMicrotexture(),bumpScale:.00013}),black=new T.MeshPhysicalMaterial({color:0x16191e,roughness:.21,metalness:.13,clearcoat:.48,clearcoatRoughness:.2}),on=new T.MeshStandardMaterial({color:0xc69d56}),skin=new T.MeshPhysicalMaterial({color:0xffffff,roughness:.49,clearcoat:.12,clearcoatRoughness:.48,vertexColors:true});const keys=new Map();let wi=0;
-for(let p=21;p<=108;p++){let b=[1,3,6,8,10].includes(p%12),x=(wi-(b?.5:0)-26)*.0235;if(!b)wi++;let y=b?.014:0,z=b?-.045:.015;let o=new T.Mesh(new RoundedBoxGeometry(b?.013:.0225,b?.024:.018,b?.095:.15,3,.0015),b?black:white);o.position.set(x,y,z);if(b)o.geometry.translate(0,0,.033);o.castShadow=true;o.receiveShadow=true;scene.add(o);keys.set(p,{o,x,y,z,b});}
+for(let p=21;p<=108;p++){let b=[1,3,6,8,10].includes(p%12),x=(wi-(b?.5:0)-26)*.02358;if(!b)wi++;let y=b?.014:0,z=b?-.045:.015;let o=new T.Mesh(new RoundedBoxGeometry(b?.013:.0225,b?.024:.018,b?.095:.15,3,.0015),b?black:white);o.position.set(x,y,z);if(b)o.geometry.translate(0,0,.033);o.castShadow=true;o.receiveShadow=true;scene.add(o);keys.set(p,{o,x,y,z,b});}
 const vfx=createPerformanceVfx({scene,camera,renderer,keys});
 const caseMat=new T.MeshStandardMaterial({color:0x111116,roughness:.26,metalness:.35}),trim=new T.MeshStandardMaterial({color:0x9b7544,metalness:.7,roughness:.32});
 function rail(w,h,d,x,y,z,mat){const m=new T.Mesh(new T.BoxGeometry(w,h,d),mat);m.position.set(x,y,z);m.receiveShadow=true;scene.add(m);}
@@ -93,7 +93,10 @@ function stop(){playing=false;synth?.stopAll();}
 $('speed').onchange=()=>{if(playing&&ac){base=t;anchor=ac.currentTime;}};
 $('play').onclick=async()=>{if(playing){stop();return}ac??=new AudioContext();synth??=new PianoSynthesis(ac);await ac.resume();if(t>=duration)t=0;base=t;anchor=ac.currentTime;next=notes.findIndex(n=>n.t>=t);if(next<0)next=notes.length;lastMotion=performance.now();playing=true};$('seek').oninput=e=>{stop();t=+e.target.value};
 const ease=u=>{u=T.MathUtils.clamp(u,0,1);return u*u*u*(10+u*(-15+6*u));};
-const target=n=>{const k=keys.get(n.p);return V(k.x,k.y+(k.b?.012:.009)-.003+.003,k.z+.035)};
+const KEY_TRAVEL=.010,TIP_PAD_OFFSET=.003;
+const WHITE_LEVER=.180,WHITE_ANGLE=Math.asin(KEY_TRAVEL/WHITE_LEVER);
+function keyPoint(k,z,y,pressed=true){if(!pressed)return V(k.x,y,z);if(k.b)return V(k.x,y-.003,z);const pivot=k.z+.075-WHITE_LEVER,r=z-pivot,h=y-k.y,c=Math.cos(WHITE_ANGLE),s=Math.sin(WHITE_ANGLE);return V(k.x,k.y+h*c-r*s,pivot+h*s+r*c);}
+const target=n=>{const k=keys.get(n.p);const v=keyPoint(k,k.z+.035,k.y+(k.b?.012:.009));v.y+=TIP_PAD_OFFSET;return v;};
 let motionStats={};
 function solvePose(active,wrist=null,spread=null,onlyHand=-1){
  let errors=[],minGap=Infinity,collisions=0,missed=0;
@@ -115,7 +118,7 @@ function solvePose(active,wrist=null,spread=null,onlyHand=-1){
    if(now.length){goals.push({f,g:target(now[0]),w:1,contact:true});contacts.push({f,n:now[0]});missed+=now.length-1;continue;}
    if(wide){
      const near=station.find(n=>n.f===f+1);
-     if(near){const g=target(near);g.y+=.018;goals.push({f,g,w:.65,contact:false});}
+     if(near){const k=keys.get(near.p),g=keyPoint(k,k.z+.035,k.y+(k.b?.012:.009),false);g.y+=TIP_PAD_OFFSET+.018;goals.push({f,g,w:1,contact:false});}
      continue;
     }
     if(!prev&&!next)continue;
@@ -155,7 +158,7 @@ function solvePose(active,wrist=null,spread=null,onlyHand=-1){
    if(iter%3===0&&(primary.length>=2||(wide&&primary.length))){
     const pivot=h.group.position;let grad=0,curv=0;
     for(const a of primary){const r=h.tips[a.f].getWorldPosition(V()).sub(pivot),j=V(r.z,0,-r.x),e=a.g.clone().sub(h.tips[a.f].getWorldPosition(V()));grad+=j.dot(e);curv+=j.lengthSq();}
-    const old=h.group.rotation.y;
+    if(wide){let rg=0,rc=0;for(const a of goals){const r=h.tips[a.f].getWorldPosition(V()).sub(pivot),j=V(-r.y,r.x,0),e=a.g.clone().sub(h.tips[a.f].getWorldPosition(V()));rg+=a.w*j.dot(e);rc+=a.w*j.lengthSq();}h.group.rotation.z=T.MathUtils.clamp(h.group.rotation.z+T.MathUtils.clamp((rg-.001*h.group.rotation.z)/(rc+.001),-.04,.04),-.35,.35);h.group.updateMatrixWorld(true);}const old=h.group.rotation.y;
     h.group.rotation.y=T.MathUtils.clamp(old+T.MathUtils.clamp((grad-.003*old)/(curv+.003),-.035,.035),-.20,.20);
     h.group.updateMatrixWorld(true);
    }
@@ -390,8 +393,8 @@ function buildStationPlan(){
    // A guaranteed fixed station is preferable to individually optimal but moving wrists.
    const sign=hi===0?-1:1;
    // Bound foreground search work: at most six nearby stations, not a Cartesian grid.
-   for(const [dx,y,z] of [[20,.075,.135],[10,.075,.135],[10,.075,.13],
-                          [15,.075,.135],[0,.075,.135],[20,.075,.145]]){
+   for(const [dx,y,z] of [[15,.065,.125],[20,.065,.125],[15,.065,.130],
+                          [20,.075,.135],[10,.075,.135],[10,.075,.130]]){
     w[hi]=V(center.x+sign*dx/1000,y,z);
     const poses=new Map();
     for(const n of contacts){
@@ -400,7 +403,7 @@ function buildStationPlan(){
      const h=hands[hi],other=contacts.find(m=>m!==n),hover=target(other);
      const tip=h.tips[other.f-1].getWorldPosition(V());
      // Without this check a numerically valid contact might press the other key.
-     if(tip.y<hover.y+.006||Math.hypot(tip.x-hover.x,tip.z-hover.z)>.020)break;
+     if(tip.y<keys.get(other.p).y+(keys.get(other.p).b?.012:.009)+TIP_PAD_OFFSET+.003||Math.hypot(tip.x-hover.x,tip.z-hover.z)>.020)break;
      poses.set(n.f,{p:h.group.position.clone(),q:h.group.quaternion.clone(),
        b:h.bones.map(b=>b.quaternion.clone()),a:h.angles.map(f=>f.map(j=>j.slice())),
        pitch:n.p,errors:e,stats:{...motionStats}});
@@ -479,7 +482,7 @@ function spreadEnabled(){
 const roll=$('roll'),ctx=roll.getContext('2d');function resize(){const a=innerWidth/innerHeight;const w=Math.max(1.36,.76*a);camera.left=-w/2;camera.right=w/2;camera.top=w/a/2;camera.bottom=-w/a/2;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);vfx.resize(innerWidth,innerHeight);roll.width=innerWidth*devicePixelRatio;roll.height=innerHeight*devicePixelRatio;ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);}resize();addEventListener('resize',resize);
 $('lace').onchange=e=>{for(const h of hands){h.laceOverlay.visible=e.target.checked;h.laceAccessories.visible=e.target.checked;if(h.laceAccessories.userData.ring)h.laceAccessories.userData.ring.visible=e.target.checked;}};$('handsZoom').onchange=e=>{const near=e.target.checked;camera.zoom=near?2.35:1;camera.position.z=near?.135:-.14;camera.lookAt(0,0,near?.135:-.14);camera.updateProjectionMatrix();};$('settings').onclick=()=>$('panel').hidden=!$('panel').hidden;$('reset').onclick=()=>{stop();t=0};$('fullscreen').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
 function drawRoll(){ctx.clearRect(0,0,innerWidth,innerHeight);if(!$('showRoll').checked)return;const project=(x,z)=>{let v=V(x,0,z).project(camera);return [(v.x+1)*innerWidth/2,(1-v.y)*innerHeight/2]};const line=project(0,-.061)[1],look=+$('look').value,scale=Math.max(1,line-80)/look;for(const n of notes){if(n.e<t||n.t>t+look)continue;const k=keys.get(n.p),x=project(k.x,0)[0],width=Math.abs(project(k.x+(k.b?.013:.022),0)[0]-x)*.83,y=line-(n.e-t)*scale,h=Math.max(5,(n.e-n.t)*scale),bottom=Math.min(line,y+h);if(bottom<=y)continue;const color=$(n.h?'rightColor':'leftColor').value;ctx.shadowColor=color;ctx.shadowBlur=+$('glow').value;const g=ctx.createLinearGradient(x-width/2,0,x+width/2,0);g.addColorStop(0,color);g.addColorStop(.13,"#fff8e9");g.addColorStop(.28,color);g.addColorStop(.76,color+"88");g.addColorStop(.93,"#fff8e9");g.addColorStop(1,color);ctx.fillStyle=g;ctx.beginPath();ctx.roundRect(x-width/2,y,width,bottom-y,Math.min(5,width/3));ctx.fill();ctx.shadowBlur=0;ctx.strokeStyle="#ffffff99";ctx.lineWidth=.65;ctx.stroke();}ctx.shadowBlur=0;for(const n of notes){if(n.t>t||t-n.t>.42)continue;const k=keys.get(n.p),x=project(k.x,0)[0],age=(t-n.t)/.42,color=$(n.h?'rightColor':'leftColor').value;const halo=ctx.createRadialGradient(x,line,0,x,line,42);halo.addColorStop(0,color+'aa');halo.addColorStop(1,color+'00');ctx.fillStyle=halo;ctx.fillRect(x-42,line-42,84,84);ctx.fillStyle=color;for(let j=0;j<14;j++){let a=j*2.399+n.p,rad=age*(12+j*2);ctx.globalAlpha=(1-age)*.7;ctx.fillRect(x+Math.cos(a)*rad,line-Math.abs(Math.sin(a)*rad)-age*15,1.5,1.5);}ctx.globalAlpha=1;}ctx.strokeStyle='#e5c48e88';ctx.beginPath();ctx.moveTo(0,line);ctx.lineTo(innerWidth,line);ctx.stroke();}
-let lastMotion=performance.now();addEventListener('pointermove',()=>{lastMotion=performance.now();document.body.classList.remove('cinema')});function frame(){document.body.classList.toggle('cinema',playing&&performance.now()-lastMotion>3500&&panel.hidden);if(playing){t=base+(ac.currentTime-anchor)*(+$('speed').value);while(next<notes.length&&notes[next].t<=t)sound(notes[next++]);if(t>=duration){t=duration;stop()}}const active=notes.filter(n=>n.t<=t&&n.e>t);for(const [p,k] of keys){const a=active.some(n=>n.p===p);k.o.position.y=k.y-(a?.003:0);k.o.material=a?on:k.b?black:white;}const errors=pose(active);for(const h of hands)setFingerFolds(h.skinMat,h.angles);$('seek').value=t;const clock=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');$('clock').textContent=clock(t)+' / '+clock(duration);vfx.update(notes,t,{look:+$('look').value,blueHex:$('leftColor').value,goldHex:$('rightColor').value,enabled:$('showRoll').checked,bloomAmount:+$('bloom').value/100,baseWhite:white,baseBlack:black});vfx.render();return errors;}
+let lastMotion=performance.now();addEventListener('pointermove',()=>{lastMotion=performance.now();document.body.classList.remove('cinema')});function frame(){document.body.classList.toggle('cinema',playing&&performance.now()-lastMotion>3500&&panel.hidden);if(playing){t=base+(ac.currentTime-anchor)*(+$('speed').value);while(next<notes.length&&notes[next].t<=t)sound(notes[next++]);if(t>=duration){t=duration;stop()}}const active=notes.filter(n=>n.t<=t&&n.e>t);for(const [p,k] of keys){const a=active.some(n=>n.p===p);const center=keyPoint(k,k.z,k.y,a);k.o.position.copy(center);k.o.rotation.x=a&&!k.b?WHITE_ANGLE:0;k.o.material=a?on:k.b?black:white;}const errors=pose(active);for(const h of hands)setFingerFolds(h.skinMat,h.angles);$('seek').value=t;const clock=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');$('clock').textContent=clock(t)+' / '+clock(duration);vfx.update(notes,t,{look:+$('look').value,blueHex:$('leftColor').value,goldHex:$('rightColor').value,enabled:$('showRoll').checked,bloomAmount:+$('bloom').value/100,baseWhite:white,baseBlack:black});vfx.render();return errors;}
 window.ivory={loadJoint(d){if(d.schema!=='joint-attack-v1'||d.status!=='feasible'||!Number.isInteger(d.divisions)||d.divisions<=0||!Array.isArray(d.notes))throw Error('Invalid joint plan');const bpm=d.override_bpm??d.default_bpm;if(!Number.isFinite(bpm)||bpm<=0)throw Error('Invalid tempo');const changes=d.override_bpm!=null?[]:(d.tempo_changes??[]);let previous=0;for(const [tick,rate] of changes){if(!Number.isInteger(tick)||tick<previous||!Number.isFinite(rate)||rate<=0)throw Error('Invalid tempo map');previous=tick;}const sec=x=>{let last=0,rate=bpm,seconds=0;for(const [tick,next] of changes){if(tick>x)break;seconds+=(tick-last)*60/(rate*d.divisions);last=tick;rate=next;}return seconds+(x-last)*60/(rate*d.divisions);};const ns=d.notes.map(n=>{if(!keys.has(n.pitch)||!['left','right'].includes(n.hand)||!Number.isInteger(n.finger)||n.finger<1||n.finger>5||!Number.isInteger(n.onset_tick)||!Number.isInteger(n.physical_end_tick)||n.onset_tick<0||n.physical_end_tick<=n.onset_tick)throw Error('Invalid joint note');return {p:n.pitch,h:n.hand==='left'?0:1,f:n.finger,t:sec(n.onset_tick),e:sec(n.physical_end_tick)};}).sort((a,b)=>a.t-b.t);stop();notes=ns;duration=Math.max(0,...ns.map(n=>n.e));t=0;
  if(location.search.includes('releasePlan=1')){
  const times=[...new Set(ns.map(n=>n.t))].sort((a,b)=>a-b),saved=t,poses=new Map();

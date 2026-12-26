@@ -73,9 +73,11 @@ def main():
                         let white=0;
                         for(let p=21;p<n.p;p++)if(![1,3,6,8,10].includes(p%12))white++;
                         const black=[1,3,6,8,10].includes(n.p%12);
-                        const x=(white-(black?.5:0)-26)*.0235;
-                        const error=1000*Math.hypot(tip.x-x,tip.y-(black?.026:.009),
-                            tip.z-(black?-.01:.05));
+                        const x=(white-(black?.5:0)-26)*.02358;
+                        const angle=Math.asin(.010/.180),pivot=.015+.075-.180;
+                        const y=black?.026:.009*Math.cos(angle)-(.05-pivot)*Math.sin(angle)+.003;
+                        const z=black?-.01:pivot+.009*Math.sin(angle)+(.05-pivot)*Math.cos(angle);
+                        const error=1000*Math.hypot(tip.x-x,tip.y-y,tip.z-z);
                         const other=n.f===1?5:1;
                         const hover=h.tips[other-1].getWorldPosition(h.group.position.clone());
                         return {wrist:h.group.position.toArray(),error,errors,hoverY:hover.y,
@@ -111,7 +113,7 @@ def main():
             same = sample_spread([64,55], [1,1])["rows"]
             assert abs(same[-1]["wrist"][0] - same[0]["wrist"][0]) > .05
             assert all(r["error"] <= 4 and not r["missed"] for r in same), same
-            # At the exact 94 mm white-key boundary, rounding must not disable the station.
+            # At the four-white-key-pitch boundary (94.32 mm), rounding must not disable the station.
             boundary = sample_spread([62,55], [1,5])["rows"]
             assert all(r["wrist"] == boundary[0]["wrist"] and r["error"] <= 3.01
                        for r in boundary), boundary
