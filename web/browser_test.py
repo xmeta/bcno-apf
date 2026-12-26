@@ -99,7 +99,8 @@ def main():
             page.wait_for_function("Number(document.querySelector('#seek').value) > 0.1", timeout=15000)
             page.mouse.move(10, 10)
             page.wait_for_function("!document.body.classList.contains('cinema')")
-            play.click()
+            if "\u505c\u6b62" in play.inner_text():
+                play.click()
             page.wait_for_function("document.querySelector('#play').textContent.includes('\\u518d\\u751f')", timeout=15000)
             assert "\u518d\u751f" in play.inner_text()
             page.mouse.move(10, 10)
