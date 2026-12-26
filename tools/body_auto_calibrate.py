@@ -107,7 +107,8 @@ def main():
     print('feature means: %s' % ' '.join('%.3f' % v for v in mean))
     print('R^2 (train): %.4f' % (1.0 - ((Y - (Xn @ W + intercept)) ** 2).sum()
           / ((Y - Y.mean(axis=0)) ** 2).sum()))
-    print(text)
+    if not args.out and not args.json_out:
+        print(text)
 
 
 if __name__ == '__main__':

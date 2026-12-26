@@ -110,10 +110,10 @@ def main():
                 cmd += ['--body-model', args.model]
             if args.body_pose:
                 cmd += ['--body-pose', args.body_pose]
-            if args.body_auto:
-                cmd += ['--body-auto']
             if args.body_auto and args.body_pose:
                 raise SystemExit('--body-auto and --body-pose are mutually exclusive')
+            if args.body_auto:
+                cmd += ['--body-auto']
             res = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
             if res.returncode != 0:
                 print('SKIP %s: %s' % (tdir, (res.stderr or res.stdout).strip().splitlines()[-1:]),
