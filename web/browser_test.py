@@ -37,6 +37,27 @@ def main():
                 with page.expect_download() as download:
                     page.locator("#saveResult").click()
                 assert "<fingering" in Path(download.value.path()).read_text(encoding="utf-8")
+            # Cross-track MIDI overlap must load with the default repair settings.
+            def track(hex_data):
+                data = bytes.fromhex(hex_data)
+                return b"MTrk" + len(data).to_bytes(4, "big") + data
+            overlap = (bytes.fromhex("4d546864000000060001000201e0")
+                       + track("00903d408360803d0000ff2f00")
+                       + track("8170903d408360803d0000ff2f00"))
+            page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})
+            page.wait_for_function("!document.querySelector('#saveResult').disabled", timeout=120000)
+            notes = page.evaluate("ivory.notes")
+            assert len(notes) == 2 and all(n["p"] == 61 for n in notes)
+            assert abs(notes[0]["e"] - notes[1]["t"]) < 1e-9
+            assert not page.locator("#play").is_disabled()
+            page.locator("#midiReattack").evaluate("(e) => e.checked = false")
+            page.locator("#file").set_input_files([])
+            page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})
+            page.wait_for_function("document.querySelector('#cancelInference').disabled", timeout=120000)
+            assert page.locator("#play").is_disabled()
+            page.locator("#midiReattack").evaluate("(e) => e.checked = true")
+            page.locator("#demo").click()
+            page.wait_for_function("!document.querySelector('#saveResult').disabled", timeout=120000)
             # Exercise the actual playback clock, then seek while paused.
             page.locator("#play").click()
             page.wait_for_function("Number(document.querySelector('#seek').value) > 0.1", timeout=15000)
