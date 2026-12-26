@@ -1314,3 +1314,48 @@ pub(super) fn browser_joint(bytes: &[u8], model: Model) -> Result<String> {
         false,
     )
 }
+
+#[cfg(test)]
+#[test]
+fn the_browser_lets_go_of_blocking_notes_as_the_cli_does() {
+    // The browser's MIDI path: joint_events at width 16 with a history model.
+    let zero = |n: usize| vec!["0"; n].join(" ");
+    let text = format!(
+        "BEM-1-history-v1\n{}\n{}\n",
+        zero(5 * 5 * 4 * bem::history::STEPS),
+        zero(5 * 5 * 5 * bem::history::STEPS)
+    );
+    let learned: &'static _ = Box::leak(Box::new(
+        bem::history::Learned::decode(text.as_bytes()).unwrap(),
+    ));
+    let bytes = super::midi_of(&super::held_into_a_leap());
+    let model = || Model {
+        history: Some(learned),
+        relaxed: true,
+        ..Default::default()
+    };
+    let json = joint_events(
+        parse(&bytes, false).unwrap(),
+        super::browser_midi_model(model()),
+        16,
+        false,
+        DEFAULT_CROSS_WEIGHT,
+        false,
+    )
+    .unwrap();
+    assert!(
+        json.contains(r#""blocked_releases":[{"pitch":53,"onset_tick":240,"previous_end_tick":557,"release_tick":480},"#),
+        "{json}"
+    );
+    assert!(json.contains(r#""blocked_release_beams":[16],"#), "{json}");
+    // Without it, the same search stops.
+    assert!(joint_events(
+        parse(&bytes, false).unwrap(),
+        model(),
+        16,
+        false,
+        DEFAULT_CROSS_WEIGHT,
+        false
+    )
+    .is_err());
+}

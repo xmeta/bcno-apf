@@ -425,19 +425,7 @@ impl Attack<'_> {
     }
 
     fn grip_relaxed(&self, mut held: Held, fs: Fingers) -> (Grip, [i64; 2]) {
-        let mut released = 0;
-        for (&n, f) in self.notes.iter().zip(fs) {
-            for (j, h) in held.iter_mut().enumerate() {
-                let blocked = h.is_some_and(|v| {
-                    let d = gap(v.p, n.p);
-                    j == f || if j < f { span(j, f, d) } else { span(f, j, -d) }.is_none()
-                });
-                if blocked {
-                    *h = None;
-                    released += 1;
-                }
-            }
-        }
+        let released = self.release_blocking(&mut held, fs).count_ones().into();
         let mut stretched = 0;
         let grip = self
             .grip(held, fs, |i, j, d| {
@@ -447,6 +435,35 @@ impl Attack<'_> {
             })
             .expect("fingers in one attack are distinct");
         (grip, [released, stretched])
+    }
+
+    // Lets go of the earlier notes that block this fingering, keeping every other
+    // limit. Returns which of the held fingers were let go, one bit each.
+    fn advance_released(&self, old: State, fs: Fingers) -> Option<(State, Features, u8)> {
+        let mut held = old.held;
+        let released = self.release_blocking(&mut held, fs);
+        let grip = self.grip(held, fs, span).ok()?;
+        let (state, features) = self.arrive(old, fs, grip);
+        Some((state, features, released))
+    }
+
+    // Empties each held finger that a note of this attack needs, or whose key no
+    // finger of the attack can reach beside it. Returns those fingers, one bit each.
+    fn release_blocking(&self, held: &mut Held, fs: Fingers) -> u8 {
+        let mut released = 0u8;
+        for (&n, f) in self.notes.iter().zip(fs) {
+            for (j, h) in held.iter_mut().enumerate() {
+                let blocked = h.is_some_and(|v| {
+                    let d = gap(v.p, n.p);
+                    j == f || if j < f { span(j, f, d) } else { span(f, j, -d) }.is_none()
+                });
+                if blocked {
+                    *h = None;
+                    released |= 1 << j;
+                }
+            }
+        }
+        released
     }
 
     fn advance_with(

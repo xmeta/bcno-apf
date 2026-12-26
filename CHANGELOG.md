@@ -4,6 +4,10 @@
 
 ## 2026-12-26
 
+### 使い方が変わったもの
+
+- MIDI の `--auto-hands` で、どの幅の探索も BeamExhausted で止まったとき、押さえたままの音が次の打鍵を妨げる所でその音を離して解くようにしました。今まではエラーで止まっていた入力が結果を出し、離した音を JSON の `blocked_releases` と標準エラーに示します。今まで解けていた入力の出力は変わりません。MusicXML/MXL と `--release-on-block` を付けたときは今までどおりです。MIDI の `--auto-hands` で `--strict` を付けると、この探索をせずに以前と同じエラーで止まります（`--release-on-block`、`--release-legato`、`--allow-reattack` とは併用できません）。ブラウザ版の MIDI も同じように解きます。評価の記録は [evaluation/legato.md](evaluation/legato.md) にあります（#333）。
+
 ### 追加
 
 - `--auto-hands` の JSON に、鍵の上下は正しいが指で見ると左右の手が重なる組の数 `finger_overlap_pairs` と、その時刻 `finger_overlap_ticks` を加えました。1組以上あれば件数と小節を `注意:` として表示します。診断だけで、運指の結果は変わりません（#313）。
