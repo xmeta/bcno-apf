@@ -52,6 +52,55 @@ def main():
                 {"p":60,"h":0,"f":2,"t":0,"e":1.5},
                 {"p":64,"h":1,"f":3,"t":0.5,"e":1.5},
             ]
+
+            # Short thumb/little-finger passages must share a wrist station, while
+            # each assigned finger still reaches its own key. Use synthetic fixtures.
+            def sample_spread(pitches, fingers, hand="left"):
+                return page.evaluate("""({pitches,fingers,hand}) => {
+                    const hi=hand==="left"?0:1;
+                    ivory.loadJoint({schema:"joint-attack-v1",status:"feasible",
+                        divisions:4,default_bpm:120,notes:pitches.map((pitch,i)=>({
+                        pitch,hand,finger:fingers[i],onset_tick:i*2,physical_end_tick:(i+1)*2}))});
+                    const sample=time=>{
+                        ivory.time=time;
+                        const active=ivory.notes.filter(n=>n.t<=time&&n.e>time);
+                        const errors=ivory.pose(active),h=ivory.hands[hi],n=active[0];
+                        // Independent white-key contact check after restoring cached bones.
+                        const tip=h.tips[n.f-1].getWorldPosition(h.group.position.clone());
+                        let white=0;
+                        for(let p=21;p<n.p;p++)if(![1,3,6,8,10].includes(p%12))white++;
+                        const x=(white-26)*.0235;
+                        const error=1000*Math.hypot(tip.x-x,tip.y-.009,tip.z-.05);
+                        const other=n.f===1?5:1;
+                        const hover=h.tips[other-1].getWorldPosition(h.group.position.clone());
+                        return {wrist:h.group.position.toArray(),error,errors,hoverY:hover.y,
+                            span:Math.abs(tip.x-hover.x),
+                            collisions:ivory.motionStats.collisionPairs,missed:ivory.motionStats.missed};
+                    };
+                    const times=Array.from({length:pitches.length*4},(_,i)=>i/16);
+                    const rows=times.map(sample),reverse=[...times].reverse().map(sample).reverse();
+                    return {rows,reverse};
+                }""", {"pitches":pitches,"fingers":fingers,"hand":hand})
+
+            for pitches, fingers, hand in [
+                    ([64,55,64,55], [1,5,1,5], "left"),
+                    ([65,55], [1,5], "left"),
+                    ([60,69], [1,5], "right")]:
+                result = sample_spread(pitches, fingers, hand)
+                rows = result["rows"]
+                assert result["reverse"] == rows, "Non-deterministic seek"
+                assert all(r["wrist"] == rows[0]["wrist"] for r in rows), rows
+                assert all(r["error"] <= 3.01 and max(r["errors"]) <= 3.01
+                           and r["hoverY"] >= .015 and r["span"] >= .105
+                           and not r["collisions"] and not r["missed"] for r in rows), rows
+
+            # A large reversed leap must not be forced into a stationary wrist.
+            leap = sample_spread([60,76], [1,5])["rows"]
+            assert abs(leap[-1]["wrist"][0] - leap[0]["wrist"][0]) > .1
+            assert all(r["error"] <= 4 and not r["missed"] for r in leap), leap
+            same = sample_spread([64,55], [1,1])["rows"]
+            assert abs(same[-1]["wrist"][0] - same[0]["wrist"][0]) > .05
+            assert all(r["error"] <= 4 and not r["missed"] for r in same), same
             # Real MXL upload with fixed fingers and two separate parts.
             xml = b"""<score-partwise version="4.0"><part-list><score-part id="R"><part-name>Right</part-name></score-part><score-part id="L"><part-name>Left</part-name></score-part></part-list><part id="R"><measure number="1"><attributes><divisions>4</divisions></attributes><direction><sound tempo="120"/></direction><note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><notations><technical><fingering>3</fingering></technical></notations></note></measure></part><part id="L"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration><notations><technical><fingering>2</fingering></technical></notations></note></measure></part></score-partwise>"""
             buf = io.BytesIO()
@@ -79,3 +128,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

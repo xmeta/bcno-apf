@@ -95,9 +95,11 @@ $('play').onclick=async()=>{if(playing){stop();return}ac??=new AudioContext();sy
 const ease=u=>{u=T.MathUtils.clamp(u,0,1);return u*u*u*(10+u*(-15+6*u));};
 const target=n=>{const k=keys.get(n.p);return V(k.x,k.y+(k.b?.012:.009)-.003+.003,k.z+.035)};
 let motionStats={};
-function solvePose(active,wrist=null){
+function solvePose(active,wrist=null,spread=null,onlyHand=-1){
  let errors=[],minGap=Infinity,collisions=0,missed=0;
  for(const [hi,h] of hands.entries()){
+  if(onlyHand!==-1&&onlyHand!==hi)continue;
+  const fixed=wrist?.[hi],station=spread?.[hi],wide=!!fixed&&!!station;
   const list=notes.filter(n=>n.h===hi&&n.f>=1&&n.f<=5&&keys.has(n.p));
   h.bones.forEach((b,i)=>b.quaternion.copy(h.rest[i]));
   h.group.rotation.set(0,0,0);h.group.position.x=hi===0?-.12:.12;h.group.position.y=.065;h.group.position.z=.16;h.group.updateMatrixWorld(true);
@@ -111,7 +113,12 @@ function solvePose(active,wrist=null){
   for(let f=0;f<5;f++){
    const ns=list.filter(n=>n.f===f+1),now=ns.filter(n=>n.t<=t&&n.e>t),prev=ns.filter(n=>n.e<=t).at(-1),next=ns.find(n=>n.t>t);
    if(now.length){goals.push({f,g:target(now[0]),w:1,contact:true});contacts.push({f,n:now[0]});missed+=now.length-1;continue;}
-   if(!prev&&!next)continue;
+   if(wide){
+     const near=station.find(n=>n.f===f+1);
+     if(near){const g=target(near);g.y+=.018;goals.push({f,g,w:.65,contact:false});}
+     continue;
+    }
+    if(!prev&&!next)continue;
    const from=prev?target(prev):restTips[f],to=next?target(next):restTips[f];
    const start=prev?Math.max(prev.e,(next?.t??prev.e+.24)-.32):(next.t-.32);
    const end=next?next.t:prev.e+.24,u=ease((t-start)/Math.max(.001,end-start));
@@ -120,13 +127,13 @@ function solvePose(active,wrist=null){
    if(w>0&&g.distanceTo(restTips[f])<.10)goals.push({f,g,w,contact:false});
   }
   const primary=goals.filter(g=>g.contact);const anchors=primary.length?primary:goals;
-  if(!wrist&&anchors.length){let dx=0;for(const a of anchors)dx+=a.g.x-restTips[a.f].x;h.group.position.x+=dx/anchors.length;h.group.updateMatrixWorld(true);}
-  if(wrist){h.group.position.copy(wrist[hi]);h.group.updateMatrixWorld(true);}
+  if(!fixed&&anchors.length){let dx=0;for(const a of anchors)dx+=a.g.x-restTips[a.f].x;h.group.position.x+=dx/anchors.length;h.group.updateMatrixWorld(true);}
+  if(fixed){h.group.position.copy(fixed);h.group.updateMatrixWorld(true);}
   function solve(f,goal,strength){
    const tip=h.tips[f];
    for(let j=3;j>=1;j--){
     const b=h.by('_'+fingers[f]+'_'+j),p=b.getWorldPosition(V()),rest=h.rest[h.bones.indexOf(b)];
-    const limits=f===0?[[0,.55],[0,.65],[0,.85]]:[[.05,.95],[.08,1.15],[.04,.8]];
+    const limits=f===0?[[wide?-.25:0,.55],[wide?-.15:0,.65],[0,.85]]:[[.05,.95],[.08,1.15],[.04,.8]];
     const [lo,hi]=limits[j-1],rig=h.axes[f][j-1];
     // Optimize only anatomical coordinates, never arbitrary quaternion rotation.
     const axes=j===1?[rig.flex,rig.spread]:[rig.flex];const ergonomic=(location.search.includes("ergonomic=1")||location.search.includes("ergonomic=2"));
@@ -137,22 +144,22 @@ function solvePose(active,wrist=null){
      if(u.lengthSq()<1e-12||v.lengthSq()<1e-12)continue;
      u.normalize();v.normalize();
      const step=T.MathUtils.clamp(Math.atan2(world.dot(u.clone().cross(v)),u.dot(v))*strength,-.18,.18);
-     const angles=h.angles[f][j-1];angles[k]=T.MathUtils.clamp(angles[k]+step*(ergonomic&&k===1?(location.search.includes("ergonomic=2")?.8:.55):1),k===0?lo:(ergonomic?(location.search.includes("ergonomic=2")?-.19:-.14):-.24),k===0?hi:(ergonomic?(location.search.includes("ergonomic=2")?.19:.14):.24));
+     const angles=h.angles[f][j-1];angles[k]=T.MathUtils.clamp(angles[k]+step*(ergonomic&&k===1?(location.search.includes("ergonomic=2")?.8:.55):1),k===0?lo:(wide?(f===0?-.75:-.65):ergonomic?(location.search.includes("ergonomic=2")?-.19:-.14):-.24),k===0?hi:(wide?(f===0?.75:.65):ergonomic?(location.search.includes("ergonomic=2")?.19:.14):.24));
      if(f!==0&&j===3)angles[0]=Math.min(angles[0],h.angles[f][1][0]*.75+.12);
      b.quaternion.copy(rest).multiply(new T.Quaternion().setFromAxisAngle(rig.spread,angles[1])).multiply(new T.Quaternion().setFromAxisAngle(rig.flex,angles[0]));
      b.updateMatrixWorld(true);
     }
    }
   }  function samples(f){const p=[1,2,3].map(j=>h.by('_'+fingers[f]+'_'+j).getWorldPosition(V()));p.push(h.tips[f].getWorldPosition(V()));return p.flatMap((v,i)=>i===3?[v]:[v,v.clone().lerp(p[i+1],.5)]);}
-  for(let iter=0;iter<24;iter++){
-   if(iter%3===0&&primary.length>=2){
+  for(let iter=0;iter<(wide?48:24);iter++){
+   if(iter%3===0&&(primary.length>=2||(wide&&primary.length))){
     const pivot=h.group.position;let grad=0,curv=0;
     for(const a of primary){const r=h.tips[a.f].getWorldPosition(V()).sub(pivot),j=V(r.z,0,-r.x),e=a.g.clone().sub(h.tips[a.f].getWorldPosition(V()));grad+=j.dot(e);curv+=j.lengthSq();}
     const old=h.group.rotation.y;
     h.group.rotation.y=T.MathUtils.clamp(old+T.MathUtils.clamp((grad-.003*old)/(curv+.003),-.035,.035),-.20,.20);
     h.group.updateMatrixWorld(true);
    }
-   if(iter&&anchors.length&&(!wrist||location.search.includes("hold=soft"))){let d=V();for(const a of anchors)d.add(a.g.clone().sub(h.tips[a.f].getWorldPosition(V())));if(wrist){d.divideScalar(anchors.length);const e=d.length();if(e>.0015)h.group.position.addScaledVector(d,.30*(e-.0015)/e);h.group.position.lerp(wrist[hi],.035);}else h.group.position.addScaledVector(d,.35/anchors.length);h.group.position.y=T.MathUtils.clamp(h.group.position.y,.035,.12);h.group.position.z=T.MathUtils.clamp(h.group.position.z,.08,.23);h.group.updateMatrixWorld(true);}
+   if(iter&&anchors.length&&(!fixed||location.search.includes("hold=soft"))){let d=V();for(const a of anchors)d.add(a.g.clone().sub(h.tips[a.f].getWorldPosition(V())));if(fixed){d.divideScalar(anchors.length);const e=d.length();if(e>.0015)h.group.position.addScaledVector(d,.30*(e-.0015)/e);h.group.position.lerp(fixed,.035);}else h.group.position.addScaledVector(d,.35/anchors.length);h.group.position.y=T.MathUtils.clamp(h.group.position.y,.035,.12);h.group.position.z=T.MathUtils.clamp(h.group.position.z,.08,.23);h.group.updateMatrixWorld(true);}
       if((location.search.includes('neutralWrist=1')||location.search.includes('neutralWrist=2'))&&primary.length&&iter%3===0){
  let shift=0;
  for(const a of primary){
@@ -170,7 +177,7 @@ function solvePose(active,wrist=null){
  }
    for(let f=0;f<5;f++){
     const activeFinger=primary.some(a=>a.f===f),p=preferred(f);
-    for(let j=1;j<=3;j++){const a=h.angles[f][j-1];a[0]+=(p[j-1]-a[0])*(activeFinger?.025:.12);a[1]*=(location.search.includes("ergonomic=1")||location.search.includes("ergonomic=2"))?(location.search.includes("ergonomic=2")?(activeFinger?.93:.82):(activeFinger?.85:.75)):(activeFinger?.98:.88);}
+    for(let j=1;j<=3;j++){const a=h.angles[f][j-1];a[0]+=(p[j-1]-a[0])*(activeFinger?.025:wide&&goals.some(g=>g.f===f)?.025:.12);a[1]*=wide?1:(location.search.includes("ergonomic=1")||location.search.includes("ergonomic=2"))?(location.search.includes("ergonomic=2")?(activeFinger?.93:.82):(activeFinger?.85:.75)):(activeFinger?.98:.88);}
     if(f!==0)h.angles[f][2][0]=Math.min(h.angles[f][2][0],h.angles[f][1][0]*.75+.12);
     for(let j=1;j<=3;j++)apply(f,j);
    }
@@ -196,7 +203,7 @@ function solvePose(active,wrist=null){
     h.angles[f]=best;apply(f,1);cost=bestCost;
    }
   }
-  if(location.search.includes('finalContact=1')){for(let pass=0;pass<4;pass++)for(const a of contacts)solve(a.f,target(a.n),1);}
+  if(wide||location.search.includes('finalContact=1')){for(let pass=0;pass<4;pass++)for(const a of contacts)solve(a.f,target(a.n),1);}
  if(location.search.includes('jointRefine=1')&&contacts.length){
  const loss=()=>contacts.reduce((v,c)=>v+h.tips[c.f].getWorldPosition(V()).distanceToSquared(target(c.n)),0);
  for(let pass=0;pass<12;pass++){
@@ -208,7 +215,7 @@ function solvePose(active,wrist=null){
   if(loss()>before)restore();
  }
 }
-if((location.search.includes('wristSearch=1')||location.search.includes('wristSearch=2')||location.search.includes('wristSearch=3'))&&contacts.length>=2&&(!wrist||location.search.includes("fixedSearch=1"))){
+if((location.search.includes('wristSearch=1')||location.search.includes('wristSearch=2')||location.search.includes('wristSearch=3'))&&contacts.length>=2&&(!fixed||location.search.includes("fixedSearch=1"))){
  const guard=location.search.includes('wristSearch=3'),regular=guard||location.search.includes('wristSearch=2');
  const contactLoss=()=>contacts.reduce((v,c)=>v+h.tips[c.f].getWorldPosition(V()).distanceToSquared(target(c.n)),0);
  const score=()=>{let e=contactLoss();if(!regular)return e;
@@ -228,7 +235,7 @@ if((location.search.includes('wristSearch=1')||location.search.includes('wristSe
  for(let axis=0;axis<3;axis++)for(const sign of [-1,1]){
  restore(best);const v=V(axis===0?1:0,axis===1?1:0,axis===2?1:0);
  h.group.quaternion.premultiply(new T.Quaternion().setFromAxisAngle(v,step*sign));h.group.updateMatrixWorld(true);
- for(let k=0;k<8;k++){let d=V();for(const c of contacts)d.add(target(c.n).sub(h.tips[c.f].getWorldPosition(V())));if(!wrist)h.group.position.addScaledVector(d,.5/contacts.length);h.group.position.y=T.MathUtils.clamp(h.group.position.y,.035,.12);h.group.position.z=T.MathUtils.clamp(h.group.position.z,.08,.23);h.group.updateMatrixWorld(true);for(const c of contacts)solve(c.f,target(c.n),1);}
+ for(let k=0;k<8;k++){let d=V();for(const c of contacts)d.add(target(c.n).sub(h.tips[c.f].getWorldPosition(V())));if(!fixed)h.group.position.addScaledVector(d,.5/contacts.length);h.group.position.y=T.MathUtils.clamp(h.group.position.y,.035,.12);h.group.position.z=T.MathUtils.clamp(h.group.position.z,.08,.23);h.group.updateMatrixWorld(true);for(const c of contacts)solve(c.f,target(c.n),1);}
  if(location.search.includes('synergy=1')){
  const pattern=[-1.4,-.65,0,.65,1.25],active=new Set(contacts.map(c=>c.f));
  let num=0,den=0;for(const f of active){num+=h.angles[f][0][1]*pattern[f];den+=pattern[f]**2;}
@@ -340,7 +347,92 @@ function buildStationPlan(){
  last=free;rows.push({time,p:free});
  }t=saved;return rows;
 }
+// A short alternating thumb/little-finger run can share one wrist station.
+ // Validate both contacts against the actual rig before reusing a position.
+ // Only isolated, contiguous notes are eligible; chords and large leaps use the legacy path.
+ let spreadNotes=null,spreadRuns=[[],[]];
+ function collectSpreadRuns(){
+  spreadRuns=[[],[]];spreadNotes=notes;
+  for(let hi=0;hi<hands.length;hi++){
+   const ns=notes.filter(n=>n.h===hi).sort((a,b)=>a.t-b.t);
+   let occupied=-Infinity;
+   for(let i=0;i+1<ns.length;i++){
+    const a=ns[i],b=ns[i+1],before=occupied;occupied=Math.max(occupied,a.e);
+    if(before>a.t+1e-7||Math.abs(a.e-b.t)>1e-7||a.e-a.t>.65||b.e-b.t>.65||
+       !((a.f===1&&b.f===5)||(a.f===5&&b.f===1))||
+       (Math.abs(keys.get(a.p).x-keys.get(b.p).x)>.145||Math.abs(keys.get(a.p).x-keys.get(b.p).x)<.094)||
+       (hi===0?(a.f===1?a.p<=b.p:b.p<=a.p):(a.f===1?a.p>=b.p:b.p>=a.p)))continue;
+    if(ns[i+2]&&ns[i+2].t<b.e-1e-7)continue;
+    const run={start:a.t,end:b.e,notes:[a,b],station:undefined};
+    // Extend repeated alternations without introducing a needless station boundary.
+    let j=i+2;
+    while(j<ns.length&&ns[j].p===ns[j-2].p&&ns[j].f===ns[j-2].f&&
+       Math.abs(ns[j-1].e-ns[j].t)<=1e-7&&ns[j].e-ns[j].t<=.65&&
+       (!ns[j+1]||ns[j+1].t>=ns[j].e-1e-7)){
+     run.end=ns[j].e;j++;
+    }
+    spreadRuns[hi].push(run);i=j-1;occupied=run.end;
+   }
+  }
+ }
+ function findSpreadStation(hi,run){
+  const saved=t,contacts=run.notes,free=[];
+  const w=[null,null],s=[null,null];s[hi]=contacts;
+  const at=time=>{t=time;return notes.filter(n=>n.t<=t&&n.e>t);};
+  try{
+   for(const n of contacts){solvePose(at(n.t),null,null,hi);free.push(hands[hi].group.position.clone());}
+   const center=free[0].clone().lerp(free[1],.5);
+   // Search nearby physical wrist positions, prioritising a relaxed forward/raised placement.
+   // A guaranteed fixed station is preferable to individually optimal but moving wrists.
+   const sign=hi===0?-1:1;
+   for(const z of [.135,.13,.145,.15])for(const y of [.075,.065,.08])for(const dx of [20,10,0,15,-5]){
+    w[hi]=V(center.x+sign*dx/1000,y,z);
+    const poses=new Map();
+    for(const n of contacts){
+     const e=solvePose(at(n.t),w,s,hi);
+     if(e.length!==1||e[0]>3||motionStats.collisionPairs||motionStats.missed)break;
+     const h=hands[hi],other=contacts.find(m=>m!==n),hover=target(other);
+     const tip=h.tips[other.f-1].getWorldPosition(V());
+     // Without this check a numerically valid contact might press the other key.
+     if(tip.y<hover.y+.006||Math.hypot(tip.x-hover.x,tip.z-hover.z)>.020)break;
+     poses.set(n.f,{p:h.group.position.clone(),q:h.group.quaternion.clone(),
+       b:h.bones.map(b=>b.quaternion.clone()),a:h.angles.map(f=>f.map(j=>j.slice())),
+       pitch:n.p,errors:e,stats:{...motionStats}});
+    }
+    if(poses.size===contacts.length)return poses;
+   }
+   return null;
+  }finally{t=saved;}
+ }
+ function spreadPose(active){
+  if(spreadNotes!==notes)collectSpreadRuns();
+  const selected=spreadRuns.map(runs=>runs.find(r=>r.start<=t&&t<r.end));
+  if(!selected.some(Boolean))return gapPose(active);
+  for(let hi=0;hi<hands.length;hi++){
+   const r=selected[hi];if(!r)continue;
+   if(r.station===undefined)r.station=findSpreadStation(hi,r);
+  }
+  if(!selected.some(r=>r?.station))return gapPose(active);
+  // A validated alternating run has only two discrete contact poses. Reuse their
+  // joint transforms rather than running expensive fixed-wrist IK on every frame.
+  const errors=[];let minGapMm=Infinity,collisionPairs=0,missed=0;
+  for(let hi=0;hi<hands.length;hi++){
+   const ns=active.filter(n=>n.h===hi),cached=ns.length===1?selected[hi]?.station?.get(ns[0].f):null;
+   let e;
+   if(cached&&cached.pitch===ns[0].p){
+    const h=hands[hi];h.group.position.copy(cached.p);h.group.quaternion.copy(cached.q);
+    h.bones.forEach((b,i)=>b.quaternion.copy(cached.b[i]));
+    h.angles=cached.a.map(f=>f.map(j=>j.slice()));h.group.updateMatrixWorld(true);
+    e=cached.errors;motionStats=cached.stats;
+   }else e=solvePose(active,null,null,hi);
+   errors.push(...e);minGapMm=Math.min(minGapMm,motionStats.minGapMm);
+   collisionPairs+=motionStats.collisionPairs;missed+=motionStats.missed;
+  }
+  motionStats={minGapMm,collisionPairs,missed};
+  return gapPose(active,errors);
+ }
 function pose(active){
+  if(!location.search.match(/(?:[?&])(?:spread=off|station=1|trajectory=experimental|hold=|wristSearch=|jointRefine=|neutralWrist=|ergonomic=|contactPriority=|finalContact=|contactPolish=|releasePlan=)/))return spreadPose(active);
  if(location.search.includes('station=1')&&notes.length){
  if(stationNotes!==notes){stationNotes=notes;stationPlan=buildStationPlan();}
  let k=0;while(k+1<stationPlan.length&&stationPlan[k+1].time<=t)k++;
