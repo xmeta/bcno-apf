@@ -9,7 +9,8 @@ For each performance of the chosen participant(s):
 
 Uses the dataset fingering (note timing, hand and finger) by default so that the
 score measures the motion model and IK, not the fingering solver. Use
---from-midi to measure the full MIDI-to-motion path with BEM-1 fingering.
+--from-midi to measure the full MIDI-to-motion path with midi_fingering.py
+(RandomForest), sharing one predicted fingering between motion and contact.
 
 Example:
   python tools/motion_eval.py --data O:/SKY-Piano --model models/sky-motion.model \
@@ -80,13 +81,7 @@ def main():
     ap.add_argument(
         "--from-midi",
         action="store_true",
-        help="run the MIDI path with BEM-1 fingering instead of dataset fingering",
-    )
-    ap.add_argument(
-        "--split-midi",
-        type=int,
-        default=None,
-        help="with --from-midi: fixed hand split pitch (default: automatic hand assignment)",
+        help="run the MIDI path with midi_fingering.py (RandomForest) instead of dataset fingering",
     )
     args = ap.parse_args()
     args.binary = os.path.abspath(args.binary)
@@ -182,11 +177,24 @@ def main():
             pred = pred.reindex(columns=COLUMNS)
             gt = pd.read_csv(p + "/hand_imputed.csv.gz", usecols=GTCOLS)
             gt = gt[GTCOLS]  # pandas returns file column order, not request order
+            # Coverage check: predicted and ground truth must cover the same span.
+            if len(gt) > 0 and len(pred) < 0.9 * len(gt):
+                failed += 1
+                print(
+                    "SKIP %s: low coverage (%d vs %d frames)" % (r.path, len(pred), len(gt)),
+                    file=sys.stderr,
+                )
+                continue
             T = min(len(pred), len(gt))
             if T == 0:
                 failed += 1
                 print("SKIP %s: no frames" % r.path, file=sys.stderr)
                 continue
+            pred_times = (
+                pred["time_s"].to_numpy(dtype=float)
+                if "time_s" in pred.columns
+                else None
+            )
             total_frames += T
             P = pred.iloc[:T, 2:].values.astype(float).reshape(T, 2, 21, 3)
             G = gt.iloc[:T].values.astype(float).reshape(T, 2, 21, 3)
@@ -206,8 +214,15 @@ def main():
             for n in f.itertuples(index=False):
                 if float(n.offset) - float(n.onset) <= 0.025:
                     continue
-                k = int(round(n.onset * 120)) + 3
+                k = int(round((float(n.onset) + 0.025) * 120.0))
                 if k >= T or n.hand not in "LR":
+                    continue
+                # Frame time must lie inside the half-open note interval.
+                if pred_times is not None and k < len(pred_times):
+                    frame_time = float(pred_times[k])
+                else:
+                    frame_time = k / 120.0
+                if not (float(n.onset) <= frame_time < float(n.offset)):
                     continue
                 fi = int(n.finger)
                 if not 1 <= fi <= 5:
