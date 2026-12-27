@@ -8,6 +8,31 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from threading import Thread
 from playwright.sync_api import sync_playwright
 
+def screenshots(browser, base, out):
+    """Save desktop, mobile and IVORY pictures for visual review (not asserted)."""
+    out.mkdir(parents=True, exist_ok=True)
+    for name, size in (("main-desktop", {"width": 1280, "height": 800}),
+                       ("main-mobile", {"width": 390, "height": 844})):
+        page = browser.new_page(viewport=size)
+        page.goto(base + "/")
+        page.screenshot(path=str(out / f"{name}.png"), full_page=True)
+        page.close()
+    page = browser.new_page(viewport={"width": 1280, "height": 800})
+    page.goto(base + "/ivory/")
+    page.wait_for_timeout(1500)
+    page.screenshot(path=str(out / "ivory-empty.png"))
+    page.wait_for_function("!!window.ivory", timeout=120000)
+    page.locator("#demo").click()
+    page.wait_for_function("!document.querySelector('#saveResult').disabled", timeout=120000)
+    for name, zoom in (("ivory-play", False), ("ivory-hands", True)):
+        if zoom:
+            page.locator("#handsZoom").evaluate("(e) => { e.checked = true; e.dispatchEvent(new Event('change')); }")
+        page.evaluate("ivory.time = 4.2")
+        page.wait_for_timeout(1500)
+        page.mouse.move(640, 400)
+        page.screenshot(path=str(out / f"{name}.png"))
+    page.close()
+
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=sys.argv[1]))
     Thread(target=server.serve_forever, daemon=True).start()
@@ -279,6 +304,8 @@ def main():
             page.wait_for_function("document.querySelector('#status').textContent==='Cancelled'")
             assert page.locator("#saveResult").is_disabled()
             assert not errors, errors
+            if len(sys.argv) > 2:
+                screenshots(browser, f"http://127.0.0.1:{server.server_port}", Path(sys.argv[2]))
             browser.close()
     finally:
         server.shutdown()

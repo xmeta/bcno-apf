@@ -26,7 +26,14 @@ jobs:
       - run: node web/smoke.mjs site/event.packed target/release/bcno-apf
       - run: python3 -m pip install playwright==1.51.0
       - run: python3 -m playwright install --with-deps chromium
-      - run: python3 web/browser_test.py site
+      - run: python3 web/browser_test.py site screenshots
+      - name: Upload screenshots for visual review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-screenshots
+          path: screenshots
+          if-no-files-found: ignore
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
