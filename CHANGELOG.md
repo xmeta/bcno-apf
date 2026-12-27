@@ -7,6 +7,7 @@
 ### 使い方が変わったもの
 
 - MIDI の `--auto-hands` で、どの幅の探索も BeamExhausted で止まったとき、押さえたままの音が次の打鍵を妨げる所でその音を離して解くようにしました。今まではエラーで止まっていた入力が結果を出し、離した音を JSON の `blocked_releases` と標準エラーに示します。今まで解けていた入力の出力は変わりません。MusicXML/MXL と `--release-on-block` を付けたときは今までどおりです。MIDI の `--auto-hands` で `--strict` を付けると、この探索をせずに以前と同じエラーで止まります（`--release-on-block`、`--release-legato`、`--allow-reattack` とは併用できません）。ブラウザ版の MIDI も同じように解きます。評価の記録は [evaluation/legato.md](evaluation/legato.md) にあります（#333）。
+- `--adaptive-refine` (experimental; requires `--adaptive-beam`) compares the first ordinary solution with width 128 and adopts the latter only if strictly cheaper. JSON reports `compared_beam` and `compared_beam_result` (`cheaper`, `not_cheaper`, `stopped`). Skipping wider widths after a resource stop is a heuristic, not a monotonicity guarantee. Legacy adaptive behavior is unchanged. The original PR #349 measurements (65 Scarlatti scores) reported 44 to 46 successes, 7.88% lower cost on common successes, 7.9 to 34.1 seconds, Petzold score matches 133 to 131 and MIDI matches 121 to 123, and finger overlap pairs 0 to 10. These results concern the experimental mode, not the default; lower cost does not guarantee better fingering (#313).
 
 ### 追加
 

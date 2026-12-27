@@ -90,6 +90,17 @@ def main():
                 with page.expect_download() as download:
                     page.locator("#saveResult").click()
                 assert "<fingering" in Path(download.value.path()).read_text(encoding="utf-8")
+            # A long, silent-tail fixture isolates transport controls from demo
+            # completion on slow software-rendered CI runners.
+            page.evaluate("""ivory.loadJoint({schema:'joint-attack-v1',
+                status:'feasible',divisions:480,default_bpm:60,notes:[
+                    {pitch:60,hand:'right',finger:1,onset_tick:0,physical_end_tick:480},
+                    {pitch:60,hand:'right',finger:1,onset_tick:288000,physical_end_tick:288480}
+                ]})""")
+            # Keep the settings panel open: cinema mode must not hide controls
+            # during the transport regression, even if rendering is slow.
+            page.locator("#settings").click()
+            assert page.locator("#panel").is_visible()
             play = page.locator("#play")
             assert "\u518d\u751f" in play.inner_text()
             page.mouse.move(10, 10)
@@ -99,7 +110,7 @@ def main():
             page.wait_for_function("Number(document.querySelector('#seek').value) > 0.1", timeout=15000)
             page.mouse.move(10, 10)
             page.wait_for_function("!document.body.classList.contains('cinema')")
-            page.locator("#seek").evaluate("(e) => { e.dispatchEvent(new Event('input')); }")
+            play.click()
             page.wait_for_function("document.querySelector('#play').textContent.includes('\\u518d\\u751f')", timeout=15000)
             assert "\u518d\u751f" in play.inner_text()
             page.mouse.move(10, 10)
@@ -109,6 +120,8 @@ def main():
             page.evaluate("document.querySelector('#seek').dispatchEvent(new Event('input'))")
             page.wait_for_function("document.querySelector('#play').textContent.includes('\\u518d\\u751f')", timeout=15000)
             assert "\u518d\u751f" in play.inner_text()
+            page.locator("#settings").click()
+            assert not page.locator("#panel").is_visible()
             # Cross-track MIDI overlap must load with the default repair settings.
             def track(hex_data):
                 data = bytes.fromhex(hex_data)
