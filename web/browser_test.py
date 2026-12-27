@@ -304,7 +304,7 @@ def main():
             page.wait_for_function("document.querySelector('#status').textContent.includes('4 MiB')")
             assert page.locator("#saveResult").is_disabled()
             page.evaluate("document.querySelector('#demo').click(); document.querySelector('#cancelInference').click()")
-            page.wait_for_function("document.querySelector('#status').textContent==='Cancelled'")
+            page.wait_for_function("document.querySelector('#status').textContent==='中止しました'")
             assert page.locator("#saveResult").is_disabled()
             assert not errors, errors
             if len(sys.argv) > 2:
