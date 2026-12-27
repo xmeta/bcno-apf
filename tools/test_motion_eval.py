@@ -189,6 +189,15 @@ def test_summarize_contact_all_success():
     assert s["overall_rate"] == 100.0
 
 
+def test_summarize_contact_unbalanced():
+    # 2 white (1 success) + 1 black (1 success) -> overall 2/3
+    contact = [(1, True, False), (2, False, False), (3, True, True)]
+    s = me.summarize_contact(contact)
+    assert s["white_rate"] == 50.0
+    assert s["black_rate"] == 100.0
+    assert abs(s["overall_rate"] - (200.0 / 3.0)) < 1e-9
+
+
 def test_summarize_contact_black_only():
     contact = [(1, True, True)]
     s = me.summarize_contact(contact)
@@ -227,4 +236,5 @@ if __name__ == "__main__":
     test_summarize_contact_mixed()
     test_summarize_contact_all_fail()
     test_summarize_contact_all_success()
+    test_summarize_contact_unbalanced()
     print("TESTS: PASS")
