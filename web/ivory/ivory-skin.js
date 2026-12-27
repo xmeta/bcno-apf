@@ -127,13 +127,24 @@ const folds=()=>Array.from({length:10},()=>new T.Vector4(0,0,0,0));
 export function createAnatomicalMaterial(options={}){
   const uniformFolds=folds();
   const skin=new T.MeshPhysicalMaterial({
-    color:0xffffff,vertexColors:true,metalness:0,roughness:.54,
-    clearcoat:.14,clearcoatRoughness:.41,
-    sheen:.12,sheenRoughness:.66,sheenColor:new T.Color('#ad7268')
+    color:0xffffff,vertexColors:true,metalness:0,roughness:.56,
+    // Skin has a thin oily layer: a weak, broad coat instead of a plastic-like gloss.
+    clearcoat:.07,clearcoatRoughness:.5,ior:1.4,specularIntensity:.8,
+    sheen:.18,sheenRoughness:.7,sheenColor:new T.Color('#b9786c')
   });
   const params={uIvoryPores:{value:pores},uIvoryFolds:{value:uniformFolds},uIvoryStrength:{value:1}};
   skin.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,params);
+    // Approximate subsurface scattering with per-channel wrapped diffuse light:
+    // red light reaches further past the shadow terminator than green and blue.
+    const lambert='reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );';
+    const physical=T.ShaderChunk.lights_physical_pars_fragment;
+    if(physical.includes(lambert))shader.fragmentShader=shader.fragmentShader.replace('#include <lights_physical_pars_fragment>',
+      physical.replace(lambert,`float ivoryNL=dot( geometryNormal, directLight.direction );
+      vec3 ivoryWrap=vec3(.46,.24,.17);
+      vec3 ivoryDiffuse=clamp((vec3(ivoryNL)+ivoryWrap)/(1.0+ivoryWrap),0.0,1.0)/(1.0+.5*ivoryWrap);
+      vec3 ivoryTerminator=vec3(.11,.025,.012)*max(0.0,1.0-abs(ivoryNL+.08)*3.2);
+      reflectedLight.directDiffuse += directLight.color*(ivoryDiffuse+ivoryTerminator)*BRDF_Lambert( material.diffuseColor );`));
     shader.vertexShader=shader.vertexShader.replace('#include <common>',
       `#include <common>
       varying vec3 vIvoryRest;
@@ -194,7 +205,7 @@ export function createAnatomicalMaterial(options={}){
       outgoingLight+=diffuseColor.rgb*vec3(.13,.047,.031)*ivoryFresnel;
       #include <opaque_fragment>`);
   };
-  skin.customProgramCacheKey=()=> 'IVORY_ANATOMICAL_SKIN_v4';
+  skin.customProgramCacheKey=()=> 'IVORY_ANATOMICAL_SKIN_v5';
   skin.userData.ivoryFolds=uniformFolds;
   return skin;
 }
@@ -247,11 +258,25 @@ export function createNailPlate({bone,center,axis,up,across,width,length}) {
     const a=j*(nx+1)+i,b=a+nx+1;
     idx.push(a,b,a+1,b,b+1,a+1);
   }
+  // Nail regions from base to tip: pale lunula, pink nail bed, then a cream free edge.
+  const lunula=new T.Color('#e8c3b6'),bed=new T.Color('#d39486'),edge=new T.Color('#f1e4d3'),col=[];
+  for(let j=0;j<=nz;j++){
+    const z=j/nz*2-1;
+    for(let i=0;i<=nx;i++){
+      const x=i/nx*2-1,c=bed.clone();
+      const moon=1-T.MathUtils.smoothstep(Math.hypot(x*.55,(z+1.05)*1.25),.32,.46);
+      c.lerp(lunula,.75*moon);
+      c.lerp(edge,T.MathUtils.smoothstep(z,.6,.76));
+      c.multiplyScalar(1-.1*x*x);
+      col.push(c.r,c.g,c.b);
+    }
+  }
   shell.setAttribute('position',new T.Float32BufferAttribute(p,3));
+  shell.setAttribute('color',new T.Float32BufferAttribute(col,3));
   shell.setIndex(idx);
   shell.computeVertexNormals();
   const plate=new T.Mesh(shell,new T.MeshPhysicalMaterial({
-    color:'#b7847a',metalness:0,roughness:.3,clearcoat:.58,
+    color:'#ffffff',vertexColors:true,metalness:0,roughness:.32,clearcoat:.7,
     clearcoatRoughness:.24,side:T.DoubleSide,
     transmission:0,opacity:1
   }));
@@ -266,7 +291,7 @@ export function createNailPlate({bone,center,axis,up,across,width,length}) {
     new T.Vector3(width*.96,.0006,-length*.45)
   ]);
   const cuticle=new T.Mesh(new T.TubeGeometry(rimShape,24,.00018,6,false),
-    new T.MeshStandardMaterial({color:'#a66d61',roughness:.84}));
+    new T.MeshStandardMaterial({color:'#b77a6c',roughness:.84}));
   cuticle.position.copy(center);
   cuticle.quaternion.copy(orientation);
   cuticle.updateMatrixWorld(true);
@@ -407,4 +432,96 @@ export function createLaceAccessories(group,by,side){
   }
   accessories.visible=false;
   return accessories;
+}
+
+
+// Regional skin colour and baked ambient occlusion in the rest pose.
+// Fingertips and knuckles are redder, the palm is lighter and pinker, and
+// concave areas (between fingers, around nails and creases) are darker.
+export function shadeSkin(mesh,by,fingers){
+  const g=mesh.geometry,pos=g.attributes.position,nor=g.attributes.normal,col=g.attributes.color;
+  if(!pos||!nor||!col)return;
+  mesh.updateMatrixWorld(true);
+  const nm=new T.Matrix3().getNormalMatrix(mesh.matrixWorld),count=pos.count;
+  const P=new Float32Array(count*3),N=new Float32Array(count*3),v=new T.Vector3();
+  for(let i=0;i<count;i++){
+    v.fromBufferAttribute(pos,i);mesh.localToWorld(v);P.set([v.x,v.y,v.z],i*3);
+    v.fromBufferAttribute(nor,i).applyMatrix3(nm).normalize();N.set([v.x,v.y,v.z],i*3);
+  }
+  const bonePoint=n=>{const b=by(n);return b?b.getWorldPosition(new T.Vector3()):null;};
+  const tips=fingers.map(f=>bonePoint('_'+f+'_4')).filter(Boolean);
+  const knuckles=fingers.flatMap(f=>[1,2,3].map(k=>bonePoint('_'+f+'_'+k))).filter(Boolean);
+  const wrist=bonePoint('');
+  // Occluders: a subsample of the surface in a uniform grid.
+  const R=.008,cell=R,grid=new Map(),stride=Math.max(1,Math.floor(count/9000));
+  const key=(x,y,z)=>Math.floor(x/cell)+','+Math.floor(y/cell)+','+Math.floor(z/cell);
+  for(let i=0;i<count;i+=stride){const k=key(P[i*3],P[i*3+1],P[i*3+2]);let a=grid.get(k);if(!a)grid.set(k,a=[]);a.push(i);}
+  const ao=new Float32Array(count);
+  for(let i=0;i<count;i++){
+    const x=P[i*3],y=P[i*3+1],z=P[i*3+2],nx=N[i*3],ny=N[i*3+1],nz=N[i*3+2];
+    const cx=Math.floor(x/cell),cy=Math.floor(y/cell),cz=Math.floor(z/cell);
+    let hit=0,total=0;
+    for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++)for(let c=-1;c<=1;c++){
+      const list=grid.get((cx+a)+','+(cy+b)+','+(cz+c));if(!list)continue;
+      for(const j of list){
+        const dx=P[j*3]-x,dy=P[j*3+1]-y,dz=P[j*3+2]-z,d=Math.sqrt(dx*dx+dy*dy+dz*dz);
+        if(d>R||d<.0014)continue;
+        const w=1-d/R,facing=(dx*nx+dy*ny+dz*nz)/d;
+        total+=w;if(facing>.15)hit+=w*(facing-.15)/.85;
+      }
+    }
+    ao[i]=total>0?Math.min(1,hit/total*2.4):0;
+  }
+  const palm=new T.Color('#dba392'),flush=new T.Color('#c4705f'),deep=new T.Color('#7e4136'),pale=new T.Color('#d7a58c'),c=new T.Color();
+  const near=(list,i,r)=>{let best=0;for(const q of list){const d=Math.hypot(P[i*3]-q.x,P[i*3+1]-q.y,P[i*3+2]-q.z);best=Math.max(best,Math.exp(-(d/r)**2));}return best;};
+  for(let i=0;i<count;i++){
+    c.fromBufferAttribute(col,i);
+    const ny=N[i*3+1],palmSide=T.MathUtils.smoothstep(-ny,.05,.6);
+    c.lerp(palm,.42*palmSide);
+    c.lerp(flush,.34*near(tips,i,.011)+.16*near(knuckles,i,.0065)*(1-palmSide));
+    if(wrist){const along=P[i*3+2]-wrist.z;c.lerp(pale,.3*T.MathUtils.smoothstep(along,.01,.06));}
+    const o=ao[i]*ao[i]*(3-2*ao[i]);
+    c.lerp(deep,.3*o).multiplyScalar(1-.32*o);
+    col.setXYZ(i,c.r,c.g,c.b);
+  }
+  col.needsUpdate=true;
+}
+
+// Soft fabric sleeve with gathered folds and a hem, along +z (hand end at -length/2).
+function weaveTexture(size=256){
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=size;
+  const ctx=canvas.getContext('2d'),im=ctx.createImageData(size,size);
+  let seed=91711;const rnd=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const warp=Math.sin(x*Math.PI/2)*.5+.5,weft=Math.sin(y*Math.PI/2)*.5+.5;
+    const over=((x>>1)+(y>>1))%2?warp:weft;
+    const value=Math.max(0,Math.min(255,110+70*over+18*(rnd()-.5)));
+    const i=(y*size+x)*4;im.data[i]=im.data[i+1]=im.data[i+2]=value;im.data[i+3]=255;
+  }
+  ctx.putImageData(im,0,0);
+  const tex=new T.CanvasTexture(canvas);tex.wrapS=tex.wrapT=T.RepeatWrapping;tex.repeat.set(10,6);tex.colorSpace=T.NoColorSpace;
+  return tex;
+}
+export function createSleeve({length=.19,handRadius=.043,armRadius=.037,color='#262a33'}={}){
+  const around=96,along=40,p=[],uv=[],idx=[];
+  for(let j=0;j<=along;j++){
+    const u=j/along,z=-length/2+u*length;
+    const base=T.MathUtils.lerp(handRadius,armRadius,u);
+    const hem=.0022*Math.exp(-((u-.025)/.022)**2);
+    for(let i=0;i<=around;i++){
+      const a=i/around*Math.PI*2;
+      const folds=(.0011+.0012*(1-u))*Math.sin(a*6+u*7.5+Math.sin(a*2)*1.3)+.0007*Math.sin(a*13-u*19);
+      const bunch=.0016*Math.sin(u*Math.PI*5+a)*(1-u)*(1-u);
+      const r=base+hem+folds+bunch;
+      p.push(r*Math.cos(a)*1.05,r*Math.sin(a),z);uv.push(i/around,u);
+    }
+  }
+  for(let j=0;j<along;j++)for(let i=0;i<around;i++){const a=j*(around+1)+i,b=a+around+1;idx.push(a,a+1,b,b,a+1,b+1);}
+  const geometry=new T.BufferGeometry();
+  geometry.setAttribute('position',new T.Float32BufferAttribute(p,3));
+  geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+  geometry.setIndex(idx);geometry.computeVertexNormals();
+  const material=new T.MeshPhysicalMaterial({color,roughness:.88,metalness:0,sheen:1,sheenRoughness:.75,
+    sheenColor:new T.Color('#7d8596'),bumpMap:weaveTexture(),bumpScale:.00035,side:T.DoubleSide});
+  return new T.Mesh(geometry,material);
 }
