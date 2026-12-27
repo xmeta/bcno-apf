@@ -47,8 +47,11 @@ jobs:
           PY
           cargo run --locked --release -- "$RUNNER_TEMP/fingered.musicxml" "$RUNNER_TEMP/again.musicxml"
           cmp "$RUNNER_TEMP/fingered.musicxml" "$RUNNER_TEMP/again.musicxml"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
       - name: Install Python helper dependencies
-        run: python3 -m pip install --quiet numpy pandas joblib scikit-learn
+        run: python -m pip install --quiet numpy pandas joblib scikit-learn
       - name: Python helper smoke test
         run: |
           cargo build --locked --release
