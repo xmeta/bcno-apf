@@ -89,15 +89,16 @@ def white_key_index(pitch):
 def key_center_x_white(pitch, keyx):
     """Key centre x (mm) using equal 23.58 mm white-key spacing.
 
-    Anchored to the model's keyx map at middle C (pitch 60) so the overall
-    scale stays consistent with the trained model and ground truth.
+    The keyboard frame has x decreasing as pitch increases (mirrored), so the
+    white-key index is subtracted. Anchored to the model's keyx map at middle
+    C (pitch 60) so the overall scale stays consistent with the trained model
+    and ground truth. Black-key offsets are the shared ones (mm).
     """
     anchor_pitch = 60
     anchor_x = keyx[0] * anchor_pitch + keyx[1]
     anchor_idx = white_key_index(anchor_pitch)
-    base = anchor_x - anchor_idx * WHITE_KEY_SPACING
     idx = white_key_index(pitch)
-    x = base + idx * WHITE_KEY_SPACING
+    x = anchor_x - (idx - anchor_idx) * WHITE_KEY_SPACING
     if pitch % 12 not in WHITE_PCS:
         x += BLACK_KEY_OFFSETS.get(pitch % 12, 0.0)
     return float(x)
@@ -141,8 +142,8 @@ def align_frames(pred_times, gt_times, tol=1.0 / 240.0):
     validate_time_series(gt, "gt_times")
     matched_p = []
     matched_g = []
+    used_g = set()
     for pi in range(len(pt)):
-        # nearest gt index by time
         pos = int(np.searchsorted(gt, pt[pi]))
         cand = []
         if pos < len(gt):
@@ -156,11 +157,10 @@ def align_frames(pred_times, gt_times, tol=1.0 / 240.0):
             if diff < best_diff:
                 best_diff = diff
                 best = g
-        if best is not None and best_diff <= tol:
-            # avoid pairing the same gt frame twice
-            if best not in matched_g:
-                matched_p.append(pi)
-                matched_g.append(best)
+        if best is not None and best_diff <= tol and best not in used_g:
+            matched_p.append(pi)
+            matched_g.append(best)
+            used_g.add(best)
     pred_cov = len(matched_p) / max(1, len(pt))
     gt_cov = len(matched_g) / max(1, len(gt))
     return np.array(matched_p, dtype=int), np.array(matched_g, dtype=int), pred_cov, gt_cov
@@ -304,9 +304,26 @@ def main():
                 failed += 1
                 print("SKIP %s: bad ground truth: %s" % (r.path, e), file=sys.stderr)
                 continue
+            # Build GT times from a real time/frame column when present;
+            # otherwise fall back to the 120 Hz frame index (data spec).
+            gt_times = None
+            for col in gt.columns:
+                low = col.strip().lower()
+                if low in ("time", "time_s", "timestamp", "seconds", "t"):
+                    gt_times = gt[col].to_numpy(dtype=float)
+                    break
+                if low in ("frame", "frame_idx", "frame_number", "frames"):
+                    gt_times = gt[col].to_numpy(dtype=float) / 120.0
+                    break
+            if gt_times is None:
+                gt_times = np.arange(len(gt), dtype=float) / 120.0
+            try:
+                validate_time_series(gt_times, "gt_times")
+            except ValueError as e:
+                failed += 1
+                print("SKIP %s: bad gt times: %s" % (r.path, e), file=sys.stderr)
+                continue
             gt = gt[GTCOLS]
-            # Align by actual time instead of row index.
-            gt_times = np.arange(len(gt), dtype=float) / 120.0
             try:
                 matched_p, matched_g, pred_cov, gt_cov = align_frames(
                     pred["time_s"].to_numpy(dtype=float), gt_times
@@ -347,14 +364,21 @@ def main():
             f = pd.read_csv(fpath)
             total_notes += len(f)
             for n in f.itertuples(index=False):
-                if float(n.offset) - float(n.onset) <= 0.025:
+                if n.hand not in "LR":
                     continue
-                k = int(round((float(n.onset) + 0.025) * 120.0))
-                if k >= len(pred) or n.hand not in "LR":
+                onset = float(n.onset)
+                offset = float(n.offset)
+                if offset - onset <= 0.0:
                     continue
-                # Frame time must lie inside the half-open note interval.
-                frame_time = float(pred["time_s"].iloc[k])
-                if not (float(n.onset) <= frame_time < float(n.offset)):
+                ptimes = pred["time_s"].to_numpy(dtype=float)
+                target = onset + 0.025
+                mask = (ptimes >= onset) & (ptimes < offset)
+                cands = np.where(mask)[0]
+                if cands.size == 0:
+                    continue
+                k = int(cands[np.argmin(np.abs(ptimes[cands] - target))])
+                frame_time = float(ptimes[k])
+                if not (onset <= frame_time < offset):
                     continue
                 fi = int(n.finger)
                 if not 1 <= fi <= 5:
@@ -368,8 +392,12 @@ def main():
                 )
                 xkey = key_center_x_white(int(n.pitch), keyx)
                 bw = half_width(int(n.pitch))
-                x_ok = abs(float(tip[0]) - float(xkey)) <= bw + 1.08
-                z_ok = -12.0 <= float(tip[2]) <= -8.0
+                x_ok = abs(float(tip[0]) - float(xkey)) <= bw
+                black = is_black(int(n.pitch))
+                if black:
+                    z_ok = -10.0 <= float(tip[2]) <= -4.0
+                else:
+                    z_ok = -12.0 <= float(tip[2]) <= -8.0
                 y_ok = -80.0 <= float(tip[1]) <= 20.0
                 on_key = x_ok and z_ok and y_ok
                 contact.append((fi, bool(on_key)))

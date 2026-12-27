@@ -12,7 +12,7 @@ def test_white_key_spacing_equal():
     # Adjacent white keys (C4=60, D4=62) must be 23.58 mm apart.
     x_c = me.key_center_x_white(60, (-13.61923, 878.7629))
     x_d = me.key_center_x_white(62, (-13.61923, 878.7629))
-    assert abs((x_d - x_c) - 23.58) < 1e-6, (x_d - x_c)
+    assert abs(abs(x_d - x_c) - 23.58) < 1e-6, (x_d - x_c)
 
 
 def test_align_detects_time_shift():
