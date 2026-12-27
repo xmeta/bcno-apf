@@ -314,5 +314,12 @@ def main():
         server.shutdown()
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except BaseException:
+        import traceback
+        # GitHub annotations show the failure without opening the job log.
+        message = traceback.format_exc()[-6000:].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+        print("::error title=browser_test failed::" + message, flush=True)
+        raise
 
