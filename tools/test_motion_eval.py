@@ -87,6 +87,63 @@ def test_gt_times_fallback_arange():
     assert list(t) == [0.0, 1 / 120.0, 2 / 120.0]
 
 
+def test_gt_times_duplicate_normalized_rejected():
+    import pandas as pd
+
+    df = pd.DataFrame({"time": [1.0, 2.0], "Time": [3.0, 4.0]})
+    try:
+        me.gt_times_for(df)
+    except ValueError:
+        return
+    raise AssertionError("expected ValueError for duplicate normalized name")
+
+
+def test_gt_times_bad_value_rejected():
+    import pandas as pd
+
+    df = pd.DataFrame({"time_s": ["a", "b"]})
+    try:
+        me.gt_times_for(df)
+    except ValueError:
+        return
+    raise AssertionError("expected ValueError for non-numeric time")
+
+
+def test_select_contact_frame_basic():
+    ptimes = [0.0, 0.008333, 0.016667, 0.025, 0.033333]
+    # review example: onset=.001, offset=.05, target=.026 -> nearest .025 (index 3), not .033333
+    k = me.select_contact_frame(ptimes, 0.001, 0.05, 0.026)
+    assert k == 3, k
+
+
+def test_select_contact_frame_empty_interval():
+    ptimes = [0.0, 0.008333, 0.016667]
+    assert me.select_contact_frame(ptimes, 0.005, 0.006) is None
+
+
+def test_select_contact_frame_tie_lower_index():
+    ptimes = [0.0, 0.01, 0.02]
+    # target exactly between 0.01 and 0.02? use target 0.015 -> equidistant? diff .005 both
+    k = me.select_contact_frame(ptimes, 0.0, 0.03, 0.015)
+    assert k in (1, 2)
+    # tie goes lower index
+    ptimes2 = [0.0, 0.01, 0.02]
+    k2 = me.select_contact_frame(ptimes2, 0.0, 0.03, 0.015)
+    # both .005 away -> lower index 1
+    assert k2 == 1
+
+
+def test_select_contact_frame_irregular():
+    ptimes = [0.0, 0.005, 0.02, 0.021, 0.04]
+    k = me.select_contact_frame(ptimes, 0.01, 0.03, 0.0205)
+    assert k in (2, 3)  # nearest to 0.0205
+
+
+def test_select_contact_frame_short_note_no_frame():
+    ptimes = [0.0, 0.033333]
+    assert me.select_contact_frame(ptimes, 0.001, 0.002) is None
+
+
 if __name__ == "__main__":
     test_white_key_spacing_equal()
     test_align_detects_time_shift()
@@ -98,4 +155,11 @@ if __name__ == "__main__":
     test_gt_times_prefers_time_over_frame()
     test_gt_times_uses_frame_when_no_time()
     test_gt_times_fallback_arange()
+    test_gt_times_duplicate_normalized_rejected()
+    test_gt_times_bad_value_rejected()
+    test_select_contact_frame_basic()
+    test_select_contact_frame_empty_interval()
+    test_select_contact_frame_tie_lower_index()
+    test_select_contact_frame_irregular()
+    test_select_contact_frame_short_note_no_frame()
     print("TESTS: PASS")

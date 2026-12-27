@@ -139,15 +139,52 @@ def gt_times_for(gt):
     Priority: a real time column (seconds) wins over a frame-index column,
     regardless of column order. Falls back to a 120 Hz frame index.
     """
+    normalized = {}
+    seen = set()
+    duplicates = []
+    for c in gt.columns:
+        key = str(c).strip().lower()
+        if key in seen:
+            duplicates.append(key)
+        else:
+            seen.add(key)
+            normalized[key] = c
+    if duplicates:
+        raise ValueError("duplicate normalized column names: %s" % sorted(set(duplicates)))
     time_like = ["time_s", "time", "timestamp", "seconds", "t"]
     frame_like = ["frame", "frame_idx", "frame_number", "frames"]
-    time_cols = [c for c in gt.columns if str(c).strip().lower() in time_like]
-    frame_cols = [c for c in gt.columns if str(c).strip().lower() in frame_like]
-    if time_cols:
-        return np.asarray(gt[time_cols[0]], dtype=float).ravel()
-    if frame_cols:
-        return np.asarray(gt[frame_cols[0]], dtype=float).ravel() / 120.0
+    for name in time_like:
+        if name in normalized:
+            return np.asarray(gt[normalized[name]], dtype=float).ravel()
+    for name in frame_like:
+        if name in normalized:
+            return np.asarray(gt[normalized[name]], dtype=float).ravel() / 120.0
     return np.arange(len(gt), dtype=float) / 120.0
+
+
+def select_contact_frame(ptimes, onset, offset, target=None):
+    """Return the index of the contact frame, or None.
+
+    ptimes: monotonic array of frame times. onset/offset: note interval.
+    target: desired contact time (default onset + 0.025). Selection is the
+    in-range frame nearest to target; ties go to the lower index.
+    """
+    ptimes = np.asarray(ptimes, dtype=float).ravel()
+    if ptimes.size == 0:
+        return None
+    if target is None:
+        target = float(onset) + 0.025
+    target = float(target)
+    left = int(np.searchsorted(ptimes, float(onset), side="left"))
+    right = int(np.searchsorted(ptimes, float(offset), side="left"))
+    if right <= left:
+        return None
+    j = int(np.searchsorted(ptimes, target, side="left"))
+    candidates = {
+        min(max(j, left), right - 1),
+        min(max(j - 1, left), right - 1),
+    }
+    return min(candidates, key=lambda i: (abs(ptimes[i] - target), i))
 
 
 def align_frames(pred_times, gt_times, tol=1.0 / 240.0):
@@ -326,10 +363,10 @@ def main():
                 continue
             # Build GT times from a real time/frame column when present;
             # otherwise fall back to the 120 Hz frame index (data spec).
-            gt_times = gt_times_for(gt)
             try:
+                gt_times = gt_times_for(gt)
                 validate_time_series(gt_times, "gt_times")
-            except ValueError as e:
+            except (ValueError, TypeError) as e:
                 failed += 1
                 print("SKIP %s: bad gt times: %s" % (r.path, e), file=sys.stderr)
                 continue
@@ -381,17 +418,9 @@ def main():
                 offset = float(n.offset)
                 if offset - onset <= 0.0:
                     continue
-                target = onset + 0.025
-                left = int(np.searchsorted(ptimes, onset, side="left"))
-                right = int(np.searchsorted(ptimes, offset, side="left"))
-                if right <= left:
+                k = select_contact_frame(ptimes, onset, offset, onset + 0.025)
+                if k is None:
                     continue
-                tpos = int(np.searchsorted(ptimes, target, side="left"))
-                if tpos < left:
-                    tpos = left
-                if tpos >= right:
-                    tpos = right - 1
-                k = tpos
                 frame_time = float(ptimes[k])
                 if not (onset <= frame_time < offset):
                     continue
@@ -415,7 +444,7 @@ def main():
                     z_ok = -12.0 <= float(tip[2]) <= -8.0
                 y_ok = -80.0 <= float(tip[1]) <= 20.0
                 on_key = x_ok and z_ok and y_ok
-                contact.append((fi, bool(on_key)))
+                contact.append((fi, bool(on_key), bool(black)))
             if (i + 1) % 20 == 0:
                 print(
                     ".. %d performances, mean file MPJPE %.1f mm"
@@ -425,7 +454,7 @@ def main():
     if not err_all:
         raise SystemExit("no performance was evaluated")
     d = np.concatenate(err_all)
-    c = pd.DataFrame(contact, columns=["finger", "ok"])
+    c = pd.DataFrame(contact, columns=["finger", "ok", "black"])
     notes_checked = len(c)
     coverage = (100.0 * notes_checked / total_notes) if total_notes else 0.0
     print(
@@ -435,7 +464,20 @@ def main():
     print("MPJPE (21 markers, both hands): %.1f mm" % d.mean())
     print("wrist error: %.1f mm" % np.concatenate(err_wrist).mean())
     print("fingertip error: %.1f mm" % np.concatenate(err_tip).mean())
-    print("key-contact success (25 ms after onset): %.1f%%" % (100.0 * c.ok.mean()))
+    white = c[~c.black]
+    black = c[c.black]
+    print(
+        "key-contact success (in-interval frame): white %.1f%% (%d/%d), black %.1f%% (%d/%d, provisional)"
+        % (
+            100.0 * white.ok.mean() if len(white) else 0.0,
+            int(white.ok.sum()),
+            len(white),
+            100.0 * black.ok.mean() if len(black) else 0.0,
+            int(black.ok.sum()),
+            len(black),
+        )
+    )
+    print("  overall: %.1f%%" % (100.0 * c.ok.mean()))
     print(
         "  by finger (1=thumb..5=little): "
         + ", ".join(
