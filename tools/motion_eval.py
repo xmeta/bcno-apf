@@ -197,27 +197,19 @@ def align_frames(pred_times, gt_times, tol=1.0 / 240.0):
     gt = np.asarray(gt_times, dtype=float).ravel()
     validate_time_series(pt, "pred_times")
     validate_time_series(gt, "gt_times")
+    # Greedy maximum-cardinality matching: for each pred (in time order) assign
+    # the earliest unused gt within tolerance. This can yield more matches than
+    # nearest-neighbour assignment when the nearest gt is already used.
     matched_p = []
     matched_g = []
-    used_g = set()
+    gi = 0
     for pi in range(len(pt)):
-        pos = int(np.searchsorted(gt, pt[pi]))
-        cand = []
-        if pos < len(gt):
-            cand.append(pos)
-        if pos > 0:
-            cand.append(pos - 1)
-        best = None
-        best_diff = tol + 1.0
-        for g in cand:
-            diff = abs(gt[g] - pt[pi])
-            if diff < best_diff:
-                best_diff = diff
-                best = g
-        if best is not None and best_diff <= tol and best not in used_g:
+        while gi < len(gt) and gt[gi] < pt[pi] - tol:
+            gi += 1
+        if gi < len(gt) and abs(gt[gi] - pt[pi]) <= tol:
             matched_p.append(pi)
-            matched_g.append(best)
-            used_g.add(best)
+            matched_g.append(gi)
+            gi += 1
     pred_cov = len(matched_p) / max(1, len(pt))
     gt_cov = len(matched_g) / max(1, len(gt))
     return np.array(matched_p, dtype=int), np.array(matched_g, dtype=int), pred_cov, gt_cov
@@ -466,18 +458,27 @@ def main():
     print("fingertip error: %.1f mm" % np.concatenate(err_tip).mean())
     white = c[~c.black]
     black = c[c.black]
+
+    def _rate(df):
+        if len(df) == 0:
+            return "N/A"
+        return "%.1f%%" % (100.0 * df.ok.mean())
+
     print(
-        "key-contact success (in-interval frame): white %.1f%% (%d/%d), black %.1f%% (%d/%d, provisional)"
+        "key-contact success (in-interval frame): white %s (%d/%d), black %s (%d/%d, provisional)"
         % (
-            100.0 * white.ok.mean() if len(white) else 0.0,
-            int(white.ok.sum()),
+            _rate(white),
+            int(white.ok.sum()) if len(white) else 0,
             len(white),
-            100.0 * black.ok.mean() if len(black) else 0.0,
-            int(black.ok.sum()),
+            _rate(black),
+            int(black.ok.sum()) if len(black) else 0,
             len(black),
         )
     )
-    print("  overall: %.1f%%" % (100.0 * c.ok.mean()))
+    if len(c) == 0:
+        print("  overall: N/A (0 evaluated)")
+    else:
+        print("  overall: %.1f%%" % (100.0 * c.ok.mean()))
     print(
         "  by finger (1=thumb..5=little): "
         + ", ".join(

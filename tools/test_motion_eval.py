@@ -139,6 +139,14 @@ def test_select_contact_frame_irregular():
     assert k in (2, 3)  # nearest to 0.0205
 
 
+def test_align_frames_max_cardinality():
+    # pred=[.004,.006], gt=[0,.005], tol=.004 -> 2 matches possible
+    pred = [0.004, 0.006]
+    gt = [0.0, 0.005]
+    mp, mg, pcov, gcov = me.align_frames(pred, gt, tol=0.004)
+    assert len(mp) == 2, (len(mp), list(mp), list(mg))
+
+
 def test_select_contact_frame_short_note_no_frame():
     ptimes = [0.0, 0.033333]
     assert me.select_contact_frame(ptimes, 0.001, 0.002) is None
@@ -162,4 +170,5 @@ if __name__ == "__main__":
     test_select_contact_frame_tie_lower_index()
     test_select_contact_frame_irregular()
     test_select_contact_frame_short_note_no_frame()
+    test_align_frames_max_cardinality()
     print("TESTS: PASS")
