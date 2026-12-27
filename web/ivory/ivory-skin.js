@@ -473,7 +473,7 @@ export function shadeSkin(mesh,by,fingers){
     ao[i]=total>0?Math.min(1,hit/total*2.4):0;
   }
   const palm=new T.Color('#dba392'),flush=new T.Color('#c4705f'),deep=new T.Color('#7e4136'),pale=new T.Color('#d7a58c'),c=new T.Color();
-  const near=(list,i,r)=>{let best=0;for(const q of list){const d=Math.hypot(P[i*3]-q.x,P[i*3+1]-q.y,P[i*3+2]-q.z);best=Math.max(best,Math.exp(-(d/r)**2));}return best;};
+  const near=(list,i,r)=>{let best=0;for(const q of list){const d=Math.hypot(P[i*3]-q.x,P[i*3+1]-q.y,P[i*3+2]-q.z);best=Math.max(best,Math.exp(-((d/r)**2)));}return best;};
   for(let i=0;i<count;i++){
     c.fromBufferAttribute(col,i);
     const ny=N[i*3+1],palmSide=T.MathUtils.smoothstep(-ny,.05,.6);
@@ -507,7 +507,7 @@ export function createSleeve({length=.19,handRadius=.043,armRadius=.037,color='#
   for(let j=0;j<=along;j++){
     const u=j/along,z=-length/2+u*length;
     const base=T.MathUtils.lerp(handRadius,armRadius,u);
-    const hem=.0022*Math.exp(-((u-.025)/.022)**2);
+    const hem=.0022*Math.exp(-(((u-.025)/.022)**2));
     for(let i=0;i<=around;i++){
       const a=i/around*Math.PI*2;
       const folds=(.0011+.0012*(1-u))*Math.sin(a*6+u*7.5+Math.sin(a*2)*1.3)+.0007*Math.sin(a*13-u*19);
