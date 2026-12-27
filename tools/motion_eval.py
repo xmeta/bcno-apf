@@ -116,20 +116,46 @@ def main():
                 failed += 1
                 print("SKIP %s: missing ground truth" % r.path, file=sys.stderr)
                 continue
-            out_csv = os.path.join(tmp, "pred.csv")
-            if os.path.exists(out_csv):
-                os.remove(out_csv)
+            tag = "perf_%d" % i
+            out_csv = os.path.join(tmp, tag + "_pred.csv")
             if args.from_midi:
+                pred_fing = os.path.join(tmp, tag + "_pred_fingering.csv")
+                mf_script = os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)), "midi_fingering.py"
+                )
+                mf_res = subprocess.run(
+                    [
+                        sys.executable,
+                        mf_script,
+                        p + "/midi.mid",
+                        pred_fing,
+                        "--binary",
+                        args.binary,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                if mf_res.returncode != 0 or not os.path.exists(pred_fing):
+                    failed += 1
+                    msg = (mf_res.stderr or mf_res.stdout or "").strip().splitlines()
+                    print(
+                        "SKIP %s: fingering failed: %s"
+                        % (r.path, msg[-1] if msg else "unknown"),
+                        file=sys.stderr,
+                    )
+                    continue
                 cmd = [
                     args.binary,
                     "motion",
-                    p + "/midi.mid",
+                    pred_fing,
                     out_csv,
                     "--model",
                     args.model,
+                    "--fingering",
                 ]
-                if args.split_midi is not None:
-                    cmd += ["--split-midi", str(args.split_midi)]
+                fpath = pred_fing
             else:
                 cmd = [
                     args.binary,
@@ -140,6 +166,7 @@ def main():
                     args.model,
                     "--fingering",
                 ]
+                fpath = p + "/fingering.csv.gz"
             res = subprocess.run(
                 cmd, capture_output=True, text=True, encoding="utf-8", errors="replace"
             )
@@ -173,30 +200,11 @@ def main():
             d_tip = d[:, :, TIPS][tip_ok]
             err_tip.append(d_tip)
             per_file.append((r.path, file_mpjpe, T))
-            if args.from_midi:
-                pred_fing = os.path.join(tmp, "pred_fingering.csv")
-                mf_script = os.path.join(
-                    os.path.dirname(os.path.abspath(__file__)), "midi_fingering.py"
-                )
-                subprocess.run(
-                    [
-                        sys.executable,
-                        mf_script,
-                        p + "/midi.mid",
-                        pred_fing,
-                        "--binary",
-                        args.binary,
-                    ],
-                    capture_output=True,
-                )
-                fpath = pred_fing if os.path.exists(pred_fing) else None
-            else:
-                fpath = p + "/fingering.csv.gz"
-            if fpath is None or not os.path.exists(fpath):
+            if not os.path.exists(fpath):
                 continue
             f = pd.read_csv(fpath)
             for n in f.itertuples(index=False):
-                if float(n.offset) - float(n.onset) < 0.025:
+                if float(n.offset) - float(n.onset) <= 0.025:
                     continue
                 k = int(round(n.onset * 120)) + 3
                 if k >= T or n.hand not in "LR":
@@ -206,7 +214,10 @@ def main():
                     continue
                 hand_idx = 0 if n.hand == "L" else 1
                 tip_idx = TIPS[fi - 1]
-                xkey = keyx[0] * n.pitch + keyx[1]
+                BLACK_KEY_X_OFFSET = {1: 2.08, 3: -2.08, 6: 3.125, 8: 0.0, 10: -3.125}
+                xkey = keyx[0] * n.pitch + keyx[1] + BLACK_KEY_X_OFFSET.get(
+                    int(n.pitch) % 12, 0.0
+                )
                 tip = P[k, hand_idx, tip_idx]
                 black = int(n.pitch) % 12 in (1, 3, 6, 8, 10)
                 half_width = 6.0 if black else 11.25

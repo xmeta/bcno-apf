@@ -1039,18 +1039,35 @@ impl BodyState {
     }
 }
 
+/// Key centre x (mm) for a pitch, using the shared white/black key layout.
+///
+/// The base is the fitted semitone-linear map; black keys receive the shared
+/// black-key offset (negated because Rust x decreases as pitch increases).
+fn key_center_x(keyx_a: f64, keyx_b: f64, pitch: i32) -> f64 {
+    let base = keyx_a * f64::from(pitch) + keyx_b;
+    let offset = match pitch.rem_euclid(12) {
+        1 => 2.08,
+        3 => -2.08,
+        6 => 3.125,
+        8 => 0.0,
+        10 => -3.125,
+        _ => 0.0,
+    };
+    base + offset
+}
+
 fn build_hand(notes: &[PlayNote], hand: usize, model: &Model) -> HandNotes {
     let mut per: [Vec<Ev>; 5] = Default::default();
-    for n in notes.iter().filter(|n| n.hand == hand) {
-        if n.finger >= 5 {
-            continue;
-        }
-        per[n.finger].push(Ev {
-            on: n.on,
-            off: n.off,
-            x: model.keyx_a * f64::from(n.pitch) + model.keyx_b,
-            vel: f64::from(n.velocity) / 127.0,
-        });
+            for n in notes.iter().filter(|n| n.hand == hand) {
+            if n.finger >= 5 {
+                continue;
+            }
+            per[n.finger].push(Ev {
+                on: n.on,
+                off: n.off,
+                x: key_center_x(model.keyx_a, model.keyx_b, n.pitch),
+                vel: f64::from(n.velocity) / 127.0,
+            });
     }
     let mut hn = HandNotes::default();
     for f in 0..5 {

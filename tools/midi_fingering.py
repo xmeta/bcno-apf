@@ -13,6 +13,7 @@ Optionally it can run that command for you.
 import argparse
 import bisect
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -45,21 +46,36 @@ def validate_fingering(rows):
     """Raise ValueError if one hand/finger is used in overlapping intervals.
 
     Runs in O(n log n) per hand/finger by sorting on onset and tracking the
-    maximum end time seen so far.
+    maximum end time seen so far. Every interval must have a finite, strictly
+    positive length.
     """
     groups = {}
     for row in rows:
-        groups.setdefault((row["hand"], row["finger"]), []).append(row)
+        try:
+            onset = float(row["onset"])
+            offset = float(row["offset"])
+        except (TypeError, ValueError):
+            raise ValueError("non-numeric onset or offset")
+        if not (math.isfinite(onset) and math.isfinite(offset)):
+            raise ValueError("non-finite onset or offset")
+        if not offset > onset:
+            raise ValueError(
+                "non-positive interval for %s finger %s: [%.6f,%.6f)"
+                % (row["hand"], row["finger"], onset, offset)
+            )
+        groups.setdefault((row["hand"], row["finger"]), []).append(
+            (onset, offset, row)
+        )
     for (hand, finger), items in groups.items():
-        items.sort(key=lambda r: (r["onset"], r["offset"]))
+        items.sort(key=lambda t: (t[0], t[1]))
         max_end = -float("inf")
-        for item in items:
-            if item["onset"] < max_end:
+        for onset, offset, row in items:
+            if onset < max_end:
                 raise ValueError(
-                    "overlapping %s finger %s at onset %.6f" % (hand, finger, item["onset"])
+                    "overlapping %s finger %s at onset %.6f" % (hand, finger, onset)
                 )
-            if item["offset"] > max_end:
-                max_end = item["offset"]
+            if offset > max_end:
+                max_end = offset
 
 
 def main():
