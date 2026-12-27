@@ -53,6 +53,7 @@ def ivory_shots(browser, url, out, prefix):
         page.mouse.move(640, 400)
         page.screenshot(path=str(out / f"{prefix}{name}.png"))
         page.screenshot(path=str(out / f"{prefix}{name}.jpg"), type="jpeg", quality=55)
+    (out / f"{prefix}ivory-stats.txt").write_text(str(page.evaluate("JSON.stringify(window.ivoryStats ?? null)")))
     page.close()
 
 def main():

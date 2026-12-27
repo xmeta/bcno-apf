@@ -175,8 +175,8 @@ export function createAnatomicalMaterial(options={}){
         float dorsal=smoothstep(.15,.6,dot(normalize(n),uIvoryDorsal)),lines=0.0;
         for(int i=0;i<10;i++){
           float d=distance(p,uIvoryFolds[i].xyz);
-          float s=exp(-d*d*120000.0);
-          lines=max(lines,s*smoothstep(.55,1.0,sin(d*2400.0)));
+          float s=exp(-d*d*70000.0);
+          lines=max(lines,s*smoothstep(.62,1.0,sin(d*4200.0)));
         }
         return lines*dorsal;
       }
@@ -198,7 +198,7 @@ export function createAnatomicalMaterial(options={}){
       float ivoryPoreAlbedo=ivorySkinPores(vIvoryRest,normalize(vIvoryRestNormal));
       diffuseColor.rgb*=1.0+.032*ivoryAlbedoNoise+.04*(ivoryPoreAlbedo-.5);
       float ivoryLines=ivoryKnuckleLines(vIvoryRest,vIvoryRestNormal);
-      diffuseColor.rgb*=1.0-ivoryLines*vec3(.13,.16,.17);`);
+      diffuseColor.rgb*=1.0-ivoryLines*vec3(.2,.25,.27);`);
     shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',
       `#include <normal_fragment_maps>
       float ivoryBump=ivorySkinPores(vIvoryRest,normalize(vIvoryRestNormal));
@@ -493,10 +493,10 @@ export function shadeSkin(mesh,by,fingers){
     c.fromBufferAttribute(col,i);
     const ny=N[i*3+1],palmSide=T.MathUtils.smoothstep(-ny,.05,.6);
     c.lerp(palm,.42*palmSide);
-    c.lerp(flush,.34*near(tips,i,.011)+.16*near(knuckles,i,.0065)*(1-palmSide));
+    c.lerp(flush,.42*near(tips,i,.011)+.28*near(knuckles,i,.008)*(1-palmSide));
     if(wrist){const along=P[i*3+2]-wrist.z;c.lerp(pale,.3*T.MathUtils.smoothstep(along,.01,.06));}
     const o=ao[i]*ao[i]*(3-2*ao[i]);
-    c.lerp(deep,.3*o).multiplyScalar(1-.32*o);
+    c.lerp(deep,.38*o).multiplyScalar(1-.45*o);
     col.setXYZ(i,c.r,c.g,c.b);
   }
   col.needsUpdate=true;

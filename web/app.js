@@ -82,7 +82,8 @@ function summarize(plan,ms,report){
  drawRoll(notes);
 }
 function drawRoll(notes){
- const canvas=$('roll'), ratio=Math.min(2,devicePixelRatio||1), width=canvas.clientWidth||1100, height=Math.round(width*.22);
+ const canvas=$('roll'), ratio=Math.min(2,devicePixelRatio||1), width=canvas.clientWidth||1100;
+ const span=notes.length?Math.max(...notes.map(n=>n.pitch))-Math.min(...notes.map(n=>n.pitch))+5:24, height=Math.max(180,Math.min(440,span*9+20));
  canvas.width=width*ratio; canvas.height=height*ratio; const g=canvas.getContext('2d'); g.scale(ratio,ratio);
  g.clearRect(0,0,width,height);
  if(!notes.length) return;
@@ -93,12 +94,12 @@ function drawRoll(notes){
  for(let p=lo;p<=hi;p++) if([1,3,6,8,10].includes(p%12)) g.fillRect(0,y(p),width,row);
  g.strokeStyle='#ffffff14'; g.lineWidth=1;
  for(let p=lo;p<=hi;p++) if(p%12===0){g.beginPath(); g.moveTo(0,y(p)+row); g.lineTo(width,y(p)+row); g.stroke();}
- const h=Math.max(3,Math.min(14,row-1)), font=Math.min(11,h-1);
+ const h=Math.max(3,Math.min(14,row-1)), font=Math.min(11,h);
  g.font='600 '+font+'px system-ui'; g.textBaseline='middle';
  for(const n of notes){
   const x0=x(n.onset_tick), w=Math.max(2,x(n.physical_end_tick)-x0-1), y0=y(n.pitch)+(row-h)/2;
   g.fillStyle=n.hand==='right'?'#ffc777':'#7fc3ff'; g.beginPath(); g.roundRect?g.roundRect(x0,y0,w,h,2):g.rect(x0,y0,w,h); g.fill();
-  if(w>=font+2 && font>=7){g.fillStyle='#14110c'; g.fillText(String(n.finger),x0+2,y0+h/2+.5);}
+  if(w>=font*.7+2 && font>=7){g.fillStyle='#14110c'; g.fillText(String(n.finger),x0+2,y0+h/2+.5);}
  }
 }
 $('run').onclick=async()=>{

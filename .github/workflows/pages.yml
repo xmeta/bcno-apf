@@ -40,11 +40,11 @@ jobs:
         run: |
           python3 - <<'PY'
           import base64, json, os, pathlib, urllib.request
-          for f in sorted(pathlib.Path("screenshots").glob("*.jpg")):
+          for f in sorted([*pathlib.Path("screenshots").glob("*.jpg"), *pathlib.Path("screenshots").glob("*.txt")]):
               data = base64.b64encode(f.read_bytes()).decode()
               parts = [data[i:i + 60000] for i in range(0, len(data), 60000)]
               for k, part in enumerate(parts, 1):
-                  body = {"name": f"screenshot {f.stem} {k}/{len(parts)}", "head_sha": os.environ["SHA"],
+                  body = {"name": f"screenshot {f.name} {k}/{len(parts)}", "head_sha": os.environ["SHA"],
                           "status": "completed", "conclusion": "neutral",
                           "output": {"title": f.stem, "summary": "Base64 JPEG part for visual review", "text": part}}
                   req = urllib.request.Request(f"https://api.github.com/repos/{os.environ['REPO']}/check-runs",

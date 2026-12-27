@@ -86,7 +86,7 @@ const veinSegments=[[V(-.014,0,.025),V(.013,0,-.035)],[V(.016,0,.015),V(-.009,0,
 function distXZ(p,a,b){const dx=b.x-a.x,dz=b.z-a.z,u=T.MathUtils.clamp(((p.x-a.x)*dx+(p.z-a.z)*dz)/(dx*dx+dz*dz+1e-12),0,1);return Math.hypot(p.x-a.x-u*dx,p.z-a.z-u*dz);}
 const restPositions=pp.clone();
 for(let i=0;i<pp.count;i++){const p=V().fromBufferAttribute(pp,i);g.scene.localToWorld(p);if(p.y<0)continue;let tendon=0,vein=0,crease=0;for(const [a,b] of segments)tendon=Math.max(tendon,Math.exp(-Math.pow(distXZ(p,a,b)/.003,2)));for(const [a,b] of veinSegments)vein=Math.max(vein,Math.exp(-Math.pow(distXZ(p,a,b)/.0018,2)));for(const j of joints){const d=Math.hypot(p.x-j.x,p.z-j.z);crease=Math.max(crease,Math.exp(-Math.pow((d-.004)/.0011,2))*.6);}const c=new T.Color().fromArray(cc,i*3);c.multiplyScalar(1+.08*tendon-.12*crease);c.lerp(new T.Color(0x718b87),vein*.13);cc.set([c.r,c.g,c.b],i*3);}
-m.geometry.attributes.color.needsUpdate=true;shadeSkin(m,by,fingers);
+m.geometry.attributes.color.needsUpdate=true;{const started=performance.now();shadeSkin(m,by,fingers);(window.ivoryStats??={})[side]={shadeMs:Math.round(performance.now()-started),vertices:m.geometry.attributes.position.count};}
 const cuff=createSleeve();cuff.position.set(0,-.004,.142);cuff.castShadow=true;cuff.receiveShadow=true;group.add(cuff);scene.add(group);group.position.set(side==='left'?-.12:.12,.065,.16);hands.push({group,g,bones,by,skinMat:handMat,mesh:m,laceOverlay,laceAccessories,rest:bones.map(b=>b.quaternion.clone()),tips:fingers.map(f=>by('_'+f+'_4'))});}
 let notes=[],duration=0,t=0,playing=false,anchor=0,base=0,ac,next=0,voices=[];
 let pending=null,loadVersion=0,savedResult=null;
