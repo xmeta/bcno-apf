@@ -49,9 +49,9 @@ impl Graph {
             nodes: 1,
             edges: vec![],
         };
-        for (notes, fixed) in hands.iter().zip(pins) {
+        for (hand, (notes, fixed)) in hands.iter().zip(pins).enumerate() {
             if notes.len() != fixed.len() {
-                return Err("annotation length mismatch".into());
+                return Err(format!("annotation length mismatch (hand {})", hand + 1));
             }
             // Both hands are independent. The preceding hand ends at one sink.
             let mut layer = vec![(State::default(), g.nodes - 1)];
@@ -92,7 +92,7 @@ impl Graph {
                     }
                 }
                 if next.is_empty() {
-                    return Err(format!("no feasible path at tick {on}"));
+                    return Err(format!("no feasible path at tick {on} (hand {})", hand + 1));
                 }
                 layer = next;
                 prev = on;
@@ -181,9 +181,16 @@ impl Example {
                     return Err("multiple references must all be complete".into());
                 }
                 let mut phi = [0; 9];
-                for (notes, fixed) in hands.iter().zip(pins) {
-                    let plan = super::solve(notes, fixed, clock, None, DEFAULT)
-                        .ok_or_else(|| format!("infeasible full reference {}", i + 1))?;
+                for (hand_idx, (notes, fixed)) in hands.iter().zip(pins).enumerate() {
+                    let plan = super::solve_diagnostic(notes, fixed, clock, None, DEFAULT)
+                        .map_err(|e| {
+                            format!(
+                                "infeasible full reference {} (hand {}): {}",
+                                i + 1,
+                                hand_idx + 1,
+                                e
+                            )
+                        })?;
                     for (v, x) in phi.iter_mut().zip(plan.features) {
                         *v += x;
                     }

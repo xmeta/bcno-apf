@@ -1,0 +1,6 @@
+# Model files version manifest
+# Regenerate with: sha256sum models/* tools/midi_fingering_model.pkl
+
+mosa-body.model 1 29512209401f6e18725a4fd19ad9427bf73194b289cf460a172ce0fe3cd2ec4a
+sky-motion.model 1 11bb8d11793cb88c2e19194130d41c3a142de00c6bf6b1e913865498eacbf0a7
+midi_fingering_model.pkl 1 1c8fbc0b842b1062b9e9ad0d3792257e2b753f177fa16dc020c399961c615cfc

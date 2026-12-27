@@ -10,6 +10,43 @@ struct Event {
     velocity: u8,
 }
 
+// Note events with tick and second timing, for `bcno-apf motion`.
+pub(crate) struct TimedNote {
+    pub pitch: i32,
+    pub on_tick: i32,
+    pub off_tick: i32,
+    pub on_s: f64,
+    pub off_s: f64,
+    pub velocity: u8,
+}
+
+pub(crate) fn read_notes(input: &str, bpm: Option<f64>) -> Result<(Vec<TimedNote>, bem::Clock)> {
+    use std::io::Read;
+    let mut bytes = vec![];
+    fs::File::open(input)
+        .map_err(|e| e.to_string())?
+        .take(16 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > 16 * 1024 * 1024 {
+        return Err("MIDI input exceeds 16 MiB".into());
+    }
+    let (events, mut clock, _repairs) = parse(&bytes, false)?;
+    clock.override_bpm = bpm;
+    let notes = events
+        .iter()
+        .map(|e| TimedNote {
+            pitch: e.note.p,
+            on_tick: e.note.on,
+            off_tick: e.note.off,
+            on_s: clock.seconds(e.note.on),
+            off_s: clock.seconds(e.note.off),
+            velocity: e.velocity,
+        })
+        .collect();
+    Ok((notes, clock))
+}
+
 pub(super) fn is_midi(path: &str) -> bool {
     std::path::Path::new(path)
         .extension()
