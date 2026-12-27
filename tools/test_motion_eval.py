@@ -147,6 +147,31 @@ def test_align_frames_max_cardinality():
     assert len(mp) == 2, (len(mp), list(mp), list(mg))
 
 
+def test_summarize_contact_empty():
+    s = me.summarize_contact([])
+    assert s["total"] == 0
+    assert s["white_rate"] is None
+    assert s["black_rate"] is None
+    assert s["overall_rate"] is None
+
+
+def test_summarize_contact_white_only():
+    contact = [(1, True, False), (2, False, False)]
+    s = me.summarize_contact(contact)
+    assert s["white_count"] == 2
+    assert s["black_count"] == 0
+    assert s["black_rate"] is None
+    assert s["white_rate"] is not None
+
+
+def test_summarize_contact_black_only():
+    contact = [(1, True, True)]
+    s = me.summarize_contact(contact)
+    assert s["black_count"] == 1
+    assert s["white_count"] == 0
+    assert s["white_rate"] is None
+
+
 def test_select_contact_frame_short_note_no_frame():
     ptimes = [0.0, 0.033333]
     assert me.select_contact_frame(ptimes, 0.001, 0.002) is None
@@ -171,4 +196,7 @@ if __name__ == "__main__":
     test_select_contact_frame_irregular()
     test_select_contact_frame_short_note_no_frame()
     test_align_frames_max_cardinality()
+    test_summarize_contact_empty()
+    test_summarize_contact_white_only()
+    test_summarize_contact_black_only()
     print("TESTS: PASS")

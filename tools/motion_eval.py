@@ -187,6 +187,35 @@ def select_contact_frame(ptimes, onset, offset, target=None):
     return min(candidates, key=lambda i: (abs(ptimes[i] - target), i))
 
 
+def summarize_contact(contact):
+    """Summarise contact results, handling empty/white-only/black-only sets.
+
+    Returns a dict with counts and rates (None when a set is empty).
+    """
+    c = pd.DataFrame(contact, columns=["finger", "ok", "black"]).astype(
+        {"finger": "int64", "ok": "bool", "black": "bool"}
+    )
+    white = c.loc[~c["black"]]
+    black = c.loc[c["black"]]
+
+    def _rate(df):
+        if len(df) == 0:
+            return None
+        return 100.0 * bool(df["ok"].mean())
+
+    overall = None if len(c) == 0 else 100.0 * bool(c["ok"].mean())
+    return {
+        "total": len(c),
+        "white_count": len(white),
+        "white_ok": int(white["ok"].sum()) if len(white) else 0,
+        "white_rate": _rate(white),
+        "black_count": len(black),
+        "black_ok": int(black["ok"].sum()) if len(black) else 0,
+        "black_rate": _rate(black),
+        "overall_rate": overall,
+    }
+
+
 def align_frames(pred_times, gt_times, tol=1.0 / 240.0):
     """Match pred frames to gt frames by actual time.
 
@@ -446,7 +475,9 @@ def main():
     if not err_all:
         raise SystemExit("no performance was evaluated")
     d = np.concatenate(err_all)
-    c = pd.DataFrame(contact, columns=["finger", "ok", "black"])
+    c = pd.DataFrame(contact, columns=["finger", "ok", "black"]).astype(
+        {"finger": "int64", "ok": "bool", "black": "bool"}
+    )
     notes_checked = len(c)
     coverage = (100.0 * notes_checked / total_notes) if total_notes else 0.0
     print(
@@ -456,29 +487,26 @@ def main():
     print("MPJPE (21 markers, both hands): %.1f mm" % d.mean())
     print("wrist error: %.1f mm" % np.concatenate(err_wrist).mean())
     print("fingertip error: %.1f mm" % np.concatenate(err_tip).mean())
-    white = c[~c.black]
-    black = c[c.black]
+    summary = summarize_contact(contact)
 
-    def _rate(df):
-        if len(df) == 0:
-            return "N/A"
-        return "%.1f%%" % (100.0 * df.ok.mean())
+    def _fmt(rate):
+        return "N/A" if rate is None else "%.1f%%" % rate
 
     print(
         "key-contact success (in-interval frame): white %s (%d/%d), black %s (%d/%d, provisional)"
         % (
-            _rate(white),
-            int(white.ok.sum()) if len(white) else 0,
-            len(white),
-            _rate(black),
-            int(black.ok.sum()) if len(black) else 0,
-            len(black),
+            _fmt(summary["white_rate"]),
+            summary["white_ok"],
+            summary["white_count"],
+            _fmt(summary["black_rate"]),
+            summary["black_ok"],
+            summary["black_count"],
         )
     )
-    if len(c) == 0:
+    if summary["overall_rate"] is None:
         print("  overall: N/A (0 evaluated)")
     else:
-        print("  overall: %.1f%%" % (100.0 * c.ok.mean()))
+        print("  overall: %.1f%%" % summary["overall_rate"])
     print(
         "  by finger (1=thumb..5=little): "
         + ", ".join(
