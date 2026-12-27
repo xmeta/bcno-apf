@@ -25,7 +25,60 @@ def main():
             assert page.locator("#status").inner_text() == "4 MiB以下の空でないファイルを選択してください"
             assert page.locator('label[for="file"]').inner_text() == "楽譜ファイル（最大4 MiB）"
             assert "??" not in page.locator("body").inner_text()
+            def track(hex_data):
+                data = bytes.fromhex(hex_data)
+                return b"MTrk" + len(data).to_bytes(4, "big") + data
+            overlap = (bytes.fromhex("4d546864000000060001000201e0")
+                       + track("00903d408360803d0000ff2f00")
+                       + track("8170903d408360803d0000ff2f00"))
+            page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})
+            page.locator("#run").click()
+            page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+            assert not page.locator("#save").is_disabled()
+            with page.expect_download() as download:
+                page.locator("#save").click()
+            import json
+            result = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
+            assert len(result["notes"]) == 2
+            assert result["notes"][0]["physical_end_tick"] == result["notes"][1]["onset_tick"]
+            page.locator("#midi-options summary").click()
+            # A stale/corrupted WASM must fail before inference, then recover.
+            def corrupt_wasm(route):
+                route.fulfill(status=200, content_type="application/wasm", body=b"stale")
+            page.route("**/bcno-apf.wasm?*", corrupt_wasm)
+            page.locator("#run").click()
+            page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+            assert "Runtime version mismatch" in page.locator("#status").inner_text()
+            assert page.locator("#save").is_disabled()
+            page.unroute("**/bcno-apf.wasm?*", corrupt_wasm)
+            page.locator("#reattack").uncheck()
+            page.locator("#run").click()
+            page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+            assert page.locator("#save").is_disabled()
+            assert not page.locator("#file").is_disabled()
+            page.locator("#reattack").check()
+            page.locator("#run").click()
+            page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+            assert not page.locator("#save").is_disabled()
             page.goto(f"http://127.0.0.1:{server.server_port}/ivory/")
+            # Inspect actual Web Audio oscillator parameters and scheduled stops.
+            audio = page.evaluate("""async () => {
+                const {PianoSynthesis}=await import('./ivory-audio.js');
+                return [0.5,1,2].map(rate=>{
+                    const ac=new OfflineAudioContext(2,48000,48000), oscillators=[], stops=[];
+                    const create=ac.createOscillator.bind(ac);
+                    ac.createOscillator=()=>{
+                        const o=create(), stop=o.stop.bind(o);
+                        o.stop=t=>{stops.push(t);stop(t)};
+                        oscillators.push(o);return o;
+                    };
+                    new PianoSynthesis(ac).play({p:69,t:0,e:1,h:1},rate);
+                    return {frequencies:oscillators.map(o=>o.frequency.value),stops};
+                });
+            }""")
+            assert audio[0]["frequencies"] == audio[1]["frequencies"] == audio[2]["frequencies"], audio
+            assert abs(audio[1]["frequencies"][0] - 440) < .02, audio
+            assert audio[0]["stops"][0] > audio[1]["stops"][0] > audio[2]["stops"][0], audio
             page.wait_for_function("!!window.ivory", timeout=120000)
             for mode in ("0", "1"):
                 page.locator("#handMode").select_option(mode)
@@ -37,6 +90,54 @@ def main():
                 with page.expect_download() as download:
                     page.locator("#saveResult").click()
                 assert "<fingering" in Path(download.value.path()).read_text(encoding="utf-8")
+            play = page.locator("#play")
+            assert "\u518d\u751f" in play.inner_text()
+            page.mouse.move(10, 10)
+            page.wait_for_function("!document.body.classList.contains('cinema')")
+            play.click()
+            page.wait_for_function("document.querySelector('#play').textContent.includes('\\u505c\\u6b62')")
+            page.mouse.move(10, 10)
+            page.wait_for_function("!document.body.classList.contains('cinema')")
+            play.click()
+            assert "\u518d\u751f" in play.inner_text()
+            page.mouse.move(10, 10)
+            page.wait_for_function("!document.body.classList.contains('cinema')")
+            play.click()
+            page.wait_for_function("document.querySelector('#play').textContent.includes('\\u505c\\u6b62')")
+            page.evaluate("document.querySelector('#seek').dispatchEvent(new Event('input'))")
+            assert "\u518d\u751f" in play.inner_text()
+            # Cross-track MIDI overlap must load with the default repair settings.
+            def track(hex_data):
+                data = bytes.fromhex(hex_data)
+                return b"MTrk" + len(data).to_bytes(4, "big") + data
+            overlap = (bytes.fromhex("4d546864000000060001000201e0")
+                       + track("00903d408360803d0000ff2f00")
+                       + track("8170903d408360803d0000ff2f00"))
+            page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})
+            page.wait_for_function("!document.querySelector('#saveResult').disabled", timeout=120000)
+            notes = page.evaluate("ivory.notes")
+            assert len(notes) == 2 and all(n["p"] == 61 for n in notes)
+            assert abs(notes[0]["e"] - notes[1]["t"]) < 1e-9
+            assert not page.locator("#play").is_disabled()
+            page.route("**/ivory/bcno-apf.wasm?*", corrupt_wasm)
+            page.locator("#file").set_input_files([])
+            page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})
+            page.wait_for_function("document.querySelector('#status').textContent.includes('Runtime version mismatch')", timeout=120000)
+            assert page.locator("#play").is_disabled()
+            assert page.locator("#saveResult").is_disabled()
+            page.unroute("**/ivory/bcno-apf.wasm?*", corrupt_wasm)
+            page.locator("#file").set_input_files([])
+            page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})
+            page.wait_for_function("!document.querySelector('#saveResult').disabled", timeout=120000)
+            assert page.evaluate("ivory.notes") == notes
+            page.locator("#midiReattack").evaluate("(e) => e.checked = false")
+            page.locator("#file").set_input_files([])
+            page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})
+            page.wait_for_function("document.querySelector('#cancelInference').disabled", timeout=120000)
+            assert page.locator("#play").is_disabled()
+            page.locator("#midiReattack").evaluate("(e) => e.checked = true")
+            page.locator("#demo").click()
+            page.wait_for_function("!document.querySelector('#saveResult').disabled", timeout=120000)
             # Exercise the actual playback clock, then seek while paused.
             page.locator("#play").click()
             page.wait_for_function("Number(document.querySelector('#seek').value) > 0.1", timeout=15000)
