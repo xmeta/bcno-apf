@@ -113,6 +113,8 @@ def main():
                 seen[r.participant_id] = c + 1
             p = os.path.join(args.data, r.path)
             if not os.path.exists(p + "/hand_imputed.csv.gz"):
+                failed += 1
+                print("SKIP %s: missing ground truth" % r.path, file=sys.stderr)
                 continue
             out_csv = os.path.join(tmp, "pred.csv")
             if os.path.exists(out_csv):
@@ -155,6 +157,8 @@ def main():
             gt = gt[GTCOLS]  # pandas returns file column order, not request order
             T = min(len(pred), len(gt))
             if T == 0:
+                failed += 1
+                print("SKIP %s: no frames" % r.path, file=sys.stderr)
                 continue
             total_frames += T
             P = pred.iloc[:T, 2:].values.astype(float).reshape(T, 2, 21, 3)
@@ -169,8 +173,31 @@ def main():
             d_tip = d[:, :, TIPS][tip_ok]
             err_tip.append(d_tip)
             per_file.append((r.path, file_mpjpe, T))
-            f = pd.read_csv(p + "/fingering.csv.gz")
+            if args.from_midi:
+                pred_fing = os.path.join(tmp, "pred_fingering.csv")
+                mf_script = os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)), "midi_fingering.py"
+                )
+                subprocess.run(
+                    [
+                        sys.executable,
+                        mf_script,
+                        p + "/midi.mid",
+                        pred_fing,
+                        "--binary",
+                        args.binary,
+                    ],
+                    capture_output=True,
+                )
+                fpath = pred_fing if os.path.exists(pred_fing) else None
+            else:
+                fpath = p + "/fingering.csv.gz"
+            if fpath is None or not os.path.exists(fpath):
+                continue
+            f = pd.read_csv(fpath)
             for n in f.itertuples(index=False):
+                if float(n.offset) - float(n.onset) < 0.025:
+                    continue
                 k = int(round(n.onset * 120)) + 3
                 if k >= T or n.hand not in "LR":
                     continue
@@ -181,9 +208,12 @@ def main():
                 tip_idx = TIPS[fi - 1]
                 xkey = keyx[0] * n.pitch + keyx[1]
                 tip = P[k, hand_idx, tip_idx]
-                on_key = (abs(float(tip[0]) - float(xkey)) <= 12.0) and (
-                    float(tip[2]) <= -10.0
-                )
+                black = int(n.pitch) % 12 in (1, 3, 6, 8, 10)
+                half_width = 6.0 if black else 11.25
+                x_ok = abs(float(tip[0]) - float(xkey)) <= half_width + 1.08
+                z_ok = -12.0 <= float(tip[2]) <= -8.0
+                y_ok = -80.0 <= float(tip[1]) <= 20.0
+                on_key = x_ok and z_ok and y_ok
                 contact.append((fi, bool(on_key)))
             if (i + 1) % 20 == 0:
                 print(

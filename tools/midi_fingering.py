@@ -42,27 +42,24 @@ def find_bcno_apf():
 
 
 def validate_fingering(rows):
-    """Raise ValueError if one hand/finger is used in overlapping intervals."""
+    """Raise ValueError if one hand/finger is used in overlapping intervals.
+
+    Runs in O(n log n) per hand/finger by sorting on onset and tracking the
+    maximum end time seen so far.
+    """
     groups = {}
     for row in rows:
         groups.setdefault((row["hand"], row["finger"]), []).append(row)
     for (hand, finger), items in groups.items():
         items.sort(key=lambda r: (r["onset"], r["offset"]))
-        for i in range(len(items)):
-            for j in range(i + 1, len(items)):
-                a, b = items[i], items[j]
-                if a["onset"] < b["offset"] and b["onset"] < a["offset"]:
-                    raise ValueError(
-                        "overlapping %s finger %s: [%.6f,%.6f) and [%.6f,%.6f)"
-                        % (
-                            hand,
-                            finger,
-                            a["onset"],
-                            a["offset"],
-                            b["onset"],
-                            b["offset"],
-                        )
-                    )
+        max_end = -float("inf")
+        for item in items:
+            if item["onset"] < max_end:
+                raise ValueError(
+                    "overlapping %s finger %s at onset %.6f" % (hand, finger, item["onset"])
+                )
+            if item["offset"] > max_end:
+                max_end = item["offset"]
 
 
 def main():
