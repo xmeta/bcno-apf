@@ -18,7 +18,6 @@ def screenshots(browser, base, out):
         page = browser.new_page(viewport=size)
         page.goto(base + "/")
         page.screenshot(path=str(out / f"{name}.png"), full_page=True)
-        page.screenshot(path=str(out / f"{name}.jpg"), type="jpeg", quality=55, full_page=True)
         page.close()
     page = browser.new_page(viewport={"width": 1280, "height": 800})
     page.goto(base + "/")
@@ -27,21 +26,14 @@ def screenshots(browser, base, out):
     page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
     page.wait_for_timeout(800)
     page.screenshot(path=str(out / "main-result.png"), full_page=True)
-    page.screenshot(path=str(out / "main-result.jpg"), type="jpeg", quality=55, full_page=True)
     page.close()
-    ivory_shots(browser, base + "/ivory/", out, "")
-    # Temporary (#364): the published main-branch version, for before/after pictures.
-    try:
-        ivory_shots(browser, "https://xmeta.github.io/bcno-apf/ivory/", out, "before-")
-    except BaseException as e:
-        print("before screenshots skipped:", e)
+    ivory_shots(browser, base + "/ivory/", out)
 
-def ivory_shots(browser, url, out, prefix):
+def ivory_shots(browser, url, out):
     page = browser.new_page(viewport={"width": 1280, "height": 800})
     page.goto(url)
     page.wait_for_timeout(1500)
-    page.screenshot(path=str(out / f"{prefix}ivory-empty.png"))
-    page.screenshot(path=str(out / f"{prefix}ivory-empty.jpg"), type="jpeg", quality=55)
+    page.screenshot(path=str(out / "ivory-empty.png"))
     page.wait_for_function("!!window.ivory", timeout=120000)
     page.locator("#demo").click()
     page.wait_for_function("!document.querySelector('#saveResult').disabled", timeout=120000)
@@ -51,9 +43,7 @@ def ivory_shots(browser, url, out, prefix):
         page.evaluate("ivory.time = 4.2")
         page.wait_for_timeout(1500)
         page.mouse.move(640, 400)
-        page.screenshot(path=str(out / f"{prefix}{name}.png"))
-        page.screenshot(path=str(out / f"{prefix}{name}.jpg"), type="jpeg", quality=55)
-    (out / f"{prefix}ivory-stats.txt").write_text(str(page.evaluate("JSON.stringify(window.ivoryStats ?? null)")))
+        page.screenshot(path=str(out / f"{name}.png"))
     page.close()
 
 def main():
