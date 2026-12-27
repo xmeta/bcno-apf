@@ -9,8 +9,8 @@ import midi_fingering as mf
 
 def test_validate_rejects_duplicate():
     rows = [
-        {"onset": 0.0, "hand": "L", "finger": 1},
-        {"onset": 0.0, "hand": "L", "finger": 1},
+        {"onset": 0.0, "offset": 1.0, "hand": "L", "finger": 1},
+        {"onset": 0.0, "offset": 1.0, "hand": "L", "finger": 1},
     ]
     try:
         mf.validate_fingering(rows)
@@ -19,15 +19,28 @@ def test_validate_rejects_duplicate():
     raise AssertionError("expected ValueError for duplicate finger")
 
 
+def test_validate_rejects_overlap():
+    rows = [
+        {"onset": 0.0, "offset": 1.0, "hand": "L", "finger": 1},
+        {"onset": 0.5, "offset": 0.8, "hand": "L", "finger": 1},
+    ]
+    try:
+        mf.validate_fingering(rows)
+    except ValueError:
+        return
+    raise AssertionError("expected ValueError for overlapping interval")
+
+
 def test_validate_accepts_unique():
     rows = [
-        {"onset": 0.0, "hand": "L", "finger": 1},
-        {"onset": 0.0, "hand": "L", "finger": 2},
+        {"onset": 0.0, "offset": 1.0, "hand": "L", "finger": 1},
+        {"onset": 0.0, "offset": 1.0, "hand": "L", "finger": 2},
     ]
     mf.validate_fingering(rows)
 
 
 if __name__ == "__main__":
     test_validate_rejects_duplicate()
+    test_validate_rejects_overlap()
     test_validate_accepts_unique()
     print("TESTS: PASS")

@@ -38,13 +38,20 @@ def find_bcno_apf():
 
 
 def validate_fingering(rows):
-    """Raise ValueError if one hand uses one finger twice in the same chord."""
+    """Raise ValueError if one hand/finger is used in overlapping intervals."""
     groups = {}
     for row in rows:
-        groups.setdefault((row["onset"], row["hand"]), []).append(row["finger"])
-    for key, fingers in groups.items():
-        if len(fingers) != len(set(fingers)):
-            raise ValueError("duplicate finger in chord %s: %s" % (key, fingers))
+        groups.setdefault((row["hand"], row["finger"]), []).append(row)
+    for (hand, finger), items in groups.items():
+        items.sort(key=lambda r: (r["onset"], r["offset"]))
+        for i in range(len(items)):
+            for j in range(i + 1, len(items)):
+                a, b = items[i], items[j]
+                if a["onset"] < b["offset"] and b["onset"] < a["offset"]:
+                    raise ValueError(
+                        "overlapping %s finger %s: [%.6f,%.6f) and [%.6f,%.6f)"
+                        % (hand, finger, a["onset"], a["offset"], b["onset"], b["offset"])
+                    )
 
 
 def main():
@@ -137,55 +144,22 @@ def main():
     if hasattr(finger_clf, "predict_proba"):
         finger_proba = finger_clf.predict_proba(Xf)
         classes = list(finger_clf.classes_)
-        # Constrained decoding: within one chord and one hand, fingers must be unique.
+        # Constrained decoding with an interval sweep. Notes are handled in
+        # onset order; a finger may be reused only after its previous note has
+        # ended. No fallback assigns the same finger to overlapping notes.
         fpred = [None] * n
-        # group notes into chords (onsets within 0.03 s), then by hand
-        visited = [False] * n
-        components = []
-        for i in range(n):
-            if visited[i]:
-                continue
-            comp = []
-            stack = [i]
-            visited[i] = True
-            while stack:
-                k = stack.pop()
-                comp.append(k)
-                for j in range(n):
-                    if (not visited[j]) and abs(float(onsets[j]) - float(onsets[k])) <= 0.03:
-                        visited[j] = True
-                        stack.append(j)
-            components.append(comp)
-        groups = {}
-        for comp in components:
-            by_hand = {}
-            for k in comp:
-                by_hand.setdefault(int(hpred[k]), []).append(k)
-            for hand, idxs in by_hand.items():
-                groups[(id(comp), hand)] = idxs
-        for key, idxs in groups.items():
-            if len(idxs) <= 1:
-                # single note: argmax
-                for k in idxs:
-                    fpred[k] = classes[int(np.argmax(finger_proba[k]))]
-                continue
-            # assign greedily by best probability, avoiding duplicate fingers
-            used = set()
-            # sort notes by their best probability descending
-            order = sorted(idxs, key=lambda k: float(np.max(finger_proba[k])), reverse=True)
-            for k in order:
-                probs = list(enumerate(finger_proba[k]))
-                probs.sort(key=lambda x: x[1], reverse=True)
-                chosen = None
-                for ci, _ in probs:
-                    cand = classes[ci]
-                    if cand not in used:
-                        chosen = cand
-                        break
-                if chosen is None:
-                    chosen = classes[int(np.argmax(finger_proba[k]))]
-                used.add(chosen)
-                fpred[k] = int(chosen)
+        order = sorted(range(n), key=lambda k: (float(onsets[k]), float(offsets[k]), k))
+        # last_end[hand][ci] = end time of the note assigned to finger ci
+        last_end = {0: [-float('inf')] * len(classes), 1: [-float('inf')] * len(classes)}
+        for k in order:
+            hand = int(hpred[k])
+            ends = last_end[hand]
+            available = [ci for ci in range(len(classes)) if ends[ci] <= float(onsets[k]) + 1e-9]
+            if not available:
+                raise ValueError('no available finger for note %d (onset %.6f)' % (k, onsets[k]))
+            best_ci = max(available, key=lambda ci: float(finger_proba[k][ci]))
+            fpred[k] = int(classes[best_ci])
+            ends[best_ci] = float(offsets[k])
         fpred = np.array(fpred)
     else:
         fpred = finger_clf.predict(Xf)

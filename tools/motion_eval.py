@@ -61,6 +61,8 @@ def main():
     per_file = []
     err_all, err_wrist, err_tip = [], [], []
     contact = []
+    failed = 0
+    total_frames = 0
     seen = {}
     with tempfile.TemporaryDirectory() as tmp:
         for i, r in enumerate(sel.itertuples(index=False)):
@@ -84,6 +86,7 @@ def main():
                        '--fingering']
             res = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
             if res.returncode != 0:
+                failed += 1
                 print('SKIP %s: %s' % (r.path, (res.stderr or res.stdout).strip().splitlines()[-1:]), file=sys.stderr)
                 continue
             pred = pd.read_csv(out_csv)
@@ -93,6 +96,7 @@ def main():
             T = min(len(pred), len(gt))
             if T == 0:
                 continue
+            total_frames += T
             P = pred.iloc[:T, 2:].values.astype(float).reshape(T, 2, 21, 3)
             G = gt.iloc[:T].values.astype(float).reshape(T, 2, 21, 3)
             ok = np.isfinite(G).all(3)
@@ -113,11 +117,12 @@ def main():
                 fi = int(n.finger)
                 if not 1 <= fi <= 5:
                     continue
+                hand_idx = 0 if n.hand == 'L' else 1
+                tip_idx = TIPS[fi - 1]
                 xkey = keyx[0] * n.pitch + keyx[1]
-                # any fingertip of either hand on the key (independent of predicted fingering)
-                tips = P[k, :, TIPS]
-                on_key = (np.abs(tips[:, :, 0] - xkey) <= 12.0) & (tips[:, :, 2] <= -2.0)
-                contact.append((fi, bool(on_key.any())))
+                tip = P[k, hand_idx, tip_idx]
+                on_key = (abs(float(tip[0]) - float(xkey)) <= 12.0) and (float(tip[2]) <= -10.0)
+                contact.append((fi, bool(on_key)))
             if (i + 1) % 20 == 0:
                 print('.. %d performances, mean file MPJPE %.1f mm' % (i + 1, np.mean([x[1] for x in per_file])),
                       flush=True)
@@ -125,7 +130,7 @@ def main():
         raise SystemExit('no performance was evaluated')
     d = np.concatenate(err_all)
     c = pd.DataFrame(contact, columns=['finger', 'ok'])
-    print('performances: %d, frames: %d, notes checked: %d' % (len(per_file), len(d), len(c)))
+    print('performances: %d, failed: %d, frames: %d, notes checked: %d' % (len(per_file), failed, total_frames, len(c)))
     print('MPJPE (21 markers, both hands): %.1f mm' % d.mean())
     print('wrist error: %.1f mm' % np.concatenate(err_wrist).mean())
     print('fingertip error: %.1f mm' % np.concatenate(err_tip).mean())
