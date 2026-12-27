@@ -161,7 +161,32 @@ def test_summarize_contact_white_only():
     assert s["white_count"] == 2
     assert s["black_count"] == 0
     assert s["black_rate"] is None
-    assert s["white_rate"] is not None
+    assert s["white_rate"] == 50.0
+    assert s["overall_rate"] == 50.0
+
+
+def test_summarize_contact_mixed():
+    contact = [(1, True, False), (2, False, False), (3, True, True), (4, False, True)]
+    s = me.summarize_contact(contact)
+    assert s["white_rate"] == 50.0
+    assert s["black_rate"] == 50.0
+    assert s["overall_rate"] == 50.0
+
+
+def test_summarize_contact_all_fail():
+    contact = [(1, False, False), (2, False, True)]
+    s = me.summarize_contact(contact)
+    assert s["white_rate"] == 0.0
+    assert s["black_rate"] == 0.0
+    assert s["overall_rate"] == 0.0
+
+
+def test_summarize_contact_all_success():
+    contact = [(1, True, False), (2, True, True)]
+    s = me.summarize_contact(contact)
+    assert s["white_rate"] == 100.0
+    assert s["black_rate"] == 100.0
+    assert s["overall_rate"] == 100.0
 
 
 def test_summarize_contact_black_only():
@@ -199,4 +224,7 @@ if __name__ == "__main__":
     test_summarize_contact_empty()
     test_summarize_contact_white_only()
     test_summarize_contact_black_only()
+    test_summarize_contact_mixed()
+    test_summarize_contact_all_fail()
+    test_summarize_contact_all_success()
     print("TESTS: PASS")

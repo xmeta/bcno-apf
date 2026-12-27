@@ -201,9 +201,9 @@ def summarize_contact(contact):
     def _rate(df):
         if len(df) == 0:
             return None
-        return 100.0 * bool(df["ok"].mean())
+        return 100.0 * float(df["ok"].sum()) / len(df)
 
-    overall = None if len(c) == 0 else 100.0 * bool(c["ok"].mean())
+    overall = None if len(c) == 0 else 100.0 * float(c["ok"].sum()) / len(c)
     return {
         "total": len(c),
         "white_count": len(white),
