@@ -4,6 +4,7 @@ use roxmltree::{Document, Node};
 use std::{cmp::Reverse, collections::HashMap, fs, io::Write};
 mod learned_repair;
 mod midi;
+mod motion;
 mod mxl;
 mod timeline_compare;
 
@@ -42,6 +43,13 @@ bcno-apf train-history MODEL SCORE1.xml [SCORE2.xml ...] | --score-list FILE
   手の制約を満たす運指がない場合は制約を緩めて出力。--strict でエラーにする。
   --relaxation-report は緩めた音（早く離す時刻、開きの超過）を JSON で書き出す。
   既定は厳密探索。--beam N で探索幅を制限。出力先は新規ファイル。
+bcno-apf bench    合成データのベンチマーク
+bcno-apf motion INPUT.{mid,midi,xml,musicxml,mxl} OUTPUT.csv [--model FILE] [--body [--body-model FILE] [--body-pose FILE.csv] [--body-auto]] [--split-midi N | --left] [--bpm N] [--fps N] [--beam N]
+bcno-apf motion FINGERING.csv OUTPUT.csv --fingering [--model FILE] [--body [--body-model FILE] [--body-pose FILE.csv] [--body-auto]] [--fps N]
+  MIDI または MusicXML/MXL から 120 Hz の手と指の IK モーション（21 マーカー×両手）を予測し CSV に書きます。
+  運指は BEM-1 の両手同時探索（既定）。--split-midi N で手を固定。--fingering は
+  SKY-Piano の fingering.csv(.gz) 形式の音符・運指を使います。--model 省略時は同梱モデル。
+  --body は肩・肘・手首・手・胴・頭の 18 マーカー（MOSA モデル）も追記します。
 bcno-apf pack-model INPUT.model OUTPUT.model
   テキスト形式のニューラルネットを、読み込みの速いバイナリ形式に変換する（運指は同じ）。
 bcno-apf bench    合成データのベンチマーク";
@@ -178,6 +186,9 @@ pub fn run() -> Result<()> {
     }
     if args[0] == "train" {
         return train(&args[1..]);
+    }
+    if args[0] == "motion" {
+        return motion::run(&args[1..]);
     }
     let mut model = Model {
         relaxed: true,
@@ -2708,6 +2719,19 @@ fn train_crf(args: &[String]) -> Result<()> {
             refs.insert(pins);
         }
         let (notes, clock) = piece.ok_or(HELP)?;
+        for (ref_index, pins) in refs.iter().enumerate() {
+            let single = std::collections::BTreeSet::from([pins.clone()]);
+            match bem::crf::Example::new_limited(
+                &notes,
+                &clock,
+                single,
+                bem::crf::MAX_NODES,
+                bem::crf::MAX_EDGES,
+            ) {
+                Ok(_) => eprintln!("CRF_REFERENCE {} ref {}: feasible", first, ref_index + 1),
+                Err(e) => eprintln!("CRF_REFERENCE {} ref {}: {}", first, ref_index + 1, e),
+            }
+        }
         let example = bem::crf::Example::new_limited(&notes, &clock, refs, nodes, edges)
             .map_err(|e| format!("{first}: {e}"))?;
         let (n, e) = example.size();

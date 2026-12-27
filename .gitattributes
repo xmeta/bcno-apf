@@ -16,6 +16,8 @@ Cargo.lock linguist-generated=false
 
 # 画像・フォントなどのバイナリ保護
 *.png binary
+*.model text eol=lf
+*.pkl binary
 *.jpg binary
 *.jpeg binary
 *.ico binary
