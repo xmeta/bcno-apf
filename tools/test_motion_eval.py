@@ -63,6 +63,30 @@ def test_half_width_black_white():
     assert me.half_width(60) == 11.25  # white
 
 
+def test_gt_times_prefers_time_over_frame():
+    import pandas as pd
+
+    df = pd.DataFrame({"frame": [0, 1, 2], "time_s": [10.0, 10.1, 10.2]})
+    t = me.gt_times_for(df)
+    assert list(t) == [10.0, 10.1, 10.2]
+
+
+def test_gt_times_uses_frame_when_no_time():
+    import pandas as pd
+
+    df = pd.DataFrame({"frame": [0, 120, 240]})
+    t = me.gt_times_for(df)
+    assert list(t) == [0.0, 1.0, 2.0]
+
+
+def test_gt_times_fallback_arange():
+    import pandas as pd
+
+    df = pd.DataFrame({"x": [1, 2, 3]})
+    t = me.gt_times_for(df)
+    assert list(t) == [0.0, 1 / 120.0, 2 / 120.0]
+
+
 if __name__ == "__main__":
     test_white_key_spacing_equal()
     test_align_detects_time_shift()
@@ -71,4 +95,7 @@ if __name__ == "__main__":
     test_validate_time_series_rejects_nonfinite()
     test_require_columns()
     test_half_width_black_white()
+    test_gt_times_prefers_time_over_frame()
+    test_gt_times_uses_frame_when_no_time()
+    test_gt_times_fallback_arange()
     print("TESTS: PASS")

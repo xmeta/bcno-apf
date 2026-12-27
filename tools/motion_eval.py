@@ -4,12 +4,15 @@
 For each performance of the chosen participant(s):
   * runs the Rust tool to predict 120 Hz hand markers from the notes
   * compares the 21 hand markers of each hand with hand_imputed.csv.gz (mm)
-  * checks whether the assigned fingertip is on the key at a frame whose time
+      * checks whether the assigned fingertip is on the key at a frame whose time
     lies inside the note interval (onset <= frame_time < offset). Key contact
     uses the shared white-key geometry: white keys are spaced 23.58 mm apart
     by white-key index, black keys use the shared offsets, half widths are
-    11.25 mm (white) / 6.0 mm (black) plus 1.08 mm gap, the fingertip must
-    sit 8-12 mm below the key surface, and lateral range is -80..20 mm.
+    11.25 mm (white) / 6.0 mm (black) (the 1.08 mm inter-key gap is not
+    added to the contact tolerance), the fingertip must sit 8-12 mm below the
+    key surface for white keys (black keys use a provisional 4-10 mm range
+    pending the unconfirmed black-key height spec), and lateral range is
+    -80..20 mm.
 
 Uses the dataset fingering (note timing, hand and finger) by default so that the
 score measures the motion model and IK, not the fingering solver. Use
@@ -128,6 +131,23 @@ def require_columns(df, required, name="data"):
     missing = [c for c in required if c not in df.columns]
     if missing:
         raise ValueError("%s missing columns: %s" % (name, missing))
+
+
+def gt_times_for(gt):
+    """Build a GT time array from a dataframe.
+
+    Priority: a real time column (seconds) wins over a frame-index column,
+    regardless of column order. Falls back to a 120 Hz frame index.
+    """
+    time_like = ["time_s", "time", "timestamp", "seconds", "t"]
+    frame_like = ["frame", "frame_idx", "frame_number", "frames"]
+    time_cols = [c for c in gt.columns if str(c).strip().lower() in time_like]
+    frame_cols = [c for c in gt.columns if str(c).strip().lower() in frame_like]
+    if time_cols:
+        return np.asarray(gt[time_cols[0]], dtype=float).ravel()
+    if frame_cols:
+        return np.asarray(gt[frame_cols[0]], dtype=float).ravel() / 120.0
+    return np.arange(len(gt), dtype=float) / 120.0
 
 
 def align_frames(pred_times, gt_times, tol=1.0 / 240.0):
@@ -306,17 +326,7 @@ def main():
                 continue
             # Build GT times from a real time/frame column when present;
             # otherwise fall back to the 120 Hz frame index (data spec).
-            gt_times = None
-            for col in gt.columns:
-                low = col.strip().lower()
-                if low in ("time", "time_s", "timestamp", "seconds", "t"):
-                    gt_times = gt[col].to_numpy(dtype=float)
-                    break
-                if low in ("frame", "frame_idx", "frame_number", "frames"):
-                    gt_times = gt[col].to_numpy(dtype=float) / 120.0
-                    break
-            if gt_times is None:
-                gt_times = np.arange(len(gt), dtype=float) / 120.0
+            gt_times = gt_times_for(gt)
             try:
                 validate_time_series(gt_times, "gt_times")
             except ValueError as e:
@@ -363,6 +373,7 @@ def main():
                 continue
             f = pd.read_csv(fpath)
             total_notes += len(f)
+            ptimes = pred["time_s"].to_numpy(dtype=float)
             for n in f.itertuples(index=False):
                 if n.hand not in "LR":
                     continue
@@ -370,13 +381,17 @@ def main():
                 offset = float(n.offset)
                 if offset - onset <= 0.0:
                     continue
-                ptimes = pred["time_s"].to_numpy(dtype=float)
                 target = onset + 0.025
-                mask = (ptimes >= onset) & (ptimes < offset)
-                cands = np.where(mask)[0]
-                if cands.size == 0:
+                left = int(np.searchsorted(ptimes, onset, side="left"))
+                right = int(np.searchsorted(ptimes, offset, side="left"))
+                if right <= left:
                     continue
-                k = int(cands[np.argmin(np.abs(ptimes[cands] - target))])
+                tpos = int(np.searchsorted(ptimes, target, side="left"))
+                if tpos < left:
+                    tpos = left
+                if tpos >= right:
+                    tpos = right - 1
+                k = tpos
                 frame_time = float(ptimes[k])
                 if not (onset <= frame_time < offset):
                     continue
