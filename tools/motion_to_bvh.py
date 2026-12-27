@@ -1,13 +1,33 @@
 #!/usr/bin/env python3
 """Convert a motion CSV to a BVH file."""
-import argparse
-import sys
 
-import numpy as np
+import argparse
+
 import pandas as pd
 
-MARKERS = ["Wrist", "TC", "TM", "TD", "TF", "IM", "IP", "ID", "IF", "MM", "MP", "MD", "MF",
-           "RM", "RP", "RD", "RF", "LM", "LP", "LD", "LF"]
+MARKERS = [
+    "Wrist",
+    "TC",
+    "TM",
+    "TD",
+    "TF",
+    "IM",
+    "IP",
+    "ID",
+    "IF",
+    "MM",
+    "MP",
+    "MD",
+    "MF",
+    "RM",
+    "RP",
+    "RD",
+    "RF",
+    "LM",
+    "LP",
+    "LD",
+    "LF",
+]
 
 
 def main():
@@ -66,7 +86,9 @@ def main():
         # Hips at origin
         vals += [0.0, 0.0, 0.0]
         for hand in ("L", "R"):
-            wx = row[f"{hand}Wrist_x"]; wy = row[f"{hand}Wrist_y"]; wz = row[f"{hand}Wrist_z"]
+            wx = row[f"{hand}Wrist_x"]
+            wy = row[f"{hand}Wrist_y"]
+            wz = row[f"{hand}Wrist_z"]
             vals += [wx, wy, wz]
             for m in MARKERS[1:]:
                 vals += [row[f"{hand}{m}_x"], row[f"{hand}{m}_y"], row[f"{hand}{m}_z"]]

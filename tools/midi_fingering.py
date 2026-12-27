@@ -9,6 +9,7 @@ small scikit-learn model, and writes a fingering CSV that can be consumed by::
 
 Optionally it can run that command for you.
 """
+
 import argparse
 import bisect
 import json
@@ -30,8 +31,11 @@ def find_bcno_apf():
     p = shutil.which("bcno-apf")
     if p:
         return p
-    for cand in ("target/release/bcno-apf.exe", "target/release/bcno-apf",
-                 os.path.join(HERE, "..", "target", "release", "bcno-apf.exe")):
+    for cand in (
+        "target/release/bcno-apf.exe",
+        "target/release/bcno-apf",
+        os.path.join(HERE, "..", "target", "release", "bcno-apf.exe"),
+    ):
         if os.path.exists(cand):
             return os.path.abspath(cand)
     return None
@@ -50,7 +54,14 @@ def validate_fingering(rows):
                 if a["onset"] < b["offset"] and b["onset"] < a["offset"]:
                     raise ValueError(
                         "overlapping %s finger %s: [%.6f,%.6f) and [%.6f,%.6f)"
-                        % (hand, finger, a["onset"], a["offset"], b["onset"], b["offset"])
+                        % (
+                            hand,
+                            finger,
+                            a["onset"],
+                            a["offset"],
+                            b["onset"],
+                            b["offset"],
+                        )
                     )
 
 
@@ -58,10 +69,18 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("midi", help="input MIDI file (.mid/.midi)")
     ap.add_argument("fingering_csv", help="output fingering CSV path")
-    ap.add_argument("--binary", default=None, help="path to bcno-apf binary (default: auto-detect)")
+    ap.add_argument(
+        "--binary", default=None, help="path to bcno-apf binary (default: auto-detect)"
+    )
     ap.add_argument("--model", default=MODEL_PATH, help="path to trained model pickle")
-    ap.add_argument("--run-motion", action="store_true", help="run bcno-apf motion --fingering afterwards")
-    ap.add_argument("--motion-output", help="motion CSV path (required with --run-motion)")
+    ap.add_argument(
+        "--run-motion",
+        action="store_true",
+        help="run bcno-apf motion --fingering afterwards",
+    )
+    ap.add_argument(
+        "--motion-output", help="motion CSV path (required with --run-motion)"
+    )
     ap.add_argument("--body", action="store_true", help="pass --body to motion")
     ap.add_argument("--fps", type=float, default=120.0, help="frame rate for motion")
     args = ap.parse_args()
@@ -85,7 +104,9 @@ def main():
     notes = data["notes"]
 
     # sort by onset time then pitch
-    notes_sorted = sorted(notes, key=lambda n: (n.get("onset_seconds", 0.0), n["pitch"]))
+    notes_sorted = sorted(
+        notes, key=lambda n: (n.get("onset_seconds", 0.0), n["pitch"])
+    )
 
     bundle = joblib.load(args.model)
     hand_clf = bundle["hand_clf"]
@@ -99,8 +120,12 @@ def main():
         def tick_to_seconds(tick):
             return tick * 60.0 / (120.0 * ppqn)
 
-        onsets = np.array([tick_to_seconds(n["onset_tick"]) for n in notes_sorted], dtype=float)
-        offsets = np.array([tick_to_seconds(n["end_tick"]) for n in notes_sorted], dtype=float)
+        onsets = np.array(
+            [tick_to_seconds(n["onset_tick"]) for n in notes_sorted], dtype=float
+        )
+        offsets = np.array(
+            [tick_to_seconds(n["end_tick"]) for n in notes_sorted], dtype=float
+        )
 
     pitches = np.array([n["pitch"] for n in notes_sorted], dtype=float)
     n = len(notes_sorted)
@@ -119,9 +144,29 @@ def main():
         next_p = pitches[k + 1] if k < n - 1 else np.nan
         prev_dt = onsets[k] - onsets[k - 1] if k > 0 else np.nan
         next_dt = onsets[k + 1] - onsets[k] if k < n - 1 else np.nan
-        Xh.append([pitches[k], prev_p, next_p, prev_dt, next_dt, int(chord_sizes[k]),
-                   int(pitches[k] % 12 in BLACK)])
-    Xh = pd.DataFrame(Xh, columns=["pitch", "prev_pitch", "next_pitch", "prev_dt", "next_dt", "chord_size", "is_black"])
+        Xh.append(
+            [
+                pitches[k],
+                prev_p,
+                next_p,
+                prev_dt,
+                next_dt,
+                int(chord_sizes[k]),
+                int(pitches[k] % 12 in BLACK),
+            ]
+        )
+    Xh = pd.DataFrame(
+        Xh,
+        columns=[
+            "pitch",
+            "prev_pitch",
+            "next_pitch",
+            "prev_dt",
+            "next_dt",
+            "chord_size",
+            "is_black",
+        ],
+    )
     medians = Xh.median()
     Xh = Xh.fillna(medians)
     if hasattr(hand_clf, "predict_proba"):
@@ -136,9 +181,31 @@ def main():
         next_p = pitches[k + 1] if k < n - 1 else np.nan
         prev_dt = onsets[k] - onsets[k - 1] if k > 0 else np.nan
         next_dt = onsets[k + 1] - onsets[k] if k < n - 1 else np.nan
-        Xf_rows.append([hpred[k], pitches[k], prev_p, next_p, prev_dt, next_dt, int(chord_sizes[k]),
-                        int(pitches[k] % 12 in BLACK)])
-    Xf = pd.DataFrame(Xf_rows, columns=["hand", "pitch", "prev_pitch", "next_pitch", "prev_dt", "next_dt", "chord_size", "is_black"])
+        Xf_rows.append(
+            [
+                hpred[k],
+                pitches[k],
+                prev_p,
+                next_p,
+                prev_dt,
+                next_dt,
+                int(chord_sizes[k]),
+                int(pitches[k] % 12 in BLACK),
+            ]
+        )
+    Xf = pd.DataFrame(
+        Xf_rows,
+        columns=[
+            "hand",
+            "pitch",
+            "prev_pitch",
+            "next_pitch",
+            "prev_dt",
+            "next_dt",
+            "chord_size",
+            "is_black",
+        ],
+    )
     Xf = Xf.fillna(Xf.median())
 
     if hasattr(finger_clf, "predict_proba"):
@@ -150,13 +217,20 @@ def main():
         fpred = [None] * n
         order = sorted(range(n), key=lambda k: (float(onsets[k]), float(offsets[k]), k))
         # last_end[hand][ci] = end time of the note assigned to finger ci
-        last_end = {0: [-float('inf')] * len(classes), 1: [-float('inf')] * len(classes)}
+        last_end = {
+            0: [-float("inf")] * len(classes),
+            1: [-float("inf")] * len(classes),
+        }
         for k in order:
             hand = int(hpred[k])
             ends = last_end[hand]
-            available = [ci for ci in range(len(classes)) if ends[ci] <= float(onsets[k]) + 1e-9]
+            available = [
+                ci for ci in range(len(classes)) if ends[ci] <= float(onsets[k]) + 1e-9
+            ]
             if not available:
-                raise ValueError('no available finger for note %d (onset %.6f)' % (k, onsets[k]))
+                raise ValueError(
+                    "no available finger for note %d (onset %.6f)" % (k, onsets[k])
+                )
             best_ci = max(available, key=lambda ci: float(finger_proba[k][ci]))
             fpred[k] = int(classes[best_ci])
             ends[best_ci] = float(offsets[k])
@@ -168,16 +242,20 @@ def main():
     for k in range(n):
         nte = notes_sorted[k]
         hand_str = "L" if hpred[k] == 0 else "R"
-        out_rows.append({
-            "onset": round(float(onsets[k]), 6),
-            "offset": round(float(offsets[k]), 6),
-            "pitch": int(nte["pitch"]),
-            "hand": hand_str,
-            "finger": int(fpred[k]),
-            "velocity": int(nte.get("velocity", 64)),
-        })
+        out_rows.append(
+            {
+                "onset": round(float(onsets[k]), 6),
+                "offset": round(float(offsets[k]), 6),
+                "pitch": int(nte["pitch"]),
+                "hand": hand_str,
+                "finger": int(fpred[k]),
+                "velocity": int(nte.get("velocity", 64)),
+            }
+        )
     validate_fingering(out_rows)
-    df = pd.DataFrame(out_rows, columns=["onset", "offset", "pitch", "hand", "finger", "velocity"])
+    df = pd.DataFrame(
+        out_rows, columns=["onset", "offset", "pitch", "hand", "finger", "velocity"]
+    )
     df.to_csv(args.fingering_csv, index=False)
     print(f"Wrote {len(df)} notes to {args.fingering_csv}")
 

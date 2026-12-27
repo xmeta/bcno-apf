@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Convert a fingering CSV to a simple MIDI file."""
+
 import argparse
 import struct
-import sys
 
 import pandas as pd
 
@@ -25,6 +25,7 @@ def write_midi(path, notes, ticks_per_beat=480, bpm=120):
 
     # build track bytes
     track = bytearray()
+
     # tempo meta event
     def varlen(x):
         out = bytearray()
@@ -40,7 +41,9 @@ def write_midi(path, notes, ticks_per_beat=480, bpm=120):
     # tempo
     track += varlen(0)
     track += bytes([0xFF, 0x51, 0x03])
-    track += bytes([(us_per_beat >> 16) & 0xFF, (us_per_beat >> 8) & 0xFF, us_per_beat & 0xFF])
+    track += bytes(
+        [(us_per_beat >> 16) & 0xFF, (us_per_beat >> 8) & 0xFF, us_per_beat & 0xFF]
+    )
 
     tick = 0
     for ev_tick, status, pitch, vel in events:
@@ -69,7 +72,14 @@ def main():
     df = pd.read_csv(args.fingering_csv)
     notes = []
     for _, r in df.iterrows():
-        notes.append((float(r["onset"]), float(r["offset"]), int(r["pitch"]), int(r.get("velocity", 64))))
+        notes.append(
+            (
+                float(r["onset"]),
+                float(r["offset"]),
+                int(r["pitch"]),
+                int(r.get("velocity", 64)),
+            )
+        )
     write_midi(args.output_mid, notes, bpm=args.bpm)
     print(f"Wrote {len(notes)} notes to {args.output_mid}")
 

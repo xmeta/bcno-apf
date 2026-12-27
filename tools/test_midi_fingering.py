@@ -4,7 +4,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import midi_fingering as mf
+import midi_fingering as mf  # noqa: E402
 
 
 def test_validate_rejects_duplicate():

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Convert a BVH file to FBX (ASCII) without Blender."""
+
 import argparse
-import os
-import sys
 
 
 FBX_TIME = 46186158000  # FBX time units per second
@@ -129,7 +128,7 @@ def write_fbx(path, nodes, parents, frames, frame_time):
     out.append("}")
     out.append("Documents:  {")
     out.append("    Count: 1")
-    out.append("    Document: 100, \"\", \"Scene\" {")
+    out.append('    Document: 100, "", "Scene" {')
     out.append("        Properties70 {")
     out.append("        }")
     out.append("        RootNode: 0")
@@ -152,16 +151,19 @@ def write_fbx(path, nodes, parents, frames, frame_time):
     # Models
     for name in nodes:
         x, y, z = frames[0][nodes.index(name)] if frames else (0.0, 0.0, 0.0)
-        out.append("    Model: %d, \"Model::%s\", \"Null\" {" % (model_id[name], name))
+        out.append('    Model: %d, "Model::%s", "Null" {' % (model_id[name], name))
         out.append("        Version: 232")
         out.append("        Properties70:  {")
-        out.append('            P: "Lcl Translation", "Lcl Translation", "", "A",%.6f,%.6f,%.6f' % (x, y, z))
+        out.append(
+            '            P: "Lcl Translation", "Lcl Translation", "", "A",%.6f,%.6f,%.6f'
+            % (x, y, z)
+        )
         out.append("        }")
         out.append("        Shading: T")
         out.append('        Culling: "CullingOff"')
         out.append("    }")
     # Animation stack/layer
-    out.append("    AnimationStack: %d, \"AnimStack::Take 001\", \"\" {" % anim_stack_id)
+    out.append('    AnimationStack: %d, "AnimStack::Take 001", "" {' % anim_stack_id)
     out.append("        Properties70:  {")
     out.append('            P: "LocalStart", "KTime", "Time", "",0')
     out.append('            P: "LocalStop", "KTime", "Time", "",%d' % last_time)
@@ -169,14 +171,14 @@ def write_fbx(path, nodes, parents, frames, frame_time):
     out.append('            P: "ReferenceStop", "KTime", "Time", "",%d' % last_time)
     out.append("        }")
     out.append("    }")
-    out.append("    AnimationLayer: %d, \"AnimLayer::BaseLayer\", \"\" {" % anim_layer_id)
+    out.append('    AnimationLayer: %d, "AnimLayer::BaseLayer", "" {' % anim_layer_id)
     out.append("    }")
     # Curve nodes + curves
     times = [int(i * frame_time * FBX_TIME) for i in range(len(frames))]
     for name in nodes:
         nid = node_curve_id[name]
         cx, cy, cz = curve_ids[name]
-        out.append("    AnimationCurveNode: %d, \"AnimCurveNode::T\", \"\", \"X\" {" % nid)
+        out.append('    AnimationCurveNode: %d, "AnimCurveNode::T", "", "X" {' % nid)
         out.append("        Properties70:  {")
         out.append('            P: "d|X", "Number", "", "A",0')
         out.append('            P: "d|Y", "Number", "", "A",0')
@@ -187,7 +189,7 @@ def write_fbx(path, nodes, parents, frames, frame_time):
         for axis, cid in zip("XYZ", (cx, cy, cz)):
             ax = "XYZ".index(axis)
             vals = [frames[f][ni][ax] for f in range(len(frames))]
-            out.append("    AnimationCurve: %d, \"AnimCurve::\", \"\" {" % cid)
+            out.append('    AnimationCurve: %d, "AnimCurve::", "" {' % cid)
             out.append("        Default: 0")
             out.append("        KeyVer: 4008")
             out.append("        KeyTime: *%d {" % len(times))

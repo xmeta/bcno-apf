@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Smoke test for the Python helper tools."""
+
 import os
 import struct
 import subprocess
@@ -17,8 +18,10 @@ def find_binary():
     p = shutil.which("bcno-apf")
     if p:
         return p
-    for cand in (os.path.join(ROOT, "target", "release", "bcno-apf.exe"),
-                 os.path.join(ROOT, "target", "release", "bcno-apf")):
+    for cand in (
+        os.path.join(ROOT, "target", "release", "bcno-apf.exe"),
+        os.path.join(ROOT, "target", "release", "bcno-apf"),
+    ):
         if os.path.exists(cand):
             return cand
     return None
@@ -31,17 +34,17 @@ def write_sample_midi(path):
     # Minimal type-0 MIDI with a few notes; enough for the helpers to run.
     ppqn = 480
     track = bytearray()
-    track += b"\x00\xFF\x51\x03\x07\xA1\x20"  # 120 BPM
+    track += b"\x00\xff\x51\x03\x07\xa1\x20"  # 120 BPM
     # C4
-    track += b"\x00\x90\x3C\x40"
-    track += b"\x83\x60\x80\x3C\x00"
+    track += b"\x00\x90\x3c\x40"
+    track += b"\x83\x60\x80\x3c\x00"
     # E4
     track += b"\x00\x90\x40\x40"
     track += b"\x83\x60\x80\x40\x00"
     # G4
     track += b"\x00\x90\x43\x40"
     track += b"\x83\x60\x80\x43\x00"
-    track += b"\x00\xFF\x2F\x00"
+    track += b"\x00\xff\x2f\x00"
     data = b"MThd" + struct.pack(">IHHH", 6, 0, 1, ppqn)
     data += b"MTrk" + struct.pack(">I", len(track)) + bytes(track)
     with open(path, "wb") as f:
@@ -49,7 +52,9 @@ def write_sample_midi(path):
 
 
 def run(cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    r = subprocess.run(
+        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace"
+    )
     if r.returncode != 0:
         print("FAILED:", " ".join(cmd))
         print(r.stderr)
@@ -71,7 +76,16 @@ def main():
         fbx = os.path.join(tmp, "motion.fbx")
 
         ok = True
-        ok &= run([PYTHON, os.path.join(HERE, "midi_fingering.py"), sample_midi, fing, "--binary", BINARY])
+        ok &= run(
+            [
+                PYTHON,
+                os.path.join(HERE, "midi_fingering.py"),
+                sample_midi,
+                fing,
+                "--binary",
+                BINARY,
+            ]
+        )
         ok &= os.path.exists(fing)
         ok &= run([PYTHON, os.path.join(HERE, "fingering_to_midi.py"), fing, mid])
         ok &= os.path.exists(mid)

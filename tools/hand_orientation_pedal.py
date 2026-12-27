@@ -9,6 +9,7 @@ Pedal parsing is minimal: it assumes a single global tempo and reads only
 controller 64. Complex MIDI files (multiple tempo changes, type 1 with many
 tracks) may be inaccurate.
 """
+
 import argparse
 import os
 import struct
@@ -29,8 +30,8 @@ def parse_midi_pedal(path):
     # We'll collect (abs_tick, value) per track then merge
     all_events = []
     for _ in range(ntrks):
-        assert data[pos:pos+4] == b"MTrk"
-        trk_len = struct.unpack(">I", data[pos+4:pos+8])[0]
+        assert data[pos : pos + 4] == b"MTrk"
+        trk_len = struct.unpack(">I", data[pos + 4 : pos + 8])[0]
         pos += 8
         end = pos + trk_len
         tick = 0
@@ -39,7 +40,8 @@ def parse_midi_pedal(path):
             # read delta
             delta = 0
             while True:
-                b = data[pos]; pos += 1
+                b = data[pos]
+                pos += 1
                 delta = (delta << 7) | (b & 0x7F)
                 if not (b & 0x80):
                     break
@@ -48,40 +50,49 @@ def parse_midi_pedal(path):
             if data[pos] == 0xFF:
                 # meta
                 pos += 1
-                meta_type = data[pos]; pos += 1
+                meta_type = data[pos]
+                pos += 1
                 # length
-                l = 0
+                length = 0
                 while True:
-                    b = data[pos]; pos += 1
-                    l = (l << 7) | (b & 0x7F)
+                    b = data[pos]
+                    pos += 1
+                    length = (length << 7) | (b & 0x7F)
                     if not (b & 0x80):
                         break
-                payload = data[pos:pos+l]; pos += l
-                if meta_type == 0x51 and l == 3:
+                payload = data[pos : pos + length]
+                pos += length
+                if meta_type == 0x51 and length == 3:
                     tempo = (payload[0] << 16) | (payload[1] << 8) | payload[2]
                 continue
             if data[pos] == 0xF0 or data[pos] == 0xF7:
                 # sysex
                 pos += 1
-                l = 0
+                length = 0
                 while True:
-                    b = data[pos]; pos += 1
-                    l = (l << 7) | (b & 0x7F)
+                    b = data[pos]
+                    pos += 1
+                    length = (length << 7) | (b & 0x7F)
                     if not (b & 0x80):
                         break
-                pos += l
+                pos += length
                 continue
             if data[pos] & 0x80:
-                status = data[pos]; pos += 1
+                status = data[pos]
+                pos += 1
             # channel voice
             hi = status & 0xF0
-            ch = status & 0x0F
+            status & 0x0F
             if hi in (0x80, 0x90):
-                note = data[pos]; pos += 1
-                vel = data[pos]; pos += 1
+                data[pos]
+                pos += 1
+                data[pos]
+                pos += 1
             elif hi in (0xA0, 0xB0, 0xE0):
-                a = data[pos]; pos += 1
-                b = data[pos]; pos += 1
+                a = data[pos]
+                pos += 1
+                b = data[pos]
+                pos += 1
                 if hi == 0xB0 and a == 64:
                     all_events.append((tick, 1 if b >= 64 else 0))
             elif hi in (0xC0, 0xD0):
@@ -118,7 +129,12 @@ def main():
     ap.add_argument("motion_csv", help="input motion CSV")
     ap.add_argument("output_csv", help="output CSV with extra columns")
     ap.add_argument("--midi", help="optional MIDI file for sustain pedal")
-    ap.add_argument("--fps", type=float, default=None, help="frame rate (default: infer from time_s)")
+    ap.add_argument(
+        "--fps",
+        type=float,
+        default=None,
+        help="frame rate (default: infer from time_s)",
+    )
     args = ap.parse_args()
 
     df = pd.read_csv(args.motion_csv)
@@ -140,21 +156,43 @@ def main():
         wy = df[f"{hand}Wrist_y"].values
         wz = df[f"{hand}Wrist_z"].values
         # use end marker as direction
-        ex = df[f"{hand}End_x"].values if f"{hand}End_x" in df.columns else df[f"{hand}MF_x"].values
-        ey = df[f"{hand}End_y"].values if f"{hand}End_y" in df.columns else df[f"{hand}MF_y"].values
-        ez = df[f"{hand}End_z"].values if f"{hand}End_z" in df.columns else df[f"{hand}MF_z"].values
-        dx = ex - wx; dy = ey - wy; dz = ez - wz
+        ex = (
+            df[f"{hand}End_x"].values
+            if f"{hand}End_x" in df.columns
+            else df[f"{hand}MF_x"].values
+        )
+        ey = (
+            df[f"{hand}End_y"].values
+            if f"{hand}End_y" in df.columns
+            else df[f"{hand}MF_y"].values
+        )
+        ez = (
+            df[f"{hand}End_z"].values
+            if f"{hand}End_z" in df.columns
+            else df[f"{hand}MF_z"].values
+        )
+        dx = ex - wx
+        dy = ey - wy
+        dz = ez - wz
         yaw = np.degrees(np.arctan2(dy, dx))
-        pitch = np.degrees(np.arctan2(dz, np.sqrt(dx*dx + dy*dy)))
+        pitch = np.degrees(np.arctan2(dz, np.sqrt(dx * dx + dy * dy)))
         # roll: use thumb vs pinky
-        tx = df[f"{hand}TC_x"].values; ty = df[f"{hand}TC_y"].values; tz = df[f"{hand}TC_z"].values
-        px = df[f"{hand}LF_x"].values; py = df[f"{hand}LF_y"].values; pz = df[f"{hand}LF_z"].values
-        vx = tx - wx; vy = ty - wy; vz = tz - wz
-        ux = px - wx; uy = py - wy; uz = pz - wz
+        tx = df[f"{hand}TC_x"].values
+        ty = df[f"{hand}TC_y"].values
+        tz = df[f"{hand}TC_z"].values
+        px = df[f"{hand}LF_x"].values
+        py = df[f"{hand}LF_y"].values
+        pz = df[f"{hand}LF_z"].values
+        vx = tx - wx
+        vy = ty - wy
+        vz = tz - wz
+        ux = px - wx
+        uy = py - wy
+        uz = pz - wz
         # normal = cross(v, u)
-        nx = vy*uz - vz*uy
-        ny = vz*ux - vx*uz
-        nz = vx*uy - vy*ux
+        nx = vy * uz - vz * uy
+        ny = vz * ux - vx * uz
+        vx * uy - vy * ux
         roll = np.degrees(np.arctan2(ny, nx))
         df[f"{hand}HandYaw_deg"] = yaw
         df[f"{hand}HandPitch_deg"] = pitch

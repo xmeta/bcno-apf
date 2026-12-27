@@ -15,6 +15,7 @@ Example:
   python tools/motion_eval.py --data O:/SKY-Piano --model models/sky-motion.model \
       --binary target/release/bcno-apf.exe --participants 7
 """
+
 import argparse
 import os
 import subprocess
@@ -24,39 +25,78 @@ import tempfile
 import numpy as np
 import pandas as pd
 
-MARKERS = ['Wrist', 'TC', 'TM', 'TD', 'TF', 'IM', 'IP', 'ID', 'IF', 'MM', 'MP', 'MD', 'MF',
-           'RM', 'RP', 'RD', 'RF', 'LM', 'LP', 'LD', 'LF']
-GTCOLS = ['%s%s_%s' % (h, m, a) for h in 'LR' for m in MARKERS for a in 'xyz']
-COLUMNS = ['frame', 'time_s'] + GTCOLS
-TIPS = [4 + (fi - 1) * 4 for fi in range(1, 6)]  # marker index: Wrist=0, then 4 markers per finger
+MARKERS = [
+    "Wrist",
+    "TC",
+    "TM",
+    "TD",
+    "TF",
+    "IM",
+    "IP",
+    "ID",
+    "IF",
+    "MM",
+    "MP",
+    "MD",
+    "MF",
+    "RM",
+    "RP",
+    "RD",
+    "RF",
+    "LM",
+    "LP",
+    "LD",
+    "LF",
+]
+GTCOLS = ["%s%s_%s" % (h, m, a) for h in "LR" for m in MARKERS for a in "xyz"]
+COLUMNS = ["frame", "time_s"] + GTCOLS
+TIPS = [
+    4 + (fi - 1) * 4 for fi in range(1, 6)
+]  # marker index: Wrist=0, then 4 markers per finger
 
 
 def model_keyx(path):
     with open(path) as fp:
         for line in fp:
-            if line.startswith('keyx '):
+            if line.startswith("keyx "):
                 p = line.split()
                 return float(p[1]), float(p[2])
-    raise SystemExit('model has no keyx line')
+    raise SystemExit("model has no keyx line")
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--data', required=True)
-    ap.add_argument('--model', required=True)
-    ap.add_argument('--binary', required=True)
-    ap.add_argument('--participants', default='7', help='comma separated participant ids (default 7)')
-    ap.add_argument('--max-per-participant', type=int, default=0)
-    ap.add_argument('--from-midi', action='store_true',
-                    help='run the MIDI path with BEM-1 fingering instead of dataset fingering')
-    ap.add_argument('--split-midi', type=int, default=None,
-                    help='with --from-midi: fixed hand split pitch (default: automatic hand assignment)')
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument("--data", required=True)
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--binary", required=True)
+    ap.add_argument(
+        "--participants",
+        default="7",
+        help="comma separated participant ids (default 7)",
+    )
+    ap.add_argument("--max-per-participant", type=int, default=0)
+    ap.add_argument(
+        "--from-midi",
+        action="store_true",
+        help="run the MIDI path with BEM-1 fingering instead of dataset fingering",
+    )
+    ap.add_argument(
+        "--split-midi",
+        type=int,
+        default=None,
+        help="with --from-midi: fixed hand split pitch (default: automatic hand assignment)",
+    )
     args = ap.parse_args()
     args.binary = os.path.abspath(args.binary)
     keyx = model_keyx(args.model)
-    meta = pd.read_csv(os.path.join(args.data, 'metadata', 'performances.csv'))
-    sel = meta[meta.modalities.str.contains('hand_imputed') & meta.modalities.str.contains('midi')]
-    keep = {int(v) for v in args.participants.split(',') if v.strip()}
+    meta = pd.read_csv(os.path.join(args.data, "metadata", "performances.csv"))
+    sel = meta[
+        meta.modalities.str.contains("hand_imputed")
+        & meta.modalities.str.contains("midi")
+    ]
+    keep = {int(v) for v in args.participants.split(",") if v.strip()}
     sel = sel[sel.participant_id.isin(keep)]
     per_file = []
     err_all, err_wrist, err_tip = [], [], []
@@ -72,26 +112,46 @@ def main():
                     continue
                 seen[r.participant_id] = c + 1
             p = os.path.join(args.data, r.path)
-            if not os.path.exists(p + '/hand_imputed.csv.gz'):
+            if not os.path.exists(p + "/hand_imputed.csv.gz"):
                 continue
-            out_csv = os.path.join(tmp, 'pred.csv')
+            out_csv = os.path.join(tmp, "pred.csv")
             if os.path.exists(out_csv):
                 os.remove(out_csv)
             if args.from_midi:
-                cmd = [args.binary, 'motion', p + '/midi.mid', out_csv, '--model', args.model]
+                cmd = [
+                    args.binary,
+                    "motion",
+                    p + "/midi.mid",
+                    out_csv,
+                    "--model",
+                    args.model,
+                ]
                 if args.split_midi is not None:
-                    cmd += ['--split-midi', str(args.split_midi)]
+                    cmd += ["--split-midi", str(args.split_midi)]
             else:
-                cmd = [args.binary, 'motion', p + '/fingering.csv.gz', out_csv, '--model', args.model,
-                       '--fingering']
-            res = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+                cmd = [
+                    args.binary,
+                    "motion",
+                    p + "/fingering.csv.gz",
+                    out_csv,
+                    "--model",
+                    args.model,
+                    "--fingering",
+                ]
+            res = subprocess.run(
+                cmd, capture_output=True, text=True, encoding="utf-8", errors="replace"
+            )
             if res.returncode != 0:
                 failed += 1
-                print('SKIP %s: %s' % (r.path, (res.stderr or res.stdout).strip().splitlines()[-1:]), file=sys.stderr)
+                print(
+                    "SKIP %s: %s"
+                    % (r.path, (res.stderr or res.stdout).strip().splitlines()[-1:]),
+                    file=sys.stderr,
+                )
                 continue
             pred = pd.read_csv(out_csv)
             pred = pred.reindex(columns=COLUMNS)
-            gt = pd.read_csv(p + '/hand_imputed.csv.gz', usecols=GTCOLS)
+            gt = pd.read_csv(p + "/hand_imputed.csv.gz", usecols=GTCOLS)
             gt = gt[GTCOLS]  # pandas returns file column order, not request order
             T = min(len(pred), len(gt))
             if T == 0:
@@ -101,7 +161,7 @@ def main():
             G = gt.iloc[:T].values.astype(float).reshape(T, 2, 21, 3)
             ok = np.isfinite(G).all(3)
             d = np.linalg.norm(P - G, axis=3)
-            m = ok.any(0)
+            ok.any(0)
             file_mpjpe = d[ok].mean()
             err_all.append(d[ok])
             err_wrist.append(d[:, :, 0][ok[:, :, 0]])
@@ -109,35 +169,48 @@ def main():
             d_tip = d[:, :, TIPS][tip_ok]
             err_tip.append(d_tip)
             per_file.append((r.path, file_mpjpe, T))
-            f = pd.read_csv(p + '/fingering.csv.gz')
+            f = pd.read_csv(p + "/fingering.csv.gz")
             for n in f.itertuples(index=False):
                 k = int(round(n.onset * 120)) + 3
-                if k >= T or n.hand not in 'LR':
+                if k >= T or n.hand not in "LR":
                     continue
                 fi = int(n.finger)
                 if not 1 <= fi <= 5:
                     continue
-                hand_idx = 0 if n.hand == 'L' else 1
+                hand_idx = 0 if n.hand == "L" else 1
                 tip_idx = TIPS[fi - 1]
                 xkey = keyx[0] * n.pitch + keyx[1]
                 tip = P[k, hand_idx, tip_idx]
-                on_key = (abs(float(tip[0]) - float(xkey)) <= 12.0) and (float(tip[2]) <= -10.0)
+                on_key = (abs(float(tip[0]) - float(xkey)) <= 12.0) and (
+                    float(tip[2]) <= -10.0
+                )
                 contact.append((fi, bool(on_key)))
             if (i + 1) % 20 == 0:
-                print('.. %d performances, mean file MPJPE %.1f mm' % (i + 1, np.mean([x[1] for x in per_file])),
-                      flush=True)
+                print(
+                    ".. %d performances, mean file MPJPE %.1f mm"
+                    % (i + 1, np.mean([x[1] for x in per_file])),
+                    flush=True,
+                )
     if not err_all:
-        raise SystemExit('no performance was evaluated')
+        raise SystemExit("no performance was evaluated")
     d = np.concatenate(err_all)
-    c = pd.DataFrame(contact, columns=['finger', 'ok'])
-    print('performances: %d, failed: %d, frames: %d, notes checked: %d' % (len(per_file), failed, total_frames, len(c)))
-    print('MPJPE (21 markers, both hands): %.1f mm' % d.mean())
-    print('wrist error: %.1f mm' % np.concatenate(err_wrist).mean())
-    print('fingertip error: %.1f mm' % np.concatenate(err_tip).mean())
-    print('key-contact success (25 ms after onset): %.1f%%' % (100.0 * c.ok.mean()))
-    print('  by finger (1=thumb..5=little): ' + ', '.join(
-        '%d: %.0f%%' % (fi, 100.0 * c[c.finger == fi].ok.mean()) for fi in sorted(c.finger.unique())))
+    c = pd.DataFrame(contact, columns=["finger", "ok"])
+    print(
+        "performances: %d, failed: %d, frames: %d, notes checked: %d"
+        % (len(per_file), failed, total_frames, len(c))
+    )
+    print("MPJPE (21 markers, both hands): %.1f mm" % d.mean())
+    print("wrist error: %.1f mm" % np.concatenate(err_wrist).mean())
+    print("fingertip error: %.1f mm" % np.concatenate(err_tip).mean())
+    print("key-contact success (25 ms after onset): %.1f%%" % (100.0 * c.ok.mean()))
+    print(
+        "  by finger (1=thumb..5=little): "
+        + ", ".join(
+            "%d: %.0f%%" % (fi, 100.0 * c[c.finger == fi].ok.mean())
+            for fi in sorted(c.finger.unique())
+        )
+    )
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
