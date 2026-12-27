@@ -31,7 +31,7 @@ $('run').onclick=async()=>{
    try {
    output=data.result; name=f.name.replace(/\.[^.]+$/,'')+'.fingered.'+(format===2?'json':'musicxml');
    let diagnostics='';
-   if(format===2){const report=JSON.parse(output); const shortened=report.notes.filter(n=>n.physical_end_tick<n.end_tick).length; diagnostics='MIDI repairs: '+JSON.stringify(report.midi_repairs||{})+'; shortened notes: '+shortened+'; beams: '+JSON.stringify(report.attempted_beams)+'\n';}
+   if(format===2){const report=JSON.parse(output); const shortened=report.notes.filter(n=>n.physical_end_tick<n.end_tick).length; const parts=report.segments; diagnostics='MIDI repairs: '+JSON.stringify(report.midi_repairs||{})+'; shortened notes: '+shortened+'; beams: '+JSON.stringify(parts?parts.map(p=>p.attempted_beams):report.attempted_beams)+(parts?'; segments: '+parts.length:'')+(report.rolled_chords?'; rolled chords: '+report.rolled_chords.length:'')+'\n';}
    $('save').disabled=false; $('preview').textContent=diagnostics+output.slice(0,4000); $('preview').hidden=false;
    stop('完了 ・ '+(data.ms/1000).toFixed(2)+' 秒 ・ WASM '+(data.memory/1048576).toFixed(2)+' MiB');
    } catch(error){output=null; $('save').disabled=true; $('preview').hidden=true; stop(String(error));}

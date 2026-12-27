@@ -4019,6 +4019,44 @@ fn joint_normalization_contract() {
 fn joint_json(input: &str, model: Model, width: usize, reattack: bool) -> Result<String> {
     joint_output(input, model, width, reattack, false, 0, false)
 }
+/// Plays one chord, `group` in order, as a roll from its onset: `step` ticks
+/// apart when the roll fits in `room`; otherwise neighbours share a tick,
+/// spread over the room (returns true). Every note but the last is let go at
+/// the next later onset of the roll. Shared by notated rolls and MIDI chords
+/// that no split of the hands can play at once.
+fn stagger(notes: &mut [Note], group: &[usize], step: i32, room: i32) -> Result<bool> {
+    let on = notes[group[0]].on;
+    let last = (group.len() as i64 - 1) * step as i64;
+    // The onset of each note, as a tick after the chord: evenly
+    // spaced by `step` when the roll fits in its shortest note;
+    // otherwise neighbours share a tick, spread over the room.
+    // Both kinds stay below `room`, which fits in an i32.
+    let squeezed = last >= room as i64;
+    let offsets: Vec<i32> = if !squeezed {
+        (0..group.len()).map(|pos| step * pos as i32).collect()
+    } else {
+        (0..group.len())
+            .map(|pos| (pos as i64 * room as i64 / group.len() as i64) as i32)
+            .collect()
+    };
+    // The next later onset after each note, found in one pass
+    // from the end: every note but the last is let go there.
+    let mut next = vec![None; offsets.len()];
+    for pos in (0..offsets.len().saturating_sub(1)).rev() {
+        next[pos] = if offsets[pos + 1] > offsets[pos] {
+            Some(offsets[pos + 1])
+        } else {
+            next[pos + 1]
+        };
+    }
+    for (pos, &i) in group.iter().enumerate() {
+        notes[i].on = on.checked_add(offsets[pos]).ok_or("曲が長すぎます")?;
+        if let Some(next) = next[pos] {
+            notes[i].off = notes[i].off.min(on + next);
+        }
+    }
+    Ok(squeezed)
+}
 // A notated roll is one MusicXML chord. Only its physical realization is
 // staggered. Scope the mark to its chord, not other voices at the same tick.
 fn roll_chords(
@@ -4050,37 +4088,10 @@ fn roll_chords(
                     group.reverse();
                 }
                 let on = notes[group[0]].on;
-                let step = (divisions / 24).max(1);
                 // Ticks from the chord to the end of its shortest note.
                 let room = group.iter().map(|&i| notes[i].off - on).min().unwrap_or(1);
-                let last = (group.len() as i64 - 1) * step as i64;
-                // The onset of each note, as a tick after the chord: evenly
-                // spaced by `step` when the roll fits in its shortest note;
-                // otherwise neighbours share a tick, spread over the room.
-                // Both kinds stay below `room`, which fits in an i32.
-                let offsets: Vec<i32> = if last < room as i64 {
-                    (0..group.len()).map(|pos| step * pos as i32).collect()
-                } else {
+                if stagger(notes, group, (divisions / 24).max(1), room)? {
                     report.squeezed.push(on);
-                    (0..group.len())
-                        .map(|pos| (pos as i64 * room as i64 / group.len() as i64) as i32)
-                        .collect()
-                };
-                // The next later onset after each note, found in one pass
-                // from the end: every note but the last is let go there.
-                let mut next = vec![None; offsets.len()];
-                for pos in (0..offsets.len().saturating_sub(1)).rev() {
-                    next[pos] = if offsets[pos + 1] > offsets[pos] {
-                        Some(offsets[pos + 1])
-                    } else {
-                        next[pos + 1]
-                    };
-                }
-                for (pos, &i) in group.iter().enumerate() {
-                    notes[i].on = on.checked_add(offsets[pos]).ok_or("曲が長すぎます")?;
-                    if let Some(next) = next[pos] {
-                        notes[i].off = notes[i].off.min(on + next);
-                    }
                 }
                 report.rolls.push(on);
             }
@@ -4402,6 +4413,7 @@ fn search_joint(
     // Opt-in heuristic: skip wider beams after a resource stop.
     // Wider beams may still succeed; this is not a monotonicity guarantee.
     let mut limited: Option<(usize, bem::joint::Failure)> = None;
+    let mut stopped: Vec<String> = Vec::new();
     for (step, (w, diverse)) in widths.into_iter().enumerate() {
         if limited.is_some() && !diverse {
             continue;
@@ -4468,12 +4480,27 @@ fn search_joint(
                 limited = Some((w, e));
                 continue;
             }
+            // Relaxed, a resource stop at one width goes on to the next width
+            // and the retry that keeps each way to hold the keys, as a beam
+            // that runs out does, instead of ending the search (#362). No
+            // width is skipped.
+            Err(
+                e @ (bem::joint::Failure::TransitionLimit { .. }
+                | bem::joint::Failure::StateLimit { .. }
+                | bem::joint::Failure::TraceLimit { .. }),
+            ) if adaptive && model.relaxed && !diverse && step < last => {
+                stopped.push(format!("{w} at {e:?}"));
+                continue;
+            }
             Err(e) => {
                 let mut diverse = diverse_beam.map_or(String::new(), |w| {
                     format!(", then {w} keeping each way to hold the keys")
                 });
                 if let Some((w, limit)) = &limited {
                     diverse = format!(" ({w} stopped at {limit:?}){diverse}");
+                }
+                if !stopped.is_empty() {
+                    diverse = format!(" (stopped: {}){diverse}", stopped.join(", "));
                 }
                 if !(matches!(e, bem::joint::Failure::BeamExhausted { .. })
                     && model.release_blocked)
