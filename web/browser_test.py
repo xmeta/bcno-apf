@@ -20,6 +20,15 @@ def screenshots(browser, base, out):
         page.screenshot(path=str(out / f"{name}.png"), full_page=True)
         page.screenshot(path=str(out / f"{name}.jpg"), type="jpeg", quality=55, full_page=True)
         page.close()
+    page = browser.new_page(viewport={"width": 1280, "height": 800})
+    page.goto(base + "/")
+    page.locator("#file").set_input_files(str(Path(__file__).resolve().parent / "ivory/ivory-demo.musicxml"))
+    page.locator("#run").click()
+    page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+    page.wait_for_timeout(800)
+    page.screenshot(path=str(out / "main-result.png"), full_page=True)
+    page.screenshot(path=str(out / "main-result.jpg"), type="jpeg", quality=55, full_page=True)
+    page.close()
     ivory_shots(browser, base + "/ivory/", out, "")
     # Temporary (#364): the published main-branch version, for before/after pictures.
     try:

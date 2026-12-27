@@ -132,7 +132,8 @@ export function createAnatomicalMaterial(options={}){
     clearcoat:.07,clearcoatRoughness:.5,ior:1.4,specularIntensity:.8,
     sheen:.18,sheenRoughness:.7,sheenColor:new T.Color('#b9786c')
   });
-  const params={uIvoryPores:{value:pores},uIvoryFolds:{value:uniformFolds},uIvoryStrength:{value:1}};
+  const dorsal=new T.Vector3(0,1,0);
+  const params={uIvoryPores:{value:pores},uIvoryFolds:{value:uniformFolds},uIvoryStrength:{value:1},uIvoryDorsal:{value:dorsal}};
   skin.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,params);
     // Approximate subsurface scattering with per-channel wrapped diffuse light:
@@ -168,6 +169,17 @@ export function createAnatomicalMaterial(options={}){
       uniform sampler2D uIvoryPores;
       uniform float uIvoryStrength;
       uniform vec4 uIvoryFolds[10];
+      uniform vec3 uIvoryDorsal;
+      // Fine skin lines on the back of the finger joints, present even when the finger is straight.
+      float ivoryKnuckleLines(vec3 p,vec3 n){
+        float dorsal=smoothstep(.15,.6,dot(normalize(n),uIvoryDorsal)),lines=0.0;
+        for(int i=0;i<10;i++){
+          float d=distance(p,uIvoryFolds[i].xyz);
+          float s=exp(-d*d*120000.0);
+          lines=max(lines,s*smoothstep(.55,1.0,sin(d*2400.0)));
+        }
+        return lines*dorsal;
+      }
       float ivorySkinPores(vec3 p,vec3 normalIn){
         vec3 n=abs(normalIn);n=pow(n,vec3(3.0));n/=max(n.x+n.y+n.z,0.00001);
         vec3 s=p*145.0;
@@ -184,7 +196,9 @@ export function createAnatomicalMaterial(options={}){
       `#include <color_fragment>
       float ivoryAlbedoNoise=ivorySkinMottle(vIvoryRest);
       float ivoryPoreAlbedo=ivorySkinPores(vIvoryRest,normalize(vIvoryRestNormal));
-      diffuseColor.rgb*=1.0+.032*ivoryAlbedoNoise+.04*(ivoryPoreAlbedo-.5);`);
+      diffuseColor.rgb*=1.0+.032*ivoryAlbedoNoise+.04*(ivoryPoreAlbedo-.5);
+      float ivoryLines=ivoryKnuckleLines(vIvoryRest,vIvoryRestNormal);
+      diffuseColor.rgb*=1.0-ivoryLines*vec3(.13,.16,.17);`);
     shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',
       `#include <normal_fragment_maps>
       float ivoryBump=ivorySkinPores(vIvoryRest,normalize(vIvoryRestNormal));
@@ -205,8 +219,9 @@ export function createAnatomicalMaterial(options={}){
       outgoingLight+=diffuseColor.rgb*vec3(.13,.047,.031)*ivoryFresnel;
       #include <opaque_fragment>`);
   };
-  skin.customProgramCacheKey=()=> 'IVORY_ANATOMICAL_SKIN_v5';
+  skin.customProgramCacheKey=()=> 'IVORY_ANATOMICAL_SKIN_v6';
   skin.userData.ivoryFolds=uniformFolds;
+  skin.userData.ivoryDorsal=dorsal;
   return skin;
 }
 export function bindFingerFolds(material,mesh,by,fingers) {
