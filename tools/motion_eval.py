@@ -4,8 +4,12 @@
 For each performance of the chosen participant(s):
   * runs the Rust tool to predict 120 Hz hand markers from the notes
   * compares the 21 hand markers of each hand with hand_imputed.csv.gz (mm)
-  * checks whether the assigned fingertip is on the key (x within 12 mm of the
-    key centre and z <= -2 mm) 25 ms after each note onset
+  * checks whether the assigned fingertip is on the key at a frame whose time
+    lies inside the note interval (onset <= frame_time < offset). Key contact
+    uses the shared white-key geometry: white keys are spaced 23.58 mm apart
+    by white-key index, black keys use the shared offsets, half widths are
+    11.25 mm (white) / 6.0 mm (black) plus 1.08 mm gap, the fingertip must
+    sit 8-12 mm below the key surface, and lateral range is -80..20 mm.
 
 Uses the dataset fingering (note timing, hand and finger) by default so that the
 score measures the motion model and IK, not the fingering solver. Use
@@ -56,6 +60,112 @@ TIPS = [
 ]  # marker index: Wrist=0, then 4 markers per finger
 
 
+WHITE_KEY_SPACING = 23.58  # mm between adjacent white-key centres
+BLACK_KEY_OFFSETS = {1: 2.08, 3: -2.08, 6: 3.125, 8: 0.0, 10: -3.125}
+WHITE_PCS = {0, 2, 4, 5, 7, 9, 11}
+A0_PITCH = 21
+
+
+def _white_keys_before(pitch):
+    """Number of white-key pitch classes strictly below `pitch`."""
+    full = (pitch // 12) * 7
+    rem = pitch % 12
+    partial = sum(1 for pc in WHITE_PCS if pc < rem)
+    return full + partial
+
+
+def white_key_index(pitch):
+    """Zero-based white-key index (from A0) for a pitch.
+
+    White keys get an integer index; black keys get the index of the white key
+    below them plus 0.5 so they sit between their neighbours.
+    """
+    idx = _white_keys_before(pitch) - _white_keys_before(A0_PITCH)
+    if pitch % 12 in WHITE_PCS:
+        return float(idx)
+    return float(idx) - 0.5
+
+
+def key_center_x_white(pitch, keyx):
+    """Key centre x (mm) using equal 23.58 mm white-key spacing.
+
+    Anchored to the model's keyx map at middle C (pitch 60) so the overall
+    scale stays consistent with the trained model and ground truth.
+    """
+    anchor_pitch = 60
+    anchor_x = keyx[0] * anchor_pitch + keyx[1]
+    anchor_idx = white_key_index(anchor_pitch)
+    base = anchor_x - anchor_idx * WHITE_KEY_SPACING
+    idx = white_key_index(pitch)
+    x = base + idx * WHITE_KEY_SPACING
+    if pitch % 12 not in WHITE_PCS:
+        x += BLACK_KEY_OFFSETS.get(pitch % 12, 0.0)
+    return float(x)
+
+
+def is_black(pitch):
+    return (pitch % 12) not in WHITE_PCS
+
+
+def half_width(pitch):
+    return 6.0 if is_black(pitch) else 11.25
+
+
+def validate_time_series(times, name="times"):
+    """Raise ValueError unless times is finite and (weakly) increasing."""
+    t = np.asarray(times, dtype=float).ravel()
+    if t.size == 0:
+        raise ValueError("%s is empty" % name)
+    if not np.all(np.isfinite(t)):
+        raise ValueError("%s contains non-finite values" % name)
+    if t.size > 1 and np.any(np.diff(t) <= 0):
+        raise ValueError("%s is not strictly increasing" % name)
+    return t
+
+
+def require_columns(df, required, name="data"):
+    missing = [c for c in required if c not in df.columns]
+    if missing:
+        raise ValueError("%s missing columns: %s" % (name, missing))
+
+
+def align_frames(pred_times, gt_times, tol=1.0 / 240.0):
+    """Match pred frames to gt frames by actual time.
+
+    Returns (pred_idx, gt_idx) arrays of matched indices and the two coverage
+    ratios (pred coverage, gt coverage).
+    """
+    pt = np.asarray(pred_times, dtype=float).ravel()
+    gt = np.asarray(gt_times, dtype=float).ravel()
+    validate_time_series(pt, "pred_times")
+    validate_time_series(gt, "gt_times")
+    matched_p = []
+    matched_g = []
+    for pi in range(len(pt)):
+        # nearest gt index by time
+        pos = int(np.searchsorted(gt, pt[pi]))
+        cand = []
+        if pos < len(gt):
+            cand.append(pos)
+        if pos > 0:
+            cand.append(pos - 1)
+        best = None
+        best_diff = tol + 1.0
+        for g in cand:
+            diff = abs(gt[g] - pt[pi])
+            if diff < best_diff:
+                best_diff = diff
+                best = g
+        if best is not None and best_diff <= tol:
+            # avoid pairing the same gt frame twice
+            if best not in matched_g:
+                matched_p.append(pi)
+                matched_g.append(best)
+    pred_cov = len(matched_p) / max(1, len(pt))
+    gt_cov = len(matched_g) / max(1, len(gt))
+    return np.array(matched_p, dtype=int), np.array(matched_g, dtype=int), pred_cov, gt_cov
+
+
 def model_keyx(path):
     with open(path) as fp:
         for line in fp:
@@ -98,6 +208,7 @@ def main():
     contact = []
     failed = 0
     total_frames = 0
+    total_notes = 0
     seen = {}
     with tempfile.TemporaryDirectory() as tmp:
         for i, r in enumerate(sel.itertuples(index=False)):
@@ -174,30 +285,53 @@ def main():
                 )
                 continue
             pred = pd.read_csv(out_csv)
-            pred = pred.reindex(columns=COLUMNS)
-            gt = pd.read_csv(p + "/hand_imputed.csv.gz", usecols=GTCOLS)
-            gt = gt[GTCOLS]  # pandas returns file column order, not request order
-            # Coverage check: predicted and ground truth must cover the same span.
-            if len(gt) > 0 and len(pred) < 0.9 * len(gt):
+            # Required columns must exist; fail loudly instead of silently NaN-ing.
+            try:
+                require_columns(pred, ["frame", "time_s"] + GTCOLS, "pred")
+                validate_time_series(pred["time_s"], "pred.time_s")
+                if not np.isfinite(pred[GTCOLS].to_numpy(dtype=float)).all():
+                    raise ValueError("pred contains non-finite marker values")
+            except ValueError as e:
+                failed += 1
+                print("SKIP %s: bad pred csv: %s" % (r.path, e), file=sys.stderr)
+                continue
+            gt = pd.read_csv(p + "/hand_imputed.csv.gz")
+            try:
+                require_columns(gt, GTCOLS, "ground truth")
+                if not np.isfinite(gt[GTCOLS].to_numpy(dtype=float)).all():
+                    raise ValueError("ground truth contains non-finite marker values")
+            except ValueError as e:
+                failed += 1
+                print("SKIP %s: bad ground truth: %s" % (r.path, e), file=sys.stderr)
+                continue
+            gt = gt[GTCOLS]
+            # Align by actual time instead of row index.
+            gt_times = np.arange(len(gt), dtype=float) / 120.0
+            try:
+                matched_p, matched_g, pred_cov, gt_cov = align_frames(
+                    pred["time_s"].to_numpy(dtype=float), gt_times
+                )
+            except ValueError as e:
+                failed += 1
+                print("SKIP %s: time alignment failed: %s" % (r.path, e), file=sys.stderr)
+                continue
+            if pred_cov < 0.9 or gt_cov < 0.9 or len(matched_p) == 0:
                 failed += 1
                 print(
-                    "SKIP %s: low coverage (%d vs %d frames)" % (r.path, len(pred), len(gt)),
+                    "SKIP %s: low time coverage (pred %.2f, gt %.2f, matched %d)"
+                    % (r.path, pred_cov, gt_cov, len(matched_p)),
                     file=sys.stderr,
                 )
                 continue
-            T = min(len(pred), len(gt))
+            T = len(matched_p)
             if T == 0:
                 failed += 1
                 print("SKIP %s: no frames" % r.path, file=sys.stderr)
                 continue
-            pred_times = (
-                pred["time_s"].to_numpy(dtype=float)
-                if "time_s" in pred.columns
-                else None
-            )
+            pred_times = pred["time_s"].to_numpy(dtype=float)
             total_frames += T
-            P = pred.iloc[:T, 2:].values.astype(float).reshape(T, 2, 21, 3)
-            G = gt.iloc[:T].values.astype(float).reshape(T, 2, 21, 3)
+            P = pred.loc[matched_p, GTCOLS].values.astype(float).reshape(T, 2, 21, 3)
+            G = gt.iloc[matched_g].values.astype(float).reshape(T, 2, 21, 3)
             ok = np.isfinite(G).all(3)
             d = np.linalg.norm(P - G, axis=3)
             ok.any(0)
@@ -211,17 +345,15 @@ def main():
             if not os.path.exists(fpath):
                 continue
             f = pd.read_csv(fpath)
+            total_notes += len(f)
             for n in f.itertuples(index=False):
                 if float(n.offset) - float(n.onset) <= 0.025:
                     continue
                 k = int(round((float(n.onset) + 0.025) * 120.0))
-                if k >= T or n.hand not in "LR":
+                if k >= len(pred) or n.hand not in "LR":
                     continue
                 # Frame time must lie inside the half-open note interval.
-                if pred_times is not None and k < len(pred_times):
-                    frame_time = float(pred_times[k])
-                else:
-                    frame_time = k / 120.0
+                frame_time = float(pred["time_s"].iloc[k])
                 if not (float(n.onset) <= frame_time < float(n.offset)):
                     continue
                 fi = int(n.finger)
@@ -229,14 +361,14 @@ def main():
                     continue
                 hand_idx = 0 if n.hand == "L" else 1
                 tip_idx = TIPS[fi - 1]
-                BLACK_KEY_X_OFFSET = {1: 2.08, 3: -2.08, 6: 3.125, 8: 0.0, 10: -3.125}
-                xkey = keyx[0] * n.pitch + keyx[1] + BLACK_KEY_X_OFFSET.get(
-                    int(n.pitch) % 12, 0.0
+                row = pred.iloc[k]
+                tip = np.array(
+                    [row["%s%s_%s" % ("L" if hand_idx == 0 else "R", MARKERS[tip_idx], a)] for a in "xyz"],
+                    dtype=float,
                 )
-                tip = P[k, hand_idx, tip_idx]
-                black = int(n.pitch) % 12 in (1, 3, 6, 8, 10)
-                half_width = 6.0 if black else 11.25
-                x_ok = abs(float(tip[0]) - float(xkey)) <= half_width + 1.08
+                xkey = key_center_x_white(int(n.pitch), keyx)
+                bw = half_width(int(n.pitch))
+                x_ok = abs(float(tip[0]) - float(xkey)) <= bw + 1.08
                 z_ok = -12.0 <= float(tip[2]) <= -8.0
                 y_ok = -80.0 <= float(tip[1]) <= 20.0
                 on_key = x_ok and z_ok and y_ok
@@ -251,9 +383,11 @@ def main():
         raise SystemExit("no performance was evaluated")
     d = np.concatenate(err_all)
     c = pd.DataFrame(contact, columns=["finger", "ok"])
+    notes_checked = len(c)
+    coverage = (100.0 * notes_checked / total_notes) if total_notes else 0.0
     print(
-        "performances: %d, failed: %d, frames: %d, notes checked: %d"
-        % (len(per_file), failed, total_frames, len(c))
+        "performances: %d, failed: %d, frames: %d, notes total: %d, notes checked: %d, contact coverage: %.1f%%"
+        % (len(per_file), failed, total_frames, total_notes, notes_checked, coverage)
     )
     print("MPJPE (21 markers, both hands): %.1f mm" % d.mean())
     print("wrist error: %.1f mm" % np.concatenate(err_wrist).mean())

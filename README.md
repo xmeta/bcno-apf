@@ -455,7 +455,7 @@ python tools\motion_eval.py --data O:\SKY-Piano --model models\sky-motion.model 
 ```
 
 - `motion_train.py` は metadata/performances.csv から hand_imputed・fingering・midi がある演奏を選び、鍵盤位置 x(pitch)、指の骨長、休み姿勢、打鍵点オフセットを集計し、手ごとに MLP を学習します。`--participants`、`--exclude`、`--max-per-participant`、`--epochs`、`--hidden` を指定できます。同梱モデルは17人・1111演奏を学習しました（ストライド2、10エポック、約3分）。
-- `motion_eval.py` は各演奏でツールを実行し、hand_imputed.csv.gz と比較します。指標は21マーカーの位置誤差（MPJPE、mm）、手首と指先の誤差、音符オンセット25 ms 後にどれかの手の指先が鍵盤上（\|x−鍵盤中心\|≦12 mm、z≦−2 mm）にある割合です。
+- `motion_eval.py` は各演奏でツールを実行し、hand_imputed.csv.gz と比較します。指標は21マーカーの位置誤差（MPJPE、mm）、手首と指先の誤差、音符区間内のフレームで指定指の指先が鍵盤接触面（白鍵23.58 mm等間隔、黒鍵別幅、沈下8-12 mm、y -80..20 mm）にある割合です。
 
 留出評価（P03〜P06 の443演奏で学習し、P07 の手の動きがある全116演奏・920万フレーム・12,384音で評価）:
 

@@ -57,7 +57,9 @@ jobs:
           cargo build --locked --release
           python3 -B tools/smoke_test.py
       - name: Python helper unit tests
-        run: python3 -B tools/test_midi_fingering.py
+        run: |
+          python3 -B tools/test_midi_fingering.py
+          python3 -B tools/test_motion_eval.py
 
   msrv:
     runs-on: ubuntu-latest
