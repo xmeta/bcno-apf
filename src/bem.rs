@@ -246,6 +246,28 @@ pub struct Clock {
     pub override_bpm: Option<f64>,
 }
 impl Clock {
+    // Continuous time in seconds from tick 0 to `end`. Unlike `ms`, no 60 s clamp.
+    pub fn seconds(&self, end: i32) -> f64 {
+        let mut bpm = self
+            .changes
+            .range(..=0)
+            .next_back()
+            .map_or(120., |(_, v)| *v);
+        let mut beats = 0.;
+        let mut pos = 0;
+        for (&tick, &next) in self.changes.range(0..end) {
+            if tick > pos {
+                beats += f64::from(tick - pos) / bpm;
+                pos = tick;
+            }
+            bpm = next;
+        }
+        if end > pos {
+            beats += f64::from(end - pos) / bpm;
+        }
+        let beats = self.override_bpm.map_or(beats, |v| f64::from(end) / v);
+        beats * 60. / f64::from(self.divisions.max(1))
+    }
     fn ms(&self, start: i32, end: i32) -> i64 {
         let mut bpm = self
             .changes

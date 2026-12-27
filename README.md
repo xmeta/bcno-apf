@@ -394,6 +394,123 @@ cargo run --release -- input.musicxml output.musicxml --weights personal.weights
 
 既定値は手動設定です。PIGデータは使用していません。学習の動作確認には合成譜を使いました。未知の曲での一致率や弾きやすさの向上は未検証です。
 
+## MIDIから手と指のIKモーションを予測する（SKY-Piano）
+
+`motion` は MIDI から 120 Hz の手と指の動きを予測し、CSV に書き出します。予測は2段階です。音符イベントから学習済みモデルが手首と5本の指の付け根の位置を予測し、指のIK（FABRIK）が押した指の先端を鍵盤の打鍵点へ移動させます。モデルと骨格は SKY-Piano（`O:\SKY-Piano`）の手の動きデータ `hand_imputed.csv.gz` で学習しました。
+
+```powershell
+cargo build --release
+.\target\release\bcno-apf.exe motion input.mid motion.csv
+.\target\release\bcno-apf.exe motion input.mxl motion.csv --body
+.\target\release\bcno-apf.exe motion input.mid motion.csv --fps 60 --model models\sky-motion.model
+.\target\release\bcno-apf.exe motion O:\SKY-Piano\data\P07\graded\mozart_k545_1\r1\fingering.csv.gz motion.csv --fingering
+```
+
+- 入力は SMF type 0/1 のピアノ MIDI（`.mid`、`.midi`）または MusicXML/MXL（`.xml`、`.musicxml`、`.mxl`）です。MIDI の制限は既存の MIDI 入力と同じです（16 MiB、MIDI 21〜108、同じチャンネルの同音の重なりなし）。MusicXML/MXL はピアノ1パート（大譜表）または2パート（第1パート右手、第2パート左手）を受け付け、テンポは楽譜の sound tempo を使います。音符は MIDI と同じように扱い、既定では BEM-1 の両手同時探索で手と指を割り当てます。`--split-midi N` は閾値で手を固定し、`--left` は左手単独譜用です。`--beam N` で探索幅を指定します。
+- `--fingering` を付けると、入力は SKY-Piano の fingering.csv(.gz) と同じ列（onset, offset, pitch, velocity, hand, finger）の CSV になります。MIDI を読み直さず、その音符と運指で予測します。
+- `--bpm N` は MIDI のテンポを固定します。MusicXML/MXL でも `--bpm N` を付けると楽譜のテンポより優先します。`--fps N` はフレームレート（1〜480、既定120）です。`--model FILE` を省略すると同梱の `models/sky-motion.model` を使います。`--body` を付けると、上半身の18マーカー（MOSA モデル）も同じ CSV の後ろに追記します（`--body-model FILE` で差し替え）。`--body-pose FILE.csv` を付けると、モデルの平均姿勢の代わりに、その CSV の18マーカー（x,y,z 列）の平均姿勢を奏者の基準姿勢として使います。
+- 出力 CSV は新しいファイルに書き込みます。列は `frame,time_s` に続いて左手と右手の21マーカー×3軸（`LWrist_x` 〜 `RLF_z`、列名は hand_imputed.csv と同じ）。21マーカーは手首 Wrist と、各指4点の合計です（親指 TC,TM,TD,TF、人差し指 IM,IP,ID,IF、中指、薬指、小指）。単位は mm、座標は SKY-Piano の keyboard frame です（x は鍵盤に沿い低い音の側が正、y は奥行き、z は高さで鍵盤面が 0、打鍵時はマイナス）。
+- 1フレームの計算: 77特徴量（指ごとの押下・接近・離鍵の減衰カーネルなど）から、手ごとの MLP（77→256→256→18）で手首と5つの指の付け根を出します。押している指は打鍵点（x=鍵盤中心、y,z=指の付け根からのオフセット）、離鍵後80 ms と打鍵前100 ms は滑らかにつなぎます。押していない指は休み姿勢です。
+- `tools/motion_view.html` は手と上半身の動き CSV の簡易ビューアです。ブラウザで開き、予測 CSV と SKY-Piano の `hand_imputed.csv.gz` を選ぶと、鍵盤の上の手を上面と側面で重ねて再生できます。`--body` の予測 CSV では上半身の18マーカーも描きます。MOSA の `*_motion.csv` を選ぶと、上半身の正解を keyboard frame に直して重ねます。GT の `.gz` はブラウザ内で展開します。フレーム番号で対応付け、手と上半身の平均位置誤差（mm）を表示します。データは外部に送りません。
+
+### 出力形式の変換（BVH / MIDI / FBX）
+
+`tools/motion_to_bvh.py` は motion CSV を BVH に変換します。`tools/bvh_to_fbx.py` はその BVH を FBX (ASCII) に直接変換します（Blender 不要）。`tools/fingering_to_midi.py` は fingering CSV を MIDI に変換します。
+
+```powershell
+python tools\motion_to_bvh.py motion.csv motion.bvh
+python toolsvh_to_fbx.py motion.bvh motion.fbx
+python toolsingering_to_midi.py fingering.csv output.mid --bpm 120
+```
+
+- BVH の各関節は position チャンネル（X/Y/Z position）を使います。
+- MIDI は onset/offset と pitch/velocity から SMF type 0 を生成します。
+
+### MIDI から運指 CSV を作る（学習済みモデル）
+
+`tools/midi_fingering.py` は MIDI から SKY-Piano 形式の fingering CSV を作り、そのまま `bcno-apf motion --fingering` を呼べます。Rust バイナリは変更しません。モデルは `tools/midi_fingering_model.pkl` に同梱しています（scikit-learn の RandomForest、約 6.4 MB）。
+
+```powershell
+python tools\midi_fingering.py input.mid fingering.csv --binary .	arget
+eleasecno-apf.exe
+python tools\midi_fingering.py input.mid fingering.csv --binary .	arget
+eleasecno-apf.exe --run-motion --motion-output motion.csv
+python tools\midi_fingering.py input.mid fingering.csv --binary .	arget
+eleasecno-apf.exe --run-motion --motion-output motion.csv --body
+```
+
+- 第1引数は入力 MIDI、第2引数は出力 fingering CSV です。`--binary` で bcno-apf の実行ファイルを指定します（既定は PATH 上の `bcno-apf`）。
+- `--run-motion` を付けると、生成した fingering CSV を使って `bcno-apf motion FINGERING.csv OUTPUT.csv --fingering` を実行します。`--motion-output` で出力先を指定します。`--body` を付けると上半身も計算します。
+- `--model FILE` で別の学習済みモデルを指定できます。
+- fingering CSV の列は `onset,offset,pitch,hand,finger,velocity` です。手は L/R、指は 1-5 です。
+
+### モデルの学習と評価
+
+学習と評価のスクリプトは Python 3（numpy、pandas、torch）で動きます。
+
+```powershell
+python tools\motion_train.py --data O:\SKY-Piano --out models\sky-motion.model --stride 2
+python tools\motion_eval.py --data O:\SKY-Piano --model models\sky-motion.model --binary target\release\bcno-apf.exe --participants 7
+python tools\motion_eval.py --data O:\SKY-Piano --model models\sky-motion.model --binary target\release\bcno-apf.exe --participants 7 --from-midi --max-per-participant 4
+```
+
+- `motion_train.py` は metadata/performances.csv から hand_imputed・fingering・midi がある演奏を選び、鍵盤位置 x(pitch)、指の骨長、休み姿勢、打鍵点オフセットを集計し、手ごとに MLP を学習します。`--participants`、`--exclude`、`--max-per-participant`、`--epochs`、`--hidden` を指定できます。同梱モデルは17人・1111演奏を学習しました（ストライド2、10エポック、約3分）。
+- `motion_eval.py` は各演奏でツールを実行し、hand_imputed.csv.gz と比較します。指標は21マーカーの位置誤差（MPJPE、mm）、手首と指先の誤差、音符区間内のフレームで指定指の指先が鍵盤接触面（白鍵23.58 mm等間隔、黒鍵別幅、沈下8-12 mm、y -80..20 mm）にある割合です。
+
+留出評価（P03〜P06 の443演奏で学習し、P07 の手の動きがある全116演奏・920万フレーム・12,384音で評価）:
+
+| 入力の運指 | MPJPE | 手首誤差 | 指先誤差 | 打鍵点に指先がある割合 |
+|---|---:|---:|---:|---:|
+| SKY-Piano の fingering（--fingering） | 38.2 mm | 41.8 mm | 37.8 mm | 82.3% |
+| MIDI から BEM-1（--from-midi、P07 の4演奏） | 72.9 mm | 71.6 mm | 77.6 mm | 62.0% |
+
+### 上半身の動きを追加する（MOSA）
+
+`--body` は、肩・肘・手首・手・胴・頭の18マーカー（`RSHO, RELB, RWRA, RWRB, RFIN, LSHO, LELB, LWRA, LWRB, LFIN, C7, T10, CLAV, STRN, RFHD, LFHD, RBHD, LBHD`）を予測して、手の列の後ろに追記します。学習には MOSA（`O:\MOSA_dataset`）のピアノ演奏 `yp01`〜`yp08` の体の動き（120 Hz、34マーカー）と、動きに合わせた音符時刻 `align_notetime.csv` を使いました。MOSA には手と指の動きと MIDI がないため、上半身だけを予測します。
+
+```powershell
+.\target\release\bcno-apf.exe motion input.mid motion.csv --body
+python tools\body_train.py --data O:\MOSA_dataset --out models/mosa-body.model --stride 4 --epochs 12
+python tools\body_eval.py --data O:\MOSA_dataset --model models/mosa-body.model --binary target\release\bcno-apf.exe --participants yp08
+```
+
+- 座標は MOSA のピアノ四隅マーカー（Rightant, Rightpost, Leftant, Leftpost）から作る keyboard frame です。原点は4マーカーの中心、x は Rightant–Leftant の向きで低い音の側が正、y は奥行きで (Rightant, Leftant) の中点から (Rightpost, Leftpost) の中点へ向かう向き（奏者側が正）、z は鍵盤面から上の高さです。SKY-Piano の keyboard frame と同じ向きです。マーカーのラベルが入れ替わっている録音（ant と post が入れ替わった 6演奏と、Rightpost と Leftpost だけが入れ替わった 2演奏）は、体の中心と右肩の位置で各軸の向きを決めて同じ座標に直します。
+- 音符は `align_notetime.csv` と `note.csv` の譜表から手を決めます（Staff 0 が右手、1 が左手）。速度と運指は MOSA にないため使いません。特徴量は手ごとの押下数・押下音の x・オンセット/離鍵カーネルなど41個です。
+- 学習の目標は奏者ごとに平均姿勢を引いた値です。同梱モデルの `ymu` に学習奏者の平均姿勢を入れ、推論時に足します。これで奏者ごとの体格・座り方の固定差を覚えず、音符に追従する動きを学びます。
+- 同梱モデルは `yp01`〜`yp08` の全272演奏・1,234,080フレーム（除外なし、ストライド4、12エポック、約1.5分）で学習しました。
+
+留出評価（`yp08` を除く238演奏・1,076,490フレームで学習、`yp08` の34演奏・596,726フレームで評価）:
+
+| 評価 | MPJPE（18マーカー） | 手首 | 手 | 腕全体 | 頭 | 平均姿勢の固定値 |
+|---|---:|---:|---:|---:|---:|---:|
+| `yp08` 留出 | 71.0 mm | 48.6 mm | 41.1 mm | 60.0 mm | 103.9 mm | 89.8 mm |
+| 全データ学習・`yp08` での確認 | 65.0 mm | 44.9 mm | 38.9 mm | 54.6 mm | 96.0 mm | 86.3 mm |
+
+8人全員の leave-one-performer-out 評価（各回で1人を除く7人の238演奏・ストライド4・12エポックで学習し、除いた1人の34演奏を全120 Hzフレームで評価。`yp01` と `yp08` の値は `body_eval.py` と一致）:
+
+| 留出した奏者 | MPJPE（18マーカー） | 平均姿勢の固定値 |
+|---|---:|---:|
+| `yp01` | 50.8 mm | 69.3 mm |
+| `yp02` | 58.0 mm | 77.2 mm |
+| `yp03` | 55.1 mm | 70.6 mm |
+| `yp04` | 81.7 mm | 95.9 mm |
+| `yp05` | 60.7 mm | 80.7 mm |
+| `yp06` | 66.6 mm | 83.7 mm |
+| `yp07` | 61.4 mm | 82.6 mm |
+| `yp08` | 71.1 mm | 89.8 mm |
+| 平均（単純平均） | 63.2 mm | 81.2 mm |
+| 平均（フレーム数で重み付け） | 63.5 mm | |
+
+- `yp08` の 71.1 mm は8人の平均 63.2 mm より 7.9 mm 高いです（8人中7番目、最も高いのは `yp04` の 81.7 mm）。平均姿勢の固定値も `yp08` は 89.8 mm と平均 81.2 mm より高いため、`yp08` はもともと体格・座り方の固定差が大きい奏者です。`yp08` だけの留出結果は平均より難しい奏者の値で、やや悲観的な見積もりです。
+
+### 制限
+
+- `--body` の上半身予測は粗い参考値です。奏者の体格・座り方の固定差は音符からは分からないため、留出演奏の誤差は平均姿勢より約19 mm 小さいだけです（71.0 mm 対 89.8 mm）。頭と胴の誤差が大きく残ります。手首と手は音符に追従して約40〜50 mm の誤差です。
+- 手の動きのデータがある演奏だけで検証しました。打鍵点の奥行きと高さは指の付け根からのオフセットで近似します。手モデルは手の向き・手首の回転・ペダルを予測しません。上半身は `--body` の18マーカーだけを予測します。
+- `--from-midi` の精度は、BEM-1 の運指が演奏者の実際の運指と違う場合に下がります。演奏者の運指に近づけるには `--fingering` で運指を渡してください。
+- 自動の手・指の割り当ては1演奏4096音までです。失敗したときは `--split-midi N` か `--left` を試してください。
+- SKY-Piano は CC BY-NC-ND 4.0 と研究利用の追加許可で配布されています。データを再配布せず、研究利用の範囲で使ってください。同梱モデルはデータから学習した重みです。
+- MOSA は CC BY 4.0 で配布されています。MOSA のデータは再配布せず、同梱するのは学習した重み `models/mosa-body.model` だけです。
 旧版のBEM-1の重みファイルとは互換性がありません。`train` か `train-crf` で学習し直してください。ヘッダーだけを書き換えて使わないでください。過去の結果を再現するには、当時のコミットと重みを使ってください。
 
 ## 補助のコマンド
