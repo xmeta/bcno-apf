@@ -22,8 +22,8 @@ bcno-apf INPUT.{mid,midi} OUTPUT.json (--left | --split-midi N | --hand-model FI
 bcno-apf midi-timeline INPUT.mid OUTPUT.json [--repair-midi] [--tempo-map]
 bcno-apf compare-timeline INPUT.mid INPUT.{musicxml,mxl} (--left | --split-midi N)
   --repair-midi は同じ鍵の重なりや閉じていない音などを直し、直した件数を JSON の midi_repairs に書く。
-bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts | --repair-score] [--allow-reattack] [--cross-weight 0..1000 (既定20)] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000] [--span-model NAME]
-bcno-apf INPUT.{mid,midi} OUTPUT.json --auto-hands [--repair-midi] [--release-on-block] [--release-legato] [--allow-reattack] [--cross-weight 0..1000 (既定20)] [--adaptive-beam | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000] [--span-model NAME]
+bcno-apf INPUT.{musicxml,mxl} OUTPUT.{json,musicxml,mxl} --auto-hands [--two-parts | --repair-score] [--allow-reattack] [--cross-weight 0..1000 (既定20)] [--adaptive-beam [--adaptive-refine] | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000] [--span-model NAME]
+bcno-apf INPUT.{mid,midi} OUTPUT.json --auto-hands [--repair-midi] [--release-on-block] [--release-legato] [--allow-reattack] [--cross-weight 0..1000 (既定20)] [--adaptive-beam [--adaptive-refine] | --beam 1..128] [--bpm N] [--weights FILE] [--history-model FILE] [--hand-candidates 1..8] [--candidate-details] [--finger-bem-scale 0..10] [--repeat-hand-weight 0..1000] [--span-model NAME]
 bcno-apf train OUTPUT.weights SCORE.musicxml ...
 bcno-apf train-crf OUTPUT.weights REF.xml [REF2.xml ...] [--next REF.xml ...]
 bcno-apf train-context OUTPUT.model [--budget TRANSITIONS] [--iterations COUNT] REF.xml [REF2.xml ...] [--next REF.xml ...]
@@ -216,6 +216,7 @@ pub fn run() -> Result<()> {
             "--left" => left = true,
             "--auto-hands" => auto_hands = true,
             "--adaptive-beam" => adaptive = true,
+            "--adaptive-refine" => model.adaptive_refine = true,
             "--allow-reattack" => reattack = true,
             "--cross-weight" => {
                 if cross_weight.is_some() {
@@ -397,6 +398,9 @@ pub fn run() -> Result<()> {
     }
     if adaptive && (!auto_hands || width.is_some()) {
         return Err("--adaptive-beam requires --auto-hands without --beam".into());
+    }
+    if model.adaptive_refine && !adaptive {
+        return Err("--adaptive-refine requires --adaptive-beam".into());
     }
     let span_model = span_model.unwrap_or_default();
     if span_model.in_keys()
@@ -1311,6 +1315,7 @@ struct Model {
     // Caps the joint search's transitions below its usual budget. No CLI
     // option sets it; tests use it to reach a real resource stop.
     joint_budget: Option<usize>,
+    adaptive_refine: bool,
 }
 // A fixed staff split can put two voices of one staff in the same hand. If
 // their intervals overlap beyond the playable span, move the later voice to
@@ -4369,8 +4374,8 @@ fn search_joint(
     let mut attempts = vec![];
     let mut diverse_beam = None;
     let mut result = None;
-    // --adaptive-beam: a beam that hit a resource limit; the wider ones would
-    // too, so the search goes straight to the retry that keeps holdings (#313).
+    // Opt-in heuristic: skip wider beams after a resource stop.
+    // Wider beams may still succeed; this is not a monotonicity guarantee.
     let mut limited: Option<(usize, bem::joint::Failure)> = None;
     for (step, (w, diverse)) in widths.into_iter().enumerate() {
         if limited.is_some() && !diverse {
@@ -4434,7 +4439,7 @@ fn search_joint(
                 e @ (bem::joint::Failure::TransitionLimit { .. }
                 | bem::joint::Failure::StateLimit { .. }
                 | bem::joint::Failure::TraceLimit { .. }),
-            ) if adaptive && !diverse && step < last => {
+            ) if adaptive && model.adaptive_refine && !diverse && step < last => {
                 limited = Some((w, e));
                 continue;
             }
@@ -4502,7 +4507,8 @@ fn search_joint(
     // costlier path than a wider beam finds (#313): search once more at the
     // widest beam and keep the cheaper of the two.
     let mut compared = None;
-    if adaptive && diverse_beam.is_none() && width < ADAPTIVE_COMPARE_BEAM {
+    if adaptive && model.adaptive_refine && diverse_beam.is_none() && width < ADAPTIVE_COMPARE_BEAM
+    {
         let limits = bem::joint::JointLimits {
             width: ADAPTIVE_COMPARE_BEAM,
             budget: model.joint_budget.unwrap_or(20_000_000),
@@ -6325,11 +6331,11 @@ fn a_resource_limit_stops_the_search_without_a_retry() {
         retry.contains("TransitionLimit { tick: 20 }; attempted beams [16], then 16 keeping each way to hold the keys"),
         "{retry}"
     );
-    // --adaptive-beam widens no further than the beam that ran out of
-    // transitions and goes on to the retry that keeps holdings (#313).
+    // --adaptive-beam stops at the beam that ran out of transitions.
     let adaptive = run(80_000, true);
     assert!(
-        adaptive.contains("TransitionLimit { tick: 20 }; attempted beams [16, 32] (32 stopped at TransitionLimit { tick: 12 }), then 16 keeping each way to hold the keys"),
+        adaptive.contains("TransitionLimit { tick: 12 }; attempted beams [16, 32]")
+            && !adaptive.contains("keeping"),
         "{adaptive}"
     );
 }
@@ -6339,6 +6345,7 @@ fn adaptive_beam_retries_keeping_holdings_after_a_resource_limit() {
     let run = |budget| {
         let model = Model {
             joint_budget: Some(budget),
+            adaptive_refine: true,
             ..Default::default()
         };
         joint_output(&tie_into_chord(), model, 16, false, false, 20, true)
@@ -6359,6 +6366,7 @@ fn adaptive_beam_keeps_the_cheaper_of_its_first_solve_and_beam_128() {
     let run = |budget: Option<usize>| {
         let model = Model {
             joint_budget: budget,
+            adaptive_refine: true,
             ..Default::default()
         };
         joint_output(&held_chord_under_run(), model, 16, false, false, 20, true).unwrap()
@@ -6379,7 +6387,19 @@ fn adaptive_beam_keeps_the_cheaper_of_its_first_solve_and_beam_128() {
     );
     // A score that beam 16 already solves at its best keeps that path.
     let xml = one_measure(&(pinned_note("C", 4, false, None) + &pinned_note("E", 4, false, None)));
-    let same = joint_output(&xml, Model::default(), 16, false, false, 20, true).unwrap();
+    let same = joint_output(
+        &xml,
+        Model {
+            adaptive_refine: true,
+            ..Default::default()
+        },
+        16,
+        false,
+        false,
+        20,
+        true,
+    )
+    .unwrap();
     assert!(
         same.contains(r#""compared_beam":128,"compared_beam_result":"not_cheaper","#)
             && same.contains(r#""beam":16,"#),
