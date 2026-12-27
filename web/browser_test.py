@@ -8,6 +8,8 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from threading import Thread
 from playwright.sync_api import sync_playwright
 
+DIAGNOSTICS = []
+
 def screenshots(browser, base, out):
     """Save desktop, mobile and IVORY pictures for visual review (not asserted)."""
     out.mkdir(parents=True, exist_ok=True)
@@ -45,6 +47,9 @@ def main():
             page = browser.new_page()
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
+            page.on("pageerror", lambda e: DIAGNOSTICS.append("pageerror: " + str(e)))
+            page.on("console", lambda m: DIAGNOSTICS.append(f"console.{m.type}: {m.text}"[:500]))
+            DIAGNOSTICS.append(page)
             page.on("response", lambda r: errors.append(f"{r.status} {r.url}") if r.status >= 400 else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             assert page.locator("h1").inner_text() == "ピアノ自動運指生成"
@@ -319,7 +324,16 @@ if __name__ == "__main__":
     except BaseException:
         import traceback
         # GitHub annotations show the failure without opening the job log.
-        message = traceback.format_exc()[-6000:].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+        lines = [traceback.format_exc()[-2500:]]
+        for item in DIAGNOSTICS:
+            if isinstance(item, str):
+                lines.append(item)
+            else:
+                try:
+                    lines.append("status: " + item.locator("#status").inner_text(timeout=2000) + " @ " + item.url)
+                except BaseException as e:
+                    lines.append("status unavailable: " + str(e)[:200])
+        message = "\n".join(lines[:1] + lines[-25:])[-6000:].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
         print("::error title=browser_test failed::" + message, flush=True)
         raise
 

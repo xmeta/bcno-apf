@@ -8,6 +8,10 @@ permissions:
   contents: read
 jobs:
   build:
+    permissions:
+      contents: read
+      # Temporary: screenshots are published as check runs for review (#364).
+      checks: write
     # Pin the OS supported by the pinned Playwright release.
     runs-on: ubuntu-24.04
     steps:
@@ -27,21 +31,27 @@ jobs:
       - run: python3 -m pip install playwright==1.51.0
       - run: python3 -m playwright install --with-deps chromium
       - run: python3 web/browser_test.py site screenshots
-      - name: Print main-desktop screenshot (temporary, for review without artifact access)
-        if: always()
-        run: python3 -c "import base64,pathlib;f=pathlib.Path('screenshots/main-desktop.jpg');d=base64.b64encode(f.read_bytes()).decode() if f.exists() else '';n=60000;parts=[d[i:i+n] for i in range(0,len(d),n)];[print(f'::notice title=main-desktop '+str(k+1)+'/'+str(len(parts))+'::'+x) for k,x in enumerate(parts)]"
-      - name: Print main-mobile screenshot (temporary, for review without artifact access)
-        if: always()
-        run: python3 -c "import base64,pathlib;f=pathlib.Path('screenshots/main-mobile.jpg');d=base64.b64encode(f.read_bytes()).decode() if f.exists() else '';n=60000;parts=[d[i:i+n] for i in range(0,len(d),n)];[print(f'::notice title=main-mobile '+str(k+1)+'/'+str(len(parts))+'::'+x) for k,x in enumerate(parts)]"
-      - name: Print ivory-empty screenshot (temporary, for review without artifact access)
-        if: always()
-        run: python3 -c "import base64,pathlib;f=pathlib.Path('screenshots/ivory-empty.jpg');d=base64.b64encode(f.read_bytes()).decode() if f.exists() else '';n=60000;parts=[d[i:i+n] for i in range(0,len(d),n)];[print(f'::notice title=ivory-empty '+str(k+1)+'/'+str(len(parts))+'::'+x) for k,x in enumerate(parts)]"
-      - name: Print ivory-play screenshot (temporary, for review without artifact access)
-        if: always()
-        run: python3 -c "import base64,pathlib;f=pathlib.Path('screenshots/ivory-play.jpg');d=base64.b64encode(f.read_bytes()).decode() if f.exists() else '';n=60000;parts=[d[i:i+n] for i in range(0,len(d),n)];[print(f'::notice title=ivory-play '+str(k+1)+'/'+str(len(parts))+'::'+x) for k,x in enumerate(parts)]"
-      - name: Print ivory-hands screenshot (temporary, for review without artifact access)
-        if: always()
-        run: python3 -c "import base64,pathlib;f=pathlib.Path('screenshots/ivory-hands.jpg');d=base64.b64encode(f.read_bytes()).decode() if f.exists() else '';n=60000;parts=[d[i:i+n] for i in range(0,len(d),n)];[print(f'::notice title=ivory-hands '+str(k+1)+'/'+str(len(parts))+'::'+x) for k,x in enumerate(parts)]"
+      - name: Publish screenshots as check runs (temporary, for review without artifact access)
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, pathlib, urllib.request
+          for f in sorted(pathlib.Path("screenshots").glob("*.jpg")):
+              data = base64.b64encode(f.read_bytes()).decode()
+              parts = [data[i:i + 60000] for i in range(0, len(data), 60000)]
+              for k, part in enumerate(parts, 1):
+                  body = {"name": f"screenshot {f.stem} {k}/{len(parts)}", "head_sha": os.environ["SHA"],
+                          "status": "completed", "conclusion": "neutral",
+                          "output": {"title": f.stem, "summary": "Base64 JPEG part for visual review", "text": part}}
+                  req = urllib.request.Request(f"https://api.github.com/repos/{os.environ['REPO']}/check-runs",
+                      data=json.dumps(body).encode(), method="POST",
+                      headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json"})
+                  urllib.request.urlopen(req).read()
+          PY
       - name: Upload screenshots for visual review
         if: always()
         uses: actions/upload-artifact@v4
