@@ -16,11 +16,13 @@ def screenshots(browser, base, out):
         page = browser.new_page(viewport=size)
         page.goto(base + "/")
         page.screenshot(path=str(out / f"{name}.png"), full_page=True)
+        page.screenshot(path=str(out / f"{name}.jpg"), type="jpeg", quality=55, full_page=True)
         page.close()
     page = browser.new_page(viewport={"width": 1280, "height": 800})
     page.goto(base + "/ivory/")
     page.wait_for_timeout(1500)
     page.screenshot(path=str(out / "ivory-empty.png"))
+    page.screenshot(path=str(out / "ivory-empty.jpg"), type="jpeg", quality=55)
     page.wait_for_function("!!window.ivory", timeout=120000)
     page.locator("#demo").click()
     page.wait_for_function("!document.querySelector('#saveResult').disabled", timeout=120000)
@@ -31,6 +33,7 @@ def screenshots(browser, base, out):
         page.wait_for_timeout(1500)
         page.mouse.move(640, 400)
         page.screenshot(path=str(out / f"{name}.png"))
+        page.screenshot(path=str(out / f"{name}.jpg"), type="jpeg", quality=55)
     page.close()
 
 def main():

@@ -27,6 +27,21 @@ jobs:
       - run: python3 -m pip install playwright==1.51.0
       - run: python3 -m playwright install --with-deps chromium
       - run: python3 web/browser_test.py site screenshots
+      - name: Print main-desktop screenshot (temporary, for review without artifact access)
+        if: always()
+        run: python3 -c "import base64,pathlib;f=pathlib.Path('screenshots/main-desktop.jpg');d=base64.b64encode(f.read_bytes()).decode() if f.exists() else '';n=60000;parts=[d[i:i+n] for i in range(0,len(d),n)];[print(f'::notice title=main-desktop '+str(k+1)+'/'+str(len(parts))+'::'+x) for k,x in enumerate(parts)]"
+      - name: Print main-mobile screenshot (temporary, for review without artifact access)
+        if: always()
+        run: python3 -c "import base64,pathlib;f=pathlib.Path('screenshots/main-mobile.jpg');d=base64.b64encode(f.read_bytes()).decode() if f.exists() else '';n=60000;parts=[d[i:i+n] for i in range(0,len(d),n)];[print(f'::notice title=main-mobile '+str(k+1)+'/'+str(len(parts))+'::'+x) for k,x in enumerate(parts)]"
+      - name: Print ivory-empty screenshot (temporary, for review without artifact access)
+        if: always()
+        run: python3 -c "import base64,pathlib;f=pathlib.Path('screenshots/ivory-empty.jpg');d=base64.b64encode(f.read_bytes()).decode() if f.exists() else '';n=60000;parts=[d[i:i+n] for i in range(0,len(d),n)];[print(f'::notice title=ivory-empty '+str(k+1)+'/'+str(len(parts))+'::'+x) for k,x in enumerate(parts)]"
+      - name: Print ivory-play screenshot (temporary, for review without artifact access)
+        if: always()
+        run: python3 -c "import base64,pathlib;f=pathlib.Path('screenshots/ivory-play.jpg');d=base64.b64encode(f.read_bytes()).decode() if f.exists() else '';n=60000;parts=[d[i:i+n] for i in range(0,len(d),n)];[print(f'::notice title=ivory-play '+str(k+1)+'/'+str(len(parts))+'::'+x) for k,x in enumerate(parts)]"
+      - name: Print ivory-hands screenshot (temporary, for review without artifact access)
+        if: always()
+        run: python3 -c "import base64,pathlib;f=pathlib.Path('screenshots/ivory-hands.jpg');d=base64.b64encode(f.read_bytes()).decode() if f.exists() else '';n=60000;parts=[d[i:i+n] for i in range(0,len(d),n)];[print(f'::notice title=ivory-hands '+str(k+1)+'/'+str(len(parts))+'::'+x) for k,x in enumerate(parts)]"
       - name: Upload screenshots for visual review
         if: always()
         uses: actions/upload-artifact@v4
