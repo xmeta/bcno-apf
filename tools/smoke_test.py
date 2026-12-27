@@ -89,15 +89,12 @@ def main():
         ok &= os.path.exists(fing)
         ok &= run([PYTHON, os.path.join(HERE, "fingering_to_midi.py"), fing, mid])
         ok &= os.path.exists(mid)
-        if os.path.exists(BINARY):
-            ok &= run([BINARY, "motion", fing, motion, "--fingering"])
-            ok &= os.path.exists(motion)
-            if os.path.exists(motion):
-                ok &= run([PYTHON, os.path.join(HERE, "motion_to_bvh.py"), motion, bvh])
-                ok &= os.path.exists(bvh)
-        if os.path.exists(bvh):
-            ok &= run([PYTHON, os.path.join(HERE, "bvh_to_fbx.py"), bvh, fbx])
-            ok &= os.path.exists(fbx)
+        ok &= run([BINARY, "motion", fing, motion, "--fingering"])
+        ok &= os.path.exists(motion)
+        ok &= run([PYTHON, os.path.join(HERE, "motion_to_bvh.py"), motion, bvh])
+        ok &= os.path.exists(bvh)
+        ok &= run([PYTHON, os.path.join(HERE, "bvh_to_fbx.py"), bvh, fbx])
+        ok &= os.path.exists(fbx)
 
         print("SMOKE TEST:", "PASS" if ok else "FAIL")
         return 0 if ok else 1

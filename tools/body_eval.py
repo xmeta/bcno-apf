@@ -134,13 +134,13 @@ def main():
                     "velocity": 64,
                 }
             ).to_csv(notes_csv, index=False)
+            if args.body_auto and args.body_pose:
+                raise SystemExit("--body-auto and --body-pose are mutually exclusive")
             cmd = [args.binary, "motion", notes_csv, out_csv, "--fingering", "--body"]
             if args.model:
                 cmd += ["--body-model", args.model]
             if args.body_pose:
                 cmd += ["--body-pose", args.body_pose]
-            if args.body_auto and args.body_pose:
-                raise SystemExit("--body-auto and --body-pose are mutually exclusive")
             if args.body_auto:
                 cmd += ["--body-auto"]
             res = subprocess.run(
