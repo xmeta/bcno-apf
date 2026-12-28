@@ -333,7 +333,9 @@ def mosa(folder, options, works):
     """The same for MOSA, where the staff gives the hand and nothing the finger.
 
     Its pieces have codes, not names, so takes that share a melody with a recording kept for the last
-    test are left out here, and those that share one with a scored recording in run_fold.
+    test are left out here, and those that share one with a scored recording in run_fold. Codes whose
+    takes share a melody count as one work, so that a fold cannot learn under one what it scores under
+    another.
     """
     import motion_model
     import score_hands
@@ -348,7 +350,24 @@ def mosa(folder, options, works):
         if known.share(score_hands.tune(rows)) <= score_hands.third_test.SHARED:
             data[path.stem] = rows
             about[path.stem] = dict(work="mosa " + entry["piece"], player="mosa " + entry["player"], train=True)
-    return data, about
+    return data, one_work(data, about, score_hands)
+
+
+def one_work(data, about, score_hands):
+    """`about` with one name, the first, for all works that share a melody."""
+    tunes = {k: score_hands.tune(rows) for k, rows in data.items()}
+    names = sorted({v["work"] for v in about.values()})
+    name = dict(zip(names, names))
+    for first in names:
+        for other in names:
+            if name[first] == name[other]:
+                continue
+            known = score_hands.Known([tunes[k] for k, v in about.items() if name[v["work"]] == name[first]])
+            if any(known.share(tunes[k]) > score_hands.third_test.SHARED
+                   for k, v in about.items() if v["work"] == other):
+                old = name[other]
+                name = {k: name[first] if v == old else v for k, v in name.items()}
+    return {k: v | dict(work=name[v["work"]]) for k, v in about.items()}
 
 
 def apart(about, number):

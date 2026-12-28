@@ -37,11 +37,11 @@ class Tests(unittest.TestCase):
         rows = overall.summarize({"old": self.table(60, 5, 40), "new": self.table(50, 8, 45)}, np.random.default_rng(0))
         found = {(what, kind, name): (rate, low, high) for what, kind, name, rate, low, high in rows}
         self.assertNotIn(("hand and finger", "MOSA", "new"), found)
-        self.assertAlmostEqual(found["hand and finger", "mean", "old"][0], (.6 + .5)/2)
-        self.assertAlmostEqual(found["hand and finger", "mean", "new"][0], (.5 + .8)/2)
-        np.testing.assert_allclose(found["hand and finger", "mean", "new"][1:], .1)
-        self.assertAlmostEqual(found["hand", "mean", "new"][0], (.9 + .9 + .9)/3)
-        self.assertEqual(found["hand", "mean", "old"][1:], (0, 0))
+        self.assertAlmostEqual(found["hand and finger", "mean of 2", "old"][0], (.6 + .5)/2)
+        self.assertAlmostEqual(found["hand and finger", "mean of 2", "new"][0], (.5 + .8)/2)
+        np.testing.assert_allclose(found["hand and finger", "mean of 2", "new"][1:], .1)
+        self.assertAlmostEqual(found["hand", "mean of 3", "new"][0], (.9 + .9 + .9)/3)
+        self.assertEqual(found["hand", "mean of 3", "old"][1:], (0, 0))
 
     def test_runs_on_other_notes_are_refused(self):
         other = self.table(50, 8, 45)
@@ -60,7 +60,7 @@ class Tests(unittest.TestCase):
         table = self.table(50, 8, 45) | {"SKY new pieces": {"c": (10, 9, 10, 0)}}
         found = {(w, k): r for w, k, _, r, *_ in overall.summarize({"a": table}, np.random.default_rng(0))}
         self.assertEqual(found["hand and finger", "SKY new pieces"], 0)
-        self.assertAlmostEqual(found["hand and finger", "mean"], (.5 + .8)/2)
+        self.assertAlmostEqual(found["hand and finger", "mean of 2"], (.5 + .8)/2)
 
     def test_a_run_must_be_made_from_what_is_read_now(self):
         data = {k: [(0, 1, 60, 0, 1), (1, 2, 50, 1, 5)] for k in "abcd"}

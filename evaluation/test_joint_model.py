@@ -212,8 +212,8 @@ class Motion(unittest.TestCase):
         stored = dict(a=rows(1), b=rows(2), z=rows(3))
         with tempfile.TemporaryDirectory() as tmp:
             tmp, entries = Path(tmp), {}
-            for i, seed in enumerate((1, 3, 4)):  # the work of a, that of z, another
-                path, about = tmp/f"mosa_{i}.npz", dict(kind="mosa", split="train", player="yp", piece=f"p{i}", take="t")
+            for i, seed in enumerate((1, 3, 4, 4)):  # the work of a, that of z, another, twice
+                path, about = tmp/f"mosa_{i}.npz", dict(kind="mosa", split="train", player="yp", piece=f"p{i}", take="t")  # p2 and p3 are one work
                 np.savez(path, rows=np.array([[*v, 64] for v in rows(seed)], float), about=json.dumps(about))
                 entries[path.name] = motion_model.entry([], None, path, about)
             motion_model.seal(tmp, entries)
@@ -221,10 +221,11 @@ class Motion(unittest.TestCase):
             options = types.SimpleNamespace(pianovam=None, labels=None, sky=None, mosa=True, kind="split", works=tmp/"works.json")
             with unittest.mock.patch.object(joint_model, "load", lambda *a: {k: stored[k] for k in a[2] if a[2][k]["train"]}):
                 data, about = joint_model.mosa(tmp, options, works)
-            self.assertEqual(set(data), {"mosa_0", "mosa_2"})
+            self.assertEqual(set(data), {"mosa_0", "mosa_2", "mosa_3"})
+            self.assertEqual({about[k]["work"] for k in ("mosa_2", "mosa_3")}, {"mosa p2"})
             self.assertEqual({r[4] for r in data["mosa_2"]}, {-1})
             self.assertEqual([joint_model.apart(about, i) for i in range(4)], [["mosa p0"], ["mosa p2"], [], []])
-            for held, number, count in (("a", 2, 1 + 1), ("b", 2, 1 + 2), ("b", 1, 1 + 1)):
+            for held, number, count in (("a", 2, 1 + 2), ("b", 2, 1 + 3), ("b", 1, 1 + 1)):
                 with unittest.mock.patch.object(joint_model, "split_fold", return_value=({}, 0)) as fold:
                     with contextlib.redirect_stdout(io.StringIO()):
                         joint_model.run_fold((dict(a=stored["a"], b=stored["b"]), [held], number, options, data, about))

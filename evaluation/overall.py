@@ -20,7 +20,8 @@ counting a quarter, so that no figure depends on which one is picked.
 
 A run is compared only if its file holds the notes, works and folds read now, the digests of its four
 networks, this cache and, if pretrained, these candidates. Runs made before the digests were stored
-need --unrecorded, which leaves the networks and the pretraining unproven.
+need --unrecorded, which leaves the networks and the pretraining unproven. The predictions a run has
+stored are not used: every network plays its recordings again.
 
 The hand is the network's own; no reach is enforced. The last-test recordings of works.json are not
 read. The means weigh each data set equally, whatever its size.
@@ -45,7 +46,7 @@ def played_by(fold, count):
 
 
 def recordings(options, works, data, held):
-    """(data set, group for resampling, rows, fold that holds its work or None) of the sets without folds."""
+    """(data set, group for resampling, rows, fold that holds its work or None) of everything scored."""
     import joint_model
     import motion_model
     import score_hands
@@ -54,19 +55,25 @@ def recordings(options, works, data, held):
     def near(one, others):
         return score_hands.Known(map(score_hands.tune, others)).share(score_hands.tune(one)) > third_test.SHARED
     holder = {works[k]["work"]: i for i, keys in enumerate(held) for k in keys}
+    cv = [("FurElise" if k.startswith("fe") else "PianoVAM", works[k]["work"], data[k], i)
+          for i, keys in enumerate(held) for k in keys]
     last = {v["work"] for v in works.values() if v.get("role") == "final"}
-    result = []
+    takes, mosa = joint_model.mosa(options.cache, options, works)
+    result = cv
     for path, about in motion_model.recordings(options.cache):
         work = joint_model.SHARED.get(about["piece"])
         if about["kind"] == "sky" and about["split"] in ("piece", "player") and work not in last:
             with np.load(path) as z:
                 rows = [(on, off, int(p), int(left), int(f)) for on, off, p, left, f, _ in z["rows"].tolist()]
+            # The players of a new piece are unheard of only if MOSA does not teach it.
+            if about["split"] == "piece" and near(rows, takes.values()):
+                print(f"left out, as MOSA teaches the work: {path.stem}")
+                continue
             result += [(kind, about["piece"], rows, holder.get(work)) for kind in ("SKY-Piano", PARTS[about["split"]])]
-    takes, about = joint_model.mosa(options.cache, options, works)
     for i in range(len(held)):
         learned = [rows for k, rows in data.items() if k not in held[i]]
-        for work in joint_model.apart(about, i):
-            mine = [rows for k, rows in takes.items() if about[k]["work"] == work]
+        for work in joint_model.apart(mosa, i):
+            mine = [rows for k, rows in takes.items() if mosa[k]["work"] == work]
             # Another performance of the piece may be among the recordings of the other folds.
             if any(near(rows, learned) for rows in mine):
                 print(f"left out, as fold {i} learns the work: {work}, {len(mine)} takes")
@@ -158,7 +165,8 @@ def summarize(tables, rng):
                     draws[name].append(draw)
                 result.append((what, kind, name, rate, *np.nanpercentile(draw, [2.5, 97.5])))
         for name in names:
-            result.append((what, "mean", name, np.mean(rates[name]),
+            # A set that is missing must show in the name of the mean.
+            result.append((what, f"mean of {len(rates[name])}", name, np.mean(rates[name]),
                            *np.nanpercentile(np.mean(draws[name], 0), [2.5, 97.5])))
     return result
 
@@ -187,10 +195,6 @@ def main():
     with ProcessPoolExecutor(options.jobs) as pool:
         for name in options.names:
             table = defaultdict(lambda: defaultdict(lambda: np.zeros(4)))
-            with np.load(options.cv/f"{name}.npz") as saved:
-                for k in json.loads(str(saved["identity"]))["scored"]:
-                    table["FurElise" if k.startswith("fe") else "PianoVAM"][works[k]["work"]] += tally(
-                        data[k], saved[k + "/left"], saved[k + "/own"])
             mine = defaultdict(list)
             for kind, group, rows, fold in others:
                 for i, weight in played_by(fold, len(held)):
@@ -205,7 +209,7 @@ def main():
         print(f"{kind}: {len(groups)} works or groups, {sum(v[0] for v in groups.values()):.0f} notes with a hand, "
               f"{sum(v[2] for v in groups.values()):.0f} with a finger")
     for what, kind, name, rate, low, high in summarize(tables, np.random.default_rng(42)):
-        print(f"{what:16} {kind:10} {rate:7.2%}  lead {low*100:+.2f} to {high*100:+.2f}  {name}")
+        print(f"{what:16} {kind:17} {rate:7.2%}  lead {low*100:+.2f} to {high*100:+.2f}  {name}")
 
 
 if __name__ == "__main__":
