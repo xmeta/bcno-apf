@@ -83,8 +83,10 @@ function summarize(plan,ms,report){
 }
 function drawRoll(notes){
  const canvas=$('roll'), ratio=Math.min(2,devicePixelRatio||1), width=canvas.clientWidth||1100;
+ // Rolled chords (#362) sound at physical_onset_tick; other notes have only onset_tick.
+ const onset=n=>n.physical_onset_tick??n.onset_tick;
  let start=Infinity, end=-Infinity, low=Infinity, high=-Infinity;
- for(const n of notes){start=Math.min(start,n.onset_tick); end=Math.max(end,n.physical_end_tick); low=Math.min(low,n.pitch); high=Math.max(high,n.pitch);}
+ for(const n of notes){start=Math.min(start,onset(n)); end=Math.max(end,n.physical_end_tick); low=Math.min(low,n.pitch); high=Math.max(high,n.pitch);}
  const span=notes.length?high-low+5:24, height=Math.max(180,Math.min(440,span*9+20));
  canvas.width=width*ratio; canvas.height=height*ratio; const g=canvas.getContext('2d'); g.scale(ratio,ratio);
  g.clearRect(0,0,width,height);
@@ -98,7 +100,7 @@ function drawRoll(notes){
  const h=Math.max(3,Math.min(14,row-1)), font=Math.min(11,h);
  g.font='600 '+font+'px system-ui'; g.textBaseline='middle';
  for(const n of notes){
-  const x0=x(n.onset_tick), w=Math.max(font>=7?font*.7+3:2,x(n.physical_end_tick)-x0-1), y0=y(n.pitch)+(row-h)/2;
+  const x0=x(onset(n)), w=Math.max(font>=7?font*.7+3:2,x(n.physical_end_tick)-x0-1), y0=y(n.pitch)+(row-h)/2;
   g.fillStyle=n.hand==='right'?'#ffc777':'#7fc3ff'; g.beginPath(); g.roundRect?g.roundRect(x0,y0,w,h,2):g.rect(x0,y0,w,h); g.fill();
   if(w>=font*.7+2 && font>=7){g.fillStyle='#14110c'; g.fillText(String(n.finger),x0+2,y0+h/2+.5);}
  }
