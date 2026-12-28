@@ -211,7 +211,7 @@ Limits: one loudness, one tempo, chords from rest, one hand at one place for eac
 
 ## The thumb passes under the hand
 
-The right hand plays white keys going up: six notes with 1-2-3-1-2-3, a whole octave with 1-2-3-1-2-3-4-5, and seven notes with 1-2-3-4-1-2-3, where the thumb passes after the ring finger. The fingers are given here. This asks whether the body can do it, not whether it is the best way.
+The right hand plays white keys going up: six notes with 1-2-3-1-2-3, a whole octave with 1-2-3-1-2-3-4-5, and seven notes with 1-2-3-4-1-2-3, where the thumb passes after the ring finger. The fingers are given here. This asks whether the model can do it, not whether it is the best way or whether people can.
 
 **Tries.** For each tempo eight hands go down on slightly different places of their keys: the first where `placement` puts them, the others up to 1 mm away, drawn at random. Each plays four times, and after each try the wanted onset, speed and release of every finger are corrected by what its key did.
 
@@ -284,7 +284,7 @@ Better are the octave at 0.3 and 0.4 s and the thumb after the ring finger. Wors
 
 In the first round (pull request 366) 54 of 160 tries at six notes had right notes and a clear thumb and one passed everything. The last key was not judged then.
 
-Limits: later tries of a hand are not always better, because the correction takes one note at a time. `placement` and the plan were worked out on passages from C at 0.3 to 0.6 s, so those are not untouched tests. One loudness, one direction, one hand, white keys, no comparison with people. Thirteen of 384 is a proof that the body can do it, not a reliable way of playing. "No try passed" means these tries did not find a way, not that there is none.
+Limits: later tries of a hand are not always better, because the correction takes one note at a time. `placement` and the plan were worked out on passages from C at 0.3 to 0.6 s, so those are not untouched tests. One loudness, one direction, one hand, white keys, no comparison with people. Thirteen of 384 show that this model, simulated in steps of 1 and 0.5 ms and with all that is assumed in it, can do it. They show nothing about a human body, and are no reliable way of playing. "No try passed" means these tries did not find a way, not that there is none.
 
 ## Repeated notes with one and with several fingers
 
