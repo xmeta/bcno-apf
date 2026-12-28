@@ -282,6 +282,43 @@ def predict(model, rows):
     return left, *result
 
 
+# Pieces of SKY-Piano that are also in works.json, by its name of the work.
+SHARED = dict(
+    chopin_minute_waltz='frédéric chopin: waltz in d-flat major, op. 64, no. 1, "minute waltz"',
+    chopin_prelude_op28_no4="chopin op28", chopin_raindrop="chopin op28",
+    clementi_op36_no1="m. clementi: sonatine op.36", mozart_k545_1="mozart k545",
+    schubert_impromptu_op90_no4="franz schubert: impromptu in g-flat major, op. 90, no. 3, d. 899",
+    schumann_fantasie_op_17_1st_movement="schumann op17",
+    schumann_piano_concerto_op_54_1st_movement="r. schumann: piano concerto",
+    schumann_traumerei="schumann op15", scriabin_sonata_no_2="a. scriabin: sonata no.2")
+OTHER = ("badarzewska_maidens_prayer", "loudness_variation", "articulation_variation")
+EXERCISE = ("fink_", "scale_", "arpeggio_", "broken_octave_", "octave_", "c_major_", "db_major_")
+
+
+def sky(folder, works):
+    """Training recordings of a cache of motion_model.py: their rows, and works like works.json.
+
+    Left out: the recordings kept for scoring motion, works kept for the last test, and takes
+    whose piece the data set does not name ("beethoven_1" could be any).
+    """
+    import motion_model
+    names = {v["work"] for v in works.values()}
+    if set(SHARED.values()) - names:
+        raise ValueError(f"not in the works file: {sorted(set(SHARED.values()) - names)}")
+    last = {v["work"] for v in works.values() if v.get("role") == "final"}
+    data, about = {}, {}
+    for path, entry in motion_model.recordings(folder):
+        piece = entry["piece"]
+        work = SHARED.get(piece) or ("sky " + piece if piece in OTHER or piece.startswith(EXERCISE) else None)
+        if entry["kind"] != "sky" or entry["split"] != "train" or work is None or work in last:
+            continue
+        with np.load(path) as z:
+            data[path.stem] = [(on, off, int(pitch), int(left), int(finger))
+                               for on, off, pitch, left, finger, _ in z["rows"].tolist()]
+        about[path.stem] = dict(work=work, player=entry["player"], train=True)
+    return data, about
+
+
 def split_fold(rest, held, options):
     """The present way, trained on the same recordings."""
     hands = [hand_model.train(rest, seed, device=options.device).cpu() for seed in (options.seed, options.seed + 1)]
@@ -299,8 +336,16 @@ def split_fold(rest, held, options):
 
 
 def run_fold(task):
-    data, held, number, options = task
+    data, held, number, options, more, about = task
     began, rest = time.time(), [rows for k, rows in data.items() if k not in held]
+    if more:
+        # Other performances of a work that is scored here must not teach it.
+        works = json.loads(options.works.read_text(encoding="utf-8"))
+        scored = {works[k]["work"] for k in held}
+        extra = [rows for k, rows in more.items() if about[k]["work"] not in scored]
+        rest += extra
+        print(f"fold {number}: {len(extra)} of {len(more)} SKY-Piano recordings, "
+              f"{sum(map(len, extra))} notes", flush=True)
     here = {k: data[k] for k in held}
     if options.kind == "split":
         out, size = split_fold(rest, here, options)
@@ -315,11 +360,20 @@ def run_fold(task):
             sum(p.numel() for p in model.parameters()), time.time() - began)
 
 
+def training_cache(options):
+    """Which SKY-Piano cache was used, by the digest of its manifest."""
+    if not options.sky:
+        return {}
+    import motion_model
+    return dict(sky=motion_model.digest(motion_model.manifest(options.sky)))
+
+
 def run(options):
     works = json.loads(options.works.read_text(encoding="utf-8"))
     data = load(options.pianovam, options.labels, works)
     options.out.mkdir(exist_ok=True)
-    tasks = [(data, held, i, options) for i, held in enumerate(folds(works))
+    more, about = sky(options.sky, works) if options.sky else ({}, {})
+    tasks = [(data, held, i, options, more, about) for i, held in enumerate(folds(works))
              if options.folds is None or i in options.folds]
     found = {}
     with ProcessPoolExecutor(options.jobs) as pool:
@@ -327,7 +381,7 @@ def run(options):
             for k, v in out.items():
                 found |= {f"{k}/{part}": a for part, a in zip(("left", "own", "given"), v)}
             print(f"{options.name} fold {tasks[i][2]}: {size} parameters, {seconds:.0f} s", flush=True)
-    settings = {k: v for k, v in vars(options).items() if isinstance(v, (int, float, str))}
+    settings = {k: v for k, v in vars(options).items() if isinstance(v, (int, float, str))} | training_cache(options)
     keys = sorted({k.split("/")[0] for k in found})
     np.savez(options.out/f"{options.name}.npz", **found, identity=json.dumps(
         dict(**identity(data, works), scored=keys, settings=settings)),
@@ -338,11 +392,13 @@ def fit(options):
     """One network from all recordings marked for training, with a record of them."""
     works = json.loads(options.works.read_text(encoding="utf-8"))
     data, began = load(options.pianovam, options.labels, works), time.time()
+    more, about = sky(options.sky, works) if options.sky else ({}, {})
+    data, works = data | more, works | about
     model = train(list(data.values()), options, lambda epoch, steps, sums: print(
         f"epoch {epoch}: {steps} steps, hand, finger, digit {sums.round(3)}, "
         f"{time.time() - began:.0f} s", flush=True))
     torch.save({k: v.cpu() for k, v in model.state_dict().items()}, options.out)
-    settings = {k: v for k, v in vars(options).items() if isinstance(v, (int, float, str))}
+    settings = {k: v for k, v in vars(options).items() if isinstance(v, (int, float, str))} | training_cache(options)
     training_record.file(options.out).write_text(json.dumps(dict(
         model=hashlib.sha256(options.out.read_bytes()).hexdigest(),
         **training_record.about(data, options.works, works, **settings)), indent=1))
@@ -395,6 +451,7 @@ def main():
         c.add_argument("--layers", type=int, default=3)
         c.add_argument("--epochs", type=int, default=8)
         c.add_argument("--rate", type=float, default=2e-3)
+        c.add_argument("--sky", type=Path, help="cache of motion_model.py: also learn from its SKY-Piano fingerings")
         c.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
         if command == "run":
             c.add_argument("--name", required=True)

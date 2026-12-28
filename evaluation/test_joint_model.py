@@ -169,6 +169,39 @@ class Motion(unittest.TestCase):
                 args = source, change.get("labels"), out, change.get("about", about)
                 self.assertTrue(motion_model.convert((make, [source], args, first))[1])
 
+    def test_sky_recordings_for_training_only(self):
+        rows = np.array([[*r, 64] for r in piece(30)], float)
+        works = {str(i): dict(work=w, player="p", train=True, role="final" if "scriabin" in w else "train")
+                 for i, w in enumerate(joint_model.SHARED.values())}
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp, entries = Path(tmp), {}
+            for i, (name, player) in enumerate((
+                    ("fink_4", "3"), ("mozart_k545_1", "4"), ("mozart_k545_1", "7"), ("bach_minuet_g", "3"),
+                    ("scriabin_sonata_no_2", "5"), ("beethoven_1", "3"), ("", "8"))):
+                path = tmp/f"sky_{i}.npz"
+                about = dict(kind="sky", split=motion_model.role(dict(participant_id=player, piece_id=name)),
+                             player="sky" + player, piece=name, take="t")
+                np.savez(path, rows=rows, about=json.dumps(about))
+                entries[path.name] = motion_model.entry([], None, path, about)
+            motion_model.seal(tmp, entries)
+            data, about = joint_model.sky(tmp, works)
+            self.assertEqual({k: v["work"] for k, v in about.items()},
+                             {"sky_0": "sky fink_4", "sky_1": "mozart k545"})
+            self.assertEqual(data["sky_0"], piece(30))
+            with self.assertRaisesRegex(ValueError, "not in the works file"):
+                joint_model.sky(tmp, {})
+
+            # In the fold that scores a work, no other performance of it is learned.
+            (tmp/"works.json").write_text(json.dumps(works))
+            here = next(k for k, v in works.items() if v["work"] == "mozart k545")
+            options = types.SimpleNamespace(works=tmp/"works.json", kind="split")
+            for held, count in ((here, 2), (next(k for k in works if k != here), 3)):
+                with unittest.mock.patch.object(joint_model, "split_fold", return_value=({}, 0)) as fold:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        joint_model.run_fold(({here: piece(30), "x": piece(30)} | {held: piece(30)}, [held], 0,
+                                              options, data, about))
+                self.assertEqual(len(fold.call_args[0][0]), count + (held != here))
+
     def test_scoring_changes_no_file_and_names_the_cache(self):
         rows = np.array([[*r, 64] for r in piece(30)], float)
         with tempfile.TemporaryDirectory() as tmp:
