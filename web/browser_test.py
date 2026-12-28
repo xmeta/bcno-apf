@@ -245,7 +245,9 @@ def main():
             # Wake the auto-hidden cinema controls with real pointer movement.
             page.mouse.move(0, 0)
             page.wait_for_function("!document.body.classList.contains('cinema')")
-            page.locator("#play").click()
+            # While it plays, software rendering can hold the page for seconds per frame: on a slow
+            # runner this click was done, but only after the usual 30 seconds.
+            page.locator("#play").click(timeout=120000)
             page.locator("#seek").evaluate("(e) => { e.value = 0.5; e.dispatchEvent(new Event('input')); }")
             page.wait_for_function("Math.abs(Number(document.querySelector('#seek').value)-0.5)<0.02")
             # Independent expected values for a tempo-changing canonical plan.
