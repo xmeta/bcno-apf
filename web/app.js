@@ -57,7 +57,7 @@ function summarize(plan,ms,report){
  $('fingers').innerHTML='';
  for(const [hand,label,color] of [['right','右手の指','var(--right)'],['left','左手の指','var(--left)']]){
   const box=document.createElement('div'); const h=document.createElement('h3'); h.textContent=label; box.append(h);
-  const max=Math.max(1,...hands[hand]);
+  const max=hands[hand].reduce((a,b)=>Math.max(a,b),1);
   hands[hand].forEach((count,i)=>{
    const row=document.createElement('div'); row.className='bar'; row.title=FINGERS[i];
    const n=document.createElement('span'); n.textContent=i+1;
@@ -83,12 +83,13 @@ function summarize(plan,ms,report){
 }
 function drawRoll(notes){
  const canvas=$('roll'), ratio=Math.min(2,devicePixelRatio||1), width=canvas.clientWidth||1100;
- const span=notes.length?Math.max(...notes.map(n=>n.pitch))-Math.min(...notes.map(n=>n.pitch))+5:24, height=Math.max(180,Math.min(440,span*9+20));
+ let start=Infinity, end=-Infinity, low=Infinity, high=-Infinity;
+ for(const n of notes){start=Math.min(start,n.onset_tick); end=Math.max(end,n.physical_end_tick); low=Math.min(low,n.pitch); high=Math.max(high,n.pitch);}
+ const span=notes.length?high-low+5:24, height=Math.max(180,Math.min(440,span*9+20));
  canvas.width=width*ratio; canvas.height=height*ratio; const g=canvas.getContext('2d'); g.scale(ratio,ratio);
  g.clearRect(0,0,width,height);
  if(!notes.length) return;
- const start=Math.min(...notes.map(n=>n.onset_tick)), end=Math.max(...notes.map(n=>n.physical_end_tick));
- const lo=Math.min(...notes.map(n=>n.pitch))-2, hi=Math.max(...notes.map(n=>n.pitch))+2, pad=10;
+ const lo=low-2, hi=high+2, pad=10;
  const x=t=>pad+(t-start)/Math.max(1,end-start)*(width-2*pad), row=(height-2*pad)/(hi-lo+1), y=p=>pad+(hi-p)*row;
  g.fillStyle='#ffffff08';
  for(let p=lo;p<=hi;p++) if([1,3,6,8,10].includes(p%12)) g.fillRect(0,y(p),width,row);
@@ -130,8 +131,10 @@ $('run').onclick=async()=>{
     $('save').disabled=false; $('open-ivory').disabled=false;
     $('preview').textContent=output.slice(0,4000); $('preview').hidden=false;
     $('result').hidden=false;
-    summarize(format===2?payload:payload.plan,data.ms,format===2?payload:null);
-    stop('完了 ・ '+(data.ms/1000).toFixed(2)+' 秒 ・ WASM '+(data.memory/1048576).toFixed(2)+' MiB');
+    let shown=true;
+    try{summarize(format===2?payload:payload.plan,data.ms,format===2?payload:null);}
+    catch(error){shown=false; console.warn('Summary failed',error); $('notes').innerHTML=''; const li=document.createElement('li'); li.textContent='結果の要約を表示できませんでした。運指の付いたファイルは保存できます。'; $('notes').append(li);}
+    stop('完了 ・ '+(data.ms/1000).toFixed(2)+' 秒 ・ WASM '+(data.memory/1048576).toFixed(2)+' MiB'+(shown?'':' ・ 要約は表示できませんでした'));
     $('result').scrollIntoView({behavior:'smooth',block:'start'});
    } catch(error){clearResult(); stop(String(error.message||error),true);}
   };
@@ -145,14 +148,25 @@ $('save').onclick=()=>{
  const a=document.createElement('a'); a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 // IVORY asks for the score once it is ready; the file is converted again there.
+let handoff=null;
+function endHandoff(message){
+ if(!handoff)return;
+ removeEventListener('message',handoff.answer); clearInterval(handoff.watch); clearTimeout(handoff.timeout); handoff=null;
+ if(message) setStatus(message,{error:true});
+}
 $('open-ivory').onclick=()=>{
  if(!source)return;
+ endHandoff();
  const sent=source, view=window.open('ivory/?from=main','_blank');
- if(!view)return;
+ if(!view){setStatus('新しいタブを開けませんでした。ポップアップを許可するか、IVORY で楽譜を開いてください',{error:true});return;}
  const answer=e=>{
   if(e.source!==view || e.origin!==location.origin || e.data!=='ivory-ready')return;
-  removeEventListener('message',answer);
+  endHandoff();
   view.postMessage({type:'bcno-apf-score',name:sent.name,mode:sent.mode,flags:sent.flags,input:sent.input.slice(0)},location.origin);
  };
+ handoff={answer,
+  watch:setInterval(()=>{if(view.closed) endHandoff('IVORY のタブが閉じられたため、楽譜を渡しませんでした');},500),
+  timeout:setTimeout(()=>endHandoff('IVORY の準備が30秒以内に終わらなかったため、楽譜を渡しませんでした。IVORY で楽譜を開いてください'),30000)};
  addEventListener('message',answer);
 };
+window.bcnoHandoffPending=()=>handoff!==null;

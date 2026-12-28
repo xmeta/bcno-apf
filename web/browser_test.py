@@ -1,6 +1,7 @@
 """Exercise the staged IVORY application in Chromium."""
 import sys
 import io
+import json
 import zipfile
 from pathlib import Path
 from functools import partial
@@ -78,10 +79,53 @@ def main():
             assert not page.locator("#save").is_disabled()
             with page.expect_download() as download:
                 page.locator("#save").click()
-            import json
             result = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
             assert len(result["notes"]) == 2
             assert result["notes"][0]["physical_end_tick"] == result["notes"][1]["onset_tick"]
+            # Hand the converted score to IVORY in a new tab (#364).
+            with page.context.expect_page() as opened:
+                page.locator("#open-ivory").click()
+            ivory_tab = opened.value
+            ivory_tab.wait_for_function("window.ivory && ivory.notes.length === 2", timeout=120000)
+            assert [n["p"] for n in ivory_tab.evaluate("ivory.notes")] == [61, 61]
+            assert not page.evaluate("bcnoHandoffPending()")
+            ivory_tab.close()
+            # A tab closed before IVORY is ready must not keep the listener and the input.
+            with page.context.expect_page() as opened:
+                page.locator("#open-ivory").click()
+            opened.value.close()
+            page.wait_for_function("!bcnoHandoffPending()", timeout=10000)
+            assert "閉じられた" in page.locator("#status").inner_text()
+            # A summary that cannot be drawn must not block saving the result.
+            page.evaluate("""() => { window.__getContext = HTMLCanvasElement.prototype.getContext;
+                HTMLCanvasElement.prototype.getContext = () => { throw new Error('draw failed'); }; }""")
+            page.locator("#run").click()
+            page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+            assert "要約は表示できませんでした" in page.locator("#status").inner_text()
+            assert not page.locator("#save").is_disabled()
+            with page.expect_download() as download:
+                page.locator("#save").click()
+            assert len(json.loads(Path(download.value.path()).read_text(encoding="utf-8"))["notes"]) == 2
+            page.evaluate("HTMLCanvasElement.prototype.getContext = window.__getContext")
+            # A large score (4,000 notes) is summarized without note-sized argument lists.
+            steps = [("C", 4), ("D", 4), ("E", 4), ("F", 4), ("G", 4), ("A", 4), ("B", 4),
+                     ("C", 5), ("B", 4), ("A", 4), ("G", 4), ("F", 4), ("E", 4), ("D", 4)]
+            def scale_note(i):
+                step, octave = steps[i % len(steps)]
+                return f"<note><pitch><step>{step}</step><octave>{octave}</octave></pitch><duration>1</duration></note>"
+            measures = "".join(
+                f'<measure number="{m + 1}">' + ("<attributes><divisions>1</divisions></attributes>" if m == 0 else "")
+                + "".join(scale_note(m * 4 + k) for k in range(4)) + "</measure>" for m in range(1000))
+            large = ('<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Piano</part-name>'
+                     '</score-part></part-list><part id="P1">' + measures + "</part></score-partwise>").encode()
+            page.locator("#file").set_input_files({"name": "large.musicxml", "mimeType": "application/xml", "buffer": large})
+            page.locator("#run").click()
+            page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+            assert page.locator("#status").inner_text().startswith("完了"), page.locator("#status").inner_text()
+            assert "要約は表示できませんでした" not in page.locator("#status").inner_text()
+            assert page.locator("#stats div").first.locator("b").inner_text() == "4000"
+            assert not page.locator("#save").is_disabled()
+            page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})
             page.locator("#midi-options summary").click()
             # A stale/corrupted WASM must fail before inference, then recover.
             def corrupt_wasm(route):
