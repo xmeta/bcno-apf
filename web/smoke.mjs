@@ -108,9 +108,19 @@ for(const mode of [1,2049]) {
  assert.ok(long.memory<=32*1024*1024);
  for(let i=0;i<100;i++) assert.deepEqual(plan.notes.filter(n=>n.onset_tick===120*i).map(n=>n.pitch).sort((a,b)=>a-b),[48,52,55,60,64,67]);
 }
-const tooLong=await run(repeatedChord(683),2,2049);
+// Longer than one search: solved in parts (#362).
+const parted=await run(repeatedChord(683),2,2049);
+assert.equal(parted.ok,1,parted.result);
+const parts=JSON.parse(parted.result);
+assert.equal(parts.notes.length,4098);
+assert.equal(parts.segments.length,2);
+assert.equal(parts.divisions,480);
+assert.deepEqual(parts.tempo_changes,[]);
+assert.ok(parts.segments.every(s=>s.attacks<=4096));
+for(const n of parts.notes) assert.ok(['right','left'].includes(n.hand)&&n.finger>=1&&n.finger<=5);
+const tooLong=await run(repeatedChord(10923),2,2049);
 assert.equal(tooLong.ok,0);
-assert.match(tooLong.result,/4096 attacks/);
+assert.match(tooLong.result,/65536/);
 console.log('Long MIDI adaptive budget regression passed');
 console.log('WASM smoke tests passed');
 

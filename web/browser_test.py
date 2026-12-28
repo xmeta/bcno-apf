@@ -1,12 +1,51 @@
 """Exercise the staged IVORY application in Chromium."""
 import sys
 import io
+import json
 import zipfile
 from pathlib import Path
 from functools import partial
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from threading import Thread
 from playwright.sync_api import sync_playwright
+
+DIAGNOSTICS = []
+
+def screenshots(browser, base, out):
+    """Save desktop, mobile and IVORY pictures for visual review (not asserted)."""
+    out.mkdir(parents=True, exist_ok=True)
+    for name, size in (("main-desktop", {"width": 1280, "height": 800}),
+                       ("main-mobile", {"width": 390, "height": 844})):
+        page = browser.new_page(viewport=size)
+        page.goto(base + "/")
+        page.screenshot(path=str(out / f"{name}.png"), full_page=True)
+        page.close()
+    page = browser.new_page(viewport={"width": 1280, "height": 800})
+    page.goto(base + "/")
+    page.locator("#file").set_input_files(str(Path(__file__).resolve().parent / "ivory/ivory-demo.musicxml"))
+    page.locator("#run").click()
+    page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+    page.wait_for_timeout(800)
+    page.screenshot(path=str(out / "main-result.png"), full_page=True)
+    page.close()
+    ivory_shots(browser, base + "/ivory/", out)
+
+def ivory_shots(browser, url, out):
+    page = browser.new_page(viewport={"width": 1280, "height": 800})
+    page.goto(url)
+    page.wait_for_timeout(1500)
+    page.screenshot(path=str(out / "ivory-empty.png"))
+    page.wait_for_function("!!window.ivory", timeout=120000)
+    page.locator("#demo").click()
+    page.wait_for_function("!document.querySelector('#saveResult').disabled", timeout=120000)
+    for name, zoom in (("ivory-play", False), ("ivory-hands", True)):
+        if zoom:
+            page.locator("#handsZoom").evaluate("(e) => { e.checked = true; e.dispatchEvent(new Event('change')); }")
+        page.evaluate("ivory.time = 4.2")
+        page.wait_for_timeout(1500)
+        page.mouse.move(640, 400)
+        page.screenshot(path=str(out / f"{name}.png"))
+    page.close()
 
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=sys.argv[1]))
@@ -17,6 +56,9 @@ def main():
             page = browser.new_page()
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
+            page.on("pageerror", lambda e: DIAGNOSTICS.append("pageerror: " + str(e)))
+            page.on("console", lambda m: DIAGNOSTICS.append(f"console.{m.type}: {m.text}"[:500]))
+            DIAGNOSTICS.append(page)
             page.on("response", lambda r: errors.append(f"{r.status} {r.url}") if r.status >= 400 else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             assert page.locator("h1").inner_text() == "ピアノ自動運指生成"
@@ -37,10 +79,53 @@ def main():
             assert not page.locator("#save").is_disabled()
             with page.expect_download() as download:
                 page.locator("#save").click()
-            import json
             result = json.loads(Path(download.value.path()).read_text(encoding="utf-8"))
             assert len(result["notes"]) == 2
             assert result["notes"][0]["physical_end_tick"] == result["notes"][1]["onset_tick"]
+            # Hand the converted score to IVORY in a new tab (#364).
+            with page.context.expect_page() as opened:
+                page.locator("#open-ivory").click()
+            ivory_tab = opened.value
+            ivory_tab.wait_for_function("window.ivory && ivory.notes.length === 2", timeout=120000)
+            assert [n["p"] for n in ivory_tab.evaluate("ivory.notes")] == [61, 61]
+            assert not page.evaluate("bcnoHandoffPending()")
+            ivory_tab.close()
+            # A tab closed before IVORY is ready must not keep the listener and the input.
+            with page.context.expect_page() as opened:
+                page.locator("#open-ivory").click()
+            opened.value.close()
+            page.wait_for_function("!bcnoHandoffPending()", timeout=10000)
+            assert "閉じられた" in page.locator("#status").inner_text()
+            # A summary that cannot be drawn must not block saving the result.
+            page.evaluate("""() => { window.__getContext = HTMLCanvasElement.prototype.getContext;
+                HTMLCanvasElement.prototype.getContext = () => { throw new Error('draw failed'); }; }""")
+            page.locator("#run").click()
+            page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+            assert "要約は表示できませんでした" in page.locator("#status").inner_text()
+            assert not page.locator("#save").is_disabled()
+            with page.expect_download() as download:
+                page.locator("#save").click()
+            assert len(json.loads(Path(download.value.path()).read_text(encoding="utf-8"))["notes"]) == 2
+            page.evaluate("() => { HTMLCanvasElement.prototype.getContext = window.__getContext; }")
+            # A large score (4,000 notes) is summarized without note-sized argument lists.
+            steps = [("C", 4), ("D", 4), ("E", 4), ("F", 4), ("G", 4), ("A", 4), ("B", 4),
+                     ("C", 5), ("B", 4), ("A", 4), ("G", 4), ("F", 4), ("E", 4), ("D", 4)]
+            def scale_note(i):
+                step, octave = steps[i % len(steps)]
+                return f"<note><pitch><step>{step}</step><octave>{octave}</octave></pitch><duration>1</duration></note>"
+            measures = "".join(
+                f'<measure number="{m + 1}">' + ("<attributes><divisions>1</divisions></attributes>" if m == 0 else "")
+                + "".join(scale_note(m * 4 + k) for k in range(4)) + "</measure>" for m in range(1000))
+            large = ('<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Piano</part-name>'
+                     '</score-part></part-list><part id="P1">' + measures + "</part></score-partwise>").encode()
+            page.locator("#file").set_input_files({"name": "large.musicxml", "mimeType": "application/xml", "buffer": large})
+            page.locator("#run").click()
+            page.wait_for_function("!document.querySelector('#run').disabled", timeout=120000)
+            assert page.locator("#status").inner_text().startswith("完了"), page.locator("#status").inner_text()
+            assert "要約は表示できませんでした" not in page.locator("#status").inner_text()
+            assert page.locator("#stats div").first.locator("b").inner_text() == "4000"
+            assert not page.locator("#save").is_disabled()
+            page.locator("#file").set_input_files({"name": "overlap.mid", "mimeType": "audio/midi", "buffer": overlap})
             page.locator("#midi-options summary").click()
             # A stale/corrupted WASM must fail before inference, then recover.
             def corrupt_wasm(route):
@@ -276,13 +361,31 @@ def main():
             page.wait_for_function("document.querySelector('#status').textContent.includes('4 MiB')")
             assert page.locator("#saveResult").is_disabled()
             page.evaluate("document.querySelector('#demo').click(); document.querySelector('#cancelInference').click()")
-            page.wait_for_function("document.querySelector('#status').textContent==='Cancelled'")
+            page.wait_for_function("document.querySelector('#status').textContent==='中止しました'")
             assert page.locator("#saveResult").is_disabled()
             assert not errors, errors
+            if len(sys.argv) > 2:
+                screenshots(browser, f"http://127.0.0.1:{server.server_port}", Path(sys.argv[2]))
             browser.close()
     finally:
         server.shutdown()
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except BaseException:
+        import traceback
+        # GitHub annotations show the failure without opening the job log.
+        lines = [traceback.format_exc()[-2500:]]
+        for item in DIAGNOSTICS:
+            if isinstance(item, str):
+                lines.append(item)
+            else:
+                try:
+                    lines.append("status: " + item.locator("#status").inner_text(timeout=2000) + " @ " + item.url)
+                except BaseException as e:
+                    lines.append("status unavailable: " + str(e)[:200])
+        message = "\n".join(lines[:1] + lines[-25:])[-6000:].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+        print("::error title=browser_test failed::" + message, flush=True)
+        raise
 

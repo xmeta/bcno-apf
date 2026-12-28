@@ -183,6 +183,45 @@ def summarize(table, totals, group):
     return result
 
 
+def measure(args):
+    """Hashes of everything that decides a score, apart from the pinned clones."""
+    files = {k: getattr(args, k) for k in ("binary", "networks", "recurrent", "window", "rivals", "works")}
+    files["labels"] = args.for_elise/"labels.json"
+    files["networks_record"] = training_record.file(args.networks)
+    result = {k: digest(v) for k, v in files.items()}
+    result["pianovam"] = pianovam_digest(
+        args.pianovam, json.loads(args.works.read_text(encoding="utf-8")))
+    return result
+
+
+def load_systems(args, hashes):
+    """The ten systems, from files whose hashes were checked, and the training recordings."""
+    works = json.loads(args.works.read_text(encoding="utf-8"))
+    data = load_training(args.pianovam, args.for_elise, works)
+    notes = training_record.notes({k: rows for k, (rows, _) in data.items()})
+    for part in training_record.load(args.networks)["parts"]:
+        if part["works_file"] != hashes["works"] or part["notes"] != notes:
+            raise ValueError("the networks under test learned from other recordings")
+    clones = {k: getattr(args, k).resolve() for k in ("chirality", "argnn")}
+    for name, clone in clones.items():
+        verify_clone(name, clone)
+    tuned = pickle.loads(args.rivals.read_bytes())  # hash checked above
+    segments = [s for rows, _ in data.values() for s in as_segments(rows)]
+    binary, networks, recurrent, window = (
+        getattr(args, k).resolve() for k in ("binary", "networks", "recurrent", "window"))
+    return {
+        SYSTEM: bcno(binary, "--history-model", networks),
+        "BEM-1 + recurrent": bcno(binary, "--history-model", recurrent),
+        "BEM-1": bcno(binary),
+        "BEM-1 + window network, same data": bcno(binary, "--history-model", window),
+        "HMM order 2, same data": chirality_hmm(clones["chirality"], 2, segments),
+        "Parncutt rules, uniform": chirality_rules(clones["chirality"]),
+        **{f"{kind}, published": retrain_ar.predictor(clones["argnn"], kind)
+           for kind in ("ArLSTM", "ArGNN")},
+        **{f"{kind}, fine-tuned on same data": retrain_ar.predictor(clones["argnn"], kind, tuned[kind])
+           for kind in ("ArLSTM", "ArGNN")}}, data
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -213,47 +252,13 @@ def main():
         print(Counter(r.get("refused", "kept").split(" score ")[0] for r in rows))
         return
 
-    def measure():
-        """Hashes of everything that decides a score, apart from the pinned clones."""
-        files = {k: getattr(args, k) for k in ("binary", "networks", "recurrent", "window", "rivals", "works")}
-        files["labels"] = args.for_elise/"labels.json"
-        files["networks_record"] = training_record.file(args.networks)
-        result = {k: digest(v) for k, v in files.items()}
-        result["pianovam"] = pianovam_digest(
-            args.pianovam, json.loads(args.works.read_text(encoding="utf-8")))
-        return result
-
     commit = None if args.rehearse else source()  # so the corpus list is the committed one
     listed = CORPUS.read_bytes()
     corpus = json.loads(listed)
-    hashes = measure()
+    hashes = measure(args)
     if not args.rehearse and hashes != corpus["models"]:
         raise ValueError("a model or training file is not the one fixed with the corpus")
-    works = json.loads(args.works.read_text(encoding="utf-8"))
-    data = load_training(args.pianovam, args.for_elise, works)
-    recordings = [rows for rows, _ in data.values()]
-    notes = training_record.notes({k: rows for k, (rows, _) in data.items()})
-    for part in training_record.load(args.networks)["parts"]:
-        if part["works_file"] != hashes["works"] or part["notes"] != notes:
-            raise ValueError("the networks under test learned from other recordings")
-    clones = {k: getattr(args, k).resolve() for k in ("chirality", "argnn")}
-    for name, clone in clones.items():
-        verify_clone(name, clone)
-    tuned = pickle.loads(args.rivals.read_bytes())  # hash checked above
-    segments = [s for rows in recordings for s in as_segments(rows)]
-    binary, networks, recurrent, window = (
-        getattr(args, k).resolve() for k in ("binary", "networks", "recurrent", "window"))
-    systems = {
-        SYSTEM: bcno(binary, "--history-model", networks),
-        "BEM-1 + recurrent": bcno(binary, "--history-model", recurrent),
-        "BEM-1": bcno(binary),
-        "BEM-1 + window network, same data": bcno(binary, "--history-model", window),
-        "HMM order 2, same data": chirality_hmm(clones["chirality"], 2, segments),
-        "Parncutt rules, uniform": chirality_rules(clones["chirality"]),
-        **{f"{kind}, published": retrain_ar.predictor(clones["argnn"], kind)
-           for kind in ("ArLSTM", "ArGNN")},
-        **{f"{kind}, fine-tuned on same data": retrain_ar.predictor(clones["argnn"], kind, tuned[kind])
-           for kind in ("ArLSTM", "ArGNN")}}
+    systems, data = load_systems(args, hashes)
     if args.rehearse:
         keys = sorted(data)[:3] + sorted(data)[-3:]
         cases = [(k, *prepare(next(passages(data[k][0])))) for k in keys]
@@ -263,21 +268,21 @@ def main():
     else:
         cases, totals = cases_of(args.scores, corpus["scores"])
         group = {e["number"]: e["group"] for e in corpus["scores"] if "refused" not in e}
-        if measure() != hashes or CORPUS.read_bytes() != listed:
+        if measure(args) != hashes or CORPUS.read_bytes() != listed:
             raise ValueError("an input changed before the run")
         # From here on the test is spent. RunLog without a repeat refuses an existing ledger.
         with RunLog(LEDGER, commit=commit, sha256=hashes,
                     corpus=hashlib.sha256(listed).hexdigest()) as log:
             table = count(systems, cases, totals, args.jobs)
             log.add("counted", table=table)
-            if measure() != hashes or CORPUS.read_bytes() != listed:
+            if measure(args) != hashes or CORPUS.read_bytes() != listed:
                 raise ValueError("an input changed during the run, so its scores are invalid")
             result = summarize(table, totals, group)
             log.add("scored", result=result)
     with args.output.open("x", encoding="utf-8") as f:
         json.dump(dict(protocol="printed-fingering-v1", rehearsal=args.rehearse, commit=commit,
                        sha256=hashes, corpus=hashlib.sha256(listed).hexdigest(),
-                       external_commits={k: COMMITS[k] for k in clones},
+                       external_commits={k: COMMITS[k] for k in ("chirality", "argnn")},
                        totals=totals, table=table, summary=result), f, indent=1)
     for weighting, w in result["weighting"].items():
         print(weighting, result["labels"], "ahead of others:", w["ahead_of_others"])
