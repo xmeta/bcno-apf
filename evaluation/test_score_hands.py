@@ -115,6 +115,15 @@ class Tests(unittest.TestCase):
             run.start, run.sky = tmp/"other.pt", None
             with self.assertRaises(FileNotFoundError):
                 joint_model.pretraining(run)
+            run.start, run.printed, run.repeat = None, tmp/"scores.npz", 2
+            data, about, _ = joint_model.printed(run)
+            # Only the two scores that print fingers, twice each.
+            self.assertEqual(sorted(data), [f"printed_{i}_{n}" for i in (1, 2) for n in (0, 1)])
+            self.assertEqual({v["work"] for v in about.values()}, {"printed"})
+            (tmp/"labels.json").write_text("{ }")
+            with self.assertRaisesRegex(ValueError, "another labels"):
+                joint_model.printed(run)
+            (tmp/"labels.json").write_text("{}")
             first = joint_model.restore(tmp/"first.pt")
             self.assertTrue(all(np.isfinite(v.numpy()).all() for v in first.state_dict().values()))
             # With no steps to take, the training returns the network it starts from.

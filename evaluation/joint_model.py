@@ -381,7 +381,8 @@ def added(options, works):
     if options.mosa:
         more = mosa(options.sky, options, works)
         data, about = data | more[0], about | more[1]
-    return data, about
+    scores = printed(options)
+    return data | scores[0], about | scores[1]
 
 
 def split_fold(rest, held, options):
@@ -422,7 +423,7 @@ def run_fold(task):
         works = json.loads(options.works.read_text(encoding="utf-8"))
         extra = beside(data, works, held, number, more, about)
         rest += extra.values()
-        for kind in ("sky", "mosa"):
+        for kind in ("sky", "mosa", "printed"):
             mine = [len(v) for k, v in extra.items() if k.startswith(kind)]
             print(f"fold {number}: {len(mine)} of {sum(k.startswith(kind) for k in more)} recordings of {kind}, "
                   f"{sum(mine)} notes", flush=True)
@@ -443,28 +444,52 @@ def run_fold(task):
 def sources(options):
     """Which SKY-Piano cache and first network were used, by their digests."""
     start = dict(start=hashlib.sha256(options.start.read_bytes()).hexdigest()) if options.start else {}
+    if getattr(options, "printed", None):
+        start |= dict(printed=hashlib.sha256(options.printed.read_bytes()).hexdigest())
     if not options.sky:
         return start
     import motion_model
     return start | dict(sky=motion_model.digest(motion_model.manifest(options.sky)))
 
 
-def pretraining(options):
-    """The record of the network given as --start. It must have kept apart what this run scores."""
-    if not options.start:
-        return None
-    record = training_record.load(options.start)
+def kept_apart(options, record, path):
+    """Fail unless scores_hands.py, as `record` says, kept apart what this run scores."""
     wanted = dict(works=options.works, labels=options.labels)
     for key, path in wanted.items():
         if record.get(key) != hashlib.sha256(path.read_bytes()).hexdigest():
-            raise ValueError(f"{options.start} was pretrained with another {key} file")
+            raise ValueError(f"{path} was made with another {key} file")
     if options.sky and record.get("sky") != sources(options)["sky"]:
-        raise ValueError(f"{options.start} was pretrained without keeping this SKY-Piano and MOSA cache apart")
+        raise ValueError(f"{path} was made without keeping this SKY-Piano and MOSA cache apart")
     return record
 
 
+def pretraining(options):
+    """The record of the network given as --start."""
+    if not options.start:
+        return None
+    return kept_apart(options, training_record.load(options.start), options.start)
+
+
+def printed(options):
+    """Scores of score_hands.py that print some fingers, --repeat times each, and their record."""
+    if not getattr(options, "printed", None):
+        return {}, {}, None
+    with np.load(options.printed) as saved:
+        rows, size, record = saved["rows"], saved["size"], json.loads(str(saved["about"]))
+    kept_apart(options, record, options.printed)
+    data, ends = {}, np.cumsum(size)
+    for i, (end, count) in enumerate(zip(ends, size)):
+        part = rows[end - count:end]
+        if (part[:, 4] > 0).any():
+            notes = [(on, off, int(p), int(h), int(f)) for on, off, p, h, f in part.tolist()]
+            data |= {f"printed_{i}_{n}": notes for n in range(options.repeat)}
+    if not data:
+        raise ValueError(f"no fingers in {options.printed}")
+    return data, {k: dict(work="printed", player="printed", train=True) for k in data}, record
+
+
 def run(options):
-    pretrained = pretraining(options)
+    pretrained, scores = pretraining(options), printed(options)[2]
     works = json.loads(options.works.read_text(encoding="utf-8"))
     data = load(options.pianovam, options.labels, works)
     options.out.mkdir(exist_ok=True)
@@ -480,7 +505,7 @@ def run(options):
     settings = {k: v for k, v in vars(options).items() if isinstance(v, (int, float, str))} | sources(options)
     keys = sorted({k.split("/")[0] for k in found})
     np.savez(options.out/f"{options.name}.npz", **found, identity=json.dumps(
-        dict(**identity(data, works), scored=keys, settings=settings, pretrained=pretrained,
+        dict(**identity(data, works), scored=keys, settings=settings, pretrained=pretrained, printed=scores,
              mosa=[apart(about, i) for i in range(len(folds(works)))] if options.mosa else None,
              models={i: hashlib.sha256((options.out/f"{options.name}.{i}.pt").read_bytes()).hexdigest()
                      for _, _, i, *_ in tasks} if options.kind == "joint" else {})),
@@ -581,6 +606,8 @@ def main():
         c.add_argument("--start", type=Path, help="begin with this network, made by pretrain")
         c.add_argument("--sky", type=Path, help="cache of motion_model.py: also learn from its SKY-Piano fingerings")
         c.add_argument("--mosa", action="store_true", help="with --sky: also learn the hands of MOSA in that cache")
+        c.add_argument("--printed", type=Path, help="file of score_hands.py: also learn its scores that print fingers")
+        c.add_argument("--repeat", type=int, default=8, help="how often each of the --printed scores is learned")
         if command == "run":
             c.add_argument("--name", required=True)
             c.add_argument("--kind", choices=("joint", "split"), default="joint")

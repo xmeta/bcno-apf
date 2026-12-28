@@ -130,11 +130,15 @@ def check(name, saved, data, works, held, cv, cache, candidates, mosa, unrecorde
     found = {str(i): hashlib.sha256((cv/f"{name}.{i}.pt").read_bytes()).hexdigest() for i in range(len(held))}
     if about["models"] != found:
         raise ValueError(f"the networks of {name} are not those that made its predictions")
+    # Without the cache, scores may hold what SKY-Piano and MOSA score here.
     if start:
         record = about.get("pretrained") or {}
-        # Without the cache, pretraining may have read what SKY-Piano and MOSA score here.
         if record.get("model") != start or record.get("candidates") != candidates or record.get("sky") != cache:
             raise ValueError(f"{name} was pretrained with other scores kept apart")
+    if about["settings"].get("printed"):
+        record = about.get("printed") or {}
+        if record.get("candidates") != candidates or record.get("sky") != cache:
+            raise ValueError(f"{name} learned printed fingers with other scores kept apart")
     return clean
 
 
