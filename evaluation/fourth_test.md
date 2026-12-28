@@ -14,6 +14,7 @@ the result is, it is reported as a description, not as a win or a loss.
 
 The ten systems of the third test, unchanged: the same files with the same SHA-256
 (`models` in [third_test_corpus.json](third_test_corpus.json), committed on 2026-12-24).
+The script refuses to run if that file differs from the one of commit `f6ffaeb`.
 Under test is BEM-1 with the mixed networks.
 
 Those files were fixed before this data set was available to the project, except for six
@@ -69,11 +70,13 @@ are one attack, as in `sky_piano.py`. Every note is played; the hands are given.
 - Passages, agreement, failures and the bootstrap are those of the third test, with the
   work as the group: all pianists of a work are drawn together. One table weights every label
   equally, the other every work.
-- **How far pianists agree with each other:** for works with several performances, the
-  share of score notes on which two pianists used the same hand and finger, both labels scored. It
-  shows how much disagreement is choice or label error. It is computed after the scores.
-- One start, with a ledger in the project's shared folder. The inputs are hashed before and
-  after. The code was tried with `--rehearse` on two performances of Mozart's K. 545,
+- **How far pianists agree with each other:** for works played by several pianists, the
+  share of score notes on which two different pianists used the same hand and finger, both
+  labels scored. It shows how much disagreement is choice or label error. Every performance
+  of a work here is by another pianist. A score note with two different labels in one
+  performance is left out and counted. It is computed after the scores.
+- One start, with a ledger in the project's shared folder. The inputs are hashed before the
+  start, and again after all results are computed and before they are recorded. The code was tried with `--rehearse` on two performances of Mozart's K. 545,
   which is in training.
 
 After scoring, these performances are used, and the data is free for training.

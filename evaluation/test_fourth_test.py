@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 try:
     import torch  # noqa: F401
@@ -48,8 +49,42 @@ class FourthTest(unittest.TestCase):
         notes[1] = (1, 2, 62, "R", 3, "A", "")
         write(self.root/"b", notes, [("match", "n1"), ("match", "n2"), ("match", "n3")])
         write(self.root/"c", notes, [("dropped", "n1"), ("match", "n2"), ("unmatched", "")])
-        found = [(self.root/k, dict(work="w", sha256=dict(alignment=""))) for k in "abc"]
-        self.assertEqual(fourth_test.pianists(found), {"w": dict(performances=3, pairs=4, same=2)})
+        def compare(players):
+            return fourth_test.pianists([(self.root/k, player, dict(work="w", sha256=dict(alignment="")))
+                                         for k, player in zip("abc", players)])
+        self.assertEqual(compare("123"), {"w": dict(pianists=3, pairs=4, same=2, conflicting=0)})
+        # Two performances by one pianist are not compared with each other.
+        self.assertEqual(compare("122"), {"w": dict(pianists=2, pairs=3, same=1, conflicting=0)})
+        self.assertEqual(compare("111"), {})
+
+    def test_conflicting_labels_of_a_score_note_are_left_out_and_counted(self):
+        notes = [(0, 1, 60, "R", 1, "A", ""), (1, 2, 60, "R", 2, "A", ""),
+                 (2, 3, 62, "R", 3, "A", ""), (3, 4, 62, "R", 3, "A", "")]
+        write(self.root/"p", notes, [("match", k) for k in ("n1", "n1", "n2", "n2")])
+        self.assertEqual(fourth_test.by_score_note(self.root/"p"), ({"n2": ("R", 3)}, 1))
+
+    def test_a_note_listed_twice_is_refused(self):
+        notes = [(0, 1, 60, "R", 1, "A", "")]
+        for name in ("fingering.csv.gz", "score_alignment.csv.gz"):
+            folder = self.root/name
+            write(folder, notes, [("match", "n1")])
+            with gzip.open(folder/name, "rt", encoding="utf-8") as f:
+                text = f.read()
+            with gzip.open(folder/name, "wt", encoding="utf-8") as f:
+                f.write(text + text.splitlines()[1] + "\n")
+            with self.assertRaises(ValueError):
+                fourth_test.by_score_note(folder)
+
+    def test_a_changed_list_of_systems_is_refused(self):
+        corpus = self.root/"third_test_corpus.json"
+        corpus.write_text('{"models": {}}')
+        done = mock.Mock(stdout=b'{"models": {"binary": "x"}}')
+        with (mock.patch.object(fourth_test.third_test, "CORPUS", corpus),
+              mock.patch.object(fourth_test.subprocess, "run", return_value=done)):
+            with self.assertRaisesRegex(ValueError, "not the one of commit"):
+                fourth_test.fixed_systems()
+            corpus.write_bytes(done.stdout)
+            self.assertEqual(fourth_test.fixed_systems(), {"binary": "x"})
 
     def test_the_committed_list_has_the_works_and_no_player_or_path(self):
         text = fourth_test.CORPUS.read_text(encoding="utf-8")
