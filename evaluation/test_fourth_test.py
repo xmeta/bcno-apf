@@ -93,6 +93,18 @@ class FourthTest(unittest.TestCase):
         self.assertEqual(len({r["name"] for r in rows}), len(rows))
         self.assertNotIn("data/", text)
 
+    def test_the_ledger_has_one_start_and_the_reported_result(self):
+        here = fourth_test.CORPUS.parent
+        start, counted, scored, end = map(json.loads, (here/"fourth_test_ledger.jsonl").read_text(
+            encoding="utf-8").splitlines())
+        report = json.loads((here/"fourth_test_aggregate.json").read_text(encoding="utf-8"))
+        self.assertEqual([e["event"] for e in (start, counted, scored, end)],
+                         ["start", "counted", "scored", "finished"])
+        self.assertEqual([start[k] for k in ("commit", "sha256", "corpus")],
+                         [report[k] for k in ("commit", "sha256", "corpus")])
+        self.assertEqual((counted["table"], scored["result"], scored["pianists"]),
+                         (report["table"], report["summary"], report["pianists"]))
+
 
 if __name__ == "__main__":
     unittest.main()
