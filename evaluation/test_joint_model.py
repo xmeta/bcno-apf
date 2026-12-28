@@ -202,6 +202,33 @@ class Motion(unittest.TestCase):
                                               options, data, about))
                 self.assertEqual(len(fold.call_args[0][0]), count + (held != here))
 
+    def test_mosa_gives_hands_but_no_scored_work(self):
+        def rows(seed):  # a melody over a bass, long enough to be known again
+            tune = np.random.default_rng(seed).integers(65, 85, 60)
+            return [(i*.5, i*.5 + .4, int(p), 0, 1) for i, p in enumerate(tune)] + [
+                (i*.5, i*.5 + .4, 48, 1, 5) for i in range(60)]
+        works = dict(a=dict(work="a", train=True, role="train"), b=dict(work="b", train=True, role="train"),
+                     z=dict(work="z", train=False, role="final"))
+        stored = dict(a=rows(1), b=rows(2), z=rows(3))
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp, entries = Path(tmp), {}
+            for i, seed in enumerate((1, 3, 4)):  # the work of a, that of z, another
+                path, about = tmp/f"mosa_{i}.npz", dict(kind="mosa", split="train", player="yp", piece=f"p{i}", take="t")
+                np.savez(path, rows=np.array([[*v, 64] for v in rows(seed)], float), about=json.dumps(about))
+                entries[path.name] = motion_model.entry([], None, path, about)
+            motion_model.seal(tmp, entries)
+            (tmp/"works.json").write_text(json.dumps(works))
+            options = types.SimpleNamespace(pianovam=None, labels=None, sky=None, mosa=True, kind="split", works=tmp/"works.json")
+            with unittest.mock.patch.object(joint_model, "load", lambda *a: {k: stored[k] for k in a[2] if a[2][k]["train"]}):
+                data, about = joint_model.mosa(tmp, options, works)
+            self.assertEqual(set(data), {"mosa_0", "mosa_2"})
+            self.assertEqual({r[4] for r in data["mosa_2"]}, {-1})
+            for held, count in (("a", 1 + 1), ("b", 1 + 2)):
+                with unittest.mock.patch.object(joint_model, "split_fold", return_value=({}, 0)) as fold:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        joint_model.run_fold((dict(a=stored["a"], b=stored["b"]), [held], 0, options, data, about))
+                self.assertEqual(len(fold.call_args[0][0]), count)
+
     def test_scoring_changes_no_file_and_names_the_cache(self):
         rows = np.array([[*r, 64] for r in piece(30)], float)
         with tempfile.TemporaryDirectory() as tmp:
