@@ -1,8 +1,50 @@
 <!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BCNO-APF | Piano fingering</title><link rel="stylesheet" href="style.css"><link rel="icon" href="data:,"></head>
-<body><main><header><small>BCNO-APF / EventV1</small><h1>ピアノ自動運指生成</h1><p>学習済みモデルで楽譜の運指を生成します。処理はブラウザ内で完結します。</p></header>
-<section><label for="file">楽譜ファイル（最大4 MiB）</label><input id="file" type="file" accept=".xml,.musicxml,.mxl,.mid,.midi"><p id="filename"></p>
-<label for="mode">左右手の割当</label><select id="mode"><option value="0">楽譜の指定を使用</option><option value="1">自動割当</option><option value="2">二パート（右手・左手）</option></select>
-<details id="midi-options" hidden><summary>MIDI options / 詳細設定</summary><label><input type="checkbox" id="reattack" checked> 同一鍵の再打鍵を許可</label><label><input type="checkbox" id="repair" checked> MIDI入力の自動修復</label><label><input type="checkbox" id="adaptive" checked> 適応型ビーム探索</label><p>修復により音の長さや不正イベントが変更される場合があります。</p></details><div class="actions"><button id="run">運指を生成</button><button id="cancel" disabled>中止</button><button id="save" disabled>結果を保存</button></div>
-<p id="status" role="status" aria-live="polite">楽譜ファイルを選択してください</p><pre id="preview" hidden></pre></section>
-<p><a href="ivory/">Open IVORY 3D piano performer</a></p><footer>サーバー送信なし ・ 最大4,096音符 ・ 探索幅16（MIDIは適応型を選択可能）<br><a href="https://github.com/xmeta/bcno-apf">ソースコード</a> | <a href="MODEL_CARD.md">モデル情報</a></footer></main><script type="module" src="app.js"></script></body></html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>BCNO-APF | ピアノ自動運指生成</title><link rel="stylesheet" href="style.css"><link rel="icon" href="data:,"></head>
+<body>
+<nav class="top"><span class="brand">BCNO-APF</span><a class="ivory-link" href="ivory/">3Dで演奏を見る（IVORY）</a></nav>
+<main>
+<header class="hero"><small>EventV1 学習済みモデル</small><h1>ピアノ自動運指生成</h1><p>楽譜を読み込むと、すべての音に左右の手と指番号（1〜5）を付けます。処理はこのブラウザの中だけで行い、ファイルはどこにも送りません。</p>
+<ul class="chips"><li>MusicXML ・ MXL ・ MIDI</li><li>サーバー送信なし</li><li>3Dの手で演奏を確認</li></ul></header>
+
+<section class="card" aria-labelledby="step-file">
+<h2 id="step-file"><span class="num">1</span>楽譜を選ぶ</h2>
+<label for="file" class="field-label">楽譜ファイル（最大4 MiB）</label>
+<div id="drop" class="drop">
+ <input id="file" type="file" accept=".xml,.musicxml,.mxl,.mid,.midi" aria-describedby="drop-hint">
+ <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+ <strong id="drop-title">ここにファイルをドロップ</strong>
+ <span id="drop-hint">またはクリックして選択 ・ .musicxml .xml .mxl .mid .midi（4 MiB まで）</span>
+ <p id="filename"></p>
+</div>
+
+<h2><span class="num">2</span>左右の手の分け方</h2>
+<div class="modes" role="radiogroup" aria-label="左右手の割当">
+ <label class="mode"><input type="radio" name="mode" value="0" checked><span><b>楽譜のとおり</b><small>楽譜の段（上段＝右手、下段＝左手）や指定に従います</small></span></label>
+ <label class="mode"><input type="radio" name="mode" value="1"><span><b>自動で分ける</b><small>弾きやすさから左右を決めます。MIDI はこれだけ使えます</small></span></label>
+ <label class="mode"><input type="radio" name="mode" value="2"><span><b>二つのパート</b><small>1つ目のパートを右手、2つ目を左手にします</small></span></label>
+</div>
+<p id="mode-note" class="note" hidden>MIDI ファイルには段の情報がないため、「自動で分ける」を使います。</p>
+
+<details id="midi-options" hidden><summary>MIDI の詳細設定</summary>
+ <label class="toggle"><input type="checkbox" id="reattack" checked><span><b>同じ鍵の連打を許す</b><small>同じ鍵を続けて打つとき、前の音を離して打ち直します</small></span></label>
+ <label class="toggle"><input type="checkbox" id="repair" checked><span><b>MIDI の乱れを直す</b><small>重なった音や長さ0の音などを直して読みます。音の長さが変わることがあります</small></span></label>
+ <label class="toggle"><input type="checkbox" id="adaptive" checked><span><b>解けるまで探索を広げる</b><small>見つからないとき、候補の数を増やして探し直します（時間がかかります）</small></span></label>
+</details>
+
+<div class="actions"><button id="run" class="primary">運指を生成</button><button id="cancel" class="ghost" disabled>中止</button></div>
+<div class="status-row"><span class="spinner" aria-hidden="true"></span><p id="status" role="status" aria-live="polite">楽譜ファイルを選択してください</p></div>
+</section>
+
+<section id="result" class="card result" hidden aria-labelledby="result-title">
+<h2 id="result-title"><span class="num done">✓</span>結果</h2>
+<div class="stats" id="stats"></div>
+<div class="fingers" id="fingers"></div>
+<canvas id="roll" width="1200" height="260" aria-label="運指の見取り図（横が時間、縦が音の高さ）"></canvas>
+<p class="legend"><i class="r"></i>右手 <i class="l"></i>左手 ・ 数字は指番号（1＝親指 〜 5＝小指）</p>
+<ul id="notes" class="notes"></ul>
+<div class="actions"><button id="save" class="primary" disabled>結果を保存</button><button id="open-ivory" class="ghost" disabled>3Dで演奏を見る</button></div>
+<details><summary>出力ファイルの中身（先頭）</summary><pre id="preview" hidden></pre></details>
+</section>
+</main>
+<footer><p>MusicXML は最大4,096音符、MIDI は打鍵の数に上限があります。長い曲は CLI 版をお使いください。</p><p><a href="https://github.com/xmeta/bcno-apf">ソースコード</a> ・ <a href="MODEL_CARD.md">モデル情報</a> ・ <a href="ivory/">IVORY（3D演奏）</a></p></footer>
+<script type="module" src="app.js"></script></body></html>
