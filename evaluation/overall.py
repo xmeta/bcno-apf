@@ -1,0 +1,150 @@
+"""Fingering networks compared on every data set, each set counting the same.
+
+    python evaluation/overall.py PIANOVAM labels.json works.json CV CACHE CANDIDATES NAME...
+
+NAME are runs of joint_model.py run in CV (NAME.npz and NAME.0.pt to NAME.3.pt); leads are against
+the first. Every note is played to a network that has not learned its work:
+
+    PianoVAM, FurElise   the folds of the run; automatic labels
+    SKY-Piano            the players and pieces of motion_model.role kept for scoring; automatic
+                         labels. Of unseen players the same exercises were learned from others.
+    PDMX                 the scores of third_test_corpus.json, fingering printed by people. That test is
+                         spent: these are figures for development.
+    MOSA                 the pieces left out of the fold (joint_model.apart); the staff gives the
+                         hand, there are no fingers
+
+The hand is the network's own; no reach is enforced. The last-test recordings of works.json are not
+read. The means weigh each data set equally, whatever its size.
+"""
+import argparse
+import json
+from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import numpy as np
+
+SETS = ("PianoVAM", "FurElise", "SKY-Piano", "PDMX", "MOSA")
+DRAWS = 2000
+
+
+def recordings(options, works, data, held):
+    """(data set, group for resampling, rows, fold whose network plays it) of the sets without folds."""
+    import joint_model
+    import motion_model
+    import score_hands
+    import third_test
+
+    def near(one, others):
+        return score_hands.Known(map(score_hands.tune, others)).share(score_hands.tune(one)) > third_test.SHARED
+    holder = {works[k]["work"]: i for i, keys in enumerate(held) for k in keys}
+    last = {v["work"] for v in works.values() if v.get("role") == "final"}
+    result = []
+    for path, about in motion_model.recordings(options.cache):
+        work = joint_model.SHARED.get(about["piece"])
+        if about["kind"] == "sky" and about["split"] in ("piece", "player") and work not in last:
+            with np.load(path) as z:
+                rows = [(on, off, int(p), int(left), int(f)) for on, off, p, left, f, _ in z["rows"].tolist()]
+            result.append(("SKY-Piano", about["piece"], rows, holder.get(work, len(result) % len(held))))
+    takes, about = joint_model.mosa(options.cache, options, works)
+    for i in range(len(held)):
+        learned = [rows for k, rows in data.items() if k not in held[i]]
+        for work in joint_model.apart(about, i):
+            mine = [rows for k, rows in takes.items() if about[k]["work"] == work]
+            # Another performance of the piece may be among the recordings of the other folds.
+            if any(near(rows, learned) for rows in mine):
+                print(f"left out, as fold {i} learns the work: {work}, {len(mine)} takes")
+            else:
+                result += [("MOSA", work, rows, i) for rows in mine]
+    taught, _ = joint_model.sky(options.cache, works)
+    taught = [rows for k, rows in taught.items() if len(score_hands.tune(rows))]
+    for entry in json.loads(third_test.CORPUS.read_text(encoding="utf-8"))["scores"]:
+        if "refused" not in entry:
+            rows = third_test.open_score(options.candidates, entry)
+            if near(rows, taught):
+                print(f"left out, as SKY-Piano teaches the work: score {entry['number']}")
+            else:
+                result.append(("PDMX", entry["group"], rows, len(result) % len(held)))
+    return result
+
+
+def tally(rows, left, own):
+    """Notes with a known hand and those right; notes with a known finger and those with both right."""
+    hand = np.array([r[3] for r in rows]) == 1
+    finger = np.array([r[4] for r in rows])
+    same = (np.asarray(left) > 0) == hand
+    known = finger > 0
+    return ((finger != 0).sum(), (same & (finger != 0)).sum(),
+            known.sum(), (same & known & (np.asarray(own).argmax(1) + 1 == finger)).sum())
+
+
+def play(task):
+    import joint_model
+    import torch
+    torch.set_num_threads(1)
+    network, items = task
+    model = joint_model.restore(network)
+    return [(kind, group, tally(rows, *joint_model.predict(model, rows)[:2])) for kind, group, rows in items]
+
+
+def summarize(tables, rng):
+    """tables[name][data set][group] = counts. Returns rows (what, data set, name, rate, low, high)."""
+    names, result = list(tables), []
+    for what, at in (("hand", 0), ("hand and finger", 2)):
+        rates, draws = defaultdict(list), defaultdict(list)
+        for kind in SETS:
+            groups = sorted(tables[names[0]].get(kind, {}))
+            table = np.array([[tables[n][kind][g][at:at + 2] for g in groups] for n in names], float)
+            if not groups or not table[0, :, 0].sum():
+                continue
+            if (table[:, :, 0] != table[:1, :, 0]).any():
+                raise ValueError(f"{kind}: the runs were not scored on the same notes")
+            weights = rng.multinomial(len(groups), [1/len(groups)]*len(groups), DRAWS)
+            for i, name in enumerate(names):
+                rate = table[i, :, 1].sum()/table[i, :, 0].sum()
+                with np.errstate(invalid="ignore"):
+                    draw = weights@(table[i, :, 1] - table[0, :, 1])/(weights@table[i, :, 0])
+                rates[name].append(rate)
+                draws[name].append(draw)
+                result.append((what, kind, name, rate, *np.nanpercentile(draw, [2.5, 97.5])))
+        for name in names:
+            result.append((what, "mean", name, np.mean(rates[name]),
+                           *np.nanpercentile(np.mean(draws[name], 0), [2.5, 97.5])))
+    return result
+
+
+def main():
+    import joint_model
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    for name in ("pianovam", "labels", "works", "cv", "cache", "candidates"):
+        p.add_argument(name, type=Path)
+    p.add_argument("names", nargs="+")
+    p.add_argument("--jobs", type=int, default=4)
+    options = p.parse_args()
+    works = json.loads(options.works.read_text(encoding="utf-8"))
+    data = joint_model.load(options.pianovam, options.labels, works)
+    others = recordings(options, works, data, joint_model.folds(works))
+    tables = {}
+    with ProcessPoolExecutor(options.jobs) as pool:
+        for name in options.names:
+            table = defaultdict(lambda: defaultdict(lambda: np.zeros(4, int)))
+            with np.load(options.cv/f"{name}.npz") as saved:
+                for k in json.loads(str(saved["identity"]))["scored"]:
+                    table["FurElise" if k.startswith("fe") else "PianoVAM"][works[k]["work"]] += tally(
+                        data[k], saved[k + "/left"], saved[k + "/own"])
+            tasks = [(options.cv/f"{name}.{i}.pt", [v[:3] for v in others if v[3] == i][j::8])
+                     for i in range(4) for j in range(8)]
+            for found in pool.map(play, tasks):
+                for kind, group, counts in found:
+                    table[kind][group] += counts
+            tables[name] = table
+    for kind in SETS:
+        groups = tables[options.names[0]][kind]
+        print(f"{kind}: {len(groups)} works or groups, {sum(v[0] for v in groups.values())} notes with a hand, "
+              f"{sum(v[2] for v in groups.values())} with a finger")
+    for what, kind, name, rate, low, high in summarize(tables, np.random.default_rng(42)):
+        print(f"{what:16} {kind:10} {rate:7.2%}  lead {low*100:+.2f} to {high*100:+.2f}  {name}")
+
+
+if __name__ == "__main__":
+    main()

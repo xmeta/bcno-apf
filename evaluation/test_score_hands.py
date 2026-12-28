@@ -57,6 +57,25 @@ class Tests(unittest.TestCase):
         self.assertEqual(sorted(set(rows[rows[:, 3] == 0, 4])), [3])
         self.assertEqual(sorted(set(rows[rows[:, 3] == 1, 4])), [-1])
 
+    def test_a_part_for_each_hand(self):
+        def parts(program="1", rest=""):
+            bars = "".join(f"<measure number='{i}'><attributes><divisions>1</divisions></attributes><note><pitch>"
+                           "<step>{}</step><octave>{}</octave></pitch><duration>2</duration></note>{}</measure>"
+                           for i in range(3))
+            return (f"<score-partwise><part-list>" + "".join(
+                f"<score-part id='P{i}'><midi-instrument id='I{i}'><midi-program>{program}</midi-program>"
+                "</midi-instrument></score-part>" for i in (1, 2)) + "</part-list><part id='P1'>"
+                + bars.format(*["C", 5, ""]*3) + "</part><part id='P2'>" + bars.format(*["E", 3, rest]*3)
+                + "</part></score-partwise>").encode()
+        self.assertEqual(score_hands.read(parts(), two_parts=True),
+                         [(i, i + 1, p, h, 0) for i in range(3) for p, h in ((52, 1), (72, 0))])
+        with self.assertRaisesRegex(score_hands.Unreadable, "single part"):
+            score_hands.read(parts())  # the rules of the PDMX test have not changed
+        with self.assertRaisesRegex(score_hands.Unreadable, "not a piano"):
+            score_hands.read(parts("41"), two_parts=True)
+        with self.assertRaisesRegex(score_hands.Unreadable, "different measures"):
+            score_hands.read(parts(rest="<forward><duration>1</duration></forward>"), two_parts=True)
+
     def test_unfit_scores(self):
         score_hands.begin(score_hands.Known([]))
         self.assertEqual(score_hands.one(b"nothing"), "unreadable")

@@ -223,10 +223,11 @@ class Motion(unittest.TestCase):
                 data, about = joint_model.mosa(tmp, options, works)
             self.assertEqual(set(data), {"mosa_0", "mosa_2"})
             self.assertEqual({r[4] for r in data["mosa_2"]}, {-1})
-            for held, count in (("a", 1 + 1), ("b", 1 + 2)):
+            self.assertEqual([joint_model.apart(about, i) for i in range(4)], [["mosa p0"], ["mosa p2"], [], []])
+            for held, number, count in (("a", 2, 1 + 1), ("b", 2, 1 + 2), ("b", 1, 1 + 1)):
                 with unittest.mock.patch.object(joint_model, "split_fold", return_value=({}, 0)) as fold:
                     with contextlib.redirect_stdout(io.StringIO()):
-                        joint_model.run_fold((dict(a=stored["a"], b=stored["b"]), [held], 0, options, data, about))
+                        joint_model.run_fold((dict(a=stored["a"], b=stored["b"]), [held], number, options, data, about))
                 self.assertEqual(len(fold.call_args[0][0]), count)
 
     def test_scoring_changes_no_file_and_names_the_cache(self):

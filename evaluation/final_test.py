@@ -6,7 +6,6 @@ The rules are in final_test.md. Run it once.
 nothing, because the models have seen those recordings.
 """
 import argparse
-import fcntl
 import json
 import os
 import platform
@@ -98,6 +97,7 @@ class RunLog:
         # x: fails if the log exists. r+: fails if it does not.
         self.file = self.path.open("x+" if repeat is None else "r+", encoding="utf-8")
         try:
+            import fcntl  # not on Windows, where only this log is out of reach
             fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if a run is active
             events = [json.loads(line)["event"] for line in self.file]
             if "scored" in events:

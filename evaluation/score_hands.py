@@ -2,7 +2,7 @@
 
     python evaluation/score_hands.py PDMX.tar.gz|FOLDER PIANOVAM labels.json works.json CANDIDATES OUT.npz [--sky CACHE]
 
-A score on two staves says for every note which hand is meant: far more notes than anyone has
+A score on two staves, or with a part for each hand, says for every note which hand is meant: far more notes than anyone has
 recorded. The staff is a convention, not an observed hand, so the network learns this first and the
 recordings afterwards. The few printed fingers are kept as well.
 
@@ -105,7 +105,7 @@ def one(data):
     """(notes, melody) of a file, or the reason why it is left out."""
     name = hashlib.sha256(data).digest()
     try:
-        rows = read(unpack(data))
+        rows = read(unpack(data), two_parts=True)
     except Unreadable:
         return "unreadable"
     reason = unfit(rows)
@@ -175,7 +175,7 @@ def main():
     apart = len(known)
     for path in sorted(options.candidates.rglob("*.mxl")):
         try:
-            known.append(read(unpack(path.read_bytes())))
+            known.append(read(unpack(path.read_bytes()), two_parts=True))
         except Unreadable:
             pass
     if len(known) == apart:

@@ -351,6 +351,11 @@ def mosa(folder, options, works):
     return data, about
 
 
+def apart(about, number):
+    """The MOSA pieces that fold `number` does not learn, so that overall.py can score them."""
+    return sorted({v["work"] for v in about.values() if v["work"].startswith("mosa ")})[number::encoder_study.FOLDS]
+
+
 def added(options, works):
     """All recordings beside those of the works file."""
     data, about = sky(options.sky, works) if options.sky else ({}, {})
@@ -388,7 +393,8 @@ def run_fold(task):
             import score_hands
             known = score_hands.Known([score_hands.tune(data[k]) for k in held])
             extra = {k: rows for k, rows in extra.items() if not k.startswith("mosa")
-                     or known.share(score_hands.tune(rows)) <= score_hands.third_test.SHARED}
+                     or known.share(score_hands.tune(rows)) <= score_hands.third_test.SHARED
+                     and about[k]["work"] not in apart(about, number)}
         rest += extra.values()
         for kind in ("sky", "mosa"):
             mine = [len(v) for k, v in extra.items() if k.startswith(kind)]
