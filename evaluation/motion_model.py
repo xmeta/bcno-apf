@@ -38,6 +38,7 @@ import torch
 from scipy.ndimage import gaussian_filter1d
 from torch import nn
 
+import hand_limits
 import joint_model
 from window_model import black
 
@@ -374,15 +375,35 @@ GROUPS = dict(hand=[*range(42)], wrist=[0, 21], tips=[*range(4, 21, 4), *range(2
               body=[*range(42, 51)], elbows=[48, 50], head=[42, 43, 44])
 
 
-def errors(model, data, device):
+def limited(y, limits):
+    """SKY-Piano points with both hands kept inside the joint ranges of hand_limits.py."""
+    y = y.astype(float)
+    for side in (0, 1):
+        part = slice(21*side, 21*side + 21)
+        y[:, part] = hand_limits.project(y[:, part], side, limits)[0]
+    return y
+
+
+def errors(model, data, device, limits=None, keep=False):
     """Of SKY-Piano: mean distance in mm over all seen points and frames, the same of speeds in
     mm/s, and how much the points move against how much they moved, as the ratio of the spreads
-    within a recording. A model that hardly moves has a small distance too, but a small ratio."""
+    within a recording. A model that hardly moves has a small distance too, but a small ratio.
+
+    With limits also the share of hands with a joint outside its range, in the prediction and in
+    the observed motion; with keep the prediction is put inside the ranges first."""
     total, count = np.zeros((2, 51)), np.zeros((2, 51))
     spread = np.zeros((2, 51))
+    broken = [[], []]
     for _, about, item in data:
         fields, place, near, state, y = item[0]
         found = smooth(position(model, fields, near, state, place, "sky", device), "sky")
+        if limits and keep:
+            found = limited(found, limits)
+        for i, v in enumerate((found, y) if limits else ()):
+            for side in (0, 1):
+                hand = v[:, 21*side:21*side + 21]
+                hand = hand[np.isfinite(hand).all((1, 2))]
+                broken[i].append(hand_limits.outside(hand, side, limits).any(1))
         for i, v in enumerate((found - y, np.diff(found - y, axis=0)*HZ)):
             v = np.linalg.norm(v, axis=-1)
             total[i] += np.nansum(v, 0)
@@ -391,7 +412,9 @@ def errors(model, data, device):
             seen = np.isfinite(v).all(-1)
             mean = np.where(seen[..., None], v, 0).sum(0)/np.maximum(1, seen.sum(0))[:, None]
             spread[i] += np.nansum((v - mean)**2, (0, 2))
-    return {name: [*(round(float(total[i][g].sum()/max(1, count[i][g].sum())), 2) for i in (0, 1)),
+    extra = {name: round(float(np.concatenate(v).mean()), 4)
+             for name, v in zip(("outside", "observed outside"), broken) if v}
+    return extra | {name: [*(round(float(total[i][g].sum()/max(1, count[i][g].sum())), 2) for i in (0, 1)),
                    round(float(np.sqrt(spread[0][g].sum()/max(1e-9, spread[1][g].sum()))), 3)]
             for name, g in GROUPS.items()}
 
@@ -473,12 +496,15 @@ def score(options):
     model, trunk = restore(options.model, options.device)
     kept = options.model.with_suffix(".trunk")
     torch.save(trunk, kept)
+    limits = json.loads(options.limits.read_text()) if options.limits else None
     for split in options.split:
         for own in (False, True):
             data = gather(options.cache, kept, (split,), own=own, jobs=options.jobs, kinds=("sky",))
-            print(json.dumps(dict(split=split, recordings=len(data),
-                                  fingering="network" if own else "data",
-                                  mm_speed_ratio=errors(model, data, options.device))), flush=True)
+            for keep in (False, True) if limits else (False,):
+                print(json.dumps(dict(split=split, recordings=len(data),
+                                      fingering="network" if own else "data", kept_in_range=keep,
+                                      mm_speed_ratio=errors(model, data, options.device, limits, keep))),
+                      flush=True)
     kept.unlink()
 
 
@@ -503,6 +529,7 @@ def main():
     c.add_argument("cache", type=Path)
     c.add_argument("model", type=Path)
     c.add_argument("--split", nargs="+", choices=("watch", "piece", "player"), default=["piece", "player"])
+    c.add_argument("--limits", type=Path, help="file of hand_limits.py: also count joints outside their range")
     for c in commands.choices.values():
         c.add_argument("--jobs", type=int, default=4)
         c.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
