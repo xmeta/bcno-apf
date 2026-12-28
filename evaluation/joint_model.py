@@ -497,6 +497,8 @@ def printed(options):
         part = rows[end - count:end]
         if (part[:, 4] > 0).any():
             notes = [(on, off, int(p), int(h), int(f)) for on, off, p, h, f in part.tolist()]
+            if options.fingers_only:  # finger 0 says nothing, not even the hand
+                notes = [(*v[:4], max(v[4], 0)) for v in notes]
             data |= {f"printed_{i}_{n}": notes for n in range(options.repeat)}
     if not data:
         raise ValueError(f"no fingers in {options.printed}")
@@ -622,6 +624,8 @@ def main():
         c.add_argument("--sky", type=Path, help="cache of motion_model.py: also learn from its SKY-Piano fingerings")
         c.add_argument("--mosa", action="store_true", help="with --sky: also learn the hands of MOSA in that cache")
         c.add_argument("--printed", type=Path, help="file of score_hands.py: also learn its scores that print fingers")
+        c.add_argument("--fingers-only", action="store_true",
+                       help="learn nothing, not even the hand, from the notes of --printed without a finger")
         c.add_argument("--repeat", type=int, default=8, help="how often each of the --printed scores is learned")
         if command == "run":
             c.add_argument("--name", required=True)

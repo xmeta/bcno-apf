@@ -115,11 +115,16 @@ class Tests(unittest.TestCase):
             run.start, run.sky = tmp/"other.pt", None
             with self.assertRaises(FileNotFoundError):
                 joint_model.pretraining(run)
-            run.start, run.printed, run.repeat = None, tmp/"scores.npz", 2
+            run.start, run.printed, run.repeat, run.fingers_only = None, tmp/"scores.npz", 2, False
             data, about, _ = joint_model.printed(run)
             # Only the two scores that print fingers, twice each.
             self.assertEqual(sorted(data), [f"printed_{i}_{n}" for i in (1, 2) for n in (0, 1)])
             self.assertEqual({v["work"] for v in about.values()}, {"printed"})
+            self.assertIn(-1, {v[4] for v in data["printed_1_0"]})
+            run.fingers_only = True
+            data, *_ = joint_model.printed(run)
+            self.assertEqual({v[4] for v in data["printed_1_0"]}, {0, 2})
+            run.fingers_only = False
             (tmp/"labels.json").write_text("{ }")
             with self.assertRaisesRegex(ValueError, "another labels"):
                 joint_model.printed(run)
