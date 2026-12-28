@@ -106,7 +106,7 @@ def main():
             with page.expect_download() as download:
                 page.locator("#save").click()
             assert len(json.loads(Path(download.value.path()).read_text(encoding="utf-8"))["notes"]) == 2
-            page.evaluate("HTMLCanvasElement.prototype.getContext = window.__getContext")
+            page.evaluate("() => { HTMLCanvasElement.prototype.getContext = window.__getContext; }")
             # A large score (4,000 notes) is summarized without note-sized argument lists.
             steps = [("C", 4), ("D", 4), ("E", 4), ("F", 4), ("G", 4), ("A", 4), ("B", 4),
                      ("C", 5), ("B", 4), ("A", 4), ("G", 4), ("F", 4), ("E", 4), ("D", 4)]
