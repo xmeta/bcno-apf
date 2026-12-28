@@ -1,6 +1,6 @@
-"""Summarise the searches of study.py, leap.py and chord.py: python report.py RUN_DIR
+"""Summarise the searches of study.py, leap.py, chord.py and passing.py: python report.py RUN_DIR
 
-Writes reference/repetition.json, reference/leap.json and reference/chord.json (summaries) and prints Markdown tables.
+Writes reference/repetition.json, leap.json, chord.json and passing.json (summaries) and prints Markdown tables.
 """
 import json
 from pathlib import Path
@@ -10,11 +10,13 @@ import numpy as np
 
 from chord import CHORDS, LET_GO, flaws, strain
 from leap import START, accepted, failures, played_well, strained
+from passing import CASES
 from repetition import TRIES
 from validate import REFERENCE
 
 MEASURES = ("activation", "activation_squared", "positive_work", "negative_work", "co_contraction",
             "peak_finger_tension", "peak_mean_activation", "roughness")
+NOTE_FLAWS = {"missed notes", "extra notes", "time", "speed", "release"}
 PARETO = ("activation", "positive_work", "peak_finger_tension")
 # 3CC-r fatigue rates of the hand muscles (1/s), Rakshit et al. 2021, as listed in MyoSim 0.3.0.
 FATIGUE, RECOVERY = 0.01227, 0.00134
@@ -261,6 +263,31 @@ def chord_table(rows):
     print()
 
 
+def passings(results):
+    """The passages with a thumb that passes under, without what was asked of each try, in a fixed order."""
+    keep = ("flaws", "error", "arm_effort", "coarse_arm_effort", "room_m", "planned_room_m", "over_rad", "over_joint", "onsets", "releases")
+    short = lambda t: t and {k: round(t[k], 4) if isinstance(t[k], float) else t[k] for k in keep if k in t}
+    return [{**{k: r[k] for k in ("passage", "ioi", "draw", "revision", "shift")}, "tries": [short(t) for t in r["tries"]],
+             "replays": [short(t) for t in r["replays"]], "unguided": short(r["unguided"])}
+            for r in sorted(results, key=lambda r: (CASES.index((r["passage"], r["ioi"])), r["draw"]))]
+
+
+def passing_table(rows):
+    """How often the notes, the thumb and the whole body were right, for each tempo."""
+    print("| Passage | From note to note (s) | Tries | Only the right keys | Notes right | and thumb clear | and body within its limits | also at half the time step | Hands with right notes and a clear thumb |")
+    print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    for name, ioi in CASES:
+        hands = [r for r in rows if (r["passage"], r["ioi"]) == (name, ioi)]
+        tries = [t for r in hands for t in r["tries"]]
+        keys = lambda t: "error" not in t and not {"missed notes", "extra notes"} & set(t["flaws"])
+        notes = lambda t: "error" not in t and not NOTE_FLAWS & set(t["flaws"])
+        clear = lambda t: notes(t) and "thumb in finger" not in t["flaws"]
+        counts = [len(tries), *(sum(map(rule, tries)) for rule in (keys, notes, clear, lambda t: t.get("flaws") == {})),
+                  sum(t.get("flaws") == {} for r in hands for t in r["replays"]), sum(any(map(clear, r["tries"])) for r in hands)]
+        print(f"| {name} | {ioi} | " + " | ".join(map(str, counts[:-1])) + f" | {counts[-1]} of {len(hands)} |")
+    print()
+
+
 def choices(rows):
     """One row per search that picked the fingers itself: what it kept and which patterns it tried."""
     found = []
@@ -293,7 +320,7 @@ def choice_table(rows, grid):
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
     grid, ablations, sizes = (load(folder / f"{name}.jsonl") for name in ("grid", "ablations", "sizes"))
-    for name, rows in (("grid", grid), ("ablations", ablations), ("sizes", sizes), *((n, load(folder / f"{n}.jsonl")) for n in ("choice", "leap", "chord"))):
+    for name, rows in (("grid", grid), ("ablations", ablations), ("sizes", sizes), *((n, load(folder / f"{n}.jsonl")) for n in ("choice", "leap", "chord", "passing"))):
         if len({r.get("revision") for r in rows}) > 1:
             raise SystemExit(f"{name}: results of different code are mixed")
     summary = {"grid": summarise(grid), "ablations": summarise(ablations), "sizes": summarise(sizes)}
@@ -315,6 +342,10 @@ if __name__ == "__main__":
     if struck:
         (REFERENCE / "chord.json").write_text(json.dumps(struck, separators=(",", ":")) + "\n", encoding="utf-8")
         chord_table(struck)
+    passed = passings(load(folder / "passing.jsonl"))
+    if passed:
+        (REFERENCE / "passing.json").write_text(json.dumps(passed, separators=(",", ":")) + "\n", encoding="utf-8")
+        passing_table(passed)
     picked = choices(load(folder / "choice.jsonl"))
     if picked:
         (REFERENCE / "choice.json").write_text(json.dumps(picked, separators=(",", ":")) + "\n", encoding="utf-8")

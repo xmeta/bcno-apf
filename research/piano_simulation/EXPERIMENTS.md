@@ -10,7 +10,8 @@ python transfer.py                              # after report.py, about 1.5 min
 python choice.py runs/choice.jsonl              # 12 searches, about 1 h
 python leap.py runs/leap.jsonl                  # 48 searches, about 45 min
 python chord.py runs/chord.jsonl                # 55 cases twice, about 100 min
-python report.py runs                           # tables below, and repetition.json, choice.json, leap.json and chord.json in reference/
+python passing.py runs/passing.jsonl            # 40 hands, about 25 min
+python report.py runs                           # tables below, and repetition.json, choice.json, leap.json, chord.json and passing.json in reference/
 python leap_angles.py runs/leap.jsonl
 ```
 
@@ -207,6 +208,30 @@ Next to a teaching page ([Piano Guide Lessons](https://pianoguidelessons.com/?p=
 The four cheapest sets of each chord are the same under all four rules. Two sets for G C E have no try within 10 ms.
 
 Limits: one loudness, one tempo, chords from rest, one hand at one place for each chord, no pedal. "No try counted" means that these tries did not find a way, not that there is none. The inversions lie further right than the root position, so the efforts of different chords should not be compared. Together 3,076 performances at the usual time step and 98 at half of it, of which 4 failed; about 6 hours on one core.
+
+## The thumb passes under the hand
+
+The right hand plays six white keys going up with 1-2-3-1-2-3, so the thumb passes under the middle finger once. The fingers are given here. This asks whether the body can do it, not whether it is the best way.
+
+**Tries.** For each tempo eight hands go down on slightly different places of their keys: the first where `placement` puts them, the others up to 1 mm away, drawn at random. Each plays four times, and after each try the wanted onset, speed and release of every finger are corrected by what its key did.
+
+**What counts.** The notes: all of them once and no other, each within 20 ms and 20% of 0.25 m/s, and each key let go within 50 ms of the next onset (the last one is not judged). The body: the same limits as for the chords, and the thumb at most 1 mm inside another finger, measured at every step.
+
+| Passage | From note to note (s) | Tries | Only the right keys | Notes right | and thumb clear | and body within its limits | Hands with right notes and a clear thumb |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| C D E F G A | 0.3 | 32 | 0 | 0 | 0 | 0 | 0 of 8 |
+| C D E F G A | 0.4 | 32 | 9 | 1 | 1 | 0 | 1 of 8 |
+| C D E F G A | 0.5 | 32 | 21 | 5 | 3 | 0 | 3 of 8 |
+| C D E F G A | 0.6 | 32 | 16 | 1 | 0 | 0 | 0 of 8 |
+| G A B C D E | 0.5 | 32 | 7 | 0 | 0 | 0 | 0 of 8 |
+
+**No try passed everything.** Four had the right notes and a clear thumb. All four failed only because the end joint of the middle finger bent back 0.054 to 0.061 rad beyond its range, where 0.05 is allowed. No muscle moves this joint alone, and muscles that lift the finger also straighten it. We did not widen the limit after seeing this.
+
+**Finer time step.** By the rule used for chords only tries that count are played again with half the time step, so none was. Outside that rule we replayed the four afterwards. The three at 0.5 s kept their right notes and a clear thumb (2.8 to 3.5 mm), with the joint 0.050, 0.055 and 0.061 rad beyond its range; the first of these is just within the limit. The one at 0.4 s let a key go 51 ms late. This is a check of the simulation, not a success of the search.
+
+**Without the way around the fingers** (`guided=False`, first hand only, one try per case) the thumb goes 7 to 9 mm through a finger at every tempo of C D E F G A.
+
+Limits: whether it works depends on a millimetre in where the fingers go down, and the corrections do not settle: the last try is often worse than the one before. Slower is not more reliable here (0.6 s against 0.5 s), which we cannot explain yet. `placement` was found by trying out C D E F G A at 0.4 and 0.5 s, so these are not untouched tests; G A B C D E, where it was tried less, is clearly worse. One loudness, one direction, one hand, no comparison with people. "No try passed" means these tries did not find a way, not that there is none.
 
 ## Repeated notes with one and with several fingers
 
