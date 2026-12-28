@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
@@ -20,11 +21,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "tools" / "motion-ui" / "dist"
 PORT = 8765
-OUTPUT_DIR = Path(tempfile.gettempdir()) / "bcno-motion-app"
 # Same bound as the score reader's MusicXML/MXL entry limit (64 MiB).
 MAX_UPLOAD = 64 * 1024 * 1024
 MAX_JOBS = 2
 RUN_TIMEOUT = 300
+# Every socket read (request line, headers, upload body) must make progress
+# within this many seconds, so a stalled client cannot hold a run slot.
+SOCKET_TIMEOUT = 30
 # Finished CSVs are kept for the viewer to fetch, then pruned.
 KEEP_OUTPUTS = 8
 OUTPUT_TTL = 3600
@@ -68,11 +71,23 @@ def static_file(dist, url_path):
 
 
 def output_file(output_dir, name):
-    """A generated output CSV by its exact name, or None."""
+    """A generated output CSV by its exact name, or None.
+
+    The file must be a regular file directly in output_dir: a symlink, or a
+    name that resolves elsewhere, is refused.
+    """
     if not OUTPUT_NAME.fullmatch(name):
         return None
-    target = Path(output_dir) / name
-    return target if target.is_file() else None
+    root = Path(output_dir).resolve()
+    target = root / name
+    try:
+        if target.is_symlink() or not target.is_file():
+            return None
+        if target.resolve().parent != root:
+            return None
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return target
 
 
 def upload_length(header):
@@ -152,8 +167,11 @@ def run_motion(data, filename, output_dir, bin_path=None, timeout=RUN_TIMEOUT):
 
 class Handler(http.server.BaseHTTPRequestHandler):
     dist = DIST
-    output_dir = OUTPUT_DIR
+    # Set to a private directory made for this process (see main()).
+    output_dir = None
     bin_path = None
+    # StreamRequestHandler applies this to the connection's socket.
+    timeout = SOCKET_TIMEOUT
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
@@ -191,8 +209,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.json_response(503, {"error": "another motion run is in progress"})
             return
         try:
-            data = self.rfile.read(length)
+            try:
+                data = self.rfile.read(length)
+            except (socket.timeout, TimeoutError):
+                self.close_connection = True
+                self.json_response(408, {"error": "upload timed out"})
+                return
             if len(data) != length:
+                self.close_connection = True
                 self.json_response(400, {"error": "incomplete upload"})
                 return
             code, obj = run_motion(data, self.headers.get("X-Filename", "input.mid"),
@@ -223,9 +247,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-if __name__ == "__main__":
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+def main():
+    # A fresh directory only this process uses (mode 0700), removed on exit,
+    # so no other user or earlier run can place files the server would serve.
+    out = Path(tempfile.mkdtemp(prefix="bcno-motion-app-"))
+    Handler.output_dir = out
     http.server.ThreadingHTTPServer.allow_reuse_address = True
-    with http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler) as httpd:
-        print(f"Motion app running at http://127.0.0.1:{PORT}")
-        httpd.serve_forever()
+    try:
+        with http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler) as httpd:
+            print(f"Motion app running at http://127.0.0.1:{PORT}")
+            httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

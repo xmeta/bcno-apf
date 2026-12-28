@@ -1,6 +1,7 @@
 """Tests for tools/motion_app.py (run: python3 -B tools/test_motion_app.py)."""
 import http.client
 import http.server
+import socket
 import json
 import os
 import stat
@@ -49,9 +50,10 @@ SCORE = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 class Server:
-    def __init__(self, dist, output_dir, bin_path):
+    def __init__(self, dist, output_dir, bin_path, timeout=motion_app.SOCKET_TIMEOUT):
         handler = type("H", (motion_app.Handler,), {
-            "dist": Path(dist), "output_dir": Path(output_dir), "bin_path": bin_path})
+            "dist": Path(dist), "output_dir": Path(output_dir), "bin_path": bin_path,
+            "timeout": timeout})
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
@@ -67,6 +69,13 @@ class Server:
         data = r.read()
         conn.close()
         return r.status, data
+
+    def stalled_upload(self, declared, sent):
+        """Open a connection that declares a body but sends only part of it."""
+        sock = socket.create_connection(("127.0.0.1", self.httpd.server_address[1]), timeout=30)
+        sock.sendall((f"POST /run HTTP/1.1\r\nHost: x\r\nContent-Length: {declared}\r\n"
+                      "X-Filename: a.mid\r\n\r\n").encode() + sent)
+        return sock
 
     def close(self):
         self.httpd.shutdown()
@@ -162,6 +171,65 @@ class MotionAppTests(unittest.TestCase):
         finally:
             for _ in range(motion_app.MAX_JOBS):
                 motion_app.JOBS.release()
+
+    def test_outputs_refuse_symlinks(self):
+        secret = Path(self.tmp.name) / "secret.txt"
+        link = self.out / ("output_" + "a" * 32 + ".csv")
+        link.symlink_to(secret)
+        self.assertIsNone(motion_app.output_file(self.out, link.name))
+        status, data = self.server.request("GET", "/output/" + link.name)
+        self.assertEqual(status, 404)
+        self.assertNotIn(b"secret", data)
+
+    def test_stalled_uploads_time_out_and_free_their_slots(self):
+        self.server.close()
+        self.server = Server(self.dist, self.out, self.fake, timeout=0.5)
+        socks = [self.server.stalled_upload(10, b"ab") for _ in range(motion_app.MAX_JOBS)]
+        try:
+            for sock in socks:
+                reply = b""
+                while True:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    reply += chunk
+                # A 408 answer, then the server closes the connection.
+                self.assertTrue(reply.startswith(b"HTTP/1.0 408"), reply[:80])
+        finally:
+            for sock in socks:
+                sock.close()
+        # Both slots are free again: a complete request runs.
+        body = SCORE.encode()
+        status, data = self.server.request("POST", "/run", body, {
+            "Content-Length": str(len(body)), "X-Filename": "score.musicxml"})
+        self.assertEqual(status, 200, data)
+        for _ in range(motion_app.MAX_JOBS):
+            self.assertTrue(motion_app.JOBS.acquire(blocking=False))
+        for _ in range(motion_app.MAX_JOBS):
+            motion_app.JOBS.release()
+
+    def test_private_output_directory_is_removed(self):
+        made = []
+        real = tempfile.mkdtemp
+
+        def mkdtemp(**kw):
+            made.append(Path(real(**kw)))
+            return str(made[-1])
+
+        class Stop(http.server.ThreadingHTTPServer):
+            def serve_forever(self, *a):
+                raise KeyboardInterrupt
+
+        orig = (tempfile.mkdtemp, motion_app.http.server.ThreadingHTTPServer, motion_app.PORT)
+        tempfile.mkdtemp, motion_app.http.server.ThreadingHTTPServer, motion_app.PORT = mkdtemp, Stop, 0
+        try:
+            motion_app.main()
+        finally:
+            tempfile.mkdtemp, motion_app.http.server.ThreadingHTTPServer, motion_app.PORT = orig
+            motion_app.Handler.output_dir = None
+        self.assertEqual(len(made), 1)
+        self.assertTrue(made[0].name.startswith("bcno-motion-app-"))
+        self.assertFalse(made[0].exists())
 
     def test_prune_outputs(self):
         now = time.time()
