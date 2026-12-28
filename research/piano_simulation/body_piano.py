@@ -284,12 +284,29 @@ class BodyPiano(SeatedBody, KeyMechanics):
                         if distance < nearest[0]:
                             nearest = distance, (one, other), ends.reshape(2, 3).copy()
                 distance, pair, points = nearest
-                if pair is None or abs(distance) < 1e-9:
+                if pair is None:
                     continue
                 for J, shape, point in zip(slopes, pair, points):
                     mujoco.mj_jac(m, data, J, None, point, m.geom_bodyid[shape])
-                rows.append((apart - distance, (points[1] - points[0]) / distance @ (slopes[1] - slopes[0])))
+                rows.append((apart - distance, self._away(data, pair, points, distance) @ (slopes[1] - slopes[0])))
         return rows
+
+    def _away(self, data, pair, points, distance, step=1e-6):
+        """The direction in which the second of two shapes moves straight away from the first, also where they just touch."""
+        if abs(distance) > 1e-5:
+            return (points[1] - points[0]) / distance
+        # The nearest points are the same or nearly so. How the distance changes when the second shape moves tells the direction.
+        place, away = data.geom_xpos[pair[1]], np.zeros(3)
+        for axis in range(3):
+            here = place[axis]
+            for sign in (1, -1):
+                place[axis] = here + sign * step
+                away[axis] += sign * mujoco.mj_geomDistance(self.model, data, *pair, 1.0, None) / (2 * step)
+            place[axis] = here
+        size = np.linalg.norm(away)
+        if not 0.5 < size < 2:
+            raise ArithmeticError("the direction between a thumb and a finger that touch is not known")
+        return away / size
 
     def sunk(self, places, data, over):
         """Which idle fingers of the playing hands are lower than `over`: (m that are missing, d(height)/d(joint speeds)) each."""

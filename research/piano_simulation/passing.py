@@ -30,13 +30,17 @@ CASES = [("C D E F G A", ioi) for ioi in (0.3, 0.4, 0.5, 0.6)] + [("G A B C D E"
 DRAWS, ROUNDS = 8, 4                # hands that go down a little elsewhere on their keys, and tries for each
 SHIFT = 0.001                       # m, how far elsewhere, at most
 ONSET, UNEVEN, LET_GO = 0.02, 0.2, 0.05     # s, share of SPEED, s: a note counts within these. A key is let go as the next one sounds
+NOTE_FLAWS = {"missed notes", "extra notes", "time", "speed", "release"}
 EVERY = 5                           # rows of the plan between two postures that are worked on
 WIDTHS = (0.05,) * 6 + (0.04,) * 6 + (0.03,) * 6 + (0.02,) * 6    # s, how far each round evens out the way
+SLIDE = 0.02                        # s, how far the way of the tips along and across the keys is evened out
 DEEPEST = -0.012                    # m, how deep thumb and fingers may still overlap in the first round
 
 WHITE = (0, 2, 4, 5, 7, 9, 11)
 APART = 0.004                       # m, planned between the thumb and the other fingers
 CLEAR = 0.004                       # m, idle fingertips above the tops of the black keys
+OFF, TIGHT, BEYOND = 0.0005, 0.0005, 0.002     # m, m, rad: a posture of the plan may miss its tips, the room and the joint ranges by this
+REFINE = 8                          # times that postures are added between two others where the way in between misses by more
 FAR = 0.03                          # m, distances beyond this are not told apart
 REVISION = revision("body.py", "body_piano.py", "keys.py", "keyboard.py", "keyboard.json", "parameters.json", "control.py",
                     "model.py", "chord.py", "posture.py", "passing.py", budget=DRAWS * ROUNDS)
@@ -55,10 +59,10 @@ def guide(performer, log=None):
     rows = np.unique(np.r_[np.arange(0, len(path), EVERY), len(path) - 1])
     at = m.jnt_qposadr[m.dof_jntid[np.flatnonzero(right_arm(m))]]
     kept = path[rows].copy()
-    goals = []
-    for q in kept:
-        piano.look(q)
-        goals.append(np.array([piano.tip(i, piano.scratch) for i in performer.first]))
+    goals = np.array([tips(performer, q) for q in path])
+    # That plan leaves open where on the key a finger slides while it goes down, and changes its mind abruptly.
+    goals[:, :, :2] = gaussian_filter1d(goals[:, :, :2], SLIDE / performer.interval, axis=0, mode="nearest")
+    ranges = piano.joint_ranges(path[0])
     low = piano.key_height - 0.01
     # Idle fingers stay above the black keys. Their knuckles do that, not the arm.
     over = piano.key_height + piano.keyboard.black_back_height + CLEAR
@@ -73,17 +77,48 @@ def guide(performer, log=None):
         kept[:, at] = gaussian_filter1d(kept[:, at], width / step, axis=0, mode="nearest")
         for k, q in enumerate(kept):
             piano.expand(q)
-            found = piano.reach(q, performer.first, goals[k], give, tolerance=1e-6, apart=room, over=low + (over - low) * share)
+            found = piano.reach(q, performer.first, goals[rows[k]], give, tolerance=1e-6, apart=room, over=low + (over - low) * share)
             if found is None:
                 raise ArithmeticError(f"no way for the thumb at {performer.times[rows[k]]:.2f} s with {1000 * room:.0f} mm of room")
             kept[k] = found
         if log:
             speed = np.abs(np.gradient(kept[:, at], step, axis=0))
             log(number, round(1000 * room, 1), round(float(speed.max()), 1), round(performer.times[rows[int(speed.max(1).argmax())]], 2))
-    path[:, at] = CubicSpline(performer.times[rows], kept[:, at])(performer.times)
-    for q in path:
-        piano.expand(q)
-    return path
+    for again in range(REFINE + 1):
+        path[:, at] = CubicSpline(performer.times[rows], kept[:, at])(performer.times)
+        for q in path:
+            piano.expand(q)
+        bad = misses(performer, path, goals, ranges, apart)
+        if log:
+            log("check", len(rows), int((bad > 1).sum()), round(float(bad.max()), 2))
+        if (bad <= 1).all():
+            return path
+        if again == REFINE:
+            break
+        # Another posture where each stretch between two of them is worst. One that is itself wrong is put right again.
+        ends = np.r_[rows, len(path)]
+        worst_rows = [a + int(np.argmax(bad[a:b])) for a, b in zip(ends, ends[1:]) if not (bad[a:b] <= 1).all()]
+        for row in worst_rows:
+            found = piano.reach(path[row], performer.first, goals[row], give, tolerance=1e-6, apart=apart, over=over)
+            if found is None:
+                raise ArithmeticError(f"no way for the thumb at {performer.times[row]:.2f} s between two postures")
+            path[row] = found
+        rows = np.union1d(rows, worst_rows)
+        kept = path[rows].copy()
+    raise ArithmeticError(f"the way between the postures misses its limits {bad.max():.1f} times over at {performer.times[int(bad.argmax())]:.2f} s")
+
+
+def tips(performer, q):
+    performer.body.look(q)
+    return np.array([performer.body.tip(i, performer.body.scratch) for i in performer.first])
+
+
+def misses(performer, path, goals, ranges, apart):
+    """How far every posture of a path misses its tips, the room for the thumb and the joint ranges (1: as far as it may)."""
+    low, high, at = ranges
+    found = [(np.linalg.norm(tips(performer, q) - goal, axis=1).max() / OFF, (apart - nearest(performer.body, q)) / TIGHT,
+              max((low - q[at]).max(), (q[at] - high).max()) / BEYOND) for q, goal in zip(path, goals)]
+    return np.nan_to_num(np.max(found, axis=1), nan=np.inf)
 
 
 def first_asked(onsets, gap=0.06):
@@ -106,6 +141,9 @@ def passage(notes, start=0.4, ioi=0.4, gap=0.06, up=0.1, settle=0.1, asked=None)
     if notes[0][0] != 1 or len(turns) == 1:
         raise ValueError("a passage starts with the thumb, which passes under at least once")
     places, strokes, travels = [], {}, {}
+    for turn, end in zip(turns, turns[1:] + [len(notes)]):
+        if len({finger for finger, _ in notes[turn:end]}) < end - turn:
+            raise ValueError("each finger plays once at most before the thumb passes again")
     used = {finger for finger, _ in notes}
     for number, turn in enumerate(turns):
         end = turns[number + 1] if number + 1 < len(turns) else len(notes)
@@ -152,7 +190,7 @@ def play(notes, shift=None, guided=True, timestep=0.001, **timing):
     piano.aside[:], piano.deeper[:] = np.array(placement(piano.keyboard, places)) + (0 if shift is None else np.asarray(shift))
     performer = Performer(piano, piano.ready(aim=True), strokes, seconds, travels=travels, guide=guide if guided else None,
                           arm={"thumb": 1.0, "pro_sup": 1.0, "deviation": 1.0}, apart=APART if guided else None)
-    planned = min(nearest(piano, q) for q in performer.path[::EVERY])
+    planned = min(nearest(piano, q) for q in performer.path)
     meter = piano.step = Watch(piano)
     meter.look()
     performer.play()
@@ -162,7 +200,7 @@ def play(notes, shift=None, guided=True, timestep=0.001, **timing):
         raise FloatingPointError("a key or the thumb could not be measured")
     return {**{kind + "s": [(piano.keys[e.key], round(e.time, 5), round(e.velocity, 4)) for e in piano.events if e.kind == kind]
                for kind in ("onset", "release")},
-            "planned_room_m": planned, "room_m": meter.room, **meter.read()}
+            "planned_room_m": planned, "room_m": meter.room, "thumb_clear": meter.room > 0, **meter.read()}
 
 
 def nearest(piano, q=None):
@@ -188,7 +226,10 @@ class Watch(Meter):
 
 
 def flaws(found, notes, onsets):
-    """What is wrong with a passage, and how far beyond its limit it is (1: at the limit; empty: all is well)."""
+    """What is wrong with a passage, and how far beyond its limit it is (1: at the limit; empty: all is well).
+
+    The thumb may be 1 mm inside a finger here, like other parts of the body. Whether it touches one at all is `thumb_clear`.
+    """
     keys, struck = [n for _, n in notes], found["onsets"]
     first = {key: (t, v) for key, t, v in reversed(struck)}
     ups = {key: t for key, t, _ in reversed(found["releases"])}
@@ -218,11 +259,14 @@ def correct(found, notes, onsets, asked):
 
 
 def attempt(name, ioi, draw):
-    """One hand: ROUNDS tries. Those that count are played again with half the time step, by effort, until one counts there too."""
+    """One hand: ROUNDS tries. Those that count are played again with half the time step, by effort, until one counts there too.
+
+    checks: the tries that do not count, though their notes are right and the thumb touches nothing, with half the time step.
+    """
     began, notes, rng = time.time(), list(zip(FINGERS, PASSAGES[name])), np.random.default_rng([draw, round(1000 * ioi)])
     onsets = [0.4 + i * ioi for i in range(len(notes))]
     shift = rng.uniform(-SHIFT, SHIFT, (2, len(notes))) * (draw > 0)
-    asked, tries, replays = first_asked(onsets), [], []
+    asked, tries, replays, checks = first_asked(onsets), [], [], []
 
     def once(asked, **more):
         try:
@@ -240,8 +284,11 @@ def attempt(name, ioi, draw):
         replays.append({"coarse_arm_effort": t["arm_effort"], **once(t["asked"], timestep=0.0005)})
         if replays[-1].get("flaws") == {}:
             break
+    for t in tries:
+        if t.get("flaws") and t["thumb_clear"] and not NOTE_FLAWS & set(t["flaws"]):
+            checks.append({"coarse_arm_effort": t["arm_effort"], **once(t["asked"], timestep=0.0005)})
     plain = once(first_asked(onsets), guided=False) if draw == 0 else None
-    return {"passage": name, "ioi": ioi, "draw": draw, "shift": shift.tolist(), "tries": tries, "replays": replays, "unguided": plain,
+    return {"passage": name, "ioi": ioi, "draw": draw, "shift": shift.tolist(), "tries": tries, "replays": replays, "checks": checks, "unguided": plain,
             "wall_s": round(time.time() - began, 1)}
 
 

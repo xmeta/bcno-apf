@@ -17,7 +17,7 @@ ONSETS = [0.4 + 0.5 * i for i in range(6)]
 def found(**changes):
     keys = [n for _, n in NOTES]
     return {"onsets": [(k, t, SPEED) for k, t in zip(keys, ONSETS)], "releases": [(k, t, 0.1) for k, t in zip(keys, ONSETS[1:])],
-            "room_m": 0.001, "over_rad": 0.0, "overlap_m": 0.0, "penetration_m": 0.0, "arm_effort": 2.0, **changes}
+            "room_m": 0.001, "thumb_clear": True, "over_rad": 0.0, "overlap_m": 0.0, "penetration_m": 0.0, "arm_effort": 2.0, **changes}
 
 
 class PassingTest(unittest.TestCase):
@@ -38,7 +38,8 @@ class PassingTest(unittest.TestCase):
         self.assertIn(3, travels)
 
     def test_what_is_no_passage(self):
-        for notes in ([(1, 72), (2, 73), (1, 74)], [(2, 72), (1, 74)], [(1, 72), (2, 74)]):
+        for notes in ([(1, 72), (2, 73), (1, 74)], [(2, 72), (1, 74)], [(1, 72), (2, 74)], [(1, 72), (2, 74), (2, 76), (1, 77)],
+                      [(1, 72), (2, 74), (1, 76), (2, 77), (2, 79)]):
             with self.assertRaises(ValueError):
                 passage(notes)
 
@@ -68,6 +69,25 @@ class PassingTest(unittest.TestCase):
             mujoco.mj_integratePos(m, moved, v, 1e-5)
             self.assertAlmostEqual((nearest(piano, moved) - room) / 1e-5, slope[i], delta=0.02 * abs(slope[i]) + 1e-4)
 
+    def test_shapes_that_just_touch_are_still_told_apart(self):
+        piano = BodyPiano(passage(NOTES)[0])
+        piano.look(piano.ready(aim=True)[0])
+        m, d = piano.model, piano.scratch
+        thumb, others = piano.digits["r"]
+        ends = np.zeros(6)
+        one, other = min(((a, b) for a in thumb for finger in others for b in finger), key=lambda p: mujoco.mj_geomDistance(m, d, *p, 1.0, None))
+        distance = mujoco.mj_geomDistance(m, d, one, other, 1.0, ends)
+        way = (ends[3:] - ends[:3]) / distance
+        for left in (1e-7, 0.0, -1e-7):
+            piano.look(piano.scratch.qpos.copy())
+            for _ in range(20):
+                d.geom_xpos[other] -= way * (mujoco.mj_geomDistance(m, d, one, other, 1.0, None) - left)
+            self.assertLess(abs(mujoco.mj_geomDistance(m, d, one, other, 1.0, None) - left), 1e-8)
+            np.testing.assert_allclose(piano._away(d, (one, other), ends.reshape(2, 3), 0.0), way, atol=0.02)
+            self.assertGreater(max(short for short, _ in piano.crowded([0], d, APART)), APART - 1e-6)
+        with mock.patch("body_piano.mujoco.mj_geomDistance", return_value=0.0), self.assertRaises(ArithmeticError):
+            piano._away(d, (one, other), ends.reshape(2, 3), 0.0)
+
     def test_a_finger_can_go_to_a_place_without_a_stroke(self):
         piano = BodyPiano((Place("r", 1, 72), Place("r", 2, 74), Place("r", 2, 76)))
         ready = piano.ready()
@@ -92,6 +112,36 @@ class PassingTest(unittest.TestCase):
             self.assertEqual(list(flaws(found(**wrong), NOTES, ONSETS)), [name], wrong)
         self.assertEqual(len(flaws(found(over_rad=0.06), NOTES, ONSETS)), 1)
 
+    def test_a_thumb_a_little_inside_a_finger_is_allowed_but_not_clear(self):
+        for room, allowed, clear in ((0.0001, True, True), (0.0, True, False), (-0.0009, True, False), (-0.0011, False, False)):
+            with mock.patch.object(passing, "nearest", return_value=room), mock.patch.object(passing.Performer, "play"):
+                result = play(NOTES[:4], guided=False)
+            self.assertEqual(result["thumb_clear"], clear)
+            self.assertEqual("thumb in finger" not in flaws(found(room_m=room), NOTES, ONSETS), allowed)
+
+    def test_a_way_that_misses_between_its_postures_is_refused(self):
+        places, strokes, travels, seconds = passage(NOTES[:4])
+        piano = BodyPiano(places)
+        ready, more = piano.ready(aim=True), {"travels": travels, "arm": {"thumb": 1.0}, "apart": APART}
+        with mock.patch.object(passing, "WIDTHS", (0.03,) * 2), mock.patch.object(passing, "REFINE", 0), mock.patch.object(passing, "OFF", 1e-6):
+            with self.assertRaisesRegex(ArithmeticError, "between the postures"):
+                Performer(piano, ready, strokes, seconds, guide=passing.guide, **more)
+
+    def test_every_posture_of_the_way_is_judged(self):
+        piano = BodyPiano(passage(NOTES)[0])
+        performer = mock.Mock(body=piano, first=piano.first_places())
+        q = piano.ready(aim=True)[0]
+        goals, ranges = np.array([passing.tips(performer, q)] * 3), piano.joint_ranges(q)
+        room = nearest(piano, q)
+        self.assertLessEqual(passing.misses(performer, [q] * 3, goals, ranges, room).max(), 1e-6)
+        self.assertGreater(passing.misses(performer, [q] * 3, goals, ranges, room + 0.001)[1], 1.9)
+        aside = goals.copy()
+        aside[1, 0, 0] += 0.001
+        self.assertEqual((passing.misses(performer, [q] * 3, aside, ranges, room) > 1).tolist(), [False, True, False])
+        bent = q.copy()
+        bent[ranges[2][0]] = ranges[1][0] + 0.01
+        self.assertEqual((passing.misses(performer, [q, q, bent], goals, ranges, room) > 1).tolist(), [False, False, True])
+
     def test_correct(self):
         asked = first_asked(ONSETS)
         self.assertEqual(correct(found(), NOTES, ONSETS, asked)[0], ONSETS)
@@ -115,12 +165,18 @@ class PassingTest(unittest.TestCase):
             result = attempt("C D E F G A", 0.5, 1)
         self.assertEqual([r["coarse_arm_effort"] for r in result["replays"]], [2.0, 2.5])
         self.assertIsNone(result["unguided"])
+        self.assertEqual(result["checks"], [])
+
+    def test_right_notes_in_a_strained_body_are_checked_but_never_count(self):
+        with mock.patch.object(passing, "play", lambda *_, **__: found(over_rad=0.06)):
+            result = attempt("C D E F G A", 0.5, 1)
+        self.assertEqual((len(result["replays"]), len(result["checks"])), (0, passing.ROUNDS))
 
     def test_the_thumb_passes_under_without_touching(self):
         result = play(NOTES, ioi=0.5)
         self.assertEqual([k for k, *_ in result["onsets"]], [n for _, n in NOTES])
         self.assertLess(max(abs(t - wanted) for (_, t, _), wanted in zip(result["onsets"], ONSETS)), 0.03)
-        self.assertGreater(result["planned_room_m"], APART / 2)
+        self.assertGreaterEqual(result["planned_room_m"], APART - passing.TIGHT)
         self.assertGreater(result["room_m"], 0)
 
 

@@ -10,13 +10,12 @@ import numpy as np
 
 from chord import CHORDS, LET_GO, flaws, strain
 from leap import START, accepted, failures, played_well, strained
-from passing import CASES
+from passing import CASES, NOTE_FLAWS
 from repetition import TRIES
 from validate import REFERENCE
 
 MEASURES = ("activation", "activation_squared", "positive_work", "negative_work", "co_contraction",
             "peak_finger_tension", "peak_mean_activation", "roughness")
-NOTE_FLAWS = {"missed notes", "extra notes", "time", "speed", "release"}
 PARETO = ("activation", "positive_work", "peak_finger_tension")
 # 3CC-r fatigue rates of the hand muscles (1/s), Rakshit et al. 2021, as listed in MyoSim 0.3.0.
 FATIGUE, RECOVERY = 0.01227, 0.00134
@@ -265,23 +264,23 @@ def chord_table(rows):
 
 def passings(results):
     """The passages with a thumb that passes under, without what was asked of each try, in a fixed order."""
-    keep = ("flaws", "error", "arm_effort", "coarse_arm_effort", "room_m", "planned_room_m", "over_rad", "over_joint", "onsets", "releases")
+    keep = ("flaws", "error", "arm_effort", "coarse_arm_effort", "thumb_clear", "room_m", "planned_room_m", "over_rad", "over_joint", "onsets", "releases")
     short = lambda t: t and {k: round(t[k], 4) if isinstance(t[k], float) else t[k] for k in keep if k in t}
     return [{**{k: r[k] for k in ("passage", "ioi", "draw", "revision", "shift")}, "tries": [short(t) for t in r["tries"]],
-             "replays": [short(t) for t in r["replays"]], "unguided": short(r["unguided"])}
+             **{k: [short(t) for t in r[k]] for k in ("replays", "checks")}, "unguided": short(r["unguided"])}
             for r in sorted(results, key=lambda r: (CASES.index((r["passage"], r["ioi"])), r["draw"]))]
 
 
 def passing_table(rows):
     """How often the notes, the thumb and the whole body were right, for each tempo."""
-    print("| Passage | From note to note (s) | Tries | Only the right keys | Notes right | and thumb clear | and body within its limits | also at half the time step | Hands with right notes and a clear thumb |")
+    print("| Passage | From note to note (s) | Tries | Only the right keys | Notes right | and the thumb touches nothing | Notes right and body within its limits | also at half the time step | Hands with right notes and a thumb that touches nothing |")
     print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for name, ioi in CASES:
         hands = [r for r in rows if (r["passage"], r["ioi"]) == (name, ioi)]
         tries = [t for r in hands for t in r["tries"]]
         keys = lambda t: "error" not in t and not {"missed notes", "extra notes"} & set(t["flaws"])
         notes = lambda t: "error" not in t and not NOTE_FLAWS & set(t["flaws"])
-        clear = lambda t: notes(t) and "thumb in finger" not in t["flaws"]
+        clear = lambda t: notes(t) and t["thumb_clear"]
         counts = [len(tries), *(sum(map(rule, tries)) for rule in (keys, notes, clear, lambda t: t.get("flaws") == {})),
                   sum(t.get("flaws") == {} for r in hands for t in r["replays"]), sum(any(map(clear, r["tries"])) for r in hands)]
         print(f"| {name} | {ioi} | " + " | ".join(map(str, counts[:-1])) + f" | {counts[-1]} of {len(hands)} |")
