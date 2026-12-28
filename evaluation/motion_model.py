@@ -16,6 +16,9 @@ body joints, FurElise ten joints per hand, MOSA 18 upper body markers without fi
 Hands are predicted relative to the place the fingering puts them. In the loss fingertips and
 wrists count most and the head least (WEIGHTS).
 
+`fit` keeps the step with the smallest hand error on the watched player: later steps learn the
+habits of the training players.
+
 SKY-Piano: players 7 and 16 and the pieces of PIECES are for scoring, player 13 for
 watching the training. The works of BARRED are kept for another test and are not read
 at all. `cache` writes manifest.json with these rules and the hashes of every source and
@@ -24,6 +27,7 @@ in SKY-Piano's frame: x falls towards the high keys, y towards the player, z up.
 Data and models stay outside the repository. Needs numpy, pandas, scipy and torch, and mido for FurElise.
 """
 import argparse
+import copy
 import csv
 import gzip
 import hashlib
@@ -538,6 +542,8 @@ def fit(options):
     counted = {k: weights(k).to(device) for k in pools}
     optimizer = torch.optim.AdamW(model.parameters(), lr=options.rate, weight_decay=.01)
     running = {k: [] for k in names}
+    steady, best = copy.deepcopy(model).eval(), np.inf
+    trunk = torch.load(options.trunk, map_location="cpu", weights_only=True)
     for step in range(options.steps):
         for part in optimizer.param_groups:
             part["lr"] = options.rate*min(1, step/300 + .05)*max(.02, .5 + .5*np.cos(np.pi*step/options.steps))
@@ -559,17 +565,27 @@ def fit(options):
         nn.utils.clip_grad_norm_(model.parameters(), 1)
         optimizer.step()
         running[kind].append(value.item())
+        # The mean of the last weights is steadier than the weights, and it is what is kept.
+        share_old = min(.999, (step + 1)/(step + 10))
+        with torch.no_grad():
+            for old, new in zip(steady.parameters(), model.parameters()):
+                old.lerp_(new, 1 - share_old)
         if (step + 1) % options.every == 0 or step + 1 == options.steps:
-            model.eval()
+            found = errors(steady, watch, device)
+            wrong = found["hand"]["mm"]
+            better = wrong is not None and wrong < best
             print(f"step {step + 1}: " + ", ".join(f"{k} {np.mean(v):.3f}" for k, v in running.items() if v),
-                  errors(model, watch, device), f"{time.time() - began:.0f} s", flush=True)
-            model.train()
+                  json.dumps(found), f"{time.time() - began:.0f} s", "kept" if better else "", flush=True)
             running = {k: [] for k in names}
-            torch.save(dict(model=model.state_dict(), cache=digest(manifest(options.cache)),
-                            width=options.width, state=model.note.in_features,
-                            trunk=torch.load(options.trunk, map_location="cpu", weights_only=True),
-                            settings={k: v for k, v in vars(options).items()
-                                      if isinstance(v, (int, float, str, list))}, step=step + 1), options.out)
+            if better:
+                best = wrong
+                torch.save(dict(model=steady.state_dict(), cache=digest(manifest(options.cache)),
+                                width=options.width, state=model.note.in_features, trunk=trunk,
+                                settings={k: v for k, v in vars(options).items()
+                                          if isinstance(v, (int, float, str, list))},
+                                step=step + 1, watched=found), options.out)
+    if not np.isfinite(best):
+        raise ValueError("no observed hand to watch the training with: nothing was saved")
 
 
 def restore(path, device):

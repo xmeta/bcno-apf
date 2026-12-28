@@ -193,6 +193,22 @@ class Motion(unittest.TestCase):
                         motion_model.score(options)
             self.assertEqual({p: p.read_bytes() for p in tmp.rglob("*") if p.is_file()}, before)
 
+    def test_the_best_step_is_kept_not_the_last(self):
+        rows = np.array([[*r, 64] for r in piece(30)], float)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            torch.save(joint_model.Joint().state_dict(), tmp/"trunk.pt")
+            (tmp/"cache").mkdir()
+            sky_cache(tmp/"cache", rows)
+            options = types.SimpleNamespace(
+                seed=0, device="cpu", cache=tmp/"cache", trunk=tmp/"trunk.pt", out=tmp/"out.pt", jobs=1,
+                kinds=["sky"], width=16, rate=1e-3, steps=3, every=1)
+            for values, step in (((40, 30, 35), 2), ((40, 41, 42), 1), ((None, 5, None), 2)):
+                found = [dict(hand=dict(mm=v)) for v in values]
+                with unittest.mock.patch.object(motion_model, "errors", side_effect=found):
+                    motion_model.fit(options)
+                self.assertEqual(torch.load(tmp/"out.pt", weights_only=True)["step"], step)
+
     def test_fit_and_restore(self):
         torch.manual_seed(0)
         with tempfile.TemporaryDirectory() as tmp:
