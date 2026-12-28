@@ -223,6 +223,12 @@ The right hand plays white keys going up: six notes with 1-2-3-1-2-3, a whole oc
 - *Thumb:* it touches no other finger, that is, more than 0 mm lie between their shapes at every step.
 - *Body:* the same limits as for the chords. The 1 mm that parts of the body may overlap there is not granted to the thumb.
 
+**What these limits are.** They are fixed so that versions can be compared, and say nothing about other ways of playing:
+
+- *Time, speed and release* hold for one loudness and for keys held until the next one sounds. 20 ms are 7% of the time from note to note at 0.3 s and 3% at 0.6 s. A soft, loud, staccato or overlapping way of playing would fail them without being impossible. The key is judged by its own movement and no pedal is used, so nothing is said about how long a note is heard. A note counts when the hammer lets off, which does not show that a very slow one would sound.
+- *0.05 rad beyond a joint's range* is an assumption, not measured on people, and the same for every joint. It is there because the simulator's joint limits are springs that give way under load, by 0.05 rad at about 0.07 N m in the end joints here. The 0.002 rad for the plan is something else: how exactly the search for postures has to meet the range, with no forces at work.
+- *1 mm of overlap* is an assumption too. The shapes are stiff and stand for skin and bone together, so it does not tell soft tissue that gives way from an error of the contact.
+
 | Passage | From note to note (s) | Tries | Only the right keys | Notes right | and the thumb touches nothing | and the body within its limits | also at half the time step | Hands with right notes and a thumb that touches nothing |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | C D E F G A B C | 0.3 | 32 | 25 | 12 | 10 | 6 | 2 | 6 of 8 |
