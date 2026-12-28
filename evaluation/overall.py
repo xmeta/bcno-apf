@@ -158,7 +158,8 @@ def play(task):
     torch.set_num_threads(1)
     network, items = task
     model = joint_model.restore(network)
-    return [(kind, group, weight*np.array(tally(rows, *joint_model.predict(model, rows)[:2])))
+    # The PDMX test is printed scores, everything else is played: a network with a source is told.
+    return [(kind, group, weight*np.array(tally(rows, *joint_model.predict(model, rows, kind == "PDMX")[:2])))
             for kind, group, rows, weight in items]
 
 

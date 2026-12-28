@@ -62,6 +62,31 @@ class Joint(unittest.TestCase):
             b = joint_model.finger_loss(model, state, [(*item[:7], hidden)], [wrong])
         self.assertAlmostEqual(float(a), float(b), places=5)
 
+    def test_the_source_starts_at_nothing_and_leaves_the_hand(self):
+        torch.manual_seed(0)
+        model = joint_model.Joint(32, 1, 4, 16, source=True).eval()
+        rows = piece(60)
+        for a, b in zip(joint_model.predict(model, rows), joint_model.predict(model, rows, True)):
+            np.testing.assert_array_equal(a, b)
+        torch.nn.init.ones_(model.adapter[2].weight)
+        played, score = (joint_model.predict(model, rows, v) for v in (False, True))
+        np.testing.assert_array_equal(played[0], score[0])
+        self.assertGreater(np.abs(played[1] - score[1]).max(), 1e-4)
+
+    def test_a_network_without_source_starts_one_with(self):
+        options = types.SimpleNamespace(seed=0, width=32, layers=1, epochs=0, rate=1e-3, source=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            options.start = Path(tmp)/"first.pt"
+            torch.save(joint_model.Joint(32, 1).state_dict(), options.start)
+            model = joint_model.train([piece(30)], options, scores=[True])
+            self.assertIsNotNone(model.adapter)
+            torch.save(joint_model.Joint(32, 2).state_dict(), options.start)
+            with self.assertRaisesRegex(ValueError, "another network"):
+                joint_model.train([piece(30)], options)
+        options = types.SimpleNamespace(seed=0, width=32, layers=1, epochs=2, rate=1e-3, source=True)
+        model = joint_model.train([piece(150), piece(150, 1)], options, scores=[False, True])
+        self.assertGreater(float(model.adapter[2].weight.abs().max()), 0)
+
     def test_training_predicts_every_row(self):
         options = types.SimpleNamespace(seed=0, width=32, layers=1, epochs=2, rate=1e-3)
         rows = piece(150)
