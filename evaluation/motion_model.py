@@ -397,7 +397,7 @@ def errors(model, data, device, limits=None, keep=False):
         found = smooth(position(model, fields, near, state, place, "sky", device), "sky")
         if limits and keep:
             found = limited(found, limits)
-        for i, v in enumerate((found, y) if limits else ()):
+        for i, v in enumerate((found, y) if limits else ()):  # one person each
             for side in (0, 1):
                 hand = v[:, 21*side:21*side + 21]
                 hand = hand[np.isfinite(hand).all((1, 2))]

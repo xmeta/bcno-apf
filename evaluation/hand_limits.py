@@ -10,7 +10,8 @@ markers of pianists playing (file of motion_model.py's cache). `outside` tells w
 frames leave the range by more than SLACK. `project` builds the hand again from clamped angles
 and fixed lengths, and lets fingers that hold a key reach it again within the same ranges.
 
-These are ranges seen in 14 pianists' playing, not medical limits, and markers sit on the skin.
+These are ranges seen while a few pianists played (`players` in the file: only recordings with all 21
+markers count, 3 people of the training part), not medical limits, and markers sit on the skin.
 A pose inside them can still be uncomfortable; one outside them is not proven impossible.
 """
 import argparse
@@ -110,25 +111,47 @@ def fitted(points, template):
     return (template - own)@((u*flip[..., None, :])@v) + middle
 
 
+def lengths(hand, limits, side):
+    """Bone lengths (time, 5, 3) and palm spans (time, 9) against those of the usual hand."""
+    return (angles(hand, side)[1]/np.array(limits["length"])[side],
+            spans(hand)/spans(np.array(limits["palm"][side])))
+
+
+def size(hand, side, limits):
+    """How much larger than the usual hand this one is: one number for a sequence."""
+    ratio = [np.median(v, 0).ravel() for v in lengths(hand, limits, side)]
+    return float(np.clip(np.median(np.concatenate(ratio)), .75, 1.33))
+
+
 def outside(hand, side, limits):
-    """Per frame, the five fingers and the palm: whether an angle leaves its range, or a length
-    of the finger or the palm is more than 15% (palm: 25%) off the usual one."""
-    angle, length = angles(hand, side)
-    low, high, usual = (np.array(limits[k])[side] for k in ("low", "high", "length"))
-    bad = (angle < low - SLACK) | (angle > high + SLACK)
-    fingers = bad.any(-1) | (np.abs(length/usual - 1) > .15).any(-1)
-    broad = np.abs(spans(hand)/spans(np.array(limits["palm"][side])) - 1) > .25
-    return np.concatenate([fingers, broad.any(-1)[..., None]], -1)
+    """Per frame, the five fingers and the palm: whether something is not as in a whole hand.
+
+    hand is one sequence of one person, (time, 21, 3). A finger is outside if an angle leaves its
+    range, or if a bone is not as long as it is in the rest of the sequence (15%; palm 25%). Hands
+    differ in size, so against the usual hand only proportions far off (50%) count.
+    """
+    angle, _ = angles(hand, side)
+    low, high = (np.array(limits[k])[side] for k in ("low", "high"))
+    fingers = ((angle < low - SLACK) | (angle > high + SLACK)).any(-1)
+    found = []
+    for ratio, much in zip(lengths(hand, limits, side), (.15, .25)):
+        own = np.median(ratio, 0)
+        found.append((np.abs(ratio/own - 1) > much) | (np.abs(own/size(hand, side, limits) - 1) > .5))
+    return np.concatenate([fingers | found[0].any(-1), found[1].any(-1)[..., None]], -1)
 
 
-def project(hand, side, limits, goal=None, scale=1., rounds=12):
+def project(hand, side, limits, goal=None, scale=None, rounds=12):
     """The nearest hand inside the ranges, with the bone lengths of the limits times scale.
+
+    Without scale the hand keeps the size it has in the sequence.
 
     goal is (time, 5, 3) with the place a fingertip must hold, nan where it is free; by default
     every fingertip keeps the place it has, as far as the ranges allow.
     Returns the hand and the distance (time, 5) left to each goal.
     """
     hand = hand.astype(float).copy()
+    if scale is None:
+        scale = size(hand, side, limits)
     if goal is None:
         goal = hand[:, TIPS, :].copy()
     low, high, usual = (np.array(limits[k])[side] for k in ("low", "high", "length"))
@@ -163,10 +186,11 @@ def project(hand, side, limits, goal=None, scale=1., rounds=12):
 
 
 def learn(cache):
-    found, lengths, palms = [[], []], [[], []], [[], []]
+    found, bones, palms, players = [[], []], [[], []], [[], []], set()
     for path in sorted(cache.glob("sky_*.npz")):
         with np.load(path) as z:
-            if json.loads(str(z["about"]))["split"] != "train":
+            about = json.loads(str(z["about"]))
+            if about["split"] != "train":
                 continue
             y = z["y"]
         for side in (0, 1):
@@ -175,7 +199,8 @@ def learn(cache):
             if len(hand) > 30:
                 a, n = angles(hand, side)
                 found[side].append(a)
-                lengths[side].append(np.median(n, 0))
+                bones[side].append(np.median(n, 0))
+                players.add(about.get("player"))
                 # The usual palm of this recording, seen from its own wrist and axes. The axes of the
                 # right hand are left-handed, so one is turned back to keep a palm that can exist.
                 shape = np.zeros((21, 3))
@@ -187,9 +212,9 @@ def learn(cache):
     joined = [np.concatenate(v) for v in found]
     return dict(low=[np.percentile(v, LOW, 0).tolist() for v in joined],
                 high=[np.percentile(v, HIGH, 0).tolist() for v in joined],
-                length=[np.median(v, 0).tolist() for v in lengths],
+                length=[np.median(v, 0).tolist() for v in bones],
                 palm=[np.median(v, 0).tolist() for v in palms],
-                frames=[len(v) for v in joined])
+                frames=[len(v) for v in joined], players=len(players))
 
 
 def main():
@@ -200,7 +225,7 @@ def main():
     limits = learn(options.cache)
     options.out.write_text(json.dumps(limits, indent=1))
     for side, name in enumerate(("left", "right")):
-        print(name, limits["frames"][side], "frames")
+        print(name, limits["frames"][side], "frames,", limits["players"], "players")
         for f in range(5):
             print(f"  finger {f + 1}: " + ", ".join(
                 f"{n} {np.degrees(limits['low'][side][f][i]):.0f} to {np.degrees(limits['high'][side][f][i]):.0f}"

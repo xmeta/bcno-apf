@@ -71,8 +71,17 @@ class Tests(unittest.TestCase):
 
     def test_a_wrong_bone_length_is_found(self):
         hand = hands(5, 0, 5)
-        hand[:, 20] += .5*(hand[:, 20] - hand[:, 19])
+        hand[2, 20] += .5*(hand[2, 20] - hand[2, 19])
+        self.assertEqual(hand_limits.outside(hand, 0, self.limits)[:, 4].tolist(), [False, False, True, False, False])
+        hand = hands(5, 0, 5)
+        hand[:, 20] += .8*(hand[:, 20] - hand[:, 19])
         self.assertTrue(hand_limits.outside(hand, 0, self.limits)[:, 4].all())
+
+    def test_a_small_hand_is_not_a_broken_one(self):
+        hand = hands(50, 1, 6)*.8
+        self.assertFalse(hand_limits.outside(hand, 1, self.limits).any())
+        kept, _ = hand_limits.project(hand, 1, self.limits)
+        self.assertLess(np.abs(kept - hand).max(), 3)
 
 
 if __name__ == "__main__":
