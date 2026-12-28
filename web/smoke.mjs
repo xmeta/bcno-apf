@@ -114,6 +114,8 @@ assert.equal(parted.ok,1,parted.result);
 const parts=JSON.parse(parted.result);
 assert.equal(parts.notes.length,4098);
 assert.equal(parts.segments.length,2);
+assert.equal(parts.divisions,480);
+assert.deepEqual(parts.tempo_changes,[]);
 assert.ok(parts.segments.every(s=>s.attacks<=4096));
 for(const n of parts.notes) assert.ok(['right','left'].includes(n.hand)&&n.finger>=1&&n.finger<=5);
 const tooLong=await run(repeatedChord(10923),2,2049);
