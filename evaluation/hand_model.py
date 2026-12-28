@@ -81,12 +81,12 @@ def merged(rows, chord=0):
     return order, x, hand[order].astype("f4"), (finger[order] != 0).astype("f4")
 
 
-def train(recordings, seed=0, epochs=6):
+def train(recordings, seed=0, epochs=6, device="cpu"):
     torch.manual_seed(seed)
     torch.set_num_threads(1)
     rng = random.Random(seed)
     versions = [[merged(rows, chord)[1:] for rows in recordings] for chord in (0, CHORD)]
-    model = HandNetwork()
+    model = HandNetwork().to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=RATE, weight_decay=.01)
     total = epochs*(1 + sum(len(y)//CHUNK + 2 for _, y, _ in versions[0])//BATCH)
     done = 0
@@ -104,9 +104,9 @@ def train(recordings, seed=0, epochs=6):
             for j, item in enumerate(group):
                 for into, v in zip(full, item):
                     into[j, :len(v)] = v
-            x, y, known = map(torch.from_numpy, full)
+            x, y, known = (torch.from_numpy(v).to(device) for v in full)
             sizes = torch.tensor([len(item[1]) for item in group])
-            mask = torch.arange(CHUNK)[None] < sizes[:, None]
+            mask = (torch.arange(CHUNK)[None] < sizes[:, None]).to(device)
             for part in optimizer.param_groups:
                 part["lr"] = RATE*max(.02, min(1, done/50 + .1)*(1 - done/total))
             done += 1
