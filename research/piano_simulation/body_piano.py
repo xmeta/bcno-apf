@@ -111,8 +111,20 @@ class BodyPiano(SeatedBody, KeyMechanics):
             pedal.bind(self.model)
         # Free coordinates with a range, as positions in `free`.
         self.limited = np.flatnonzero(self.model.jnt_limited[self.model.dof_jntid[self.free]])
+        self.digits = {side: self._digits(side) for side in {p.side for p in places}}
         self.work = {"hammer": 0.0}
         self._reset_keys()
+
+    def _digits(self, side):
+        """The colliding shapes of a thumb, and those of each other finger."""
+        found = {f: [] for f in range(1, 6)}
+        for shape in np.flatnonzero(self.model.geom_contype | self.model.geom_conaffinity):
+            body = self.model.body(self.model.geom_bodyid[shape]).name
+            if body.endswith(f"thumb_{side}"):
+                found[1].append(shape)
+            elif part := re.fullmatch(rf"(?:(\d)proxph|(?:mid|dist)ph(\d))_{side}", body):
+                found[int(part[1] or part[2])].append(shape)
+        return found.pop(1), list(found.values())
 
     def _extend(self, spec):
         if self.pedal:
@@ -225,11 +237,13 @@ class BodyPiano(SeatedBody, KeyMechanics):
             return 0.0
         return movers.get(name, 0.0)
 
-    def reach(self, q, places, goal, give, level=False, vertical=None, tolerance=1e-8, axes=slice(None)):
+    def reach(self, q, places, goal, give, level=False, vertical=None, tolerance=1e-8, axes=slice(None), apart=None, over=None):
         """The nearest posture to q with the tips of `places` at `goal`, or None.
 
         level: the hands keep the tilt they have in q, or the one in `vertical`: for each side,
         the direction of gravity as the hand sees it. axes: which of x, y, z must match.
+        apart: least distance (m) between a playing hand's thumb and its other fingers; negative: how deep they may overlap.
+        over: least height (m) of the tips of its idle fingers. `give` must let them move.
         """
         m, d, q = self.model, self.scratch, q.copy()
         ranges = self.joint_ranges(q)
@@ -247,11 +261,61 @@ class BodyPiano(SeatedBody, KeyMechanics):
                 mujoco.mj_jacBody(m, d, None, turn, hand)
                 J.append(arm * (turn @ G)[:2])
                 miss.append(arm * np.cross(d.xmat[hand].reshape(3, 3) @ down, [0, 0, 1.0])[:2])
-            J, miss = np.vstack(J), np.concatenate(miss)
-            if np.abs(miss).max() < tolerance:
+            closer = [] if apart is None else self.crowded(places, d, apart)
+            closer += [] if over is None else self.sunk(places, d, over)
+            if np.abs(np.concatenate(miss)).max() < tolerance and all(short < 1e-5 for short, _ in closer):
                 return q
+            for short, slope in closer:
+                J.append((slope @ G)[None])
+                miss.append([short])
+            J, miss = np.vstack(J), np.concatenate(miss)
             self._approach(q, J, miss, give, ranges)
         return None
+
+    def crowded(self, places, data, apart):
+        """Where the thumb of a playing hand is nearer than `apart` to a finger: (m that are missing, d(distance)/d(joint speeds)) each."""
+        m, rows, ends, slopes = self.model, [], np.zeros(6), np.zeros((2, 3, self.model.nv))
+        for thumb, others in (self.digits[side] for side in {self.places[i].side for i in places}):
+            for finger in others:
+                nearest = (apart, None, None)
+                for one in thumb:
+                    for other in finger:
+                        distance = mujoco.mj_geomDistance(m, data, one, other, max(apart, 0) + 1e-3, ends)
+                        if distance < nearest[0]:
+                            nearest = distance, (one, other), ends.reshape(2, 3).copy()
+                distance, pair, points = nearest
+                if pair is None:
+                    continue
+                for J, shape, point in zip(slopes, pair, points):
+                    mujoco.mj_jac(m, data, J, None, point, m.geom_bodyid[shape])
+                rows.append((apart - distance, self._away(data, pair, points, distance) @ (slopes[1] - slopes[0])))
+        return rows
+
+    def _away(self, data, pair, points, distance, step=1e-6):
+        """The direction in which the second of two shapes moves straight away from the first, also where they just touch."""
+        if abs(distance) > 1e-5:
+            return (points[1] - points[0]) / distance
+        # The nearest points are the same or nearly so. How the distance changes when the second shape moves tells the direction.
+        place, away = data.geom_xpos[pair[1]], np.zeros(3)
+        for axis in range(3):
+            here = place[axis]
+            for sign in (1, -1):
+                place[axis] = here + sign * step
+                away[axis] += sign * mujoco.mj_geomDistance(self.model, data, *pair, 1.0, None) / (2 * step)
+            place[axis] = here
+        size = np.linalg.norm(away)
+        if not 0.5 < size < 2:
+            raise ArithmeticError("the direction between a thumb and a finger that touch is not known")
+        return away / size
+
+    def sunk(self, places, data, over):
+        """Which idle fingers of the playing hands are lower than `over`: (m that are missing, d(height)/d(joint speeds)) each."""
+        playing, rows = {(p.side, p.finger) for p in self.places}, []
+        for side in {self.places[i].side for i in places}:
+            for finger in range(1, 6):
+                if (side, finger) not in playing and (short := over - self.tip_of(side, finger, data)[2]) > -1e-3:
+                    rows.append((short, self.slopes_of(side, finger, data)[2]))
+        return rows
 
     def _approach(self, q, J, miss, give, ranges):
         """Change q by one step that removes `miss`, where J is d(what is missed)/d(free coordinates)."""
@@ -502,14 +566,18 @@ class Performer(Holder):
     KEY = 0.3            # share of the key's inertia that counts when a finger on the key is off its plan
     ARCH = 0.03          # extra height halfway through a move between keys, m per 0.3 m, at most
 
-    def __init__(self, body, ready, strokes, seconds, interval=0.002, trunk=None, arm=None, pedal=()):
+    def __init__(self, body, ready, strokes, seconds, interval=0.002, trunk=None, arm=None, pedal=(), guide=None, travels=None, apart=None):
         """strokes: {place index: [Stroke]}; only onset, speed, hold and up are used.
 
         trunk: rows of (flexion, side bend, turn) to add to the posture, one per time in
         `timetable(seconds, interval)`, which runs LEAD beyond the end. arm: changes to FROM_THE_ARM. pedal: [Press].
+        guide: called with this object once the tips are planned; gives a posture per time that the body stays near to,
+        instead of the one before. travels: {place index: (s, s)} when its finger sets off for it, at the earliest, and is there.
+        A place with a travel but no stroke is only gone to. apart: see `reach`.
         """
         q, self.activation = ready
         super().__init__(body, q, interval=interval, effort=self.EFFORT)
+        self.travels = travels or {}
         self.lead, self.row = round(self.LEAD / interval), 0
         self.kp, self.kd = body.gains()
         self.trunk = trunk
@@ -520,6 +588,7 @@ class Performer(Holder):
         for i, place in enumerate(body.places):
             groups.setdefault((place.side, place.finger), []).append(i)
         self.first = body.first_places()
+        self.apart = apart
         self.stroke, self.travel = body.give(FROM_THE_FINGER), body.give({**FROM_THE_ARM, **(arm or {})})
         self.times = self.timetable(seconds, interval)
         if set(strokes) - set(range(len(body.places))):
@@ -527,7 +596,8 @@ class Performer(Holder):
         plans = [self.plan({i: strokes.get(i, []) for i in group}, self.times) for group in groups.values()]
         self.shift, self.above, self.height, self.weight = (np.stack(part, 1) for part in zip(*plans))
         self.force = self.key_forces()
-        self.path = self._path()
+        self.guide = guide(self) if guide else None
+        self.path = self._path() if self.guide is None else self.guide
         self.foot, self.foot_force = self.pedal_plan(pedal)
         if self.foot is not None:
             self._add_leg()
@@ -558,22 +628,32 @@ class Performer(Holder):
         weight = np.full(len(times), self.body.balance_force(self.body.places[min(strokes)].note))
         bed = p["key_travel"] + 0.0005
         here, left, rested = np.zeros(3), 0.0, 0.0   # where the tip is, since when it may leave, when it is up
-        for s, place in sorted(((s, i) for i, group in strokes.items() for s in group), key=lambda r: r[0].onset):
+        silent = [(self.travels[i][0], None, i) for i, group in strokes.items() if not group and i in self.travels]
+        for _, s, place in sorted([(s.onset, s, i) for i, group in strokes.items() for s in group] + silent, key=lambda r: r[0]):
+            there = self.body.spot(place) - home
+            if s is None:
+                leave, end = max(self.travels[place][0], left), self.travels[place][1]
+                if not leave < end:
+                    raise ValueError(f"no time to travel to place {place}")
+                shift, above = self._move(shift, above, here, there, leave, end)
+                here, left, rested = there, end, max(rested, end)
+                continue
             if not (np.isfinite([s.onset, s.speed, s.hold, s.up]).all() and s.speed > 0 and s.up > 0 and s.hold >= 0):
                 raise ValueError("a stroke needs a positive speed and up, and a hold of at least 0")
             # The finger first comes down on the key, then takes it along: with the hammer on it
             # a key is heavier than a finger, and one that is hit in flight stops the finger.
             way = p["letoff_depth"]
             half = 1.875 * way / s.speed             # let-off is passed at the peak speed
-            touch, there = s.onset - half, self.body.spot(place) - home
+            touch = s.onset - half
             begin = touch - 1.875 * self.LIFT / s.speed
             if begin < rested - 1e-9:
                 raise ValueError(f"the stroke at {s.onset} s would begin before the finger is up again")
             if (there != here).any():
-                share = (times - left) / (begin - left)
-                shift = np.where((times > left)[:, None], here + (there - here) * smooth(share)[:, None], shift)
-                rise = min(self.ARCH, self.ARCH * abs(there[0] - here[0]) / 0.3)
-                above = above + rise * 64 * (np.clip(share, 0, 1) * (1 - np.clip(share, 0, 1))) ** 3
+                leave, there_at = self.travels.get(place, (left, begin))
+                leave, there_at = max(leave, left), min(there_at, begin)
+                if not leave < there_at:
+                    raise ValueError(f"no time to travel to place {place}")
+                shift, above = self._move(shift, above, here, there, leave, there_at)
             down = -self.LIFT * smooth((times - begin) / (touch - begin)) - 2 * way * smooth((times - touch) / (2 * half))
             down = np.maximum(-bed - self.LIFT, down)
             up = -(bed + self.LIFT) * (1 - smooth((times - s.onset - s.hold) / s.up))
@@ -581,6 +661,12 @@ class Performer(Holder):
             weight[times > begin] = self.body.balance_force(self.body.places[place].note)
             here, left, rested = there, s.onset + s.hold + s.up / 2, s.onset + s.hold + s.up
         return shift, above, above + dip, weight
+
+    def _move(self, shift, above, here, there, leave, end):
+        """The shift and the height of a tip that also goes from here to there between two times."""
+        share = (self.times - leave) / (end - leave)
+        rise = min(self.ARCH, self.ARCH * abs(there[0] - here[0]) / 0.3) * 64 * (np.clip(share, 0, 1) * (1 - np.clip(share, 0, 1))) ** 3
+        return np.where((self.times > leave)[:, None], here + (there - here) * smooth(share)[:, None], shift), above + rise
 
     def _path(self):
         """Joint positions that put every tip where it is planned.
@@ -608,9 +694,9 @@ class Performer(Holder):
                 q[bends] = rest + self.trunk[row]
                 b.expand(q)
             if travels or fade[row] > 0:
-                q = b.reach(q, self.first, goal, self.travel, vertical=vertical)
+                q = b.reach(q, self.first, goal, self.travel, vertical=vertical, apart=self.apart)
             goal = under + np.outer(self.height[row], [0, 0, 1])
-            path.append(None if q is None else b.reach(q, self.first, goal, self.stroke, axes=slice(2, 3)))
+            path.append(None if q is None else b.reach(q, self.first, goal, self.stroke, axes=slice(2, 3), apart=self.apart))
             if path[-1] is None:
                 raise OutOfReach(row / len(self.times))
         return np.array(path)

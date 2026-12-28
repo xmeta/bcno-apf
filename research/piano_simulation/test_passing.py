@@ -1,0 +1,209 @@
+import unittest
+from unittest import mock
+
+import mujoco
+import numpy as np
+
+import passing
+import report
+from body_piano import BodyPiano, Performer, Place
+from chord import SPEED
+from control import Stroke
+from passing import APART, FINGERS, PASSAGES, attempt, correct, counts, first_asked, flaws, nearest, passage, placement, play, well_played
+
+NOTES = list(zip(FINGERS, PASSAGES["C D E F G A"]))
+ONSETS = [0.4 + 0.5 * i for i in range(6)]
+
+
+def found(**changes):
+    keys = [n for _, n in NOTES]
+    return {"onsets": [(k, t, SPEED) for k, t in zip(keys, ONSETS)], "releases": [(k, t, 0.1) for k, t in zip(keys, ONSETS[1:])],
+            "room_m": 0.001, "thumb_clear": True, "over_rad": 0.0, "overlap_m": 0.0, "penetration_m": 0.0, "arm_effort": 2.0, **changes}
+
+
+class PassingTest(unittest.TestCase):
+    def test_a_passage(self):
+        places, strokes, travels, seconds = passage(NOTES, ioi=0.5)
+        self.assertEqual([p.note for p in places], [72, 74, 76, 77, 79, 81])
+        self.assertEqual([strokes[i][0].onset for i in range(6)], ONSETS)
+        self.assertEqual(seconds, ONSETS[-1] + 0.5)
+        self.assertEqual(sorted(travels), [4, 5])            # the thumb passes while the others still play
+        for leave, there in travels.values():
+            self.assertGreater(leave, ONSETS[3])
+            self.assertLess(there, ONSETS[4])
+
+    def test_a_finger_without_a_note_goes_along(self):
+        places, strokes, travels, _ = passage([(1, 72), (2, 74), (1, 76)])
+        self.assertEqual((places[3], places[3].finger), (Place("r", 2, 77), 2))
+        self.assertNotIn(3, strokes)
+        self.assertIn(3, travels)
+
+    def test_what_is_no_passage(self):
+        for notes in ([(1, 72), (2, 73), (1, 74)], [(2, 72), (1, 74)], [(1, 72), (2, 74)], [(1, 72), (2, 74), (2, 76), (1, 77)],
+                      [(1, 72), (2, 74), (1, 76), (2, 77), (2, 79)]):
+            with self.assertRaises(ValueError):
+                passage(notes)
+
+    def test_fingers_go_down_between_the_black_keys(self):
+        places, *_ = passage(NOTES)
+        piano = BodyPiano(places)
+        aside, _ = placement(piano.keyboard, places)
+        keyboard = piano.keyboard
+        for place, x in zip(places, aside):
+            if place.finger != 1:
+                tip = keyboard.middle(place.note) + x
+                rooms = [abs(tip - keyboard.middle(n)) for n in (place.note - 1, place.note + 1) if keyboard.is_black(n)]
+                self.assertGreater(min(rooms), keyboard.black_width / 2 + 0.005)
+
+    def test_the_room_for_the_thumb_and_its_slope(self):
+        piano = BodyPiano(passage(NOTES)[0])
+        q = piano.ready(aim=True)[0]
+        piano.look(q)
+        room, m, d = nearest(piano, q), piano.model, piano.scratch
+        rows = piano.crowded([0], d, room + 0.001)
+        self.assertAlmostEqual(max(short for short, _ in rows), 0.001, places=6)
+        self.assertEqual(piano.crowded([0], d, room - 0.001), [])
+        slope = max(rows, key=lambda r: r[0])[1]
+        for i in np.argsort(-abs(slope))[:3]:
+            v, moved = np.zeros(m.nv), q.copy()
+            v[i] = 1.0
+            mujoco.mj_integratePos(m, moved, v, 1e-5)
+            self.assertAlmostEqual((nearest(piano, moved) - room) / 1e-5, slope[i], delta=0.02 * abs(slope[i]) + 1e-4)
+
+    def test_shapes_that_just_touch_are_still_told_apart(self):
+        piano = BodyPiano(passage(NOTES)[0])
+        piano.look(piano.ready(aim=True)[0])
+        m, d = piano.model, piano.scratch
+        thumb, others = piano.digits["r"]
+        ends = np.zeros(6)
+        one, other = min(((a, b) for a in thumb for finger in others for b in finger), key=lambda p: mujoco.mj_geomDistance(m, d, *p, 1.0, None))
+        distance = mujoco.mj_geomDistance(m, d, one, other, 1.0, ends)
+        way = (ends[3:] - ends[:3]) / distance
+        for left in (1e-7, 0.0, -1e-7):
+            piano.look(piano.scratch.qpos.copy())
+            for _ in range(20):
+                d.geom_xpos[other] -= way * (mujoco.mj_geomDistance(m, d, one, other, 1.0, None) - left)
+            self.assertLess(abs(mujoco.mj_geomDistance(m, d, one, other, 1.0, None) - left), 1e-8)
+            np.testing.assert_allclose(piano._away(d, (one, other), ends.reshape(2, 3), 0.0), way, atol=0.02)
+            self.assertGreater(max(short for short, _ in piano.crowded([0], d, APART)), APART - 1e-6)
+        with mock.patch("body_piano.mujoco.mj_geomDistance", return_value=0.0), self.assertRaises(ArithmeticError):
+            piano._away(d, (one, other), ends.reshape(2, 3), 0.0)
+
+    def test_a_finger_can_go_to_a_place_without_a_stroke(self):
+        piano = BodyPiano((Place("r", 1, 72), Place("r", 2, 74), Place("r", 2, 76)))
+        ready = piano.ready()
+        performer = Performer(piano, ready, {0: [Stroke(1, 0.4, SPEED)]}, 1.0, travels={2: (0.5, 0.8)})
+        shift = performer.shift[:, performer.first.index(1)]
+        far = piano.spot(2) - piano.spot(1)
+        np.testing.assert_allclose(shift[performer.times <= 0.5], 0, atol=1e-9)
+        np.testing.assert_allclose(shift[performer.times >= 0.8], np.tile(far, ((performer.times >= 0.8).sum(), 1)), atol=1e-9)
+        with self.assertRaises(ValueError):
+            Performer(piano, ready, {}, 1.0, travels={2: (0.8, 0.8)})
+
+    def test_flaws(self):
+        good = found()
+        self.assertEqual(flaws(good, NOTES, ONSETS), {})
+        on, up = good["onsets"], good["releases"]
+        for name, wrong in (("missed notes", {"onsets": on[:-1]}), ("extra notes", {"onsets": on + [(75, 1.0, 0.1)]}),
+                            ("extra notes", {"onsets": on + [on[0]]}), ("time", {"onsets": [(72, 0.421, SPEED)] + on[1:]}),
+                            ("speed", {"onsets": [(72, 0.4, 0.79 * SPEED)] + on[1:]}), ("release", {"releases": up[1:]}),
+                            ("release", {"releases": [(72, ONSETS[1] + 0.051, 0.1)] + up[1:]}), ("thumb in finger", {"room_m": -0.0011}), ("thumb in finger", {"room_m": -0.0005}),
+                            ("thumb in finger", {"room_m": 0.0}),
+                            ("thumb in finger", {"room_m": float("nan")}), ("time", {"onsets": [(72, float("nan"), SPEED)] + on[1:]}),
+                            ("speed", {"onsets": [(72, 0.4, float("nan"))] + on[1:]})):
+            self.assertEqual(list(flaws(found(**wrong), NOTES, ONSETS)), [name], wrong)
+        self.assertEqual(len(flaws(found(over_rad=0.06), NOTES, ONSETS)), 1)
+
+    def test_a_thumb_that_touches_a_finger_never_counts(self):
+        for room, clear in ((0.0001, True), (0.0, False), (-0.0005, False), (-0.0011, False), (float("nan"), False)):
+            wrong = flaws(found(room_m=room), NOTES, ONSETS)
+            self.assertEqual((counts({"flaws": wrong}), well_played({"flaws": wrong})), (clear, clear), room)
+            if np.isfinite(room):
+                with mock.patch.object(passing, "nearest", return_value=room), mock.patch.object(passing.Performer, "play"):
+                    self.assertEqual(play(NOTES[:4], guided=False)["thumb_clear"], clear)
+
+    def test_a_thumb_that_touches_fails_at_either_time_step(self):
+        for coarse, fine in ((-0.0005, 0.001), (0.0, 0.001), (float("nan"), 0.001), (0.001, -0.0005), (0.001, 0.0), (0.001, float("nan"))):
+            with mock.patch.object(passing, "play", lambda *_, timestep=0.001, **__: found(room_m=fine if timestep < 0.001 else coarse)):
+                result = attempt("C D E F G A", 0.5, 1)
+            self.assertEqual(len(result["replays"]), passing.ROUNDS if coarse > 0 else 0, (coarse, fine))
+            self.assertFalse(any(map(counts, result["replays"])))
+            self.assertEqual(result["checks"], [])
+
+    def test_the_report_judges_by_the_same_rule(self):
+        def run(room):
+            with mock.patch.object(passing, "play", lambda *_, **__: found(room_m=room)):
+                return {**attempt("C D E F G A", 0.5, 1), "revision": "x"}
+        self.assertTrue(all(map(counts, report.passings([run(0.001)])[0]["tries"])))
+        for room in (0.0, -0.0005, float("nan")):
+            self.assertFalse(any(map(counts, report.passings([run(room)])[0]["tries"])))
+        lenient = {**run(-0.0005), "replays": [{**found(), "coarse_arm_effort": 2.0}]}
+        with self.assertRaises(ValueError):
+            report.passings([lenient])
+        with mock.patch("builtins.print") as shown:
+            report.passing_table(report.passings([run(0.001), run(-0.0005)]))
+        self.assertIn("| C D E F G A | 0.5 | 8 | 8 | 8 | 4 | 4 | 1 | 1 of 2 |", [c.args[0] for c in shown.call_args_list if c.args])
+
+    def test_a_way_that_misses_between_its_postures_is_refused(self):
+        places, strokes, travels, seconds = passage(NOTES[:4])
+        piano = BodyPiano(places)
+        ready, more = piano.ready(aim=True), {"travels": travels, "arm": {"thumb": 1.0}, "apart": APART}
+        with mock.patch.object(passing, "WIDTHS", (0.03,) * 2), mock.patch.object(passing, "REFINE", 0), mock.patch.object(passing, "OFF", 1e-6):
+            with self.assertRaisesRegex(ArithmeticError, "between the postures"):
+                Performer(piano, ready, strokes, seconds, guide=passing.guide, **more)
+
+    def test_every_posture_of_the_way_is_judged(self):
+        piano = BodyPiano(passage(NOTES)[0])
+        performer = mock.Mock(body=piano, first=piano.first_places())
+        q = piano.ready(aim=True)[0]
+        goals, ranges = np.array([passing.tips(performer, q)] * 3), piano.joint_ranges(q)
+        room = nearest(piano, q)
+        self.assertLessEqual(passing.misses(performer, [q] * 3, goals, ranges, room).max(), 1e-6)
+        self.assertGreater(passing.misses(performer, [q] * 3, goals, ranges, room + 0.001)[1], 1.9)
+        aside = goals.copy()
+        aside[1, 0, 0] += 0.001
+        self.assertEqual((passing.misses(performer, [q] * 3, aside, ranges, room) > 1).tolist(), [False, True, False])
+        bent = q.copy()
+        bent[ranges[2][0]] = ranges[1][0] + 0.01
+        self.assertEqual((passing.misses(performer, [q, q, bent], goals, ranges, room) > 1).tolist(), [False, False, True])
+
+    def test_correct(self):
+        asked = first_asked(ONSETS)
+        self.assertEqual(correct(found(), NOTES, ONSETS, asked)[0], ONSETS)
+        on = found()["onsets"]
+        times, speeds, lifts = correct(found(onsets=[(72, 0.41, 0.8 * SPEED)] + on[1:], releases=[(72, 0.92, 0.1)]), NOTES, ONSETS, asked)
+        self.assertLess(times[0], ONSETS[0])
+        self.assertGreater(speeds[0], SPEED)
+        self.assertLess(lifts[0], asked[2][0])
+        self.assertEqual((times[1:], lifts[1:]), (asked[0][1:], asked[2][1:]))
+
+    def test_replays_start_with_the_least_effort_and_stop_at_one_that_counts(self):
+        efforts, replayed = iter((3.0, 2.0, 2.5, 4.0)), []
+
+        def played(*_, timestep=0.001, guided=True, **__):
+            if timestep < 0.001:
+                replayed.append(timestep)
+                return found(arm_effort=2.1, over_rad=0.06 if len(replayed) == 1 else 0.0)
+            return found(arm_effort=next(efforts) if guided else 1.0)
+
+        with mock.patch.object(passing, "play", played):
+            result = attempt("C D E F G A", 0.5, 1)
+        self.assertEqual([r["coarse_arm_effort"] for r in result["replays"]], [2.0, 2.5])
+        self.assertIsNone(result["unguided"])
+        self.assertEqual(result["checks"], [])
+
+    def test_right_notes_in_a_strained_body_are_checked_but_never_count(self):
+        with mock.patch.object(passing, "play", lambda *_, **__: found(over_rad=0.06)):
+            result = attempt("C D E F G A", 0.5, 1)
+        self.assertEqual((len(result["replays"]), len(result["checks"])), (0, passing.ROUNDS))
+
+    def test_the_thumb_passes_under_without_touching(self):
+        result = play(NOTES, ioi=0.5)
+        self.assertEqual([k for k, *_ in result["onsets"]], [n for _, n in NOTES])
+        self.assertLess(max(abs(t - wanted) for (_, t, _), wanted in zip(result["onsets"], ONSETS)), 0.03)
+        self.assertGreaterEqual(result["planned_room_m"], APART - passing.TIGHT)
+        self.assertGreater(result["room_m"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

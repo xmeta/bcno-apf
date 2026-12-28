@@ -44,6 +44,7 @@ sim.state(); sim.contacts(); sim.diagnostics(); sim.provenance()
 | `repetition.py`, `study.py` | Repeated notes: one plan, one search, all searches (#228) |
 | `leap.py`, `leap_angles.py` | Leaps with a fixed and with a moving trunk, and their joint angles by the definitions of #165 (#228) |
 | `chord.py`, `posture.py` | Chords with every set of fingers, and hands that leave the neighbour keys alone (#228) |
+| `passing.py` | The right thumb passes under the hand (#227) |
 | `report.py` | Tables of the searches |
 | `choice.py` | Repeated notes where the search picks the finger of every note (#228) |
 | `transfer.py` | Kept plans at tempos and speeds that were not searched (#228) |
@@ -99,7 +100,7 @@ piano.parts(61)                                  # boxes of C sharp: left, right
 
 | Size | Value | Basis |
 | --- | ---: | --- |
-| White key width, gap between white keys | 22.5, 1.0 mm | chosen by the project owner (2026-12-24) |
+| White key width, gap between white keys | 22.5, 1.0 mm | chosen by the project owner (2026-12-24), who accepts a gap of 1.0 to 1.08 mm (2026-12-28); all runs use 1.0 mm |
 | White key pitch, octave, 88 keys | 23.5, 164.5, 1221 mm | follow from these. DIN 8996 (1985): 23.6 mm including machining allowance, 165.2, 1227 mm |
 | Floor to white key tops | 730 mm | chosen by the project owner (2026-12-24); `key_height` of `BodyPiano`, not part of the shape |
 | White key length, wide front part | 150, 50 mm | DIN 8996 |
@@ -233,9 +234,11 @@ What made several fingers of one hand work:
 - The finger comes down on the key before it takes it along, and the plan includes the force to accelerate the key. With its hammer a key is heavier than a finger, and one that is hit in flight stops the finger.
 - Joint ranges hold while the hand is spread over its keys. In a hand whose thumb plays, the longer fingers reach further into the keys (`INTO_WITH_THUMB`, assumed).
 
-This shows that the model can play while it balances. It says nothing yet about good technique: which joints move is our choice (`FROM_THE_FINGER`, `FROM_THE_ARM`), the trunk only holds still, and holding idle fingers up costs effort that a pianist may not spend. Passing the thumb under has not been tried.
+This shows that the model can play while it balances. It says nothing yet about good technique: which joints move is our choice (`FROM_THE_FINGER`, `FROM_THE_ARM`), the trunk only holds still, and holding idle fingers up costs effort that a pianist may not spend. Passing the thumb under works for six notes going up, with the end joints of the fingers at their limit (see below).
 
 **Wide hands.** Chords and octaves need more than a usual hand at the right place. `posture.py` finds hands whose playing fingers have room beside the neighbour keys, `ready(begin=...)` starts from them, and `aim=True` keeps the tips over their keys while the body settles. With them thumb and little finger play an octave without touching a key between. [EXPERIMENTS.md](EXPERIMENTS.md) tells which fingers can play which chord.
+
+**Thumb under.** The shapes of the fingers do not collide with each other in this model, so a plan for the fingertips alone sends the thumb 10 mm deep through the fingers that it passes. `passing.guide` plans around them: it evens out the arm and hand over time and puts the tips back on their keys, in rounds that ask for more and more room, up to 4 mm. With it the right hand plays C D E F G A with 1-2-3-1-2-3 at 0.5 s from note to note while the thumb stays 2 to 6 mm away from the other fingers. In most tries the end joint of the index or middle finger bends back slightly further than we allow; one of 160 passed all limits at both time steps. [EXPERIMENTS.md](EXPERIMENTS.md) has the counts. No way was found yet for a whole octave (1-2-3-1-2-3-4-5) or for the thumb after the ring finger (1-2-3-4-1-2-3), in a few tries each. The way down (a finger over the thumb), black keys and the left hand have not been tried.
 
 **Damper pedal.** With `pedal=DamperPedal()` the right foot stands with its heel on the floor and its ball over the pedal. The ankle and the rest of the leg press it with muscles, while the other foot and the bench carry the body.
 
