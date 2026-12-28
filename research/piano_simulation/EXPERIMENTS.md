@@ -259,7 +259,24 @@ The octave from G and the seven notes from G were never used while the plan was 
 - The middle joint of the little finger is planned bent. Straight, it gave way under the load.
 - After the ring finger the thumb goes down 10 mm further in. Before, it slipped off the front of its key 0.25 s too early, in every try.
 
-**These numbers replace those of the rounds before.** In the first, 54 of 160 tries at six notes had right notes and a clear thumb (now 62) and one passed everything (now one). The last key was not judged then. A round in between, before the last two changes about leaving a key and the thumb after the ring finger, had 77 of 160 at six notes, and at the octave from C 1, 8 and 22 of 32 at 0.3, 0.4 and 0.5 s and three tries that passed everything. So the octave gained and the six notes lost.
+**Compared with the version before, this is not better throughout.** That version (commit `b11d899`, revision `fc9c2f97d046`) lacked the last two changes about leaving a key, the gentler correction of the releases and the place for the thumb after the ring finger. Its results stay in `reference/passing_before.json`, for comparison only, and its code stays in the history of pull request 376 (`git fetch origin refs/pull/376/head`). Out of 32 tries each:
+
+| Passage | From note to note (s) | Notes right and a clear thumb, before | now | Everything passed at both time steps, before | now |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| C D E F G A B C | 0.3 | 1 | 10 | 0 | 2 |
+| C D E F G A B C | 0.4 | 8 | 15 | 1 | 4 |
+| C D E F G A B C | 0.5 | 22 | 18 | 1 | 4 |
+| G A B C D E F G | 0.5 | 23 | 22 | 1 | 2 |
+| C D E F G A | 0.3 | 3 | 5 | 0 | 0 |
+| C D E F G A | 0.4 | 16 | 13 | 0 | 0 |
+| C D E F G A | 0.5 | 20 | 16 | 0 | 0 |
+| C D E F G A | 0.6 | 18 | 13 | 0 | 0 |
+| G A B C D E | 0.5 | 20 | 15 | 0 | 1 |
+| C D E F G A B | 0.5 | 0 | 26 | 0 | 0 |
+
+Better are the octave at 0.3 and 0.4 s and the thumb after the ring finger. Worse are the octave at 0.5 s and the six notes from 0.4 s on, 77 before and 62 now of all 160 tries at six notes. No bound on how much a passage may lose was set beforehand, so none is claimed to be kept. Eight hands with four tries that build on each other are too few to tell small differences from chance. The new version is kept because only it passes the thumb after the ring finger, not because it is better in general, and it does not complete #227.
+
+In the first round (pull request 366) 54 of 160 tries at six notes had right notes and a clear thumb and one passed everything. The last key was not judged then.
 
 Limits: later tries of a hand are not always better, because the correction takes one note at a time. `placement` and the plan were worked out on passages from C at 0.3 to 0.6 s, so those are not untouched tests. One loudness, one direction, one hand, white keys, no comparison with people. Thirteen of 384 is a proof that the body can do it, not a reliable way of playing. "No try passed" means these tries did not find a way, not that there is none.
 

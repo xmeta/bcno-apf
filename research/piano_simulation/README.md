@@ -100,7 +100,7 @@ piano.parts(61)                                  # boxes of C sharp: left, right
 
 | Size | Value | Basis |
 | --- | ---: | --- |
-| White key width, gap between white keys | 22.5, 1.0 mm | chosen by the project owner (2026-12-24), who accepts a gap of 1.0 to 1.08 mm (2026-12-28); all runs use 1.0 mm |
+| White key width, gap between white keys | 22.5, 1.0 mm | chosen by the project owner (2026-12-24, pull request 241), who accepts a gap of 1.0 to 1.08 mm without new runs (2026-12-28, pull request 376); all runs use 1.0 mm, none was made at 1.08 mm |
 | White key pitch, octave, 88 keys | 23.5, 164.5, 1221 mm | follow from these. DIN 8996 (1985): 23.6 mm including machining allowance, 165.2, 1227 mm |
 | Floor to white key tops | 730 mm | chosen by the project owner (2026-12-24); `key_height` of `BodyPiano`, not part of the shape |
 | White key length, wide front part | 150, 50 mm | DIN 8996 |
