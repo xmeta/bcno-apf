@@ -2,6 +2,7 @@ import json
 import tempfile
 import types
 import unittest
+import unittest.mock
 from pathlib import Path
 
 try:
@@ -77,11 +78,33 @@ class Joint(unittest.TestCase):
             np.testing.assert_allclose(a, b, atol=1e-3)
 
 
+def sky_cache(folder, rows):
+    """A cache of one recording for training and one to watch, sealed by a manifest."""
+    entries = {}
+    for split, player in (("train", "3"), ("watch", "13")):
+        path, about = folder/f"{split}.npz", dict(kind="sky", split=split, player="sky" + player,
+                                                  piece="mozart_k545_1", take="t1")
+        y = np.random.default_rng(0).normal(size=(200, 51, 3)).astype("f4")*50
+        np.savez(path, rows=rows, y=y, about=json.dumps(about))
+        entries[path.name] = motion_model.entry([], None, path, about)
+    motion_model.seal(folder, entries)
+
+
 @unittest.skipUnless(joint_model and motion_model, "needs numpy, pandas, scipy and torch")
 class Motion(unittest.TestCase):
     def test_keys_are_symmetric_about_d(self):
         for p in range(21, 104):
             self.assertAlmostEqual(motion_model.key_x(p) + motion_model.key_x(124 - p), 2*motion_model.MIDDLE)
+
+    def test_mirrored_keys_have_the_same_colour(self):
+        for p in range(21, 104):
+            self.assertEqual(motion_model.black(p), motion_model.black(124 - p))
+
+    def test_a_recording_that_leaves_the_piano_has_no_mirror_image(self):
+        y = np.zeros((5, 20, 3))
+        for pitch, there in ((21, True), (103, True), (104, False), (108, False)):
+            rows = np.array([[0, 1, 60, 0, 1, 64], [0, 1, pitch, 0, 5, 64]], float)
+            self.assertEqual(motion_model.mirrored(rows, y, "elise") is not None, there)
 
     def test_mirroring_twice_changes_nothing(self):
         rows = np.array([[*r, 64] for r in piece(20)], float)
@@ -97,6 +120,53 @@ class Motion(unittest.TestCase):
         self.assertEqual(motion_model.role(row | dict(piece_id="mozart_k545_1")), "player")
         self.assertEqual(motion_model.role(dict(participant_id="3", piece_id="bach_minuet_g")), "piece")
 
+    def test_a_cache_must_match_its_manifest_and_the_rules(self):
+        rows = np.array([[*r, 64] for r in piece(30)], float)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            sky_cache(tmp, rows)
+            self.assertEqual([a["split"] for _, a in motion_model.recordings(tmp)], ["train", "watch"])
+            sealed = motion_model.manifest(tmp).read_text()
+
+            def refused(reason):
+                with self.assertRaisesRegex(ValueError, reason):
+                    motion_model.gather(tmp, None, ("train",), jobs=1)
+                sky_cache(tmp, rows)
+            # A player set apart after the cache was made must not stay in training.
+            with unittest.mock.patch.object(motion_model, "PLAYERS", (3, 7, 16)):
+                refused("the rules say player")
+            with unittest.mock.patch.dict(motion_model.RULES, players=[3, 7, 16]):
+                with self.assertRaisesRegex(ValueError, "other rules"):
+                    motion_model.recordings(tmp)
+            with unittest.mock.patch.object(motion_model, "BARRED", ("mozart_k545_1",)):
+                refused("the rules say barred")
+            motion_model.manifest(tmp).unlink()
+            refused("no manifest")
+            (tmp/"old.npz").write_bytes((tmp/"train.npz").read_bytes())
+            with self.assertRaisesRegex(ValueError, "does not hold"):
+                motion_model.recordings(tmp)
+            (tmp/"old.npz").unlink()
+            with np.load(tmp/"train.npz") as z:
+                changed = dict(z)
+            np.savez(tmp/"train.npz", **changed | dict(y=changed["y"] + 1))
+            refused("not the file")
+            self.assertEqual(motion_model.manifest(tmp).read_text(), sealed)
+
+    def test_a_changed_source_is_converted_again(self):
+        def make(task):
+            source, _, out, about = task
+            np.savez(out, y=np.frombuffer(source.read_bytes(), "u1"), about=json.dumps(about))
+        with tempfile.TemporaryDirectory() as tmp:
+            source, out, about = Path(tmp)/"a", Path(tmp)/"a.npz", dict(split="train")
+            source.write_bytes(b"one")
+            first, new = motion_model.convert((make, [source], (source, None, out, about), None))
+            self.assertTrue(new)
+            self.assertEqual(motion_model.convert((make, [source], (source, None, out, about), first)), (first, False))
+            for change in (dict(labels=[1]), dict(about=dict(split="player")), dict(data=b"two")):
+                source.write_bytes(change.get("data", b"one"))
+                args = source, change.get("labels"), out, change.get("about", about)
+                self.assertTrue(motion_model.convert((make, [source], args, first))[1])
+
     def test_fit_and_restore(self):
         torch.manual_seed(0)
         with tempfile.TemporaryDirectory() as tmp:
@@ -104,9 +174,7 @@ class Motion(unittest.TestCase):
             torch.save(joint_model.Joint().state_dict(), tmp/"trunk.pt")
             (tmp/"cache").mkdir()
             rows = np.array([[*r, 64] for r in piece(30)], float)
-            for split in ("train", "watch"):
-                np.savez(tmp/"cache"/f"{split}.npz", rows=rows, y=np.random.default_rng(0).normal(
-                    size=(200, 51, 3)).astype("f4")*50, about=json.dumps(dict(kind="sky", split=split)))
+            sky_cache(tmp/"cache", rows)
             options = types.SimpleNamespace(
                 seed=0, device="cpu", cache=tmp/"cache", trunk=tmp/"trunk.pt", out=tmp/"out.pt", jobs=1,
                 kinds=["sky"], width=16, rate=1e-3, steps=2, every=2)
@@ -114,7 +182,16 @@ class Motion(unittest.TestCase):
             model, trunk = motion_model.restore(tmp/"out.pt", "cpu")
             self.assertIn("hand.weight", trunk)
             data = motion_model.gather(tmp/"cache", tmp/"trunk.pt", ("watch",), jobs=1)
-            self.assertEqual(set(motion_model.errors(model, data, "cpu")), set(motion_model.GROUPS))
+            found = motion_model.errors(model, data, "cpu")
+            self.assertEqual(set(found), set(motion_model.GROUPS))
+            self.assertEqual(found["hand"]["seen"], 200*42)
+            # What was never observed has no error, not one of 0 mm.
+            data[0][2][0][4][:, 42:45] = np.nan
+            found = motion_model.errors(model, data, "cpu")
+            self.assertEqual(found["head"], dict(mm=None, mm_per_s=None, spread=None, seen=0))
+            self.assertGreater(found["body"]["mm"], 0)
+            data[0][2][0][4][:] = np.nan
+            self.assertTrue(all(v["mm"] is None for v in motion_model.errors(model, data, "cpu").values()))
 
 
 if __name__ == "__main__":

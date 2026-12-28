@@ -185,14 +185,12 @@ def project(hand, side, limits, goal=None, scale=None, rounds=12):
     return hand, left
 
 
-def learn(cache):
+def learn(paths):
+    """Ranges from converted SKY-Piano recordings; the caller chooses those for training."""
     found, bones, palms, players = [[], []], [[], []], [[], []], set()
-    for path in sorted(cache.glob("sky_*.npz")):
+    for path in paths:
         with np.load(path) as z:
-            about = json.loads(str(z["about"]))
-            if about["split"] != "train":
-                continue
-            y = z["y"]
+            about, y = json.loads(str(z["about"])), z["y"]
         for side in (0, 1):
             hand = y[:, side*21:side*21 + 21]
             hand = hand[np.isfinite(hand).all((1, 2))]
@@ -218,11 +216,13 @@ def learn(cache):
 
 
 def main():
+    import motion_model
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("cache", type=Path)
     p.add_argument("out", type=Path)
     options = p.parse_args()
-    limits = learn(options.cache)
+    limits = learn([path for path, about in motion_model.recordings(options.cache)
+                    if (about["kind"], about["split"]) == ("sky", "train")])
     options.out.write_text(json.dumps(limits, indent=1))
     for side, name in enumerate(("left", "right")):
         print(name, limits["frames"][side], "frames,", limits["players"], "players")

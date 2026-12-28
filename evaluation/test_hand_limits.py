@@ -36,9 +36,7 @@ class Tests(unittest.TestCase):
         cache = Path(self.tmp.name)
         y = np.concatenate([hands(400, 0), hands(400, 1), np.zeros((400, 9, 3))], 1)
         np.savez(cache/"sky_a.npz", y=y, about=json.dumps(dict(split="train")))
-        # Recordings set apart must not widen the ranges.
-        np.savez(cache/"sky_b.npz", y=y*np.array([1, -1, 5]), about=json.dumps(dict(split="player")))
-        self.limits = hand_limits.learn(cache)
+        self.limits = hand_limits.learn([cache/"sky_a.npz"])
 
     def test_observed_hands_are_inside_and_stay_put(self):
         for side in (0, 1):

@@ -18,13 +18,15 @@ wrists count most and the head least (WEIGHTS).
 
 SKY-Piano: players 7 and 16 and the pieces of PIECES are for scoring, player 13 for
 watching the training. The works of BARRED are kept for another test and are not read
-at all. FurElise: only the recordings that works.json marks for training. Positions are mm
+at all. `cache` writes manifest.json with these rules and the hashes of every source and
+converted file; `fit` and `score` refuse a cache that does not match it. FurElise: only the recordings that works.json marks for training. Positions are mm
 in SKY-Piano's frame: x falls towards the high keys, y towards the player, z up.
 Data and models stay outside the repository. Needs numpy, pandas, scipy and torch, and mido for FurElise.
 """
 import argparse
 import csv
 import gzip
+import hashlib
 import io
 import itertools
 import json
@@ -93,6 +95,18 @@ def role(row):
     return "watch" if int(row["participant_id"]) in WATCH else "train"
 
 
+# What decides the content of a cache. Raise the format when the conversion changes.
+RULES = dict(format=1, rate=HZ, players=list(PLAYERS), watch=list(WATCH), pieces=list(PIECES),
+             barred=list(BARRED))
+
+
+def digest(*paths):
+    value = hashlib.sha256()
+    for path in paths:
+        value.update(hashlib.sha256(Path(path).read_bytes()).digest())
+    return value.hexdigest()
+
+
 def every_fourth(path, columns):
     import pandas as pd
     with gzip.open(path, "rb") as f:
@@ -102,7 +116,7 @@ def every_fourth(path, columns):
 
 def sky(task):
     import pandas as pd
-    folder, out, about = task
+    folder, _, out, about = task
     found = []
     for kind, names in (("hand", [h + m for h in "LR" for m in HAND]), ("body", BODY)):
         columns = [f"{n}_{a}" for n in names for a in "xyz"]
@@ -143,7 +157,7 @@ def elise(task):
 
 
 def mosa(task):
-    folder, out, about = task
+    folder, _, out, about = task
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
     import body_train
     motion, align, note = body_train.find_trial_files(str(folder))
@@ -158,40 +172,104 @@ def mosa(task):
                         about=json.dumps(about))
 
 
+def entry(files, labels, out, about):
+    """What the manifest says of a converted recording; out is None if it could not be converted."""
+    return dict(about=about, source=digest(*files), file=digest(out) if out.exists() else None,
+                labels=hashlib.sha256(json.dumps(labels).encode()).hexdigest())
+
+
+def convert(task):
+    make, files, (source, labels, out, about), known = task
+    if known and known == entry(files, labels, out, about):
+        return known, False
+    out.unlink(missing_ok=True)
+    make((source, labels, out, about))
+    return entry(files, labels, out, about), True
+
+
+def manifest(folder):
+    return folder/"manifest.json"
+
+
+def seal(folder, entries):
+    """Write the manifest: the rules, and an entry for each converted file by its name."""
+    manifest(folder).write_text(json.dumps(dict(rules=RULES, recordings=entries), indent=1))
+
+
+def recordings(folder):
+    """(path, about) of a cache whose files, rules and splits are those of its manifest and this code."""
+    if not manifest(folder).exists():
+        raise ValueError(f"{folder} has no manifest.json: make it again with the cache command")
+    saved = json.loads(manifest(folder).read_text())
+    if saved["rules"] != RULES:
+        raise ValueError(f"{folder} was made with other rules: make it again with the cache command")
+    entries = {k: v for k, v in saved["recordings"].items() if v["file"]}
+    if {p.name for p in folder.glob("*.npz")} != set(entries):
+        raise ValueError(f"{folder} does not hold the files of its manifest")
+    result = []
+    for name, value in sorted(entries.items()):
+        path, about = folder/name, value["about"]
+        with np.load(path) as z:
+            if digest(path) != value["file"] or json.loads(str(z["about"])) != about:
+                raise ValueError(f"{path} is not the file of the manifest")
+        wanted = "train"
+        if about["kind"] == "sky":
+            wanted = role(dict(participant_id=about["player"].removeprefix("sky"), piece_id=about["piece"]))
+        if wanted == "barred" or wanted != about["split"]:
+            raise ValueError(f"{path} is marked {about['split']}, but the rules say {wanted}")
+        result.append((path, about))
+    return result
+
+
 def cache(options):
     options.cache.mkdir(parents=True, exist_ok=True)
-    jobs = []
+    jobs = []  # converter, source files, its arguments
     if options.sky:
         with (options.sky/"metadata/performances.csv").open(encoding="utf-8-sig") as f:
             for row in csv.DictReader(f):
                 if {"hand", "body", "fingering"} <= set(row["modalities"].split()) and role(row) != "barred":
-                    name = "sky_" + row["path"].removeprefix("data/").replace("/", "_")
-                    jobs.append((sky, (options.sky/row["path"], options.cache/f"{name}.npz", dict(
+                    name, folder = "sky_" + row["path"].removeprefix("data/").replace("/", "_"), options.sky/row["path"]
+                    files = [folder/f"{n}.csv.gz" for n in (
+                        "hand", "hand_suspect_mask", "body", "body_suspect_mask", "fingering")]
+                    jobs.append((sky, files, (folder, None, options.cache/f"{name}.npz", dict(
                         kind="sky", split=role(row), player="sky" + row["participant_id"],
                         piece=row["piece_id"], take=row["source_take"]))))
     if options.elise:
         works = json.loads(options.works.read_text(encoding="utf-8"))
         labels = json.loads(options.labels.read_text(encoding="utf-8"))
-        for key, entry in sorted(works.items()):
-            if key.startswith("fe") and entry["train"]:
-                jobs.append((elise, (options.elise/f"{int(key[2:])}.npz", labels[key[2:]],
-                                     options.cache/f"elise_{key[2:]}.npz", dict(
-                    kind="elise", split="train", player=entry["player"], piece=entry["work"], take=key))))
+        for key, work in sorted(works.items()):
+            if key.startswith("fe") and work["train"]:
+                source = options.elise/f"{int(key[2:])}.npz"
+                jobs.append((elise, [source], (source, labels[key[2:]], options.cache/f"elise_{key[2:]}.npz", dict(
+                    kind="elise", split="train", player=work["player"], piece=work["work"], take=key))))
     if options.mosa:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools"))
         import body_train
         for folder in body_train.list_trials(str(options.mosa)):
             piece, player, take = Path(folder).parts[-3:]
-            jobs.append((mosa, (Path(folder), options.cache/f"mosa_{piece}_{player}_{take}.npz", dict(
+            files = body_train.find_trial_files(str(folder))
+            jobs.append((mosa, files, (Path(folder), None, options.cache/f"mosa_{piece}_{player}_{take}.npz", dict(
                 kind="mosa", split="train", player=player, piece=piece, take=take))))
-    jobs = [(f, a) for f, a in jobs if not (a[1] if len(a) == 3 else a[2]).exists()]
-    print(len(jobs), "recordings to convert", flush=True)
+    names = [args[2].name for _, _, args in jobs]
+    strange = {p.name for p in options.cache.glob("*.npz")} - set(names)
+    if strange:
+        raise ValueError(f"{options.cache} holds {len(strange)} files that these sources do not give, "
+                         f"such as {min(strange)}: use an empty folder")
+    old = {}
+    if manifest(options.cache).exists():
+        saved = json.loads(manifest(options.cache).read_text())
+        old = saved["recordings"] if saved["rules"] == RULES else {}
+        manifest(options.cache).unlink()  # until all of it is right again
+    entries, made = {}, 0
     with ProcessPoolExecutor(options.jobs) as pool:
-        waiting = [pool.submit(f, a) for f, a in jobs]
-        for i, job in enumerate(waiting, 1):
-            job.result()
+        waiting = [pool.submit(convert, (*job, old.get(name))) for name, job in zip(names, jobs)]
+        for i, (name, job) in enumerate(zip(names, waiting), 1):
+            entries[name], new = job.result()
+            made += new
             if i % 100 == 0:
                 print(i, flush=True)
+    seal(options.cache, entries)
+    print(f"{made} recordings converted, {len(names) - made} kept", flush=True)
 
 
 @torch.no_grad()
@@ -305,6 +383,9 @@ def relative(y, place, kind, sign):
 
 
 def mirrored(rows, y, kind):
+    """The recording in a mirror at D4, or None if a key falls off the piano (above G7)."""
+    if ((124 - rows[:, 2] < 21) | (124 - rows[:, 2] > 108)).any():
+        return None
     rows, y = rows.copy(), y[:, SWAP[kind]].copy()
     rows[:, 2], rows[:, 3] = 124 - rows[:, 2], 1 - rows[:, 3]
     y[..., 0] = 2*MIDDLE - y[..., 0]
@@ -322,7 +403,7 @@ def read(task):
         return about, []
     model = joint_model.restore(trunk)
     result = []
-    for r, t in ([(rows, y)] + ([mirrored(rows, y, about["kind"])] if both else [])):
+    for r, t in filter(None, [(rows, y), mirrored(rows, y, about["kind"]) if both else None]):
         notes = read_notes(model, r, own)
         fields, place, near = frames(*notes, len(t))
         result.append((fields, place, near, notes[3].astype("f2"), t))
@@ -330,12 +411,7 @@ def read(task):
 
 
 def gather(cache, trunk, splits, own=False, both=False, jobs=4, kinds=POINTS):
-    paths = []
-    for path in sorted(cache.glob("*.npz")):
-        with np.load(path) as z:
-            about = json.loads(str(z["about"]))
-        if about["split"] in splits and about["kind"] in kinds:
-            paths.append(path)
+    paths = [path for path, about in recordings(cache) if about["split"] in splits and about["kind"] in kinds]
     with ProcessPoolExecutor(jobs) as pool:
         found = pool.map(read, [(p, trunk, own, both) for p in paths], chunksize=4)
         return [(p.stem, about, item) for p, (about, item) in zip(paths, found) if item]
@@ -386,22 +462,26 @@ def errors(model, data, device, limits=None, keep=False):
     """Of SKY-Piano: mean distance in mm over all seen points and frames, the same of speeds in
     mm/s, and how much the points move against how much they moved, as the ratio of the spreads
     within a recording. A model that hardly moves has a small distance too, but a small ratio.
+    `seen` counts the observed points behind the distance; what was never observed is None.
 
     With limits also the share of hands with a joint outside its range, in the prediction and in
     the observed motion; with keep the prediction is put inside the ranges first."""
     total, count = np.zeros((2, 51)), np.zeros((2, 51))
     spread = np.zeros((2, 51))
     broken = [[], []]
-    for _, about, item in data:
+    for name, _, item in data:
         fields, place, near, state, y = item[0]
         found = smooth(position(model, fields, near, state, place, "sky", device), "sky")
         if limits and keep:
             found = limited(found, limits)
+        if not np.isfinite(found).all():
+            raise ValueError(f"the model gives no position in {name}")
         for i, v in enumerate((found, y) if limits else ()):  # one person each
             for side in (0, 1):
                 hand = v[:, 21*side:21*side + 21]
                 hand = hand[np.isfinite(hand).all((1, 2))]
-                broken[i].append(hand_limits.outside(hand, side, limits).any(1))
+                if len(hand):
+                    broken[i].append(hand_limits.outside(hand, side, limits).any(1))
         for i, v in enumerate((found - y, np.diff(found - y, axis=0)*HZ)):
             v = np.linalg.norm(v, axis=-1)
             total[i] += np.nansum(v, 0)
@@ -410,11 +490,18 @@ def errors(model, data, device, limits=None, keep=False):
             seen = np.isfinite(v).all(-1)
             mean = np.where(seen[..., None], v, 0).sum(0)/np.maximum(1, seen.sum(0))[:, None]
             spread[i] += np.nansum((v - mean)**2, (0, 2))
-    extra = {name: round(float(np.concatenate(v).mean()), 4)
-             for name, v in zip(("outside", "observed outside"), broken) if v}
-    return extra | {name: [*(round(float(total[i][g].sum()/max(1, count[i][g].sum())), 2) for i in (0, 1)),
-                   round(float(np.sqrt(spread[0][g].sum()/max(1e-9, spread[1][g].sum()))), 3)]
-            for name, g in GROUPS.items()}
+
+    def part(value, by, digits):
+        return round(float(value/by), digits) if by > 0 else None
+    result = {name: part(np.concatenate(v).sum(), len(np.concatenate(v)), 4)
+              for name, v in zip(("outside", "observed outside"), broken) if v}
+    for name, g in GROUPS.items():
+        among = spread[1][g].sum()
+        result[name] = dict(mm=part(total[0][g].sum(), count[0][g].sum(), 2),
+                            mm_per_s=part(total[1][g].sum(), count[1][g].sum(), 2),
+                            spread=part(np.sqrt(spread[0][g].sum()), np.sqrt(among), 3),
+                            seen=int(count[0][g].sum()))
+    return result
 
 
 def fit(options):
@@ -477,7 +564,7 @@ def fit(options):
                   errors(model, watch, device), f"{time.time() - began:.0f} s", flush=True)
             model.train()
             running = {k: [] for k in names}
-            torch.save(dict(model=model.state_dict(), width=options.width, state=model.note.in_features,
+            torch.save(dict(model=model.state_dict(), cache=digest(manifest(options.cache)), width=options.width, state=model.note.in_features,
                             trunk=torch.load(options.trunk, map_location="cpu", weights_only=True),
                             settings={k: v for k, v in vars(options).items()
                                       if isinstance(v, (int, float, str, list))}, step=step + 1), options.out)
@@ -501,7 +588,7 @@ def score(options):
             for keep in (False, True) if limits else (False,):
                 print(json.dumps(dict(split=split, recordings=len(data),
                                       fingering="network" if own else "data", kept_in_range=keep,
-                                      mm_speed_ratio=errors(model, data, options.device, limits, keep))),
+                                      errors=errors(model, data, options.device, limits, keep))),
                       flush=True)
     kept.unlink()
 
