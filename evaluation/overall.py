@@ -132,7 +132,8 @@ def check(name, saved, data, works, held, cv, cache, candidates, mosa, unrecorde
         raise ValueError(f"the networks of {name} are not those that made its predictions")
     if start:
         record = about.get("pretrained") or {}
-        if record.get("model") != start or record.get("candidates") != candidates:
+        # Without the cache, pretraining may have read what SKY-Piano and MOSA score here.
+        if record.get("model") != start or record.get("candidates") != candidates or record.get("sky") != cache:
             raise ValueError(f"{name} was pretrained with other scores kept apart")
     return clean
 

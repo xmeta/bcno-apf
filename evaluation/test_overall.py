@@ -72,7 +72,7 @@ class Tests(unittest.TestCase):
                 (tmp/f"n.{i}.pt").write_bytes(bytes([i]))
             models = {str(i): hashlib.sha256(bytes([i])).hexdigest() for i in range(4)}
             about = dict(**encoder_study.identity(data, works), scored=list("abcd"), models=models,
-                         settings=dict(sky="c", start="m"), pretrained=dict(model="m", candidates="s"))
+                         settings=dict(sky="c", start="m"), pretrained=dict(model="m", candidates="s", sky="c"))
             truth = {k + "/truth": np.array([1, -5]) for k in data}
 
             def check(change={}, arrays={}, **options):
@@ -88,7 +88,10 @@ class Tests(unittest.TestCase):
                         ("other labels", {}, {"a/truth": np.array([2, -5])}),
                         ("another cache", dict(settings=dict(sky="x")), {}),
                         ("networks", dict(models=models | {"0": models["1"]}), {}),
-                        ("kept apart", dict(pretrained=dict(model="m", candidates="x")), {}),
+                        ("kept apart", dict(pretrained=dict(model="m", candidates="x", sky="c")), {}),
+                        ("kept apart", dict(pretrained=dict(model="m", candidates="s", sky="x")), {}),
+                        ("kept apart", dict(pretrained=dict(model="m", candidates="s", sky=None)), {}),
+                        ("kept apart", dict(pretrained=dict(model="m", candidates="s")), {}),
                         ("kept apart", dict(pretrained=None), {})):
                     with self.assertRaisesRegex(ValueError, reason):
                         check(change, arrays)
