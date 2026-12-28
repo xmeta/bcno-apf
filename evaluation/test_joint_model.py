@@ -231,6 +231,16 @@ class Motion(unittest.TestCase):
                         joint_model.run_fold((dict(a=stored["a"], b=stored["b"]), [held], number, options, data, about))
                 self.assertEqual(len(fold.call_args[0][0]), count)
 
+    def test_what_a_fold_learns_beside_the_works_file(self):
+        def rows(seed):
+            tune = np.random.default_rng(seed).integers(65, 85, 60)
+            return [(i*.5, i*.5 + .4, int(p), 0, 1) for i, p in enumerate(tune)]
+        data, works = dict(a=rows(1)), dict(a=dict(work="a"))
+        more = dict(sky_0=rows(2), sky_1=rows(3), mosa_0=rows(1), mosa_1=rows(4), mosa_2=rows(5))
+        about = {k: dict(work=w) for k, w in zip(more, ("a", "other", "mosa p0", "mosa p1", "mosa p2"))}
+        # Its work is held, or its melody is, or its MOSA piece is kept for this fold.
+        self.assertEqual(set(joint_model.beside(data, works, ["a"], 1, more, about)), {"sky_1", "mosa_2"})
+
     def test_scoring_changes_no_file_and_names_the_cache(self):
         rows = np.array([[*r, 64] for r in piece(30)], float)
         with tempfile.TemporaryDirectory() as tmp:

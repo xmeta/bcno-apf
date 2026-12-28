@@ -400,20 +400,27 @@ def split_fold(rest, held, options):
     return out, sum(p.numel() for m in (*hands, *networks) for p in m.parameters())
 
 
+def beside(data, works, held, number, more, about):
+    """The recordings of `more` that fold `number` learns beside those of the works file."""
+    scored = {works[k]["work"] for k in held}
+    extra = {k: rows for k, rows in more.items() if about[k]["work"] not in scored}
+    if any(k.startswith("mosa") for k in extra):
+        import score_hands
+        known = score_hands.Known([score_hands.tune(data[k]) for k in held])
+        left_out = apart(about, number)
+        extra = {k: rows for k, rows in extra.items() if not k.startswith("mosa")
+                 or known.share(score_hands.tune(rows)) <= score_hands.third_test.SHARED
+                 and about[k]["work"] not in left_out}
+    return extra
+
+
 def run_fold(task):
     data, held, number, options, more, about = task
     began, rest = time.time(), [rows for k, rows in data.items() if k not in held]
     if more:
         # Other performances of a work that is scored here must not teach it.
         works = json.loads(options.works.read_text(encoding="utf-8"))
-        scored = {works[k]["work"] for k in held}
-        extra = {k: rows for k, rows in more.items() if about[k]["work"] not in scored}
-        if any(k.startswith("mosa") for k in extra):
-            import score_hands
-            known = score_hands.Known([score_hands.tune(data[k]) for k in held])
-            extra = {k: rows for k, rows in extra.items() if not k.startswith("mosa")
-                     or known.share(score_hands.tune(rows)) <= score_hands.third_test.SHARED
-                     and about[k]["work"] not in apart(about, number)}
+        extra = beside(data, works, held, number, more, about)
         rest += extra.values()
         for kind in ("sky", "mosa"):
             mine = [len(v) for k, v in extra.items() if k.startswith(kind)]

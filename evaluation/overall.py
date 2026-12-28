@@ -20,7 +20,8 @@ counting a quarter, so that no figure depends on which one is picked.
 
 A run is compared only if its file holds the notes, works and folds read now, the digests of its four
 networks, this cache and, if pretrained, these candidates. Runs made before the digests were stored
-need --unrecorded, which leaves the networks and the pretraining unproven. The predictions a run has
+need --unrecorded, which leaves the networks and the pretraining unproven. If a run that learned MOSA
+did not record its MOSA folds, MOSA and so the fifth part of the hand mean are left out for every run. The predictions a run has
 stored are not used: every network plays its recordings again.
 
 The hand is the network's own; no reach is enforced. The last-test recordings of works.json are not
@@ -29,6 +30,7 @@ read. The means weigh each data set equally, whatever its size.
 import argparse
 import hashlib
 import json
+import types
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -70,8 +72,11 @@ def recordings(options, works, data, held):
                 print(f"left out, as MOSA teaches the work: {path.stem}")
                 continue
             result += [(kind, about["piece"], rows, holder.get(work)) for kind in ("SKY-Piano", PARTS[about["split"]])]
+    more, known = joint_model.added(types.SimpleNamespace(**vars(options) | dict(sky=options.cache, mosa=True)), works)
     for i in range(len(held)):
+        # All that the fold learns, chosen as run_fold chooses it.
         learned = [rows for k, rows in data.items() if k not in held[i]]
+        learned += joint_model.beside(data, works, held[i], i, more, known).values()
         for work in joint_model.apart(mosa, i):
             mine = [rows for k, rows in takes.items() if mosa[k]["work"] == work]
             # Another performance of the piece may be among the recordings of the other folds.
@@ -92,7 +97,9 @@ def recordings(options, works, data, held):
 
 
 def check(name, saved, data, works, held, cv, cache, candidates, mosa, unrecorded=False):
-    """Fail unless the run `name` was made from these notes, folds, networks and exclusions."""
+    """Fail unless the run `name` was made from these notes, folds, networks and exclusions.
+
+    False if it may have learned the MOSA works that it is scored on."""
     import encoder_study
     about = json.loads(str(saved["identity"]))
     now = json.loads(json.dumps(encoder_study.identity(data, works)))
@@ -106,20 +113,20 @@ def check(name, saved, data, works, held, cv, cache, candidates, mosa, unrecorde
             raise ValueError(f"{name} holds other labels for {k}")
     if about["settings"].get("sky") not in (None, cache):
         raise ValueError(f"{name} learned from another cache")
-    start = about["settings"].get("start")
+    start, clean = about["settings"].get("start"), True
     if about["settings"].get("mosa"):
         if "mosa" not in about:
             if not unrecorded:
                 raise ValueError(f"{name} does not record its MOSA folds; see --unrecorded")
-            print(f"UNPROVEN: {name} may have learned the MOSA works it is scored on: do not use its MOSA figures "
-                  "or the hand mean")
+            print(f"UNPROVEN: {name} may have learned the MOSA works it is scored on: MOSA is left out for all runs")
+            clean = False
         elif about["mosa"] != mosa:
             raise ValueError(f"{name} left other MOSA works out of its folds")
     if "models" not in about:
         if not unrecorded:
             raise ValueError(f"{name} does not record its networks; see --unrecorded")
         print(f"UNPROVEN: {name} records neither its networks nor what its pretraining kept apart")
-        return
+        return clean
     found = {str(i): hashlib.sha256((cv/f"{name}.{i}.pt").read_bytes()).hexdigest() for i in range(len(held))}
     if about["models"] != found:
         raise ValueError(f"the networks of {name} are not those that made its predictions")
@@ -127,6 +134,7 @@ def check(name, saved, data, works, held, cv, cache, candidates, mosa, unrecorde
         record = about.get("pretrained") or {}
         if record.get("model") != start or record.get("candidates") != candidates:
             raise ValueError(f"{name} was pretrained with other scores kept apart")
+    return clean
 
 
 def tally(rows, left, own):
@@ -197,9 +205,10 @@ def main():
     candidates = score_hands.digest_files(options.candidates)
     _, mosa = joint_model.mosa(options.cache, options, works)
     mosa = [joint_model.apart(mosa, i) for i in range(len(held))]
+    clean = True
     for name in options.names:
         with np.load(options.cv/f"{name}.npz") as saved:
-            check(name, saved, data, works, held, options.cv, cache, candidates, mosa, options.unrecorded)
+            clean &= check(name, saved, data, works, held, options.cv, cache, candidates, mosa, options.unrecorded)
     others = recordings(options, works, data, held)
     tables = {}
     with ProcessPoolExecutor(options.jobs) as pool:
@@ -214,6 +223,9 @@ def main():
                 for kind, group, counts in found:
                     table[kind][group] += counts
             tables[name] = table
+    if not clean:
+        for table in tables.values():
+            table.pop("MOSA", None)
     for kind in (*SETS, *PARTS.values()):
         groups = tables[options.names[0]][kind]
         print(f"{kind}: {len(groups)} works or groups, {sum(v[0] for v in groups.values()):.0f} notes with a hand, "
