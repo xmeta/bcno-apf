@@ -367,6 +367,12 @@ pub(super) fn joint(
     write_new_atomic(output, json.as_bytes())
 }
 
+/// The joint search takes at most this many attacks at once (#362).
+const SEGMENT_ATTACKS: usize = 4096;
+/// A longer piece is solved in at most this many parts, one search each, so
+/// the whole piece uses at most this many times one search's limits.
+const MAX_SEGMENTS: usize = 64;
+
 fn joint_events(
     parsed: (Vec<Event>, bem::Clock, Repairs),
     model: Model,
@@ -377,43 +383,250 @@ fn joint_events(
 ) -> Result<String> {
     let (events, clock, repairs) = parsed;
     let notes: Vec<_> = events.iter().map(|e| e.note).collect();
-    let JointPlan {
-        physical,
-        map,
-        path,
-        fields,
-        details,
-        overlaps,
-    } = solve_joint(
-        &notes,
-        &vec![None; notes.len()],
-        &[],
-        &clock,
-        &model,
-        width,
-        reattack,
-        cross_weight,
-        adaptive,
-    )
-    .map_err(|e| e.message)?;
-    if let Some(notice) = overlap_notice(overlaps.len(), "") {
+    let solve = |notes: &[Note], rolls: &mut Vec<String>| {
+        solve_rolling(
+            notes,
+            &clock,
+            &model,
+            (width, reattack, cross_weight, adaptive),
+            rolls,
+        )
+    };
+    let mut rolls = Vec::new();
+    let mut rows = Vec::with_capacity(events.len());
+    let mut overlaps = 0;
+    let head = match solve(&notes, &mut rolls) {
+        Ok(plan) => {
+            overlaps += plan.overlaps.len();
+            push_rows(&mut rows, &events, &plan);
+            format!("{},", plan.fields)
+        }
+        // Too many attacks for one search: solve the piece in parts (#362).
+        Err(e)
+            if model.relaxed
+                && notes.len() > SEGMENT_ATTACKS
+                && e.message == "joint preflight: Budget" =>
+        {
+            let starts = segment_starts(&notes, SEGMENT_ATTACKS)
+                .ok_or("同じ時刻の打鍵が多すぎて、曲を区間に分けられません")?;
+            if starts.len() > MAX_SEGMENTS {
+                return Err(format!(
+                    "曲が長すぎます: {}区間になり、上限の{MAX_SEGMENTS}区間（1区間{SEGMENT_ATTACKS}打鍵まで）を超えます",
+                    starts.len()
+                ));
+            }
+            let mut parts = Vec::new();
+            let mut cut_releases = Vec::new();
+            for (k, &start) in starts.iter().enumerate() {
+                let end = starts.get(k + 1).copied().unwrap_or(notes.len());
+                let until = notes.get(end).map(|n| n.on);
+                let mut part = notes[start..end].to_vec();
+                // A note still sounding where the next part starts is let go
+                // there, so the parts never hold a key the next one strikes.
+                if let Some(cut) = until {
+                    for n in &mut part {
+                        if n.off > cut {
+                            cut_releases.push(format!(
+                                r#"{{"pitch":{},"onset_tick":{},"previous_end_tick":{},"release_tick":{cut}}}"#,
+                                n.p, n.on, n.off
+                            ));
+                            n.off = cut;
+                        }
+                    }
+                }
+                let plan = solve(&part, &mut rolls).map_err(|e| midi_located(e, &clock))?;
+                overlaps += plan.overlaps.len();
+                push_rows(&mut rows, &events[start..end], &plan);
+                parts.push(format!(
+                    r#"{{"start_tick":{},"end_tick":{},"attacks":{},{}}}"#,
+                    notes[start].on,
+                    until.map_or("null".to_string(), |t| t.to_string()),
+                    end - start,
+                    plan.fields
+                ));
+            }
+            eprintln!(
+                "注意: 打鍵が{}を超えるため、曲を{}区間に分けて解きました（境目で{}音を離しました）",
+                SEGMENT_ATTACKS,
+                parts.len(),
+                cut_releases.len()
+            );
+            // The tempo fields every reader of one search's output also needs.
+            format!(
+                r#""schema":"joint-attack-v1","status":"feasible","divisions":{},"default_bpm":120,"override_bpm":{},"tempo_changes":[{}],"segments":[{}],"segment_releases":[{}],"#,
+                clock.divisions,
+                clock
+                    .override_bpm
+                    .map_or("null".to_string(), |b| b.to_string()),
+                clock
+                    .changes
+                    .iter()
+                    .map(|(t, b)| format!("[{t},{b}]"))
+                    .collect::<Vec<_>>()
+                    .join(","),
+                parts.join(","),
+                cut_releases.join(",")
+            )
+        }
+        Err(e) => return Err(midi_located(e, &clock)),
+    };
+    if let Some(notice) = overlap_notice(overlaps, "") {
         eprintln!("{notice}");
     }
-    let rows = events.iter().zip(map).map(|(e,j)| {
-        let (h,f)=path[j];
-        format!(r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"physical_end_tick":{},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}{}}}"#,
-            e.note.p,e.note.on,e.note.off,physical[j].off,e.track,e.channel,e.velocity,["right","left"][h],f+1,candidate_field(&details,j))
-    }).collect::<Vec<_>>().join(",");
+    let rolled = if rolls.is_empty() {
+        String::new()
+    } else {
+        eprintln!(
+            "注意: 左右どちらにどう分けても同時には弾けない和音{}個を、下から順にずらして（アルペジオとして）解きました",
+            rolls.len()
+        );
+        format!(r#""rolled_chords":[{}],"#, rolls.join(","))
+    };
     let repair = if model.repair_midi {
         format!(r#""midi_repairs":{},"#, repairs.json())
     } else {
         String::new()
     };
-    let json = format!(
-        r#"{{{fields},"ppqn":{},{repair}"notes":[{rows}]}}"#,
-        clock.divisions
-    );
-    Ok(json)
+    Ok(format!(
+        r#"{{{head}{rolled}"ppqn":{},{repair}"notes":[{}]}}"#,
+        clock.divisions,
+        rows.join(",")
+    ))
+}
+
+fn push_rows(rows: &mut Vec<String>, events: &[Event], plan: &JointPlan) {
+    rows.extend(events.iter().zip(&plan.map).map(|(e, &j)| {
+        let (h, f) = plan.path[j];
+        // A rolled note sounds later than written; others leave the field out.
+        let on = plan.physical[j].on;
+        let rolled = if on == e.note.on {
+            String::new()
+        } else {
+            format!(r#","physical_onset_tick":{on}"#)
+        };
+        format!(r#"{{"pitch":{},"onset_tick":{},"end_tick":{},"physical_end_tick":{}{rolled},"track":{},"channel":{},"velocity":{},"hand":"{}","finger":{}{}}}"#,
+            e.note.p, e.note.on, e.note.off, plan.physical[j].off, e.track, e.channel, e.velocity, ["right", "left"][h], f + 1, candidate_field(&plan.details, j))
+    }));
+}
+
+/// Solves the attacks; when relaxed, a chord that no split of the hands can
+/// play at once is rolled upward, as a notated roll is, and solved again (#362).
+fn solve_rolling(
+    notes: &[Note],
+    clock: &bem::Clock,
+    model: &Model,
+    (width, reattack, cross_weight, adaptive): (usize, bool, i64, bool),
+    rolls: &mut Vec<String>,
+) -> std::result::Result<JointPlan, bem::SolveError> {
+    let mut notes = notes.to_vec();
+    let pins = vec![None; notes.len()];
+    // Only the preflight reports a chord no split can play, before any search,
+    // so a retry costs one preflight and the search itself runs once. Each roll
+    // moves at least one note of the chord later; stop after one per attack.
+    let limit = notes.len();
+    for _ in 0..=limit {
+        let error = match solve_joint(
+            &notes,
+            &pins,
+            &[],
+            clock,
+            model,
+            width,
+            reattack,
+            cross_weight,
+            adaptive,
+        ) {
+            Ok(plan) => return Ok(plan),
+            Err(e) => e,
+        };
+        let Some(tick) = error.tick.filter(|_| model.relaxed && error.unsplittable) else {
+            return Err(error);
+        };
+        let mut group: Vec<usize> = (0..notes.len()).filter(|&i| notes[i].on == tick).collect();
+        group.sort_by_key(|&i| (notes[i].p, i));
+        // The roll ends before the next onset and the chord's shortest note.
+        let next = notes.iter().map(|n| n.on).filter(|&on| on > tick).min();
+        let room = group
+            .iter()
+            .map(|&i| notes[i].off - tick)
+            .chain(next.map(|on| on - tick))
+            .min()
+            .unwrap_or(1);
+        if group.len() < 2 || room < 2 {
+            return Err(error);
+        }
+        let before: Vec<Note> = group.iter().map(|&i| notes[i]).collect();
+        let squeezed = stagger(&mut notes, &group, (clock.divisions / 24).max(1), room)?;
+        rolls.push(format!(
+            r#"{{"onset_tick":{tick},"pitches":{:?},"physical_onset_ticks":{:?},"squeezed":{squeezed}}}"#,
+            before.iter().map(|n| n.p).collect::<Vec<_>>(),
+            group.iter().map(|&i| notes[i].on).collect::<Vec<_>>()
+        ));
+    }
+    Err(format!("和音をずらす試し直しが{limit}回を超えました").into())
+}
+
+/// Where a part starts: at most `limit` attacks each, about equal in size, cut
+/// where nothing sounds (the longest silence first), else where the fewest
+/// notes sound. `notes` are sorted by onset. None when one onset alone has
+/// more than `limit` attacks.
+fn segment_starts(notes: &[Note], limit: usize) -> Option<Vec<usize>> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    // For each first attack of an onset: notes still sounding there, and the
+    // silence before it.
+    let mut held = vec![usize::MAX; notes.len()];
+    let mut silence = vec![0; notes.len()];
+    let mut sounding = BinaryHeap::new();
+    let mut last_off = i32::MIN;
+    for (i, n) in notes.iter().enumerate() {
+        if i > 0 && n.on != notes[i - 1].on {
+            while sounding.peek().is_some_and(|&Reverse(off)| off <= n.on) {
+                sounding.pop();
+            }
+            held[i] = sounding.len();
+            silence[i] = n.on.saturating_sub(last_off).max(0);
+        }
+        sounding.push(Reverse(n.off));
+        last_off = last_off.max(n.off);
+    }
+    let mut starts = vec![0];
+    let mut start = 0;
+    while notes.len() - start > limit {
+        let remaining = notes.len() - start;
+        let target = start + remaining.div_ceil(remaining.div_ceil(limit));
+        let low = start + (target - start) / 2;
+        let best = |from: usize| {
+            (from..=start + limit)
+                .filter(|&i| held[i] != usize::MAX)
+                .min_by_key(|&i| (held[i], Reverse(silence[i]), i.abs_diff(target)))
+        };
+        // Near the middle first; else any onset that keeps the part short enough.
+        let cut = best(low.max(start + 1)).or_else(|| best(start + 1))?;
+        starts.push(cut);
+        start = cut;
+    }
+    Some(starts)
+}
+
+/// A joint failure on MIDI, with where it stopped: the tick and the time.
+fn midi_located(error: bem::SolveError, clock: &bem::Clock) -> String {
+    let detail = error.message;
+    let Some(tick) = error.tick else {
+        return detail;
+    };
+    if detail.starts_with("同じ鍵") {
+        return detail;
+    }
+    let seconds = timeline_seconds(clock, &[tick])[0];
+    let hint = if error.unsplittable {
+        "左右どちらにどう分けても、この打鍵は手の制約を満たせません。"
+    } else if detail.contains("TransitionLimit") || detail.contains("Budget") {
+        "探索の上限に達しました。"
+    } else {
+        ""
+    };
+    format!("両手: tick {tick}（{seconds:.1} 秒付近）で止まりました。{hint}詳細: {detail}")
 }
 
 // Keep one shared MIDI output representation for old and opt-in inference.
@@ -1356,11 +1569,19 @@ fn browser_joint_budget_bounds() {
 }
 
 #[cfg(target_arch = "wasm32")]
+const BROWSER_ATTACKS: usize = 65536;
+
+#[cfg(target_arch = "wasm32")]
 pub(super) fn browser_joint(bytes: &[u8], mut model: Model, options: u32) -> Result<String> {
     model.repair_midi = options & 1024 != 0;
     let (events, clock, repairs) = parse(bytes, model.repair_midi)?;
-    if events.len() > 4096 {
-        return Err("Browser limit: 4096 attacks".into());
+    // Longer MIDI is solved in parts of at most SEGMENT_ATTACKS (#362); this
+    // keeps a long piece within the page's time limit.
+    if events.len() > BROWSER_ATTACKS {
+        return Err(format!(
+            "ブラウザ版で変換できる打鍵は{BROWSER_ATTACKS}までです（この MIDI は{}）。CLI を使ってください",
+            events.len()
+        ));
     }
     // Scale only non-diverse adaptive attempts, at most 20M each.
     // Four ordinary attempts, one diverse attempt and two releasing attempts
@@ -1419,4 +1640,201 @@ fn the_browser_lets_go_of_blocking_notes_as_the_cli_does() {
         false
     )
     .is_err());
+}
+
+#[cfg(test)]
+mod long_and_rolled {
+    use super::*;
+
+    fn note(p: i32, on: i32, off: i32) -> Note {
+        Note { p, on, off }
+    }
+
+    fn solve(notes: &[Note], model: Model, adaptive: bool) -> Result<String> {
+        joint_events(
+            parse(&super::super::midi_of(notes), false).unwrap(),
+            model,
+            16,
+            false,
+            DEFAULT_CROSS_WEIGHT,
+            adaptive,
+        )
+    }
+
+    fn relaxed() -> Model {
+        Model {
+            relaxed: true,
+            release_blocked: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn parts_start_where_nothing_sounds_and_stay_within_the_limit() {
+        // Eighth notes, legato, with a rest after the 7th and the 13th note.
+        let mut notes = vec![];
+        let mut on = 0;
+        for i in 0..20 {
+            notes.push(note(60 + (i % 5), on, on + 240));
+            on += if i == 6 || i == 12 { 480 } else { 240 };
+        }
+        assert_eq!(segment_starts(&notes, 20), Some(vec![0]));
+        // Ten at most: the rest after the 7th note, then after the 13th.
+        assert_eq!(segment_starts(&notes, 10), Some(vec![0, 7, 13]));
+        // With no rest, the cut falls where the fewest notes sound.
+        let held: Vec<_> = (0..8)
+            .map(|i| note(60 + i, i * 240, i * 240 + if i == 3 { 240 } else { 480 }))
+            .collect();
+        assert_eq!(segment_starts(&held, 6), Some(vec![0, 4]));
+        // The only onset that keeps the first part short enough is before the
+        // middle: one note, then an 8-note chord, at most 8 a part.
+        let late: Vec<_> = std::iter::once(note(48, 0, 240))
+            .chain((0..8).map(|i| note(60 + i, 240, 480)))
+            .collect();
+        assert_eq!(segment_starts(&late, 8), Some(vec![0, 1]));
+        // One onset with more attacks than a part takes cannot be cut.
+        let chord: Vec<_> = (0..5).map(|i| note(60 + i, 0, 240)).collect();
+        assert_eq!(segment_starts(&chord, 4), None);
+    }
+
+    #[test]
+    fn a_piece_longer_than_one_search_is_solved_in_parts() {
+        // 4100 notes up and down a fifth, the last of each four held over the next.
+        let notes: Vec<_> = (0..4100)
+            .map(|i| {
+                let on = i * 120;
+                note(
+                    60 + [0, 2, 4, 5, 7, 5, 4, 2][i as usize % 8],
+                    on,
+                    on + if i % 4 == 3 { 180 } else { 120 },
+                )
+            })
+            .collect();
+        let json = solve(&notes, relaxed(), false).unwrap();
+        assert_eq!(
+            json.matches(r#""onset_tick":"#).count(),
+            4100 + json.matches(r#""release_tick":"#).count()
+        );
+        assert!(
+            json.starts_with(
+                r#"{"schema":"joint-attack-v1","status":"feasible","divisions":480,"default_bpm":120,"override_bpm":null,"tempo_changes":[],"segments":[{"start_tick":0,"#
+            ),
+            "{}",
+            &json[..200]
+        );
+        assert_eq!(json.matches(r#""start_tick":"#).count(), 2);
+        assert!(json.contains(r#""end_tick":null,"attacks":"#));
+        assert!(json.contains(r#""segment_releases":[],"#));
+        // --strict keeps the old stop.
+        let strict = Model {
+            relaxed: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            solve(&notes, strict, false).unwrap_err(),
+            "joint preflight: Budget"
+        );
+    }
+
+    #[test]
+    fn a_part_lets_go_of_a_note_still_sounding_where_the_next_part_starts() {
+        // Every note is held over the next onset, so each cut releases one.
+        let notes: Vec<_> = (0..4100)
+            .map(|i| note(60 + (i % 3) * 2, i * 120, i * 120 + 150))
+            .collect();
+        let json = solve(&notes, relaxed(), false).unwrap();
+        let releases = &json[json.find(r#""segment_releases":["#).unwrap()..];
+        assert!(
+            releases.starts_with(r#""segment_releases":[{"pitch":"#),
+            "{}",
+            &releases[..80]
+        );
+        // The released note ends where the next part starts.
+        let cut = json.split(r#""end_tick":"#).nth(1).unwrap();
+        let cut: i32 = cut[..cut.find(',').unwrap()].parse().unwrap();
+        assert!(releases.contains(&format!(r#""release_tick":{cut}}}"#)));
+        assert!(json.contains(&format!(r#""physical_end_tick":{cut},"#)));
+    }
+
+    #[test]
+    fn a_chord_no_split_of_the_hands_can_play_is_rolled() {
+        // F2 C3 A3 F5 at once: the left hand cannot reach a tenth and the right
+        // hand cannot take A3 and F5, so it is played upward as a roll.
+        let notes = [
+            note(48, 0, 480),
+            note(41, 480, 960),
+            note(48, 480, 960),
+            note(57, 480, 960),
+            note(77, 480, 960),
+            note(60, 960, 1440),
+        ];
+        let json = solve(&notes, relaxed(), false).unwrap();
+        assert!(
+            json.contains(r#""rolled_chords":[{"onset_tick":480,"pitches":[41, 48, 57, 77],"physical_onset_ticks":[480, 500, 520, 540],"squeezed":false}],"#),
+            "{json}"
+        );
+        // Each note sounds at its place in the roll and, but the last, is let
+        // go at the next note of the roll. The first keeps its written onset.
+        assert!(
+            json.contains(
+                r#""pitch":41,"onset_tick":480,"end_tick":960,"physical_end_tick":500,"track""#
+            ),
+            "{json}"
+        );
+        for (p, on, end) in [(48, 500, 520), (57, 520, 540), (77, 540, 960)] {
+            assert!(
+                json.contains(&format!(
+                    r#""pitch":{p},"onset_tick":480,"end_tick":960,"physical_end_tick":{end},"physical_onset_tick":{on},"#
+                )),
+                "{p} {json}"
+            );
+        }
+        assert_eq!(json.matches(r#""physical_onset_tick":"#).count(), 3);
+        // --strict stops, naming the time.
+        let strict = Model {
+            relaxed: false,
+            ..Default::default()
+        };
+        let error = solve(&notes, strict, false).unwrap_err();
+        assert!(
+            error.starts_with("両手: tick 480（0.5 秒付近）で止まりました。左右どちらにどう分けても、この打鍵は手の制約を満たせません。詳細: joint preflight: IntrinsicAttack"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_piece_too_long_for_the_parts_stops() {
+        // One attack more than the parts can take.
+        let notes: Vec<_> = (0..(MAX_SEGMENTS * SEGMENT_ATTACKS) as i32 + 1)
+            .map(|i| note(60 + i % 5, i * 120, i * 120 + 120))
+            .collect();
+        let error = solve(&notes, relaxed(), false).unwrap_err();
+        assert!(
+            error.starts_with("曲が長すぎます: 65区間になり、上限の64区間"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_adaptive_search_that_runs_out_goes_on_to_the_next_beam() {
+        // Each ordinary adaptive beam stops at once on its transition limit;
+        // the retry that keeps each way to hold the keys has its own budget.
+        let notes: Vec<_> = (0..16)
+            .map(|i| note(60 + (i % 5), i * 240, i * 240 + 240))
+            .collect();
+        let starved = |relaxed| Model {
+            relaxed,
+            browser_adaptive_budget: Some(1),
+            ..Default::default()
+        };
+        let json = solve(&notes, starved(true), true).unwrap();
+        assert!(json.contains(r#""diverse_beam":16,"#), "{json}");
+        assert!(
+            json.contains(r#""attempted_beams":[16, 32, 64, 128],"#),
+            "{json}"
+        );
+        let error = solve(&notes, starved(false), true).unwrap_err();
+        assert!(error.contains("TransitionLimit"), "{error}");
+        assert!(error.contains("attempted beams [16]"), "{error}");
+    }
 }
