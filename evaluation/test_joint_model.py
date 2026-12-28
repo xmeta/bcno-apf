@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import tempfile
 import types
@@ -167,6 +169,30 @@ class Motion(unittest.TestCase):
                 args = source, change.get("labels"), out, change.get("about", about)
                 self.assertTrue(motion_model.convert((make, [source], args, first))[1])
 
+    def test_scoring_changes_no_file_and_names_the_cache(self):
+        rows = np.array([[*r, 64] for r in piece(30)], float)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp/"cache").mkdir()
+            sky_cache(tmp/"cache", rows)
+            here = motion_model.digest(motion_model.manifest(tmp/"cache"))
+            model = motion_model.Motion(160, 16)
+            for name, cache in (("motion.pt", here), ("motion.trunk", "another"), ("old.pt", None)):
+                torch.save(dict(model=model.state_dict(), state=160, width=16, cache=cache,
+                                trunk=joint_model.Joint().state_dict()), tmp/name)
+            before = {p: p.read_bytes() for p in tmp.rglob("*") if p.is_file()}
+            for name, same in (("motion.pt", True), ("motion.trunk", False), ("old.pt", None)):
+                options = types.SimpleNamespace(cache=tmp/"cache", model=tmp/name, device="cpu", jobs=1,
+                                                limits=None, split=["watch"])
+                with contextlib.redirect_stdout(io.StringIO()) as printed:
+                    motion_model.score(options)
+                about, *results = map(json.loads, printed.getvalue().splitlines())
+                self.assertEqual((about["cache"], about["same_cache"], len(results)), (here, same, 2))
+                with unittest.mock.patch.object(motion_model, "errors", side_effect=RuntimeError):
+                    with self.assertRaises(RuntimeError), contextlib.redirect_stdout(io.StringIO()):
+                        motion_model.score(options)
+            self.assertEqual({p: p.read_bytes() for p in tmp.rglob("*") if p.is_file()}, before)
+
     def test_fit_and_restore(self):
         torch.manual_seed(0)
         with tempfile.TemporaryDirectory() as tmp:
@@ -179,7 +205,8 @@ class Motion(unittest.TestCase):
                 seed=0, device="cpu", cache=tmp/"cache", trunk=tmp/"trunk.pt", out=tmp/"out.pt", jobs=1,
                 kinds=["sky"], width=16, rate=1e-3, steps=2, every=2)
             motion_model.fit(options)
-            model, trunk = motion_model.restore(tmp/"out.pt", "cpu")
+            model, trunk, trained = motion_model.restore(tmp/"out.pt", "cpu")
+            self.assertEqual(trained, motion_model.digest(motion_model.manifest(tmp/"cache")))
             self.assertIn("hand.weight", trunk)
             data = motion_model.gather(tmp/"cache", tmp/"trunk.pt", ("watch",), jobs=1)
             found = motion_model.errors(model, data, "cpu")

@@ -31,6 +31,7 @@ import io
 import itertools
 import json
 import sys
+import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -564,33 +565,40 @@ def fit(options):
                   errors(model, watch, device), f"{time.time() - began:.0f} s", flush=True)
             model.train()
             running = {k: [] for k in names}
-            torch.save(dict(model=model.state_dict(), cache=digest(manifest(options.cache)), width=options.width, state=model.note.in_features,
+            torch.save(dict(model=model.state_dict(), cache=digest(manifest(options.cache)),
+                            width=options.width, state=model.note.in_features,
                             trunk=torch.load(options.trunk, map_location="cpu", weights_only=True),
                             settings={k: v for k, v in vars(options).items()
                                       if isinstance(v, (int, float, str, list))}, step=step + 1), options.out)
 
 
 def restore(path, device):
+    """The motion model, its note network, and the digest of the cache it was trained on."""
     saved = torch.load(path, map_location=device, weights_only=True)
     model = Motion(saved["state"], saved["width"]).to(device)
     model.load_state_dict(saved["model"])
-    return model.eval(), saved["trunk"]
+    return model.eval(), saved["trunk"], saved.get("cache")
 
 
 def score(options):
-    model, trunk = restore(options.model, options.device)
-    kept = options.model.with_suffix(".trunk")
-    torch.save(trunk, kept)
+    model, trunk, trained = restore(options.model, options.device)
     limits = json.loads(options.limits.read_text()) if options.limits else None
-    for split in options.split:
-        for own in (False, True):
-            data = gather(options.cache, kept, (split,), own=own, jobs=options.jobs, kinds=("sky",))
-            for keep in (False, True) if limits else (False,):
-                print(json.dumps(dict(split=split, recordings=len(data),
-                                      fingering="network" if own else "data", kept_in_range=keep,
-                                      errors=errors(model, data, options.device, limits, keep))),
-                      flush=True)
-    kept.unlink()
+    here = digest(manifest(options.cache))
+    # None: the model is from before caches had a manifest, so nobody can tell.
+    print(json.dumps(dict(model=digest(options.model), cache=here, trained_on=trained,
+                          same_cache=None if trained is None else trained == here,
+                          limits=digest(options.limits) if options.limits else None)), flush=True)
+    with tempfile.TemporaryDirectory() as folder:
+        kept = Path(folder)/"trunk.pt"
+        torch.save(trunk, kept)
+        for split in options.split:
+            for own in (False, True):
+                data = gather(options.cache, kept, (split,), own=own, jobs=options.jobs, kinds=("sky",))
+                for keep in (False, True) if limits else (False,):
+                    print(json.dumps(dict(split=split, recordings=len(data),
+                                          fingering="network" if own else "data", kept_in_range=keep,
+                                          errors=errors(model, data, options.device, limits, keep))),
+                          flush=True)
 
 
 def main():
