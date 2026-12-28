@@ -5,10 +5,11 @@ import mujoco
 import numpy as np
 
 import passing
+import report
 from body_piano import BodyPiano, Performer, Place
 from chord import SPEED
 from control import Stroke
-from passing import APART, FINGERS, PASSAGES, attempt, correct, first_asked, flaws, nearest, passage, placement, play
+from passing import APART, FINGERS, PASSAGES, attempt, correct, counts, first_asked, flaws, nearest, passage, placement, play, well_played
 
 NOTES = list(zip(FINGERS, PASSAGES["C D E F G A"]))
 ONSETS = [0.4 + 0.5 * i for i in range(6)]
@@ -106,18 +107,42 @@ class PassingTest(unittest.TestCase):
         for name, wrong in (("missed notes", {"onsets": on[:-1]}), ("extra notes", {"onsets": on + [(75, 1.0, 0.1)]}),
                             ("extra notes", {"onsets": on + [on[0]]}), ("time", {"onsets": [(72, 0.421, SPEED)] + on[1:]}),
                             ("speed", {"onsets": [(72, 0.4, 0.79 * SPEED)] + on[1:]}), ("release", {"releases": up[1:]}),
-                            ("release", {"releases": [(72, ONSETS[1] + 0.051, 0.1)] + up[1:]}), ("thumb in finger", {"room_m": -0.0011}),
+                            ("release", {"releases": [(72, ONSETS[1] + 0.051, 0.1)] + up[1:]}), ("thumb in finger", {"room_m": -0.0011}), ("thumb in finger", {"room_m": -0.0005}),
+                            ("thumb in finger", {"room_m": 0.0}),
                             ("thumb in finger", {"room_m": float("nan")}), ("time", {"onsets": [(72, float("nan"), SPEED)] + on[1:]}),
                             ("speed", {"onsets": [(72, 0.4, float("nan"))] + on[1:]})):
             self.assertEqual(list(flaws(found(**wrong), NOTES, ONSETS)), [name], wrong)
         self.assertEqual(len(flaws(found(over_rad=0.06), NOTES, ONSETS)), 1)
 
-    def test_a_thumb_a_little_inside_a_finger_is_allowed_but_not_clear(self):
-        for room, allowed, clear in ((0.0001, True, True), (0.0, True, False), (-0.0009, True, False), (-0.0011, False, False)):
-            with mock.patch.object(passing, "nearest", return_value=room), mock.patch.object(passing.Performer, "play"):
-                result = play(NOTES[:4], guided=False)
-            self.assertEqual(result["thumb_clear"], clear)
-            self.assertEqual("thumb in finger" not in flaws(found(room_m=room), NOTES, ONSETS), allowed)
+    def test_a_thumb_that_touches_a_finger_never_counts(self):
+        for room, clear in ((0.0001, True), (0.0, False), (-0.0005, False), (-0.0011, False), (float("nan"), False)):
+            wrong = flaws(found(room_m=room), NOTES, ONSETS)
+            self.assertEqual((counts({"flaws": wrong}), well_played({"flaws": wrong})), (clear, clear), room)
+            if np.isfinite(room):
+                with mock.patch.object(passing, "nearest", return_value=room), mock.patch.object(passing.Performer, "play"):
+                    self.assertEqual(play(NOTES[:4], guided=False)["thumb_clear"], clear)
+
+    def test_a_thumb_that_touches_fails_at_either_time_step(self):
+        for coarse, fine in ((-0.0005, 0.001), (0.0, 0.001), (float("nan"), 0.001), (0.001, -0.0005), (0.001, 0.0), (0.001, float("nan"))):
+            with mock.patch.object(passing, "play", lambda *_, timestep=0.001, **__: found(room_m=fine if timestep < 0.001 else coarse)):
+                result = attempt("C D E F G A", 0.5, 1)
+            self.assertEqual(len(result["replays"]), passing.ROUNDS if coarse > 0 else 0, (coarse, fine))
+            self.assertFalse(any(map(counts, result["replays"])))
+            self.assertEqual(result["checks"], [])
+
+    def test_the_report_judges_by_the_same_rule(self):
+        def run(room):
+            with mock.patch.object(passing, "play", lambda *_, **__: found(room_m=room)):
+                return {**attempt("C D E F G A", 0.5, 1), "revision": "x"}
+        self.assertTrue(all(map(counts, report.passings([run(0.001)])[0]["tries"])))
+        for room in (0.0, -0.0005, float("nan")):
+            self.assertFalse(any(map(counts, report.passings([run(room)])[0]["tries"])))
+        lenient = {**run(-0.0005), "replays": [{**found(), "coarse_arm_effort": 2.0}]}
+        with self.assertRaises(ValueError):
+            report.passings([lenient])
+        with mock.patch("builtins.print") as shown:
+            report.passing_table(report.passings([run(0.001), run(-0.0005)]))
+        self.assertIn("| C D E F G A | 0.5 | 8 | 8 | 8 | 4 | 4 | 1 | 1 of 2 |", [c.args[0] for c in shown.call_args_list if c.args])
 
     def test_a_way_that_misses_between_its_postures_is_refused(self):
         places, strokes, travels, seconds = passage(NOTES[:4])

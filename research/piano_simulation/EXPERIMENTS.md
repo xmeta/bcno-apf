@@ -217,13 +217,13 @@ The right hand plays six white keys going up with 1-2-3-1-2-3, so the thumb pass
 
 **The plan is checked in every posture**, one per 2 ms, not only in those that were worked on. A tip may be 0.5 mm off its place, the thumb 0.5 mm nearer to a finger than the 4 mm asked for, a joint 0.002 rad beyond its range. Where the way in between misses by more, postures are added; if that does not help the try fails. None failed here.
 
-**What counts.** Three things are judged apart:
+**What counts.** Three things are judged apart, and a try must pass all three, at the usual time step and again at half of it:
 
 - *Notes:* all of them once and no other, each within 20 ms and 20% of 0.25 m/s, and each key let go within 50 ms of the next onset (the last one is not judged).
 - *Thumb:* it touches no other finger, that is, more than 0 mm lie between their shapes at every step.
-- *Body:* the same limits as for the chords, which also let the thumb be 1 mm inside a finger. That is a tolerance of the simulation and not the same as touching nothing.
+- *Body:* the same limits as for the chords. The 1 mm that parts of the body may overlap there is not granted to the thumb.
 
-| Passage | From note to note (s) | Tries | Only the right keys | Notes right | and the thumb touches nothing | Notes right and body within its limits | also at half the time step | Hands with right notes and a thumb that touches nothing |
+| Passage | From note to note (s) | Tries | Only the right keys | Notes right | and the thumb touches nothing | and the body within its limits | also at half the time step | Hands with right notes and a thumb that touches nothing |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | C D E F G A | 0.3 | 32 | 0 | 0 | 0 | 0 | 0 | 0 of 8 |
 | C D E F G A | 0.4 | 32 | 18 | 8 | 8 | 0 | 0 | 5 of 8 |
@@ -236,6 +236,8 @@ The right hand plays six white keys going up with 1-2-3-1-2-3, so the thumb pass
 **Finer time step.** All 54 were played again with half the time step. The notes stayed right and the thumb clear in 53; one missed the limit for the speed by 1%. Three of the 54 were then within the limits of the body, and only one of these had been so before. So whether a try passes the joint limit is close to chance, while the notes and the thumb do not depend on the step.
 
 **Without the way around the fingers** (`guided=False`, first hand only, one try per case) the thumb goes 7 to 10 mm through a finger.
+
+The tries were made while a thumb up to 1 mm inside a finger still counted. `report.py` judges all of them again by the rule above, from what was measured. No count in the table changed, and the same tries are played again at half the time step, so nothing was simulated anew.
 
 **These numbers replace those of the first round**, in which 7 tries had right notes. There the tips followed the naive plan exactly, which leaves open where on the key a finger slides while it goes down and changes that abruptly. Between two worked-on postures the tips were up to 2.5 mm off, which only a check of every posture showed. Now that way is evened out over 20 ms.
 

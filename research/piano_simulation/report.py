@@ -10,7 +10,8 @@ import numpy as np
 
 from chord import CHORDS, LET_GO, flaws, strain
 from leap import START, accepted, failures, played_well, strained
-from passing import CASES, NOTE_FLAWS
+from passing import CASES, FINGERS, NOTE_FLAWS, PASSAGES, counts, well_played
+from passing import flaws as passing_flaws
 from repetition import TRIES
 from validate import REFERENCE
 
@@ -263,27 +264,42 @@ def chord_table(rows):
 
 
 def passings(results):
-    """The passages with a thumb that passes under, without what was asked of each try, in a fixed order."""
+    """The passages with a thumb that passes under, without what was asked of each try, in a fixed order.
+
+    Every try is judged again from what was measured, so all of them by the present rules.
+    """
     keep = ("flaws", "error", "arm_effort", "coarse_arm_effort", "thumb_clear", "room_m", "planned_room_m", "over_rad", "over_joint", "onsets", "releases")
-    short = lambda t: t and {k: round(t[k], 4) if isinstance(t[k], float) else t[k] for k in keep if k in t}
-    return [{**{k: r[k] for k in ("passage", "ioi", "draw", "revision", "shift")}, "tries": [short(t) for t in r["tries"]],
-             **{k: [short(t) for t in r[k]] for k in ("replays", "checks")}, "unguided": short(r["unguided"])}
-            for r in sorted(results, key=lambda r: (CASES.index((r["passage"], r["ioi"])), r["draw"]))]
+    rows = []
+    for r in sorted(results, key=lambda r: (CASES.index((r["passage"], r["ioi"])), r["draw"])):
+        notes, onsets = list(zip(FINGERS, PASSAGES[r["passage"]])), [0.4 + i * r["ioi"] for i in range(len(FINGERS))]
+
+        def judged(t):
+            return t if "error" in t else {**t, "flaws": passing_flaws(t, notes, onsets), "thumb_clear": t["room_m"] > 0}
+
+        def short(t):
+            return t and {k: round(t[k], 4) if isinstance(t[k], float) else t[k] for k in keep if k in t}
+
+        tries = [judged(t) for t in r["tries"]]
+        by_effort = sorted(filter(counts, tries), key=lambda t: t["arm_effort"])
+        if [t["arm_effort"] for t in by_effort][:len(r["replays"])] != [t["coarse_arm_effort"] for t in r["replays"]] or bool(by_effort) != bool(r["replays"]):
+            raise ValueError("other tries would be played again by the present rules: run passing.py again")
+        rows.append({**{k: r[k] for k in ("passage", "ioi", "draw", "revision", "shift")}, "tries": [short(t) for t in tries],
+                     **{k: [short(judged(t)) for t in r[k]] for k in ("replays", "checks")}, "unguided": short(r["unguided"] and judged(r["unguided"]))})
+    return rows
 
 
 def passing_table(rows):
     """How often the notes, the thumb and the whole body were right, for each tempo."""
-    print("| Passage | From note to note (s) | Tries | Only the right keys | Notes right | and the thumb touches nothing | Notes right and body within its limits | also at half the time step | Hands with right notes and a thumb that touches nothing |")
+    print("| Passage | From note to note (s) | Tries | Only the right keys | Notes right | and the thumb touches nothing | and the body within its limits | also at half the time step | Hands with right notes and a thumb that touches nothing |")
     print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for name, ioi in CASES:
         hands = [r for r in rows if (r["passage"], r["ioi"]) == (name, ioi)]
         tries = [t for r in hands for t in r["tries"]]
         keys = lambda t: "error" not in t and not {"missed notes", "extra notes"} & set(t["flaws"])
         notes = lambda t: "error" not in t and not NOTE_FLAWS & set(t["flaws"])
-        clear = lambda t: notes(t) and t["thumb_clear"]
-        counts = [len(tries), *(sum(map(rule, tries)) for rule in (keys, notes, clear, lambda t: t.get("flaws") == {})),
-                  sum(t.get("flaws") == {} for r in hands for t in r["replays"]), sum(any(map(clear, r["tries"])) for r in hands)]
-        print(f"| {name} | {ioi} | " + " | ".join(map(str, counts[:-1])) + f" | {counts[-1]} of {len(hands)} |")
+        found = [len(tries), *(sum(map(rule, tries)) for rule in (keys, notes, well_played, counts)),
+                  sum(counts(t) for r in hands for t in r["replays"]), sum(any(map(well_played, r["tries"])) for r in hands)]
+        print(f"| {name} | {ioi} | " + " | ".join(map(str, found[:-1])) + f" | {found[-1]} of {len(hands)} |")
     print()
 
 

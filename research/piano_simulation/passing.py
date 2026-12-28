@@ -228,7 +228,7 @@ class Watch(Meter):
 def flaws(found, notes, onsets):
     """What is wrong with a passage, and how far beyond its limit it is (1: at the limit; empty: all is well).
 
-    The thumb may be 1 mm inside a finger here, like other parts of the body. Whether it touches one at all is `thumb_clear`.
+    The thumb must touch nothing: the 1 mm that other parts of the body may overlap is not granted to it.
     """
     keys, struck = [n for _, n in notes], found["onsets"]
     first = {key: (t, v) for key, t, v in reversed(struck)}
@@ -239,8 +239,18 @@ def flaws(found, notes, onsets):
             "speed": worst(abs(v / SPEED - 1) / UNEVEN for (_, v), _ in heard),
             "release": worst(abs(ups[k] - after) / LET_GO if k in ups else 10 for k, after in zip(keys, onsets[1:]))}
     size.update(strain(found))
-    size["thumb in finger"] = -found["room_m"] / 0.001
+    size["thumb in finger"] = 0.0 if found["room_m"] > 0 else 1.0 + max(1e-9, -found["room_m"] / 0.001)
     return {k: float(v) for k, v in size.items() if not v <= 1}
+
+
+def counts(found):
+    """Whether a try passed everything: the notes, the thumb and the body. The same rule for both time steps."""
+    return found.get("flaws") == {}
+
+
+def well_played(found):
+    """Whether the notes are right and the thumb touches nothing, whatever the body had to do for it."""
+    return "error" not in found and not (NOTE_FLAWS | {"thumb in finger"}) & set(found["flaws"])
 
 
 def correct(found, notes, onsets, asked):
@@ -280,12 +290,12 @@ def attempt(name, ioi, draw):
         if "error" in tries[-1]:
             break
         asked = correct(tries[-1], notes, onsets, asked)
-    for t in sorted((t for t in tries if t.get("flaws") == {}), key=lambda t: t["arm_effort"]):
+    for t in sorted(filter(counts, tries), key=lambda t: t["arm_effort"]):
         replays.append({"coarse_arm_effort": t["arm_effort"], **once(t["asked"], timestep=0.0005)})
-        if replays[-1].get("flaws") == {}:
+        if counts(replays[-1]):
             break
     for t in tries:
-        if t.get("flaws") and t["thumb_clear"] and not NOTE_FLAWS & set(t["flaws"]):
+        if well_played(t) and not counts(t):
             checks.append({"coarse_arm_effort": t["arm_effort"], **once(t["asked"], timestep=0.0005)})
     plain = once(first_asked(onsets), guided=False) if draw == 0 else None
     return {"passage": name, "ioi": ioi, "draw": draw, "shift": shift.tolist(), "tries": tries, "replays": replays, "checks": checks, "unguided": plain,
