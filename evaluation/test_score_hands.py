@@ -3,6 +3,7 @@ import json
 import tempfile
 import types
 import unittest
+import unittest.mock
 import zipfile
 from pathlib import Path
 
@@ -94,11 +95,26 @@ class Tests(unittest.TestCase):
             tmp = Path(tmp)
             (tmp/"works.json").write_text("{}")
             works = score_hands.hashlib.sha256(b"{}").hexdigest()
+            (tmp/"labels.json").write_text("{}")
             rows = [score_hands.one(score(melody(i), finger=2 if i else None))[0] for i in range(3)]
-            np.savez(tmp/"scores.npz", rows=np.concatenate(rows), size=[len(r) for r in rows], about=json.dumps(dict(works=works)))
+            np.savez(tmp/"scores.npz", rows=np.concatenate(rows), size=[len(r) for r in rows], about=json.dumps(dict(works=works, labels=works, sky=None)))
             options = types.SimpleNamespace(scores=tmp/"scores.npz", works=tmp/"works.json", out=tmp/"first.pt", seed=0,
                                             width=160, layers=3, epochs=1, rate=1e-3, notes=10**6, device="cpu")
             joint_model.pretrain(options)
+            run = types.SimpleNamespace(start=tmp/"first.pt", works=tmp/"works.json", labels=tmp/"labels.json", sky=None)
+            self.assertEqual(joint_model.pretraining(run)["labels"], works)
+            (tmp/"labels.json").write_text("{ }")
+            with self.assertRaisesRegex(ValueError, "another labels"):
+                joint_model.pretraining(run)
+            (tmp/"labels.json").write_text("{}")
+            with unittest.mock.patch.object(joint_model, "sources", return_value=dict(sky="other")):
+                run.sky = tmp
+                with self.assertRaisesRegex(ValueError, "without keeping this"):
+                    joint_model.pretraining(run)
+            (tmp/"other.pt").write_bytes((tmp/"first.pt").read_bytes())
+            run.start, run.sky = tmp/"other.pt", None
+            with self.assertRaises(FileNotFoundError):
+                joint_model.pretraining(run)
             first = joint_model.restore(tmp/"first.pt")
             self.assertTrue(all(np.isfinite(v.numpy()).all() for v in first.state_dict().values()))
             # With no steps to take, the training returns the network it starts from.

@@ -8,8 +8,10 @@ recordings afterwards. The few printed fingers are kept as well.
 
 Left out: what scores.py refuses; hands that nobody could span or that lie the wrong way round;
 copies of another score; and every score that shares its melody (third_test.shared) with a recording
-of works.json, with a named piece of the SKY-Piano cache, or with one of the scores of CANDIDATES, on which
+of works.json, with a named piece of the SKY-Piano cache, with a MOSA take of that cache, or with one of the scores of CANDIDATES, on which
 printed fingering is compared. So one pretrained network serves all folds and the last test.
+OUT records what was kept apart; joint_model.py and overall.py refuse a network that kept other
+things apart than the run it starts.
 
 Scores have exact times. Each gets its own tempo, small errors of the attacks and other lengths, so
 that it looks a little like playing. Output is private, like the scores.
@@ -26,6 +28,7 @@ from pathlib import Path
 import numpy as np
 
 import third_test
+import training_record
 from scores import Unreadable, read, unpack
 
 FEWEST = 60  # notes
@@ -153,6 +156,11 @@ def ahead(pool, items, count):
         yield waiting.popleft().result()
 
 
+def digest_files(folder):
+    """Digest of the scores of a folder, whatever they are called."""
+    return training_record.digest(sorted(hashlib.sha256(p.read_bytes()).hexdigest() for p in folder.rglob("*.mxl")))
+
+
 def main():
     import joint_model
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -169,9 +177,10 @@ def main():
     if options.sky:
         import motion_model
         for path, about in motion_model.recordings(options.sky):
-            if about["kind"] == "sky" and not about["piece"].startswith(joint_model.EXERCISE):
+            if about["kind"] == "mosa" or about["kind"] == "sky" and not about["piece"].startswith(joint_model.EXERCISE):
                 with np.load(path) as z:
                     known.append(z["rows"][:, :5].tolist())
+    sky = motion_model.digest(motion_model.manifest(options.sky)) if options.sky else None
     apart = len(known)
     for path in sorted(options.candidates.rglob("*.mxl")):
         try:
@@ -180,9 +189,11 @@ def main():
             pass
     if len(known) == apart:
         raise ValueError(f"no scores in {options.candidates}")
+    tunes = list(map(tune, known))
+    excluded = training_record.digest(sorted(hashlib.sha256(t.tobytes()).hexdigest() for t in tunes))
     print(f"{len(known)} melodies kept apart, {len(known) - apart} of them scores", flush=True)
     kept, reasons = [], Counter()
-    with ProcessPoolExecutor(options.jobs, initializer=begin, initargs=(Known(list(map(tune, known))),)) as pool:
+    with ProcessPoolExecutor(options.jobs, initializer=begin, initargs=(Known(tunes),)) as pool:
         for i, found in enumerate(ahead(pool, itertools.islice(files(options.source), options.limit), 500), 1):
             if isinstance(found, str):
                 reasons[found] += 1
@@ -195,7 +206,9 @@ def main():
     rows = [r for (r, _), s in zip(kept, stay) if s]
     about = dict(scores=len(rows), notes=sum(map(len, rows)), left_out=dict(reasons),
                  fingers=int(sum((r[:, 4] > 0).sum() for r in rows)),
-                 works=hashlib.sha256(options.works.read_bytes()).hexdigest())
+                 works=hashlib.sha256(options.works.read_bytes()).hexdigest(),
+                 labels=hashlib.sha256(options.labels.read_bytes()).hexdigest(),
+                 candidates=digest_files(options.candidates), sky=sky, excluded=excluded)
     np.savez_compressed(options.out, rows=np.concatenate(rows), size=[len(r) for r in rows], about=json.dumps(about))
     print(json.dumps(about), flush=True)
 

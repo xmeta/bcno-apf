@@ -3,7 +3,7 @@
     python evaluation/overall.py PIANOVAM labels.json works.json CV CACHE CANDIDATES NAME...
 
 NAME are runs of joint_model.py run in CV (NAME.npz and NAME.0.pt to NAME.3.pt); leads are against
-the first. Every note is played to a network that has not learned its work:
+the first. Every note is played to a network that has not learned its work, but for new players of SKY-Piano:
 
     PianoVAM, FurElise   the folds of the run; automatic labels
     SKY-Piano            the players and pieces of motion_model.role kept for scoring; automatic
@@ -13,10 +13,17 @@ the first. Every note is played to a network that has not learned its work:
     MOSA                 the pieces left out of the fold (joint_model.apart); the staff gives the
                          hand, there are no fingers
 
+SKY-Piano is also shown apart as new pieces and as new players; only the new pieces are unheard of.
+
+A run is compared only if its file holds the notes, works and folds read now, the digests of its four
+networks, this cache and, if pretrained, these candidates. Runs made before the digests were stored
+need --unrecorded, which leaves the networks and the pretraining unproven.
+
 The hand is the network's own; no reach is enforced. The last-test recordings of works.json are not
 read. The means weigh each data set equally, whatever its size.
 """
 import argparse
+import hashlib
 import json
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
@@ -25,6 +32,7 @@ from pathlib import Path
 import numpy as np
 
 SETS = ("PianoVAM", "FurElise", "SKY-Piano", "PDMX", "MOSA")
+PARTS = dict(piece="SKY new pieces", player="SKY new players")  # not counted in the mean again
 DRAWS = 2000
 
 
@@ -45,7 +53,8 @@ def recordings(options, works, data, held):
         if about["kind"] == "sky" and about["split"] in ("piece", "player") and work not in last:
             with np.load(path) as z:
                 rows = [(on, off, int(p), int(left), int(f)) for on, off, p, left, f, _ in z["rows"].tolist()]
-            result.append(("SKY-Piano", about["piece"], rows, holder.get(work, len(result) % len(held))))
+            fold = holder.get(work, len(result) % len(held))
+            result += [(kind, about["piece"], rows, fold) for kind in ("SKY-Piano", PARTS[about["split"]])]
     takes, about = joint_model.mosa(options.cache, options, works)
     for i in range(len(held)):
         learned = [rows for k, rows in data.items() if k not in held[i]]
@@ -57,15 +66,45 @@ def recordings(options, works, data, held):
             else:
                 result += [("MOSA", work, rows, i) for rows in mine]
     taught, _ = joint_model.sky(options.cache, works)
-    taught = [rows for k, rows in taught.items() if len(score_hands.tune(rows))]
+    taught = [rows for rows in (*taught.values(), *takes.values()) if len(score_hands.tune(rows))]
     for entry in json.loads(third_test.CORPUS.read_text(encoding="utf-8"))["scores"]:
         if "refused" not in entry:
             rows = third_test.open_score(options.candidates, entry)
             if near(rows, taught):
-                print(f"left out, as SKY-Piano teaches the work: score {entry['number']}")
+                print(f"left out, as SKY-Piano or MOSA teaches the work: score {entry['number']}")
             else:
                 result.append(("PDMX", entry["group"], rows, len(result) % len(held)))
     return result
+
+
+def check(name, saved, data, works, held, cv, cache, candidates, unrecorded=False):
+    """Fail unless the run `name` was made from these notes, folds, networks and exclusions."""
+    import encoder_study
+    about = json.loads(str(saved["identity"]))
+    now = json.loads(json.dumps(encoder_study.identity(data, works)))
+    for key, value in now.items():
+        if about[key] != value:
+            raise ValueError(f"{name} was made with other {key}")
+    if set(about["scored"]) != {k for keys in held for k in keys} or len(about["scored"]) != len(set(about["scored"])):
+        raise ValueError(f"{name} does not score the recordings of all folds, each once")
+    for k in about["scored"]:
+        if not np.array_equal(saved[k + "/truth"], [(-1 if r[3] else 1)*r[4] for r in data[k]]):
+            raise ValueError(f"{name} holds other labels for {k}")
+    if about["settings"].get("sky") not in (None, cache):
+        raise ValueError(f"{name} learned from another cache")
+    start = about["settings"].get("start")
+    if "models" not in about:
+        if not unrecorded:
+            raise ValueError(f"{name} does not record its networks; see --unrecorded")
+        print(f"UNPROVEN: {name} records neither its networks nor what its pretraining kept apart")
+        return
+    found = {str(i): hashlib.sha256((cv/f"{name}.{i}.pt").read_bytes()).hexdigest() for i in range(len(held))}
+    if about["models"] != found:
+        raise ValueError(f"the networks of {name} are not those that made its predictions")
+    if start:
+        record = about.get("pretrained") or {}
+        if record.get("model") != start or record.get("candidates") != candidates:
+            raise ValueError(f"{name} was pretrained with other scores kept apart")
 
 
 def tally(rows, left, own):
@@ -92,8 +131,10 @@ def summarize(tables, rng):
     names, result = list(tables), []
     for what, at in (("hand", 0), ("hand and finger", 2)):
         rates, draws = defaultdict(list), defaultdict(list)
-        for kind in SETS:
+        for kind in (*SETS, *PARTS.values()):
             groups = sorted(tables[names[0]].get(kind, {}))
+            if any(set(tables[n].get(kind, {})) != set(groups) for n in names):
+                raise ValueError(f"{kind}: the runs were not scored on the same groups")
             table = np.array([[tables[n][kind][g][at:at + 2] for g in groups] for n in names], float)
             if not groups or not table[0, :, 0].sum():
                 continue
@@ -104,8 +145,9 @@ def summarize(tables, rng):
                 rate = table[i, :, 1].sum()/table[i, :, 0].sum()
                 with np.errstate(invalid="ignore"):
                     draw = weights@(table[i, :, 1] - table[0, :, 1])/(weights@table[i, :, 0])
-                rates[name].append(rate)
-                draws[name].append(draw)
+                if kind in SETS:
+                    rates[name].append(rate)
+                    draws[name].append(draw)
                 result.append((what, kind, name, rate, *np.nanpercentile(draw, [2.5, 97.5])))
         for name in names:
             result.append((what, "mean", name, np.mean(rates[name]),
@@ -120,10 +162,19 @@ def main():
         p.add_argument(name, type=Path)
     p.add_argument("names", nargs="+")
     p.add_argument("--jobs", type=int, default=4)
+    p.add_argument("--unrecorded", action="store_true", help="accept runs that did not record their networks")
     options = p.parse_args()
     works = json.loads(options.works.read_text(encoding="utf-8"))
     data = joint_model.load(options.pianovam, options.labels, works)
-    others = recordings(options, works, data, joint_model.folds(works))
+    held = joint_model.folds(works)
+    import motion_model
+    import score_hands
+    cache = motion_model.digest(motion_model.manifest(options.cache))
+    candidates = score_hands.digest_files(options.candidates)
+    for name in options.names:
+        with np.load(options.cv/f"{name}.npz") as saved:
+            check(name, saved, data, works, held, options.cv, cache, candidates, options.unrecorded)
+    others = recordings(options, works, data, held)
     tables = {}
     with ProcessPoolExecutor(options.jobs) as pool:
         for name in options.names:
@@ -138,7 +189,7 @@ def main():
                 for kind, group, counts in found:
                     table[kind][group] += counts
             tables[name] = table
-    for kind in SETS:
+    for kind in (*SETS, *PARTS.values()):
         groups = tables[options.names[0]][kind]
         print(f"{kind}: {len(groups)} works or groups, {sum(v[0] for v in groups.values())} notes with a hand, "
               f"{sum(v[2] for v in groups.values())} with a finger")

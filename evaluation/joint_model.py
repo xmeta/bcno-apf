@@ -423,7 +423,22 @@ def sources(options):
     return start | dict(sky=motion_model.digest(motion_model.manifest(options.sky)))
 
 
+def pretraining(options):
+    """The record of the network given as --start. It must have kept apart what this run scores."""
+    if not options.start:
+        return None
+    record = training_record.load(options.start)
+    wanted = dict(works=options.works, labels=options.labels)
+    for key, path in wanted.items():
+        if record.get(key) != hashlib.sha256(path.read_bytes()).hexdigest():
+            raise ValueError(f"{options.start} was pretrained with another {key} file")
+    if options.sky and record.get("sky") != sources(options)["sky"]:
+        raise ValueError(f"{options.start} was pretrained without keeping this SKY-Piano and MOSA cache apart")
+    return record
+
+
 def run(options):
+    pretrained = pretraining(options)
     works = json.loads(options.works.read_text(encoding="utf-8"))
     data = load(options.pianovam, options.labels, works)
     options.out.mkdir(exist_ok=True)
@@ -439,12 +454,15 @@ def run(options):
     settings = {k: v for k, v in vars(options).items() if isinstance(v, (int, float, str))} | sources(options)
     keys = sorted({k.split("/")[0] for k in found})
     np.savez(options.out/f"{options.name}.npz", **found, identity=json.dumps(
-        dict(**identity(data, works), scored=keys, settings=settings)),
+        dict(**identity(data, works), scored=keys, settings=settings, pretrained=pretrained,
+             models={i: hashlib.sha256((options.out/f"{options.name}.{i}.pt").read_bytes()).hexdigest()
+                     for _, _, i, *_ in tasks} if options.kind == "joint" else {})),
         **{f"{k}/truth": np.array([(-1 if r[3] else 1)*r[4] for r in data[k]]) for k in keys})
 
 
 def fit(options):
     """One network from all recordings marked for training, with a record of them."""
+    pretraining(options)
     works = json.loads(options.works.read_text(encoding="utf-8"))
     data, began = load(options.pianovam, options.labels, works), time.time()
     more, about = added(options, works)
@@ -477,6 +495,9 @@ def pretrain(options):
         f"epoch {epoch}: {steps} steps, hand, finger, digit {sums.round(3)}, "
         f"{time.time() - began:.0f} s", flush=True), once=True)
     torch.save({k: v.cpu() for k, v in model.state_dict().items()}, options.out)
+    training_record.file(options.out).write_text(json.dumps(dict(
+        about, model=hashlib.sha256(options.out.read_bytes()).hexdigest(),
+        scores=hashlib.sha256(options.scores.read_bytes()).hexdigest()), indent=1))
 
 
 def report(options):

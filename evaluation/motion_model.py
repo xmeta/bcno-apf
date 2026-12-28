@@ -496,17 +496,27 @@ def errors(model, data, device, limits=None, keep=False):
             mean = np.where(seen[..., None], v, 0).sum(0)/np.maximum(1, seen.sum(0))[:, None]
             spread[i] += np.nansum((v - mean)**2, (0, 2))
 
-    def part(value, by, digits):
-        return round(float(value/by), digits) if by > 0 else None
-    result = {name: part(np.concatenate(v).sum(), len(np.concatenate(v)), 4)
+    def part(value, by):
+        return float(value/by) if by > 0 else None
+    result = {name: part(np.concatenate(v).sum(), len(np.concatenate(v)))
               for name, v in zip(("outside", "observed outside"), broken) if v}
     for name, g in GROUPS.items():
         among = spread[1][g].sum()
-        result[name] = dict(mm=part(total[0][g].sum(), count[0][g].sum(), 2),
-                            mm_per_s=part(total[1][g].sum(), count[1][g].sum(), 2),
-                            spread=part(np.sqrt(spread[0][g].sum()), np.sqrt(among), 3),
+        result[name] = dict(mm=part(total[0][g].sum(), count[0][g].sum()),
+                            mm_per_s=part(total[1][g].sum(), count[1][g].sum()),
+                            spread=part(np.sqrt(spread[0][g].sum()), np.sqrt(among)),
                             seen=int(count[0][g].sum()))
     return result
+
+
+DIGITS = dict(mm=2, mm_per_s=2, spread=3)
+
+
+def rounded(result):
+    """errors() for reading. The choice of a step uses the numbers as they are."""
+    return {k: {n: v if v is None or n == "seen" else round(v, DIGITS[n]) for n, v in found.items()}
+            if isinstance(found, dict) else found if found is None else round(found, 4)
+            for k, found in result.items()}
 
 
 def fit(options):
@@ -571,11 +581,11 @@ def fit(options):
             for old, new in zip(steady.parameters(), model.parameters()):
                 old.lerp_(new, 1 - share_old)
         if (step + 1) % options.every == 0 or step + 1 == options.steps:
-            found = errors(steady, watch, device)
+            found = errors(steady, watch, device)  # not rounded: it chooses the step
             wrong = found["hand"]["mm"]
             better = wrong is not None and wrong < best
             print(f"step {step + 1}: " + ", ".join(f"{k} {np.mean(v):.3f}" for k, v in running.items() if v),
-                  json.dumps(found), f"{time.time() - began:.0f} s", "kept" if better else "", flush=True)
+                  json.dumps(rounded(found)), f"{time.time() - began:.0f} s", "kept" if better else "", flush=True)
             running = {k: [] for k in names}
             if better:
                 best = wrong
@@ -583,7 +593,7 @@ def fit(options):
                                 width=options.width, state=model.note.in_features, trunk=trunk,
                                 settings={k: v for k, v in vars(options).items()
                                           if isinstance(v, (int, float, str, list))},
-                                step=step + 1, watched=found), options.out)
+                                step=step + 1, watched=rounded(found)), options.out)
     if not np.isfinite(best):
         raise ValueError("no observed hand to watch the training with: nothing was saved")
 
@@ -613,7 +623,7 @@ def score(options):
                 for keep in (False, True) if limits else (False,):
                     print(json.dumps(dict(split=split, recordings=len(data),
                                           fingering="network" if own else "data", kept_in_range=keep,
-                                          errors=errors(model, data, options.device, limits, keep))),
+                                          errors=rounded(errors(model, data, options.device, limits, keep)))),
                           flush=True)
 
 
