@@ -237,16 +237,18 @@ class BodyPiano(SeatedBody, KeyMechanics):
             return 0.0
         return movers.get(name, 0.0)
 
-    def reach(self, q, places, goal, give, level=False, vertical=None, tolerance=1e-8, axes=slice(None), apart=None, over=None):
+    def reach(self, q, places, goal, give, level=False, vertical=None, tolerance=1e-8, axes=slice(None), apart=None, over=None, floors=None):
         """The nearest posture to q with the tips of `places` at `goal`, or None.
 
         level: the hands keep the tilt they have in q, or the one in `vertical`: for each side,
         the direction of gravity as the hand sees it. axes: which of x, y, z must match.
         apart: least distance (m) between a playing hand's thumb and its other fingers; negative: how deep they may overlap.
         over: least height (m) of the tips of its idle fingers. `give` must let them move.
+        floors: for each of `places` the least height (m) of its tip, which may then be anywhere above, or nan if it has to be at its goal.
         """
         m, d, q = self.model, self.scratch, q.copy()
         ranges = self.joint_ranges(q)
+        loose = np.zeros(len(places), bool) if floors is None else ~np.isnan(floors)
         turn, arm = np.zeros((3, m.nv)), 0.1         # 0.1 m times rad: how much a tilt counts
         if level and vertical is None:
             self.look(q)
@@ -254,8 +256,8 @@ class BodyPiano(SeatedBody, KeyMechanics):
         for _ in range(60):
             self.look(q)
             G = self.tangent(q)
-            miss = [(goal[k] - self.tip(i, d))[axes] for k, i in enumerate(places)]
-            J = [self.tip_slopes(i, d)[axes] @ G for i in places]
+            miss = [(goal[k] - self.tip(i, d))[axes] for k, i in enumerate(places) if not loose[k]]
+            J = [self.tip_slopes(i, d)[axes] @ G for k, i in enumerate(places) if not loose[k]]
             for side, down in (vertical or {}).items():
                 hand = m.body(f"lunate_{side}").id
                 mujoco.mj_jacBody(m, d, None, turn, hand)
@@ -263,6 +265,9 @@ class BodyPiano(SeatedBody, KeyMechanics):
                 miss.append(arm * np.cross(d.xmat[hand].reshape(3, 3) @ down, [0, 0, 1.0])[:2])
             closer = [] if apart is None else self.crowded(places, d, apart)
             closer += [] if over is None else self.sunk(places, d, over)
+            for k in np.flatnonzero(loose):
+                if (short := floors[k] - self.tip(places[k], d)[2]) > -1e-3:
+                    closer.append((short, self.tip_slopes(places[k], d)[2]))
             if np.abs(np.concatenate(miss)).max() < tolerance and all(short < 1e-5 for short, _ in closer):
                 return q
             for short, slope in closer:
