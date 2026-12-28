@@ -1,0 +1,182 @@
+{
+ "dataset": "SKY-Piano 0.4.8",
+ "revision": "06927e77bc038dd8283f2cb05b61bfaa8d93d8f0",
+ "excluded_works": {
+  "scored_before": [
+   "Bach (Petzold), Minuet in G",
+   "Badarzewska, Maiden's Prayer",
+   "Chopin, op. 28 no. 4",
+   "Clementi, op. 36 no. 1",
+   "Mozart, K. 545",
+   "Schubert, op. 90 no. 4"
+  ],
+  "in_training": [
+   "Chopin, op. 28 no. 15",
+   "Chopin, op. 64 no. 1",
+   "Schumann, op. 15 no. 7",
+   "Schumann, op. 17",
+   "Schumann, op. 54",
+   "Scriabin, op. 19"
+  ],
+  "no_finger_labels": [
+   "Bach, BWV 848",
+   "Chopin, op. 10 no. 4",
+   "Chopin, op. 10 no. 10",
+   "Chopin, op. 17 no. 4",
+   "Chopin, op. 35",
+   "Ravel, Jeux d'eau",
+   "Ravel, La Valse",
+   "Ravel, Le Gibet"
+  ]
+ },
+ "performances": [
+  {
+   "name": "bach_prelude_c_wtc1 1",
+   "work": "bach_prelude_c_wtc1",
+   "attacks": 533,
+   "labels": 503,
+   "sha256": {
+    "fingering": "378b356816fbc8993c83c4b42f36abc13afba34ce763873892193401cec41ec9",
+    "alignment": "e2d9e036f30f321f946add473e0f28a2c5914ace0468e3ee1263ffb6b6fa7e7b"
+   }
+  },
+  {
+   "name": "bach_prelude_c_wtc1 2",
+   "work": "bach_prelude_c_wtc1",
+   "attacks": 534,
+   "labels": 528,
+   "sha256": {
+    "fingering": "7134865b00f783b518d384007a21685dcc909892342e11a854c9e387fddddfe7",
+    "alignment": "7fd635fa1d2740a4f85720441eb8384e4f04972e39f5493c7be27edbf4f6e5e6"
+   }
+  },
+  {
+   "name": "bach_prelude_c_wtc1 3",
+   "work": "bach_prelude_c_wtc1",
+   "attacks": 532,
+   "labels": 527,
+   "sha256": {
+    "fingering": "e69f86c2fa86a53207d850c8061dc066e932ffaf0e749609a62b01793707410e",
+    "alignment": "0ee9916e829bd5696b01bbad4e53140294b073e94f3f3d7df5c76046221b0635"
+   }
+  },
+  {
+   "name": "beethoven_moonlight_1 1",
+   "work": "beethoven_moonlight_1",
+   "attacks": 677,
+   "labels": 576,
+   "sha256": {
+    "fingering": "72a480280152aed09de202cbc1377a00e5de7057c13a2e0a9f132d1647f9ac95",
+    "alignment": "ea65416d0cfed8571c54136bf4565250a7bdc12ea7aabe1e8a9059ef3c3b9044"
+   }
+  },
+  {
+   "name": "beethoven_moonlight_1 2",
+   "work": "beethoven_moonlight_1",
+   "attacks": 674,
+   "labels": 593,
+   "sha256": {
+    "fingering": "a360aa6240d6e6aaa36f444a643646158fd169a68395be7eca3ebf9a654c27cf",
+    "alignment": "14135696af4e3465f6740e8edcf500a42d93709e1b1ccbed5df4e76e12245d8a"
+   }
+  },
+  {
+   "name": "beethoven_moonlight_1 3",
+   "work": "beethoven_moonlight_1",
+   "attacks": 672,
+   "labels": 644,
+   "sha256": {
+    "fingering": "cfa254fdfff64228d1dae33fe8e03263a66eacc2a4be1081f131cde71d23b857",
+    "alignment": "d36de76706ed5f2dc661d54a88ea8a05dc0bf686558d25a97c278d8cccad4341"
+   }
+  },
+  {
+   "name": "beethoven_moonlight_1 4",
+   "work": "beethoven_moonlight_1",
+   "attacks": 673,
+   "labels": 655,
+   "sha256": {
+    "fingering": "da827f4dc014086cd59924719540a81123ecb1f3c0f9ce2b45100d3e1bed5025",
+    "alignment": "9e62a90a512a95de554f194ee228b2f8f517de43d5a922754d04343748e97df1"
+   }
+  },
+  {
+   "name": "chopin_nocturne_op9_no2 1",
+   "work": "chopin_nocturne_op9_no2",
+   "attacks": 416,
+   "labels": 390,
+   "sha256": {
+    "fingering": "41ecd5cfa598c1c54eddfbcd730cc070e383a9c18ffe96359f9a63fd68b42822",
+    "alignment": "61866d5ca02cd789bb648bfc25d913db31b72b50bdc7518b4f0288bbf53300af"
+   }
+  },
+  {
+   "name": "chopin_nocturne_op9_no2 2",
+   "work": "chopin_nocturne_op9_no2",
+   "attacks": 425,
+   "labels": 407,
+   "sha256": {
+    "fingering": "c53ba95dae7bfd9340b7f4325ced1f75fafe18b93ad1de614dd4a766703ebfe9",
+    "alignment": "4dc7cdad3bf72dddc4f58cecd6aa8f9af44147590bafe7b7faf9688db0e0eeb3"
+   }
+  },
+  {
+   "name": "chopin_nocturne_op9_no2 3",
+   "work": "chopin_nocturne_op9_no2",
+   "attacks": 406,
+   "labels": 397,
+   "sha256": {
+    "fingering": "a6a22089441b95eb7abfe75de196d7773281e27e438a56067661966e198e562b",
+    "alignment": "cc8b4bdae68404dcc5fea900125036a84b236dc41245b446f105b5033675ef33"
+   }
+  },
+  {
+   "name": "chopin_waltz_op18_eb 1",
+   "work": "chopin_waltz_op18_eb",
+   "attacks": 773,
+   "labels": 655,
+   "sha256": {
+    "fingering": "f99ddfefd59ea226770b4de5921985e90fdbe1d8bcbc05c081ec17f1a0a40234",
+    "alignment": "d6b2485048771a8cfc4ad3c49c01232b2dc180b2b432c7abd621de5616fb8b14"
+   }
+  },
+  {
+   "name": "chopin_waltz_op18_eb 2",
+   "work": "chopin_waltz_op18_eb",
+   "attacks": 765,
+   "labels": 645,
+   "sha256": {
+    "fingering": "8914bab66c31433f146cb0daf39e493e4672108aeedb5a2dbc1e9201b67bdf5e",
+    "alignment": "acebcf32a406d6c5d1dc12c796a6a2e19ad7ca50cbb2adaad4ee9e4556d8bc88"
+   }
+  },
+  {
+   "name": "chopin_waltz_op64_no2 1",
+   "work": "chopin_waltz_op64_no2",
+   "attacks": 647,
+   "labels": 608,
+   "sha256": {
+    "fingering": "7851a5b05fe5c2b4356e3e1e33e953b927dd9b1ae16f2559da1e6e6ff833310b",
+    "alignment": "595aa876fdd5504253c29f2d5a53f4ca73035f7a14f2a64fed2d9bfd826300c1"
+   }
+  },
+  {
+   "name": "beethoven_sonata_op_13_2nd_movement 1",
+   "work": "beethoven_sonata_op_13_2nd_movement",
+   "attacks": 424,
+   "labels": 412,
+   "sha256": {
+    "fingering": "4621eb1d375d7dce9b4cbb80fea50afe31581ac51a8aa0ec5149a1a128b05dbe"
+   }
+  },
+  {
+   "name": "prokofiev_toccata_op_11 1",
+   "work": "prokofiev_toccata_op_11",
+   "attacks": 488,
+   "labels": 466,
+   "sha256": {
+    "fingering": "8954de5547674646bf41987c911e490d357fa9f6a30b2714e354547d9a1cbd1f"
+   }
+  }
+ ]
+}

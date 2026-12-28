@@ -50,13 +50,17 @@ FREE = {"--hand-model + networks": ["--hand-model", "hands", "--history-model", 
 
 def read(path):
     """Attacks (onset, offset, pitch, left, finger or 0) in onset, then pitch order."""
-    copies = {}
     with path.open(encoding="utf-8", newline="") as f:
-        for r in csv.DictReader(f):
-            on, off = (round(float(r[k])*1000) for k in ("onset", "offset"))
-            label = (r["hand"], int(r["finger"])) if r["hand"] and r["finger"] else None
-            copies.setdefault((on, int(r["pitch"])), []).append(
-                (max(off, on + 1), label, r["hand"] or r["finger_name"][:1]))
+        return attacks(path, [(r, (r["hand"], int(r["finger"])) if r["hand"] and r["finger"] else None,
+                               r["hand"] or r["finger_name"][:1]) for r in csv.DictReader(f)])
+
+
+def attacks(path, notes):
+    """The same from (row, label to score or None, hand or "") of each note."""
+    copies = {}
+    for r, label, side in notes:
+        on, off = (round(float(r[k])*1000) for k in ("onset", "offset"))
+        copies.setdefault((on, int(r["pitch"])), []).append((max(off, on + 1), label, side))
     rows, held = [], {}
     for (on, pitch), found in sorted(copies.items()):
         labels = {label for _, label, _ in found if label}
