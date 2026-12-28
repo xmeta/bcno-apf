@@ -67,6 +67,15 @@ class Joint(unittest.TestCase):
         self.assertEqual((left.shape, own.shape, given.shape), ((150,), (150, 5), (150, 5)))
         np.testing.assert_allclose(own.sum(1), 1, atol=1e-4)
 
+    @unittest.skipUnless(joint_model and torch.cuda.is_available(), "needs a GPU")
+    def test_gpu_gives_the_same_answers(self):
+        options = types.SimpleNamespace(seed=0, width=32, layers=1, epochs=2, rate=1e-3, device="cuda")
+        rows = piece(150)
+        model = joint_model.train([rows], options)
+        found = joint_model.predict(model, rows)
+        for a, b in zip(found, joint_model.predict(model.cpu(), rows)):
+            np.testing.assert_allclose(a, b, atol=1e-3)
+
 
 @unittest.skipUnless(joint_model and motion_model, "needs numpy, pandas, scipy and torch")
 class Motion(unittest.TestCase):

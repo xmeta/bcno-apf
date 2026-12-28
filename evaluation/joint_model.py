@@ -175,10 +175,10 @@ def finger_loss(model, state, group, lefts):
                     into.append(v)
     size = max(map(len, y))
     mask = torch.arange(size)[None] < torch.tensor([len(v) for v in y])[:, None]
-    here = state[torch.tensor(row)[:, None], pad(place, size, int)]
-    y = pad(y, size, int, -1)
-    return loss(*model.fingers(here, pad(x, size, "f4"), pad(index, size, int),
-                               torch.tensor(side) == 1, mask), y, mask)
+    here = state[torch.tensor(row, device=state.device)[:, None], pad(place, size, int).to(state.device)]
+    x, index, y, left, mask = (v.to(state.device) for v in (
+        pad(x, size, "f4"), pad(index, size, int), pad(y, size, int, -1), torch.tensor(side) == 1, mask))
+    return loss(*model.fingers(here, x, index, left, mask), y, mask)
 
 
 def prepare(rows, chord, mirror):
@@ -207,7 +207,8 @@ def train(recordings, options, watch=None):
     rng = random.Random(options.seed)
     ways = [(c, m) for c in (0, CHORD) for m in (False, True)]
     versions = [[prepare(rows, *way) for way in ways] for rows in recordings if len(rows) > 3]
-    model = Joint(options.width, options.layers)
+    device = getattr(options, "device", "cpu")
+    model = Joint(options.width, options.layers).to(device)
     plain = {id(p) for n, p in model.named_parameters() if p.ndim < 2 or "relation" in n}
     optimizer = torch.optim.AdamW([
         {"params": [p for p in model.parameters() if (id(p) in plain) == flag],
@@ -219,17 +220,17 @@ def train(recordings, options, watch=None):
             for part in optimizer.param_groups:
                 part["lr"] = options.rate*max(.02, min(1, done/100 + .1)*(1 - done/total))
             done += 1
-            inputs = collate(group)
-            size, mask = inputs[0].shape[1], inputs[-1]
+            inputs = [v.to(device) for v in collate(group)]
+            size = inputs[0].shape[1]
             state = model.encode(*inputs)
             odds = model.hand(model.drop(state))[..., 0]
-            hand = pad([c[6] for c in group], size, "f4")
-            finger = pad([c[7] for c in group], size, int, -1)
+            hand = pad([c[6] for c in group], size, "f4").to(device)
+            finger = pad([c[7] for c in group], size, int, -1).to(device)
             known = finger >= 0
             first = nn.functional.binary_cross_entropy_with_logits(odds[known], hand[known])
             digit = nn.functional.cross_entropy(model.digit(model.drop(state))[known],
                                                 (finger + 5*hand.long())[known])
-            chosen = (odds > 0).numpy()
+            chosen = (odds > 0).cpu().numpy()
             lefts = [chosen[i, :len(c[0])].astype(int) if rng.random() < OWN and epoch else c[6]
                      for i, c in enumerate(group)]
             second = finger_loss(model, state, group, lefts)
@@ -249,21 +250,23 @@ def train(recordings, options, watch=None):
 def predict(model, rows):
     """Log-odds of the left hand, and finger probabilities on the chosen hand and on the labelled one."""
     item = prepare(rows, 0, False)
-    size, states = len(rows), []
+    size, states, device = len(rows), [], next(model.parameters()).device
     stride = WINDOW - 2*MARGIN
     for a in range(0, size, stride):
         low, high = max(0, a - MARGIN), min(size, a + stride + MARGIN)
-        state = model.encode(*collate([tuple(v[low:high] for v in item)]))[0]
+        state = model.encode(*(v.to(device) for v in collate([tuple(v[low:high] for v in item)])))[0]
         states.append(state[a - low:min(size, a + stride) - low])
     state = torch.cat(states)
-    odds = model.hand(state)[:, 0].numpy()
+    odds = model.hand(state)[:, 0].cpu().numpy()
     result = []
     for left in ((odds > 0).astype(int), item[6]):
         p = np.full((size, 5), .2, "f4")
         for side, mine, x, index in streams(item[2:], left):
-            scores = model.fingers(state[mine][None], torch.from_numpy(x)[None], torch.from_numpy(index)[None],
-                                   torch.tensor([side == 1]), torch.ones(1, len(mine), dtype=bool))
-            p[mine] = marginals(*(s[0] for s in scores)).numpy()
+            inputs = (v.to(device) for v in (
+                torch.from_numpy(x)[None], torch.from_numpy(index)[None], torch.tensor([side == 1]),
+                torch.ones(1, len(mine), dtype=bool)))
+            scores = model.fingers(state[mine][None], *inputs)
+            p[mine] = marginals(*(s[0].cpu() for s in scores)).numpy()
         back = np.empty_like(p)
         back[item[2]] = p
         result.append(back)
@@ -274,15 +277,15 @@ def predict(model, rows):
 
 def split_fold(rest, held, options):
     """The present way, trained on the same recordings."""
-    hands = [hand_model.train(rest, seed) for seed in (options.seed, options.seed + 1)]
-    common = dict(seed=options.seed, layers=4, chunk=96, device="cpu")
+    hands = [hand_model.train(rest, seed, device=options.device).cpu() for seed in (options.seed, options.seed + 1)]
+    common = dict(seed=options.seed, layers=4, chunk=96, device=options.device)
     networks = [encoder_study.train(rest, types.SimpleNamespace(**common, **kind)) for kind in (
         dict(encoder="lstm", across=False, width=256, epochs=6, rate=3e-3, warm=50),
         dict(encoder="mixed", across=True, width=128, epochs=10, rate=1e-3, warm=200))]
     out = {}
     for key, rows in held.items():
         left = hand_model.predict(hands, rows)
-        found = [sum(encoder_study.predict(n, given, "cpu") for n in networks)/len(networks)
+        found = [sum(encoder_study.predict(n, given, options.device) for n in networks)/len(networks)
                  for given in ([(*r[:3], int(h), r[4]) for r, h in zip(rows, left)], rows)]
         out[key] = (left*2. - 1, *found)
     return out, sum(p.numel() for m in (*hands, *networks) for p in m.parameters())
@@ -300,7 +303,7 @@ def run_fold(task):
         print(f"fold {number} epoch {epoch}: {steps} steps, hand {sums[0]:.3f}, finger "
               f"{sums[1]:.3f}, digit {sums[2]:.3f}, {time.time() - began:.0f} s", flush=True)
     model = train(rest, options, watch)
-    torch.save(model.state_dict(), options.out/f"{options.name}.{number}.pt")
+    torch.save({k: v.cpu() for k, v in model.state_dict().items()}, options.out/f"{options.name}.{number}.pt")
     return ({k: predict(model, rows) for k, rows in here.items()},
             sum(p.numel() for p in model.parameters()), time.time() - began)
 
@@ -331,7 +334,7 @@ def fit(options):
     model = train(list(data.values()), options, lambda epoch, steps, sums: print(
         f"epoch {epoch}: {steps} steps, hand, finger, digit {sums.round(3)}, "
         f"{time.time() - began:.0f} s", flush=True))
-    torch.save(model.state_dict(), options.out)
+    torch.save({k: v.cpu() for k, v in model.state_dict().items()}, options.out)
     settings = {k: v for k, v in vars(options).items() if isinstance(v, (int, float, str))}
     training_record.file(options.out).write_text(json.dumps(dict(
         model=hashlib.sha256(options.out.read_bytes()).hexdigest(),
@@ -385,6 +388,7 @@ def main():
         c.add_argument("--layers", type=int, default=3)
         c.add_argument("--epochs", type=int, default=8)
         c.add_argument("--rate", type=float, default=2e-3)
+        c.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
         if command == "run":
             c.add_argument("--name", required=True)
             c.add_argument("--kind", choices=("joint", "split"), default="joint")

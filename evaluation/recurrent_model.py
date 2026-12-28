@@ -148,7 +148,7 @@ def log_partition(first, pair, triple, allowed, mask):
 
 def loss(first, pair, triple, y, mask):
     """Mean negative log-likelihood per labelled note; y is -1 where unknown."""
-    allowed = torch.where((y[..., None] < 0) | (y[..., None] == torch.arange(5)), 0., -1e4)
+    allowed = torch.where((y[..., None] < 0) | (y[..., None] == torch.arange(5, device=y.device)), 0., -1e4)
     free = log_partition(first, pair, triple, torch.zeros_like(allowed), mask)
     return (free - log_partition(first, pair, triple, allowed, mask)).sum()/(y >= 0).sum()
 
