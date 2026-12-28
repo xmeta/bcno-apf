@@ -320,9 +320,7 @@ def read(task):
     rows = rows[(rows[:, 2] >= 21) & (rows[:, 2] <= 108) & (rows[:, 0]*HZ < len(y) - 1)]
     if len(rows) < 4 or len(y) < HZ:
         return about, []
-    model = joint_model.Joint()
-    model.load_state_dict(torch.load(trunk, map_location="cpu", weights_only=True))
-    model.eval()
+    model = joint_model.restore(trunk)
     result = []
     for r, t in ([(rows, y)] + ([mirrored(rows, y, about["kind"])] if both else [])):
         notes = read_notes(model, r, own)

@@ -246,6 +246,13 @@ def train(recordings, options, watch=None):
     return model.eval()
 
 
+def restore(path):
+    """A saved network, of the default size, on the CPU."""
+    model = Joint()
+    model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
+    return model.eval()
+
+
 @torch.no_grad()
 def predict(model, rows):
     """Log-odds of the left hand, and finger probabilities on the chosen hand and on the labelled one."""

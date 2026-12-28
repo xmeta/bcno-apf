@@ -41,6 +41,13 @@ class Tests(unittest.TestCase):
         chance = np.array([[.6, .1, .1, .1, .1]]*2)
         self.assertEqual(playable.decode(rows, [0, 0], chance, self.allowed).tolist(), [0, 0])
 
+    def test_a_hand_gives_away_what_it_cannot_span(self):
+        rows = chord(0, (40, 60, 64, 67))
+        # The network gives all four to the right hand, the lowest with the least confidence.
+        self.assertEqual(playable.share(rows, [-.5, -2, -3, -4], self.allowed).tolist(), [1, 0, 0, 0])
+        rows = [(0, .4, 40, 0, 0), (.5, .9, 64, 0, 0)]
+        self.assertEqual(playable.share(rows, [-.5, -3], self.allowed).tolist(), [0, 0])
+
     def test_search_equals_trying_everything(self):
         rng = np.random.default_rng(0)
         for _ in range(20):
