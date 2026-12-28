@@ -281,6 +281,20 @@ class Motion(unittest.TestCase):
                     motion_model.fit(options)
                 self.assertEqual(torch.load(tmp/"out.pt", weights_only=True)["step"], step)
 
+    def test_more_players_and_pieces_are_watched_and_not_learned(self):
+        data = [(str(i), dict(kind=k, player=p, piece=n), []) for i, (k, p, n) in enumerate((
+            ("sky", "sky1", "a"), ("sky", "sky2", "a"), ("sky", "sky2", "b"), ("elise", "sky2", "b"),
+            ("sky", "sky1", "c")))]
+        rest, held = motion_model.held_to_watch(data, [2], ["c"])
+        self.assertEqual([[v[0] for v in s] for s in (rest, held)], [["0", "3"], ["1", "2", "4"]])
+        watch = held + [("w", dict(player="sky13", piece="a"), [])]
+        self.assertEqual([[v[0] for v in s] for s in motion_model.parts(watch, [2])], [["1", "2", "w"], ["4"]])
+        self.assertEqual(len(motion_model.parts(held[:2], [2])), 1)
+        with self.assertRaisesRegex(ValueError, "players"):
+            motion_model.held_to_watch(data, [9], [])
+        with self.assertRaisesRegex(ValueError, "pieces"):
+            motion_model.held_to_watch(data, [], ["z"])
+
     def test_only_reading_is_rounded(self):
         found = dict(hand=dict(mm=30.0014, mm_per_s=None, spread=.12345, seen=7), outside=.123456)
         self.assertEqual(motion_model.rounded(found),
