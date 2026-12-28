@@ -30,10 +30,10 @@ the seven works, which is not reliable for so few:
 | BEM-1 + recurrent | 78.9% (+0.0; -0.5 to +0.6) | 77.8% (+0.2; -0.4 to +0.7) |
 | BEM-1 + window network, same data | 78.2% (+0.7; -1.5 to +2.1) | 77.2% (+0.8; -0.8 to +1.9) |
 
-The last two rows are our own earlier networks. **The recurrent networks do as well as the
-mixed ones here, and the much smaller window network is less than a point behind.** With
-labels weighted equally, the interval includes zero against the HMM, the published ArLSTM and
-the fine-tuned ArGNN.
+The last two rows are our own earlier networks. **No difference from
+the recurrent networks could be shown (6,317 against 6,315 correct labels), nor from the much
+smaller window network.** That does not prove them equal. With labels weighted equally, the
+interval also includes zero against the HMM, the published ArLSTM and the fine-tuned ArGNN.
 
 By work, with the share of score notes on which two pianists used the same hand and finger:
 
@@ -52,12 +52,17 @@ By work, with the share of score notes on which two pianists used the same hand 
   ArGNN (78.3%) and the fine-tuned ArLSTM (81.5%) are ahead of them.
 - On the four works played by several pianists, two pianists agree on 80.8% of the notes
   and the mixed networks agree with a pianist on 77.1%, both averaged over the works. The
-  two shares are over different notes, so this is only a rough guide: little room may be
-  left for agreement with a single player on such pieces.
+  two shares are over different notes, and the first is **not an upper limit** for a method.
+  It only shows that players themselves differ often.
+- The hands were given. This says nothing about choosing hands or about body motion.
 
 It ran once, from commit `0741647`, at 07:08 UTC, and finished on that start. No passage
 failed for any system. Counts per performance are in
-[fourth_test_aggregate.json](fourth_test_aggregate.json).
+[fourth_test_aggregate.json](fourth_test_aggregate.json). An exact copy of the ledger, with
+the start, the counts, the end and the hashes of the inputs, is in
+[fourth_test_ledger.jsonl](fourth_test_ledger.jsonl), SHA-256
+`3de44a263b2343a85e6ea34840d1eece4d12bc83652e79ac84f7cead535bf0d6`.
+It shows one start. It is our own record, so it cannot prove that no other run was made.
 
 ## Systems
 
