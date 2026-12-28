@@ -551,6 +551,8 @@ def fit(options):
     pieces = getattr(options, "watch_pieces", None) or []
     data, held = held_to_watch(data, players, pieces)
     watch += held
+    if not data or not watch:
+        raise ValueError(f"{len(data)} recordings for training and {len(watch)} to watch: both are needed")
     watched = parts(watch, players) if players or pieces else [watch]
     print(f"{len(data)} recordings for training, {len(watch)} to watch, {time.time() - began:.0f} s", flush=True)
     model = Motion(data[0][2][0][3].shape[1], options.width).to(device)
@@ -623,7 +625,11 @@ def fit(options):
                                 width=options.width, state=model.note.in_features, trunk=trunk,
                                 settings={k: v for k, v in vars(options).items()
                                           if isinstance(v, (int, float, str, list))},
-                                step=step + 1, watched=rounded(found)), options.out)
+                                step=step + 1, watched=rounded(found),
+                                # What the step was chosen by: the mean of the hand errors of these groups.
+                                chosen=wrong, groups=[dict(recordings=[name for name, *_ in group],
+                                                           mm=r["hand"]["mm"], seen=r["hand"].get("seen"))
+                                                      for group, r in zip(watched, results)]), options.out)
     if not np.isfinite(best):
         raise ValueError("no observed hand to watch the training with: nothing was saved")
 

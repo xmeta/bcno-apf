@@ -470,6 +470,18 @@ def pretraining(options):
     return kept_apart(options, training_record.load(options.start), options.start)
 
 
+def check_scores(rows, size, path):
+    """Fail unless the rows are those of score_hands.py: int() would hide a broken file."""
+    fine = (rows.ndim == 2 and rows.shape[1] == 5 and size.ndim == 1 and size.dtype.kind in "iu"
+            and (size > 0).all() and size.sum() == len(rows) and np.isfinite(rows).all())
+    if fine:
+        on, off, pitch, hand, finger = rows.T
+        fine = ((on >= 0).all() and (off > on).all() and np.isin(pitch, np.arange(21, 109)).all()
+                and np.isin(hand, (0, 1)).all() and np.isin(finger, (-1, 0, 1, 2, 3, 4, 5)).all())
+    if not fine:
+        raise ValueError(f"{path} does not hold scores of score_hands.py")
+
+
 def printed(options):
     """Scores of score_hands.py that print some fingers, --repeat times each, and their record."""
     if not getattr(options, "printed", None):
@@ -477,6 +489,9 @@ def printed(options):
     with np.load(options.printed) as saved:
         rows, size, record = saved["rows"], saved["size"], json.loads(str(saved["about"]))
     kept_apart(options, record, options.printed)
+    if options.repeat < 1:
+        raise ValueError("--repeat must be at least 1")
+    check_scores(rows, size, options.printed)
     data, ends = {}, np.cumsum(size)
     for i, (end, count) in enumerate(zip(ends, size)):
         part = rows[end - count:end]

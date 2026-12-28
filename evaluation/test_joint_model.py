@@ -275,11 +275,17 @@ class Motion(unittest.TestCase):
             options = types.SimpleNamespace(
                 seed=0, device="cpu", cache=tmp/"cache", trunk=tmp/"trunk.pt", out=tmp/"out.pt", jobs=1,
                 kinds=["sky"], width=16, rate=1e-3, steps=3, every=1)
+            for change, reason in ((dict(watch_pieces=["mozart_k545_1"]), "0 recordings for training"),
+                                   (dict(watch_players=[99]), "players")):
+                with self.assertRaisesRegex(ValueError, reason):
+                    motion_model.fit(types.SimpleNamespace(**vars(options) | change))
             for values, step in (((40, 30, 35), 2), ((40, 41, 42), 1), ((None, 5, None), 2), ((30.004, 30.001, 30.003), 2)):
                 found = [dict(hand=dict(mm=v)) for v in values]
                 with unittest.mock.patch.object(motion_model, "errors", side_effect=found):
                     motion_model.fit(options)
-                self.assertEqual(torch.load(tmp/"out.pt", weights_only=True)["step"], step)
+                saved = torch.load(tmp/"out.pt", weights_only=True)
+                self.assertEqual((saved["step"], saved["chosen"]), (step, saved["groups"][0]["mm"]))
+                self.assertEqual(saved["groups"][0]["recordings"], ["watch"])
 
     def test_more_players_and_pieces_are_watched_and_not_learned(self):
         data = [(str(i), dict(kind=k, player=p, piece=n), []) for i, (k, p, n) in enumerate((
@@ -294,6 +300,18 @@ class Motion(unittest.TestCase):
             motion_model.held_to_watch(data, [9], [])
         with self.assertRaisesRegex(ValueError, "pieces"):
             motion_model.held_to_watch(data, [], ["z"])
+
+    def test_broken_printed_scores_are_refused(self):
+        rows, size = np.array([[0, 1, 60, 0, -1], [1, 2, 40, 1, 3]], "f4"), np.array([2])
+        joint_model.check_scores(rows, size, "x")
+        broken = [(rows, np.array([1])), (rows, np.array([2, 0])), (rows, np.array([2.])), (rows[:, :4], size)]
+        for column, value in ((0, np.nan), (1, 0), (2, 60.5), (2, 200), (3, 2), (4, 2.5), (4, 6)):
+            bad = rows.copy()
+            bad[0, column] = value
+            broken.append((bad, size))
+        for bad in broken:
+            with self.assertRaisesRegex(ValueError, "does not hold scores"):
+                joint_model.check_scores(*bad, "x")
 
     def test_only_reading_is_rounded(self):
         found = dict(hand=dict(mm=30.0014, mm_per_s=None, spread=.12345, seen=7), outside=.123456)
