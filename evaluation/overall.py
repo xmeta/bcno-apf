@@ -15,6 +15,9 @@ the first. Every note is played to a network that has not learned its work, but 
 
 SKY-Piano is also shown apart as new pieces and as new players; only the new pieces are unheard of.
 
+A recording whose work is in no fold, as every PDMX score, is played by all four networks, each
+counting a quarter, so that no figure depends on which one is picked.
+
 A run is compared only if its file holds the notes, works and folds read now, the digests of its four
 networks, this cache and, if pretrained, these candidates. Runs made before the digests were stored
 need --unrecorded, which leaves the networks and the pretraining unproven.
@@ -36,8 +39,13 @@ PARTS = dict(piece="SKY new pieces", player="SKY new players")  # not counted in
 DRAWS = 2000
 
 
+def played_by(fold, count):
+    """(fold, weight) of the networks that play a recording: its own, or all of them in equal parts."""
+    return [(fold, 1)] if fold is not None else [(i, 1/count) for i in range(count)]
+
+
 def recordings(options, works, data, held):
-    """(data set, group for resampling, rows, fold whose network plays it) of the sets without folds."""
+    """(data set, group for resampling, rows, fold that holds its work or None) of the sets without folds."""
     import joint_model
     import motion_model
     import score_hands
@@ -53,8 +61,7 @@ def recordings(options, works, data, held):
         if about["kind"] == "sky" and about["split"] in ("piece", "player") and work not in last:
             with np.load(path) as z:
                 rows = [(on, off, int(p), int(left), int(f)) for on, off, p, left, f, _ in z["rows"].tolist()]
-            fold = holder.get(work, len(result) % len(held))
-            result += [(kind, about["piece"], rows, fold) for kind in ("SKY-Piano", PARTS[about["split"]])]
+            result += [(kind, about["piece"], rows, holder.get(work)) for kind in ("SKY-Piano", PARTS[about["split"]])]
     takes, about = joint_model.mosa(options.cache, options, works)
     for i in range(len(held)):
         learned = [rows for k, rows in data.items() if k not in held[i]]
@@ -73,7 +80,7 @@ def recordings(options, works, data, held):
             if near(rows, taught):
                 print(f"left out, as SKY-Piano or MOSA teaches the work: score {entry['number']}")
             else:
-                result.append(("PDMX", entry["group"], rows, len(result) % len(held)))
+                result.append(("PDMX", entry["group"], rows, None))
     return result
 
 
@@ -123,7 +130,8 @@ def play(task):
     torch.set_num_threads(1)
     network, items = task
     model = joint_model.restore(network)
-    return [(kind, group, tally(rows, *joint_model.predict(model, rows)[:2])) for kind, group, rows in items]
+    return [(kind, group, weight*np.array(tally(rows, *joint_model.predict(model, rows)[:2])))
+            for kind, group, rows, weight in items]
 
 
 def summarize(tables, rng):
@@ -178,21 +186,24 @@ def main():
     tables = {}
     with ProcessPoolExecutor(options.jobs) as pool:
         for name in options.names:
-            table = defaultdict(lambda: defaultdict(lambda: np.zeros(4, int)))
+            table = defaultdict(lambda: defaultdict(lambda: np.zeros(4)))
             with np.load(options.cv/f"{name}.npz") as saved:
                 for k in json.loads(str(saved["identity"]))["scored"]:
                     table["FurElise" if k.startswith("fe") else "PianoVAM"][works[k]["work"]] += tally(
                         data[k], saved[k + "/left"], saved[k + "/own"])
-            tasks = [(options.cv/f"{name}.{i}.pt", [v[:3] for v in others if v[3] == i][j::8])
-                     for i in range(4) for j in range(8)]
+            mine = defaultdict(list)
+            for kind, group, rows, fold in others:
+                for i, weight in played_by(fold, len(held)):
+                    mine[i].append((kind, group, rows, weight))
+            tasks = [(options.cv/f"{name}.{i}.pt", mine[i][j::8]) for i in range(len(held)) for j in range(8)]
             for found in pool.map(play, tasks):
                 for kind, group, counts in found:
                     table[kind][group] += counts
             tables[name] = table
     for kind in (*SETS, *PARTS.values()):
         groups = tables[options.names[0]][kind]
-        print(f"{kind}: {len(groups)} works or groups, {sum(v[0] for v in groups.values())} notes with a hand, "
-              f"{sum(v[2] for v in groups.values())} with a finger")
+        print(f"{kind}: {len(groups)} works or groups, {sum(v[0] for v in groups.values()):.0f} notes with a hand, "
+              f"{sum(v[2] for v in groups.values()):.0f} with a finger")
     for what, kind, name, rate, low, high in summarize(tables, np.random.default_rng(42)):
         print(f"{what:16} {kind:10} {rate:7.2%}  lead {low*100:+.2f} to {high*100:+.2f}  {name}")
 

@@ -25,6 +25,10 @@ class Tests(unittest.TestCase):
         # The third note says nothing, the fourth only its hand; the fifth is given to the wrong hand.
         self.assertEqual(overall.tally(rows, [-1, 1, 1, 1, 1], own), (4, 3, 3, 2))
 
+    def test_a_work_of_no_fold_is_played_by_every_network(self):
+        self.assertEqual(overall.played_by(2, 4), [(2, 1)])
+        self.assertEqual(overall.played_by(None, 4), [(i, .25) for i in range(4)])
+
     def table(self, vam, sky, mosa):
         return {"PianoVAM": {"a": (100, 90, 100, vam), "b": (300, 270, 300, 3*vam)},
                 "SKY-Piano": {"c": (10, 9, 10, sky)}, "MOSA": {"d": (50, mosa, 0, 0)}}
