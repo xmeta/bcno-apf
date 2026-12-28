@@ -147,13 +147,51 @@ def piano_part(root):
     return parts[0]
 
 
-def read(data):
-    """Rows of a MusicXML document (bytes), in time order."""
-    rows = []
+def hand_parts(root):
+    """The two parts of a piano score with a part of one staff for each hand, right hand first."""
+    if root.tag != "score-partwise":
+        raise Unreadable("not a partwise score")
+    parts = root.findall("part")
+    if len(parts) != 2:
+        raise Unreadable("not two parts")
+    about = {v.get("id"): v for v in root.findall("part-list/score-part")}
+    for part in parts:
+        entry = about.get(part.get("id"))
+        programs = {(v.text or "").strip() for v in entry.iterfind(".//midi-program")} if entry is not None else set()
+        if not programs or not programs <= {str(i) for i in range(1, 9)}:
+            raise Unreadable("a part is not a piano")
+        if {(v.text or "").strip() for v in part.findall("measure/attributes/staves")} - {"1"}:
+            raise Unreadable("a part of several staves")
+        if part.find("measure/attributes/transpose") is not None:
+            raise Unreadable("transposed part")
+    if len(parts[0].findall("measure")) != len(parts[1].findall("measure")):
+        raise Unreadable("parts of different length")
+    return parts
+
+
+def read(data, two_parts=False):
+    """Rows of a MusicXML document (bytes), in time order.
+
+    With `two_parts` also those of a score that gives each hand a part of its own.
+    """
+    root = parse(data)
+    if two_parts and len(root.findall("part")) == 2:
+        # Both parts lie on one time line only if their measures last equally long.
+        (right, one), (left, other) = (press(part, hand) for part, hand in zip(hand_parts(root), "12"))
+        if one != other:
+            raise Unreadable("parts with different measures")
+        return merge(right + left)
+    return merge(press(piano_part(root))[0])
+
+
+def press(part, hand=None):
+    """Rows of a part, not yet merged, and the start of each measure. `hand` replaces the staff."""
+    rows, starts = [], []
     open_ties = {}  # (pitch, staff): (voice, row)
     start = Fraction(0)  # of the measure, in quarter notes
     divisions = None
-    for measure in piano_part(parse(data)).findall("measure"):
+    for measure in part.findall("measure"):
+        starts.append(start)
         now = longest = Fraction(0)
         chord = None  # onset of the note that a chord member would join
         for item in measure:
@@ -190,7 +228,7 @@ def read(data):
             longest = max(longest, onset + length)
             if p is None or not length or item.find("cue") is not None:
                 continue
-            staff = (item.findtext("staff") or "1").strip()
+            staff = hand or (item.findtext("staff") or "1").strip()
             if staff not in ("1", "2"):
                 raise Unreadable("invalid staff")
             on, off = start + onset, start + onset + length
@@ -212,7 +250,7 @@ def read(data):
         start += longest
     if open_ties:
         raise Unreadable("tie without its last note")
-    return merge(rows)
+    return rows, starts + [start]
 
 
 def merge(rows):

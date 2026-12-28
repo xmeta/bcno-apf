@@ -169,6 +169,78 @@ class Motion(unittest.TestCase):
                 args = source, change.get("labels"), out, change.get("about", about)
                 self.assertTrue(motion_model.convert((make, [source], args, first))[1])
 
+    def test_sky_recordings_for_training_only(self):
+        rows = np.array([[*r, 64] for r in piece(30)], float)
+        works = {str(i): dict(work=w, player="p", train=True, role="final" if "scriabin" in w else "train")
+                 for i, w in enumerate(joint_model.SHARED.values())}
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp, entries = Path(tmp), {}
+            for i, (name, player) in enumerate((
+                    ("fink_4", "3"), ("mozart_k545_1", "4"), ("mozart_k545_1", "7"), ("bach_minuet_g", "3"),
+                    ("scriabin_sonata_no_2", "5"), ("beethoven_1", "3"), ("", "8"))):
+                path = tmp/f"sky_{i}.npz"
+                about = dict(kind="sky", split=motion_model.role(dict(participant_id=player, piece_id=name)),
+                             player="sky" + player, piece=name, take="t")
+                np.savez(path, rows=rows, about=json.dumps(about))
+                entries[path.name] = motion_model.entry([], None, path, about)
+            motion_model.seal(tmp, entries)
+            data, about = joint_model.sky(tmp, works)
+            self.assertEqual({k: v["work"] for k, v in about.items()},
+                             {"sky_0": "sky fink_4", "sky_1": "mozart k545"})
+            self.assertEqual(data["sky_0"], piece(30))
+            with self.assertRaisesRegex(ValueError, "not in the works file"):
+                joint_model.sky(tmp, {})
+
+            # In the fold that scores a work, no other performance of it is learned.
+            (tmp/"works.json").write_text(json.dumps(works))
+            here = next(k for k, v in works.items() if v["work"] == "mozart k545")
+            options = types.SimpleNamespace(works=tmp/"works.json", kind="split")
+            for held, count in ((here, 2), (next(k for k in works if k != here), 3)):
+                with unittest.mock.patch.object(joint_model, "split_fold", return_value=({}, 0)) as fold:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        joint_model.run_fold(({here: piece(30), "x": piece(30)} | {held: piece(30)}, [held], 0,
+                                              options, data, about))
+                self.assertEqual(len(fold.call_args[0][0]), count + (held != here))
+
+    def test_mosa_gives_hands_but_no_scored_work(self):
+        def rows(seed):  # a melody over a bass, long enough to be known again
+            tune = np.random.default_rng(seed).integers(65, 85, 60)
+            return [(i*.5, i*.5 + .4, int(p), 0, 1) for i, p in enumerate(tune)] + [
+                (i*.5, i*.5 + .4, 48, 1, 5) for i in range(60)]
+        works = dict(a=dict(work="a", train=True, role="train"), b=dict(work="b", train=True, role="train"),
+                     z=dict(work="z", train=False, role="final"))
+        stored = dict(a=rows(1), b=rows(2), z=rows(3))
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp, entries = Path(tmp), {}
+            for i, seed in enumerate((1, 3, 4, 4)):  # the work of a, that of z, another, twice
+                path, about = tmp/f"mosa_{i}.npz", dict(kind="mosa", split="train", player="yp", piece=f"p{i}", take="t")  # p2 and p3 are one work
+                np.savez(path, rows=np.array([[*v, 64] for v in rows(seed)], float), about=json.dumps(about))
+                entries[path.name] = motion_model.entry([], None, path, about)
+            motion_model.seal(tmp, entries)
+            (tmp/"works.json").write_text(json.dumps(works))
+            options = types.SimpleNamespace(pianovam=None, labels=None, sky=None, mosa=True, kind="split", works=tmp/"works.json")
+            with unittest.mock.patch.object(joint_model, "load", lambda *a: {k: stored[k] for k in a[2] if a[2][k]["train"]}):
+                data, about = joint_model.mosa(tmp, options, works)
+            self.assertEqual(set(data), {"mosa_0", "mosa_2", "mosa_3"})
+            self.assertEqual({about[k]["work"] for k in ("mosa_2", "mosa_3")}, {"mosa p2"})
+            self.assertEqual({r[4] for r in data["mosa_2"]}, {-1})
+            self.assertEqual([joint_model.apart(about, i) for i in range(4)], [["mosa p0"], ["mosa p2"], [], []])
+            for held, number, count in (("a", 2, 1 + 2), ("b", 2, 1 + 3), ("b", 1, 1 + 1)):
+                with unittest.mock.patch.object(joint_model, "split_fold", return_value=({}, 0)) as fold:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        joint_model.run_fold((dict(a=stored["a"], b=stored["b"]), [held], number, options, data, about))
+                self.assertEqual(len(fold.call_args[0][0]), count)
+
+    def test_what_a_fold_learns_beside_the_works_file(self):
+        def rows(seed):
+            tune = np.random.default_rng(seed).integers(65, 85, 60)
+            return [(i*.5, i*.5 + .4, int(p), 0, 1) for i, p in enumerate(tune)]
+        data, works = dict(a=rows(1)), dict(a=dict(work="a"))
+        more = dict(sky_0=rows(2), sky_1=rows(3), mosa_0=rows(1), mosa_1=rows(4), mosa_2=rows(5))
+        about = {k: dict(work=w) for k, w in zip(more, ("a", "other", "mosa p0", "mosa p1", "mosa p2"))}
+        # Its work is held, or its melody is, or its MOSA piece is kept for this fold.
+        self.assertEqual(set(joint_model.beside(data, works, ["a"], 1, more, about)), {"sky_1", "mosa_2"})
+
     def test_scoring_changes_no_file_and_names_the_cache(self):
         rows = np.array([[*r, 64] for r in piece(30)], float)
         with tempfile.TemporaryDirectory() as tmp:
@@ -192,6 +264,27 @@ class Motion(unittest.TestCase):
                     with self.assertRaises(RuntimeError), contextlib.redirect_stdout(io.StringIO()):
                         motion_model.score(options)
             self.assertEqual({p: p.read_bytes() for p in tmp.rglob("*") if p.is_file()}, before)
+
+    def test_the_best_step_is_kept_not_the_last(self):
+        rows = np.array([[*r, 64] for r in piece(30)], float)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            torch.save(joint_model.Joint().state_dict(), tmp/"trunk.pt")
+            (tmp/"cache").mkdir()
+            sky_cache(tmp/"cache", rows)
+            options = types.SimpleNamespace(
+                seed=0, device="cpu", cache=tmp/"cache", trunk=tmp/"trunk.pt", out=tmp/"out.pt", jobs=1,
+                kinds=["sky"], width=16, rate=1e-3, steps=3, every=1)
+            for values, step in (((40, 30, 35), 2), ((40, 41, 42), 1), ((None, 5, None), 2), ((30.004, 30.001, 30.003), 2)):
+                found = [dict(hand=dict(mm=v)) for v in values]
+                with unittest.mock.patch.object(motion_model, "errors", side_effect=found):
+                    motion_model.fit(options)
+                self.assertEqual(torch.load(tmp/"out.pt", weights_only=True)["step"], step)
+
+    def test_only_reading_is_rounded(self):
+        found = dict(hand=dict(mm=30.0014, mm_per_s=None, spread=.12345, seen=7), outside=.123456)
+        self.assertEqual(motion_model.rounded(found),
+                         dict(hand=dict(mm=30.0, mm_per_s=None, spread=.123, seen=7), outside=.1235))
 
     def test_fit_and_restore(self):
         torch.manual_seed(0)

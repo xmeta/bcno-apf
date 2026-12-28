@@ -58,6 +58,9 @@ DIGIT = .3  # weight of the ten-class loss
 def ordered(rows, chord=0, mirror=False):
     """(row numbers, onset, offset, pitch, left hand, finger or -1), in onset, then pitch order.
 
+    A row with finger 0 says nothing for certain, not even the hand; one with -1 gives the hand
+    alone, and becomes -2 here.
+
     Times are whole microseconds. With `chord`, attacks that close to the first note of a
     chord join it.
     """
@@ -173,6 +176,8 @@ def finger_loss(model, state, group, lefts):
             if (label >= 0).any():
                 for into, v in zip((row, place, x, index, y, side), (i, mine, a, b, label, s)):
                     into.append(v)
+    if not y:
+        return state.new_zeros(())
     size = max(map(len, y))
     mask = torch.arange(size)[None] < torch.tensor([len(v) for v in y])[:, None]
     here = state[torch.tensor(row, device=state.device)[:, None], pad(place, size, int).to(state.device)]
@@ -184,7 +189,7 @@ def finger_loss(model, state, group, lefts):
 def prepare(rows, chord, mirror):
     found = ordered(rows, chord, mirror)
     x, _ = encode(list(zip(*found[1:4])))
-    return (x, attacks(found[1]), *found)
+    return (x.astype("f4"), attacks(found[1]), *found)
 
 
 def chunks(versions, rng):
@@ -194,21 +199,26 @@ def chunks(versions, rng):
         size, shift = len(item[0]), rng.randrange(CHUNK)
         cuts = sorted({0, size, *range(min(shift, size), size, CHUNK)})
         result += [tuple(v[a:b] for v in item) for a, b in zip(cuts, cuts[1:])
-                   if b - a > 3 and (item[7][a:b] >= 0).sum() > 1]
+                   if b - a > 3 and (item[7][a:b] != -1).sum() > 1]
     result.sort(key=lambda c: len(c[0]) + rng.random())
     groups = [result[i:i + BATCH] for i in range(0, len(result), BATCH)]
     rng.shuffle(groups)
     return groups
 
 
-def train(recordings, options, watch=None):
+def train(recordings, options, watch=None, once=False):
+    """With `once` each recording is prepared in one way only, drawn by lot, to save memory."""
     torch.manual_seed(options.seed)
     torch.set_num_threads(1)
     rng = random.Random(options.seed)
     ways = [(c, m) for c in (0, CHORD) for m in (False, True)]
-    versions = [[prepare(rows, *way) for way in ways] for rows in recordings if len(rows) > 3]
+    versions = [[prepare(rows, *way) for way in (rng.sample(ways, 1) if once else ways)]
+                for rows in recordings if len(rows) > 3]
     device = getattr(options, "device", "cpu")
-    model = Joint(options.width, options.layers).to(device)
+    model = Joint(options.width, options.layers)
+    if getattr(options, "start", None):
+        model.load_state_dict(torch.load(options.start, map_location="cpu", weights_only=True))
+    model.to(device)
     plain = {id(p) for n, p in model.named_parameters() if p.ndim < 2 or "relation" in n}
     optimizer = torch.optim.AdamW([
         {"params": [p for p in model.parameters() if (id(p) in plain) == flag],
@@ -226,10 +236,10 @@ def train(recordings, options, watch=None):
             odds = model.hand(model.drop(state))[..., 0]
             hand = pad([c[6] for c in group], size, "f4").to(device)
             finger = pad([c[7] for c in group], size, int, -1).to(device)
-            known = finger >= 0
-            first = nn.functional.binary_cross_entropy_with_logits(odds[known], hand[known])
+            known, sure = finger >= 0, finger != -1
+            first = nn.functional.binary_cross_entropy_with_logits(odds[sure], hand[sure])
             digit = nn.functional.cross_entropy(model.digit(model.drop(state))[known],
-                                                (finger + 5*hand.long())[known])
+                                                (finger + 5*hand.long())[known], reduction="sum")/known.sum().clamp(min=1)
             chosen = (odds > 0).cpu().numpy()
             lefts = [chosen[i, :len(c[0])].astype(int) if rng.random() < OWN and epoch else c[6]
                      for i, c in enumerate(group)]
@@ -282,6 +292,98 @@ def predict(model, rows):
     return left, *result
 
 
+# Pieces of SKY-Piano that are also in works.json, by its name of the work.
+SHARED = dict(
+    chopin_minute_waltz='frédéric chopin: waltz in d-flat major, op. 64, no. 1, "minute waltz"',
+    chopin_prelude_op28_no4="chopin op28", chopin_raindrop="chopin op28",
+    clementi_op36_no1="m. clementi: sonatine op.36", mozart_k545_1="mozart k545",
+    schubert_impromptu_op90_no4="franz schubert: impromptu in g-flat major, op. 90, no. 3, d. 899",
+    schumann_fantasie_op_17_1st_movement="schumann op17",
+    schumann_piano_concerto_op_54_1st_movement="r. schumann: piano concerto",
+    schumann_traumerei="schumann op15", scriabin_sonata_no_2="a. scriabin: sonata no.2")
+OTHER = ("badarzewska_maidens_prayer", "loudness_variation", "articulation_variation")
+EXERCISE = ("fink_", "scale_", "arpeggio_", "broken_octave_", "octave_", "c_major_", "db_major_")
+
+
+def sky(folder, works):
+    """Training recordings of a cache of motion_model.py: their rows, and works like works.json.
+
+    Left out: the recordings kept for scoring motion, works kept for the last test, and takes
+    whose piece the data set does not name ("beethoven_1" could be any).
+    """
+    import motion_model
+    names = {v["work"] for v in works.values()}
+    if set(SHARED.values()) - names:
+        raise ValueError(f"not in the works file: {sorted(set(SHARED.values()) - names)}")
+    last = {v["work"] for v in works.values() if v.get("role") == "final"}
+    data, about = {}, {}
+    for path, entry in motion_model.recordings(folder):
+        piece = entry["piece"]
+        work = SHARED.get(piece) or ("sky " + piece if piece in OTHER or piece.startswith(EXERCISE) else None)
+        if entry["kind"] != "sky" or entry["split"] != "train" or work is None or work in last:
+            continue
+        with np.load(path) as z:
+            data[path.stem] = [(on, off, int(pitch), int(left), int(finger))
+                               for on, off, pitch, left, finger, _ in z["rows"].tolist()]
+        about[path.stem] = dict(work=work, player=entry["player"], train=True)
+    return data, about
+
+
+def mosa(folder, options, works):
+    """The same for MOSA, where the staff gives the hand and nothing the finger.
+
+    Its pieces have codes, not names, so takes that share a melody with a recording kept for the last
+    test are left out here, and those that share one with a scored recording in run_fold. Codes whose
+    takes share a melody count as one work, so that a fold cannot learn under one what it scores under
+    another.
+    """
+    import motion_model
+    import score_hands
+    last = {k: v | dict(train=True) for k, v in works.items() if v.get("role") == "final"}
+    known = score_hands.Known(map(score_hands.tune, load(options.pianovam, options.labels, last).values()))
+    data, about = {}, {}
+    for path, entry in motion_model.recordings(folder):
+        if entry["kind"] != "mosa":
+            continue
+        with np.load(path) as z:
+            rows = [(on, off, int(pitch), int(left), -1) for on, off, pitch, left, _, _ in z["rows"].tolist()]
+        if known.share(score_hands.tune(rows)) <= score_hands.third_test.SHARED:
+            data[path.stem] = rows
+            about[path.stem] = dict(work="mosa " + entry["piece"], player="mosa " + entry["player"], train=True)
+    return data, one_work(data, about, score_hands)
+
+
+def one_work(data, about, score_hands):
+    """`about` with one name, the first, for all works that share a melody."""
+    tunes = {k: score_hands.tune(rows) for k, rows in data.items()}
+    names = sorted({v["work"] for v in about.values()})
+    name = dict(zip(names, names))
+    for first in names:
+        for other in names:
+            if name[first] == name[other]:
+                continue
+            known = score_hands.Known([tunes[k] for k, v in about.items() if name[v["work"]] == name[first]])
+            if any(known.share(tunes[k]) > score_hands.third_test.SHARED
+                   for k, v in about.items() if v["work"] == other):
+                old = name[other]
+                name = {k: name[first] if v == old else v for k, v in name.items()}
+    return {k: v | dict(work=name[v["work"]]) for k, v in about.items()}
+
+
+def apart(about, number):
+    """The MOSA pieces that fold `number` does not learn, so that overall.py can score them."""
+    return sorted({v["work"] for v in about.values() if v["work"].startswith("mosa ")})[number::encoder_study.FOLDS]
+
+
+def added(options, works):
+    """All recordings beside those of the works file."""
+    data, about = sky(options.sky, works) if options.sky else ({}, {})
+    if options.mosa:
+        more = mosa(options.sky, options, works)
+        data, about = data | more[0], about | more[1]
+    return data, about
+
+
 def split_fold(rest, held, options):
     """The present way, trained on the same recordings."""
     hands = [hand_model.train(rest, seed, device=options.device).cpu() for seed in (options.seed, options.seed + 1)]
@@ -298,9 +400,32 @@ def split_fold(rest, held, options):
     return out, sum(p.numel() for m in (*hands, *networks) for p in m.parameters())
 
 
+def beside(data, works, held, number, more, about):
+    """The recordings of `more` that fold `number` learns beside those of the works file."""
+    scored = {works[k]["work"] for k in held}
+    extra = {k: rows for k, rows in more.items() if about[k]["work"] not in scored}
+    if any(k.startswith("mosa") for k in extra):
+        import score_hands
+        known = score_hands.Known([score_hands.tune(data[k]) for k in held])
+        left_out = apart(about, number)
+        extra = {k: rows for k, rows in extra.items() if not k.startswith("mosa")
+                 or known.share(score_hands.tune(rows)) <= score_hands.third_test.SHARED
+                 and about[k]["work"] not in left_out}
+    return extra
+
+
 def run_fold(task):
-    data, held, number, options = task
+    data, held, number, options, more, about = task
     began, rest = time.time(), [rows for k, rows in data.items() if k not in held]
+    if more:
+        # Other performances of a work that is scored here must not teach it.
+        works = json.loads(options.works.read_text(encoding="utf-8"))
+        extra = beside(data, works, held, number, more, about)
+        rest += extra.values()
+        for kind in ("sky", "mosa"):
+            mine = [len(v) for k, v in extra.items() if k.startswith(kind)]
+            print(f"fold {number}: {len(mine)} of {sum(k.startswith(kind) for k in more)} recordings of {kind}, "
+                  f"{sum(mine)} notes", flush=True)
     here = {k: data[k] for k in held}
     if options.kind == "split":
         out, size = split_fold(rest, here, options)
@@ -315,11 +440,36 @@ def run_fold(task):
             sum(p.numel() for p in model.parameters()), time.time() - began)
 
 
+def sources(options):
+    """Which SKY-Piano cache and first network were used, by their digests."""
+    start = dict(start=hashlib.sha256(options.start.read_bytes()).hexdigest()) if options.start else {}
+    if not options.sky:
+        return start
+    import motion_model
+    return start | dict(sky=motion_model.digest(motion_model.manifest(options.sky)))
+
+
+def pretraining(options):
+    """The record of the network given as --start. It must have kept apart what this run scores."""
+    if not options.start:
+        return None
+    record = training_record.load(options.start)
+    wanted = dict(works=options.works, labels=options.labels)
+    for key, path in wanted.items():
+        if record.get(key) != hashlib.sha256(path.read_bytes()).hexdigest():
+            raise ValueError(f"{options.start} was pretrained with another {key} file")
+    if options.sky and record.get("sky") != sources(options)["sky"]:
+        raise ValueError(f"{options.start} was pretrained without keeping this SKY-Piano and MOSA cache apart")
+    return record
+
+
 def run(options):
+    pretrained = pretraining(options)
     works = json.loads(options.works.read_text(encoding="utf-8"))
     data = load(options.pianovam, options.labels, works)
     options.out.mkdir(exist_ok=True)
-    tasks = [(data, held, i, options) for i, held in enumerate(folds(works))
+    more, about = added(options, works)
+    tasks = [(data, held, i, options, more, about) for i, held in enumerate(folds(works))
              if options.folds is None or i in options.folds]
     found = {}
     with ProcessPoolExecutor(options.jobs) as pool:
@@ -327,25 +477,54 @@ def run(options):
             for k, v in out.items():
                 found |= {f"{k}/{part}": a for part, a in zip(("left", "own", "given"), v)}
             print(f"{options.name} fold {tasks[i][2]}: {size} parameters, {seconds:.0f} s", flush=True)
-    settings = {k: v for k, v in vars(options).items() if isinstance(v, (int, float, str))}
+    settings = {k: v for k, v in vars(options).items() if isinstance(v, (int, float, str))} | sources(options)
     keys = sorted({k.split("/")[0] for k in found})
     np.savez(options.out/f"{options.name}.npz", **found, identity=json.dumps(
-        dict(**identity(data, works), scored=keys, settings=settings)),
+        dict(**identity(data, works), scored=keys, settings=settings, pretrained=pretrained,
+             mosa=[apart(about, i) for i in range(len(folds(works)))] if options.mosa else None,
+             models={i: hashlib.sha256((options.out/f"{options.name}.{i}.pt").read_bytes()).hexdigest()
+                     for _, _, i, *_ in tasks} if options.kind == "joint" else {})),
         **{f"{k}/truth": np.array([(-1 if r[3] else 1)*r[4] for r in data[k]]) for k in keys})
 
 
 def fit(options):
     """One network from all recordings marked for training, with a record of them."""
+    pretraining(options)
     works = json.loads(options.works.read_text(encoding="utf-8"))
     data, began = load(options.pianovam, options.labels, works), time.time()
+    more, about = added(options, works)
+    data, works = data | more, works | about
     model = train(list(data.values()), options, lambda epoch, steps, sums: print(
         f"epoch {epoch}: {steps} steps, hand, finger, digit {sums.round(3)}, "
         f"{time.time() - began:.0f} s", flush=True))
     torch.save({k: v.cpu() for k, v in model.state_dict().items()}, options.out)
-    settings = {k: v for k, v in vars(options).items() if isinstance(v, (int, float, str))}
+    settings = {k: v for k, v in vars(options).items() if isinstance(v, (int, float, str))} | sources(options)
     training_record.file(options.out).write_text(json.dumps(dict(
         model=hashlib.sha256(options.out.read_bytes()).hexdigest(),
         **training_record.about(data, options.works, works, **settings)), indent=1))
+
+
+def pretrain(options):
+    """A network that has read scores (score_hands.py), to start `run` and `fit` from."""
+    with np.load(options.scores) as saved:
+        rows, size, about = saved["rows"], saved["size"], json.loads(str(saved["about"]))
+    if about["works"] != hashlib.sha256(options.works.read_bytes()).hexdigest():
+        raise ValueError(f"{options.scores} was made to keep other works apart")
+    ends = np.cumsum(size)
+    order = np.random.default_rng(options.seed).permutation(len(size))
+    order = order[:np.searchsorted(np.cumsum(size[order]), options.notes) + 1]
+    data = [[(on, off, int(p), int(h), int(f)) for on, off, p, h, f in rows[ends[i] - size[i]:ends[i]].tolist()]
+            for i in order]
+    del rows
+    began = time.time()
+    print(f"{len(data)} of {len(size)} scores, {sum(map(len, data))} notes", flush=True)
+    model = train(data, options, lambda epoch, steps, sums: print(
+        f"epoch {epoch}: {steps} steps, hand, finger, digit {sums.round(3)}, "
+        f"{time.time() - began:.0f} s", flush=True), once=True)
+    torch.save({k: v.cpu() for k, v in model.state_dict().items()}, options.out)
+    training_record.file(options.out).write_text(json.dumps(dict(
+        about, model=hashlib.sha256(options.out.read_bytes()).hexdigest(),
+        scores=hashlib.sha256(options.scores.read_bytes()).hexdigest()), indent=1))
 
 
 def report(options):
@@ -386,16 +565,22 @@ def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = p.add_subparsers(dest="command", required=True)
-    for command in ("run", "fit"):
+    for command in ("run", "fit", "pretrain"):
         c = commands.add_parser(command)
-        for name in ("pianovam", "labels", "works", "out"):
+        for name in ("scores", "works", "out") if command == "pretrain" else ("pianovam", "labels", "works", "out"):
             c.add_argument(name, type=Path)
         c.add_argument("--seed", type=int, default=0)
         c.add_argument("--width", type=int, default=160)
         c.add_argument("--layers", type=int, default=3)
-        c.add_argument("--epochs", type=int, default=8)
+        c.add_argument("--epochs", type=int, default=2 if command == "pretrain" else 8)
         c.add_argument("--rate", type=float, default=2e-3)
         c.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+        if command == "pretrain":
+            c.add_argument("--notes", type=int, default=6_000_000, help="read scores up to this many notes")
+            continue
+        c.add_argument("--start", type=Path, help="begin with this network, made by pretrain")
+        c.add_argument("--sky", type=Path, help="cache of motion_model.py: also learn from its SKY-Piano fingerings")
+        c.add_argument("--mosa", action="store_true", help="with --sky: also learn the hands of MOSA in that cache")
         if command == "run":
             c.add_argument("--name", required=True)
             c.add_argument("--kind", choices=("joint", "split"), default="joint")
@@ -406,7 +591,9 @@ def main():
     c.add_argument("out", type=Path)
     c.add_argument("names", nargs="+")
     options = p.parse_args()
-    {"run": run, "fit": fit, "report": report}[options.command](options)
+    if getattr(options, "mosa", False) and not options.sky:
+        p.error("--mosa needs --sky")
+    {"run": run, "fit": fit, "pretrain": pretrain, "report": report}[options.command](options)
 
 
 if __name__ == "__main__":
