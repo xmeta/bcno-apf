@@ -77,7 +77,7 @@ class Tests(unittest.TestCase):
 
             def check(change={}, arrays={}, **options):
                 saved = dict(truth | arrays, identity=json.dumps(about | change))
-                overall.check("n", saved, data, works, held, tmp, "c", "s", **options)
+                overall.check("n", saved, data, works, held, tmp, "c", "s", [["m"], [], [], []], **options)
             with unittest.mock.patch.object(encoder_study, "folds", return_value=held):
                 about["folds"] = held
                 check()
@@ -92,6 +92,15 @@ class Tests(unittest.TestCase):
                         ("kept apart", dict(pretrained=None), {})):
                     with self.assertRaisesRegex(ValueError, reason):
                         check(change, arrays)
+                learned = dict(settings=about["settings"] | dict(mosa=True))
+                check(learned | dict(mosa=[["m"], [], [], []]))
+                with self.assertRaisesRegex(ValueError, "other MOSA works"):
+                    check(learned | dict(mosa=[[], ["m"], [], []]))
+                with self.assertRaisesRegex(ValueError, "MOSA folds"):
+                    check(learned)
+                with contextlib.redirect_stdout(io.StringIO()) as printed:
+                    check(learned, unrecorded=True)
+                self.assertIn("MOSA figures", printed.getvalue())
                 del about["models"]
                 with self.assertRaisesRegex(ValueError, "--unrecorded"):
                     check()

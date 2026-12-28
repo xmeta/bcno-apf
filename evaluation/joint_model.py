@@ -474,6 +474,7 @@ def run(options):
     keys = sorted({k.split("/")[0] for k in found})
     np.savez(options.out/f"{options.name}.npz", **found, identity=json.dumps(
         dict(**identity(data, works), scored=keys, settings=settings, pretrained=pretrained,
+             mosa=[apart(about, i) for i in range(len(folds(works)))] if options.mosa else None,
              models={i: hashlib.sha256((options.out/f"{options.name}.{i}.pt").read_bytes()).hexdigest()
                      for _, _, i, *_ in tasks} if options.kind == "joint" else {})),
         **{f"{k}/truth": np.array([(-1 if r[3] else 1)*r[4] for r in data[k]]) for k in keys})

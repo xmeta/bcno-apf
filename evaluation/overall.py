@@ -91,7 +91,7 @@ def recordings(options, works, data, held):
     return result
 
 
-def check(name, saved, data, works, held, cv, cache, candidates, unrecorded=False):
+def check(name, saved, data, works, held, cv, cache, candidates, mosa, unrecorded=False):
     """Fail unless the run `name` was made from these notes, folds, networks and exclusions."""
     import encoder_study
     about = json.loads(str(saved["identity"]))
@@ -107,6 +107,14 @@ def check(name, saved, data, works, held, cv, cache, candidates, unrecorded=Fals
     if about["settings"].get("sky") not in (None, cache):
         raise ValueError(f"{name} learned from another cache")
     start = about["settings"].get("start")
+    if about["settings"].get("mosa"):
+        if "mosa" not in about:
+            if not unrecorded:
+                raise ValueError(f"{name} does not record its MOSA folds; see --unrecorded")
+            print(f"UNPROVEN: {name} may have learned the MOSA works it is scored on: do not use its MOSA figures "
+                  "or the hand mean")
+        elif about["mosa"] != mosa:
+            raise ValueError(f"{name} left other MOSA works out of its folds")
     if "models" not in about:
         if not unrecorded:
             raise ValueError(f"{name} does not record its networks; see --unrecorded")
@@ -187,9 +195,11 @@ def main():
     import score_hands
     cache = motion_model.digest(motion_model.manifest(options.cache))
     candidates = score_hands.digest_files(options.candidates)
+    _, mosa = joint_model.mosa(options.cache, options, works)
+    mosa = [joint_model.apart(mosa, i) for i in range(len(held))]
     for name in options.names:
         with np.load(options.cv/f"{name}.npz") as saved:
-            check(name, saved, data, works, held, options.cv, cache, candidates, options.unrecorded)
+            check(name, saved, data, works, held, options.cv, cache, candidates, mosa, options.unrecorded)
     others = recordings(options, works, data, held)
     tables = {}
     with ProcessPoolExecutor(options.jobs) as pool:
