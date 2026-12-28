@@ -25,6 +25,7 @@ from sky_piano import attacks
 from third_test import count, load_systems, measure
 
 CORPUS = Path(__file__).with_name("fourth_test_corpus.json")
+SPENT = True  # scored at commit 0741647; see fourth_test.md
 # The one ledger of this protocol is LEDGER + ".runs.jsonl", in the project's shared folder.
 LEDGER = Path("/mnt/project-files/evaluation/sky-test/fourth_test")
 # Merge of 2026-12-24 that fixed the systems, before the data was available.
@@ -150,6 +151,9 @@ def main():
                      help="score two performances of a work in training, to test this code")
     two.add_argument("--jobs", type=int, default=4)
     args = p.parse_args()
+    if SPENT and args.step == "score" and not args.rehearse:
+        p.error("the test on SKY-Piano was scored on 2026-12-28 and is spent; "
+                "only list and score --rehearse may run")
     if args.output.exists() or not args.output.parent.is_dir():
         p.error("output exists or its directory does not")
     if args.step == "list":

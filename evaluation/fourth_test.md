@@ -1,6 +1,6 @@
 # Fourth test: SKY-Piano performances
 
-Status: rules, list and systems fixed. Not scored.
+Status: scored once on 2026-12-28. The rules below were fixed before it and are unchanged.
 
 [SKY-Piano](https://huggingface.co/datasets/SKY-Piano/SKY-Piano) 0.4.8 has motion, MIDI and
 a finger for each note. This test asks whether the lead seen in the
@@ -9,6 +9,55 @@ a finger for each note. This test asks whether the lead seen in the
 **It is a small check and gives no verdict.** Seven works are left, and an interval over
 seven works is not reliable. The labels are automatic, from motion, not human. Whatever
 the result is, it is reported as a description, not as a win or a loss.
+
+## Result (2026-12-28)
+
+**No verdict, as fixed beforehand:** seven works, automatic labels. As a description, BEM-1
+with the mixed networks has 78.9% and 78.0%, and no other method outside our own networks has
+more than 73.2%. In brackets the lead of the mixed networks in points with its interval over
+the seven works, which is not reliable for so few:
+
+| System | Labels weighted equally | Works weighted equally |
+|---|---:|---:|
+| BEM-1 + mixed networks | 78.9% | 78.0% |
+| BEM-1 | 73.1% (+5.8; +2.3 to +10.1) | 71.2% (+6.8; +3.6 to +9.8) |
+| HMM order 2, same data | 73.2% (+5.7; -1.2 to +9.9) | 72.8% (+5.1; +0.4 to +9.1) |
+| Parncutt rules, uniform | 70.5% (+8.4; +1.0 to +15.2) | 68.6% (+9.4; +3.1 to +14.6) |
+| ArLSTM, published | 73.2% (+5.7; -1.2 to +10.7) | 72.4% (+5.5; +0.3 to +10.1) |
+| ArGNN, published | 69.8% (+9.1; +0.4 to +14.7) | 69.3% (+8.7; +2.0 to +14.6) |
+| ArLSTM, fine-tuned on same data | 70.8% (+8.1; +3.3 to +12.8) | 70.3% (+7.7; +2.3 to +12.4) |
+| ArGNN, fine-tuned on same data | 72.5% (+6.4; -0.9 to +12.2) | 70.6% (+7.4; +1.3 to +12.6) |
+| BEM-1 + recurrent | 78.9% (+0.0; -0.5 to +0.6) | 77.8% (+0.2; -0.4 to +0.7) |
+| BEM-1 + window network, same data | 78.2% (+0.7; -1.5 to +2.1) | 77.2% (+0.8; -0.8 to +1.9) |
+
+The last two rows are our own earlier networks. **The recurrent networks do as well as the
+mixed ones here, and the much smaller window network is less than a point behind.** With
+labels weighted equally, the interval includes zero against the HMM, the published ArLSTM and
+the fine-tuned ArGNN.
+
+By work, with the share of score notes on which two pianists used the same hand and finger:
+
+| Work | Mixed networks | BEM-1 | HMM | ArLSTM, published | Two pianists |
+|---|---:|---:|---:|---:|---:|
+| Bach, BWV 846 | 70.0% | 71.2% | 77.5% | 77.9% | 74.3% of 1,493 |
+| Beethoven, op. 27 no. 2 | 87.6% | 83.1% | 77.7% | 79.0% | 87.4% of 3,376 |
+| Chopin, op. 9 no. 2 | 73.3% | 66.2% | 65.1% | 59.2% | 81.3% of 1,062 |
+| Chopin, op. 18 | 77.5% | 64.4% | 65.5% | 67.2% | 80.0% of 549 |
+| Chopin, op. 64 no. 2 | 82.2% | 77.3% | 75.5% | 76.8% | - |
+| Beethoven, op. 13 | 78.9% | 68.7% | 76.9% | 70.6% | - |
+| Prokofiev, op. 11 | 76.4% | 67.4% | 71.7% | 76.4% | - |
+
+- The lead is not on every work. On Bach's prelude the mixed networks are below BEM-1, the
+  HMM, the rules, both published networks and the fine-tuned ArGNN. On Prokofiev the published
+  ArGNN (78.3%) and the fine-tuned ArLSTM (81.5%) are ahead of them.
+- On the four works played by several pianists, two pianists agree on 80.8% of the notes
+  and the mixed networks agree with a pianist on 77.1%, both averaged over the works. The
+  two shares are over different notes, so this is only a rough guide: little room may be
+  left for agreement with a single player on such pieces.
+
+It ran once, from commit `0741647`, at 07:08 UTC, and finished on that start. No passage
+failed for any system. Counts per performance are in
+[fourth_test_aggregate.json](fourth_test_aggregate.json).
 
 ## Systems
 
@@ -79,4 +128,4 @@ are one attack, as in `sky_piano.py`. Every note is played; the hands are given.
   start, and again after all results are computed and before they are recorded. The code was tried with `--rehearse` on two performances of Mozart's K. 545,
   which is in training.
 
-After scoring, these performances are used, and the data is free for training.
+These performances are now used, and the data is free for training.
