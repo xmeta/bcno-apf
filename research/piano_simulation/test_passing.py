@@ -174,7 +174,7 @@ class PassingTest(unittest.TestCase):
         self.assertEqual(sorted(held), [2, 3, 4, 5])         # the thumb always has a place
         self.assertEqual([len(held[f]) for f in (2, 3, 4, 5)], [2, 2, 1, 1])
         (_, up), (there, _) = held[2]
-        self.assertGreater(up, 1.4)                          # the key of the second note has to stay down until the third sounds
+        self.assertAlmostEqual(up, 1.34)                     # the finger starts up 0.06 s before the third note sounds
         self.assertLess(up, there)
         self.assertLess(there, 2.4)
 
@@ -195,6 +195,62 @@ class PassingTest(unittest.TestCase):
         now = passing.tips(performer, found)
         self.assertGreater(now[1, 2], floors[0, 1] - 2e-5)
         np.testing.assert_allclose(np.delete(now, 1, axis=0), np.delete(goals[0], 1, axis=0), atol=1e-6)
+
+    def test_a_hand_with_only_free_fingers(self):
+        piano = BodyPiano(passage(NOTES)[0])
+        performer = mock.Mock(body=piano, first=piano.first_places())
+        q, give = piano.ready(aim=True)[0], np.ones(len(piano.free))
+        heights = passing.tips(performer, q)[:, 2]
+        anywhere = np.full((len(heights), 3), np.nan)
+        np.testing.assert_array_equal(piano.reach(q, performer.first, anywhere, give, floors=heights - 0.005), q)     # nothing to do
+        higher = heights + [0.004, 0.0, 0.003]
+        found = piano.reach(q, performer.first, anywhere, give, floors=higher)
+        self.assertGreater((passing.tips(performer, found)[:, 2] - higher).min(), -2e-5)
+        self.assertIsNone(piano.reach(q, performer.first, anywhere, 0 * give, floors=higher))                         # no joint may help
+
+    def test_an_idle_finger_that_sinks_between_two_postures(self):
+        places, strokes, travels, seconds = passage(NOTES[:4], ioi=0.5)       # ring and little finger never play
+        piano = BodyPiano(places)
+        performer = mock.Mock(body=piano, first=piano.first_places())
+        q = piano.ready(aim=True)[0]
+        goals, ranges, room = np.array([passing.tips(performer, q)] * 3), piano.joint_ranges(q), nearest(piano, q)
+        piano.look(q)
+        lowest = min(piano.tip_of("r", f, piano.scratch)[2] for f in (4, 5))
+        self.assertLessEqual(passing.misses(performer, [q] * 3, goals, ranges, room, over=lowest).max(), 1e-6)
+        sunk = q.copy()
+        sunk[piano.model.joint("mcp5_flexion_r").qposadr[0]] += 0.2
+        self.assertEqual((passing.misses(performer, [q, sunk, q], goals, ranges, room, over=lowest) > 1).tolist(), [False, True, False])
+        self.assertLessEqual(passing.misses(performer, [q, sunk, q], goals, ranges, room).max(), 1)    # what was overlooked before
+
+        # A way that sinks somewhere is put right there: all postures of the finished plan keep the idle fingers up.
+        piano.aside[:], piano.deeper[:] = placement(piano.keyboard, places)
+        over, spoilt = piano.key_height + piano.keyboard.black_back_height + passing.CLEAR, []
+        calmest, reach = passing.calmest, piano.reach
+
+        def careless(*args):
+            kept = calmest(*args)
+            spoilt.append(len(kept) // 2)
+            kept[spoilt[0], piano.model.joint("mcp5_flexion_r").qposadr[0]] += 0.08
+            return kept
+
+        with mock.patch.object(passing, "calmest", careless), mock.patch.object(piano, "reach", mock.Mock(side_effect=reach)) as mended:
+            performer = Performer(piano, piano.ready(aim=True), strokes, seconds, travels=travels, arm={"thumb": 1.0}, apart=APART,
+                                  guide=lambda p: passing.guide(p, passing.needed(places, strokes, travels)))
+        self.assertTrue(spoilt and any(c.kwargs.get("floors") is not None for c in mended.call_args_list))
+        for q in performer.path:
+            piano.look(q)
+            self.assertGreater(min(piano.tip_of("r", f, piano.scratch)[2] for f in (4, 5)), over - passing.OFF - 1e-9)
+
+    def test_a_way_that_is_already_calm(self):
+        """A step of zero must not divide by zero."""
+        places, strokes, travels, seconds = passage(NOTES[:4], ioi=0.5)
+        piano = BodyPiano(places)
+        performer = Performer(piano, piano.ready(aim=True), {}, 0.2)
+        kept = np.array([performer.path[0]] * 6)
+        with mock.patch.object(passing, "solveh_banded", lambda band, pull, lower: np.zeros_like(pull)), np.errstate(all="raise"):
+            way = passing.calmest(performer, kept, np.array([passing.tips(performer, q) for q in kept]), np.full((6, 3), np.nan),
+                                  piano.joint_ranges(kept[0]), APART, 0.0)
+        np.testing.assert_allclose(way, kept, atol=1e-3)     # `expand` works out the joints that depend on others
 
     def test_the_plan_is_calm_and_the_tips_stay_on_their_keys(self):
         notes = NOTES[:4]
@@ -249,11 +305,23 @@ class PassingTest(unittest.TestCase):
         self.assertGreaterEqual(result["planned_room_m"], APART - passing.TIGHT)
         self.assertGreater(result["room_m"], 0)
 
+    def test_a_thumb_that_reaches_far_goes_down_further_in(self):
+        for name, further in (("C D E F G A", -0.003), ("C D E F G A B C", -0.003), ("C D E F G A B", 0.007), ("G A B C D E F", 0.007)):
+            places, *_ = passage(PASSAGES[name])
+            _, deeper = placement(BodyPiano(places).keyboard, places)
+            self.assertEqual([d for d, p in zip(deeper, places) if p.finger == 1], [-0.003, further], name)
+
+    def test_the_thumb_after_the_ring_finger(self):
+        self.play_all("C D E F G A B")
+
     def test_a_whole_octave(self):
-        name = "C D E F G A B C"
-        result = play(PASSAGES[name], ioi=0.5)
-        self.assertEqual([k for k, *_ in result["onsets"]], [n for _, n in PASSAGES[name]])
-        self.assertEqual(passing.NOTE_FLAWS & set(flaws(result, PASSAGES[name], passing.wanted_onsets(name, 0.5))), set())
+        self.play_all("C D E F G A B C")
+
+    def play_all(self, name):
+        notes, onsets = PASSAGES[name], passing.wanted_onsets(name, 0.5)
+        result = play(notes, ioi=0.5)
+        result = play(notes, ioi=0.5, asked=correct(result, notes, onsets, first_asked(onsets)))
+        self.assertEqual(passing.NOTE_FLAWS & set(flaws(result, notes, onsets)), set())
         self.assertGreater(result["room_m"], 0)
 
 

@@ -268,7 +268,8 @@ class BodyPiano(SeatedBody, KeyMechanics):
             for k in np.flatnonzero(loose):
                 if (short := floors[k] - self.tip(places[k], d)[2]) > -1e-3:
                     closer.append((short, self.tip_slopes(places[k], d)[2]))
-            if np.abs(np.concatenate(miss)).max() < tolerance and all(short < 1e-5 for short, _ in closer):
+            # With every finger free nothing has to match, and only the least heights and the room are left.
+            if np.abs(np.concatenate([np.zeros(0), *miss])).max(initial=0) < tolerance and all(short < 1e-5 for short, _ in closer):
                 return q
             for short, slope in closer:
                 J.append((slope @ G)[None])
