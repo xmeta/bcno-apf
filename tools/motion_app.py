@@ -1,224 +1,205 @@
+"""Local server for the motion UI (tools/motion-ui).
+
+It serves the built app from tools/motion-ui/dist, runs `bcno-apf motion` on an
+uploaded MIDI or MusicXML/MXL file and serves the resulting CSV. It listens on
+127.0.0.1 only. The notes returned for a score are the ones the motion command
+itself used (`--notes-json`), so audio and motion share one parser and clock.
+"""
 import http.server
 import json
 import os
+import re
+import shutil
 import subprocess
 import tempfile
+import threading
+import time
 import uuid
-import zipfile
-import io
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BINARY = ROOT / "target" / "release" / "bcno-apf.exe"
+DIST = ROOT / "tools" / "motion-ui" / "dist"
 PORT = 8765
 OUTPUT_DIR = Path(tempfile.gettempdir()) / "bcno-motion-app"
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+# Same bound as the score reader's MusicXML/MXL entry limit (64 MiB).
+MAX_UPLOAD = 64 * 1024 * 1024
+MAX_JOBS = 2
+RUN_TIMEOUT = 300
+# Finished CSVs are kept for the viewer to fetch, then pruned.
+KEEP_OUTPUTS = 8
+OUTPUT_TTL = 3600
+OUTPUT_NAME = re.compile(r"output_[0-9a-f]{32}\.csv")
+INPUT_SUFFIXES = (".mid", ".midi", ".xml", ".musicxml", ".mxl")
+SCORE_SUFFIXES = (".xml", ".musicxml", ".mxl")
+CONTENT_TYPES = {
+    ".js": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+}
+
+JOBS = threading.BoundedSemaphore(MAX_JOBS)
 
 
-def extract_musicxml_notes(data, filename):
-    """Extract note events (seconds) from MusicXML/MXL bytes."""
-    if filename.lower().endswith(".mxl"):
-        try:
-            zf = zipfile.ZipFile(io.BytesIO(data))
-            # find first xml rootfile
-            names = [n for n in zf.namelist() if n.lower().endswith((".xml", ".musicxml"))]
-            if not names:
-                return []
-            data = zf.read(names[0])
-        except Exception:
-            return []
+def binary():
+    """The bcno-apf release binary (BCNO_BIN overrides)."""
+    env = os.environ.get("BCNO_BIN")
+    if env:
+        return Path(env)
+    base = ROOT / "target" / "release" / "bcno-apf"
+    exe = base.with_suffix(".exe")
+    return exe if exe.is_file() else base
+
+
+def static_file(dist, url_path):
+    """A file under dist for a URL path, or None if it is outside dist or missing."""
+    rel = url_path.lstrip("/")
+    if not rel or "\x00" in rel:
+        return None
+    root = Path(dist).resolve()
     try:
-        root = ET.fromstring(data)
-    except Exception:
-        return []
-    notes = []
-    # MusicXML namespace
-    ns = ""
-    if "}" in root.tag:
-        ns = root.tag.split("}")[0] + "}"
-    step_semi = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
-    def midi_number(step, alter, octave):
-        return (octave + 1) * 12 + step_semi.get(step, 0) + int(alter or 0)
+        target = (root / rel).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if not target.is_relative_to(root) or not target.is_file():
+        return None
+    return target
 
-    for part in root.findall(f"{ns}part"):
-        divisions = 1
-        tempo = 120.0
-        cur = 0.0  # in divisions
-        for meas in part.findall(f"{ns}measure"):
-            # update attributes
-            for attr in meas.findall(f"{ns}attributes"):
-                d = attr.find(f"{ns}divisions")
-                if d is not None and d.text:
-                    divisions = int(d.text)
-            for snd in meas.findall(f"{ns}sound"):
-                if snd.get("tempo"):
-                    try:
-                        tempo = float(snd.get("tempo"))
-                    except Exception:
-                        pass
-            sec_per_div = 60.0 / (tempo * divisions) if divisions else 0.5
-            for child in meas:
-                tag = child.tag.replace(ns, "")
-                if tag == "backup":
-                    dur = child.find(f"{ns}duration")
-                    if dur is not None and dur.text:
-                        cur -= float(dur.text)
-                        if cur < 0:
-                            cur = 0
-                elif tag == "forward":
-                    dur = child.find(f"{ns}duration")
-                    if dur is not None and dur.text:
-                        cur += float(dur.text)
-                elif tag == "note":
-                    dur_el = child.find(f"{ns}duration")
-                    dur = float(dur_el.text) if (dur_el is not None and dur_el.text) else 0.0
-                    is_chord = child.find(f"{ns}chord") is not None
-                    is_rest = child.find(f"{ns}rest") is not None
-                    if is_rest:
-                        if not is_chord:
-                            cur += dur
-                        continue
-                    pitch = child.find(f"{ns}pitch")
-                    if pitch is None:
-                        if not is_chord:
-                            cur += dur
-                        continue
-                    step = pitch.find(f"{ns}step")
-                    alter = pitch.find(f"{ns}alter")
-                    octave = pitch.find(f"{ns}octave")
-                    pstep = step.text if step is not None else "C"
-                    palter = alter.text if alter is not None else "0"
-                    poct = int(octave.text) if octave is not None else 4
-                    pitch_num = midi_number(pstep, palter, poct)
-                    vel_el = child.find(f"{ns}velocity")
-                    vel = int(vel_el.text) if (vel_el is not None and vel_el.text) else 80
-                    start = cur * sec_per_div
-                    end = (cur + dur) * sec_per_div if dur > 0 else start + 0.1
-                    notes.append({"start": start, "end": max(end, start + 0.05), "pitch": pitch_num, "vel": vel})
-                    if not is_chord:
-                        cur += dur
-    notes.sort(key=lambda n: n["start"])
-    return notes
+
+def output_file(output_dir, name):
+    """A generated output CSV by its exact name, or None."""
+    if not OUTPUT_NAME.fullmatch(name):
+        return None
+    target = Path(output_dir) / name
+    return target if target.is_file() else None
+
+
+def upload_length(header):
+    """The request body length, or an (HTTP status, message) error."""
+    if header is None:
+        return None, (411, "Content-Length is required")
+    try:
+        length = int(header)
+    except ValueError:
+        return None, (400, "invalid Content-Length")
+    if length <= 0:
+        return None, (400, "empty upload")
+    if length > MAX_UPLOAD:
+        return None, (413, f"upload exceeds {MAX_UPLOAD} bytes")
+    return length, None
+
+
+def input_suffix(filename):
+    suffix = Path(filename or "").suffix.lower()
+    return suffix if suffix in INPUT_SUFFIXES else ".mid"
+
+
+def prune_outputs(output_dir, keep=KEEP_OUTPUTS, ttl=OUTPUT_TTL, now=None):
+    """Remove generated CSVs older than ttl seconds, and all but the newest keep."""
+    now = time.time() if now is None else now
+    files = []
+    for p in Path(output_dir).glob("output_*.csv"):
+        if not OUTPUT_NAME.fullmatch(p.name):
+            continue
+        try:
+            files.append((p.stat().st_mtime, p))
+        except OSError:
+            continue
+    files.sort(reverse=True)
+    for i, (mtime, p) in enumerate(files):
+        if i >= keep or now - mtime > ttl:
+            p.unlink(missing_ok=True)
+
+
+def run_motion(data, filename, output_dir, bin_path=None, timeout=RUN_TIMEOUT):
+    """Run the motion command; returns (HTTP status, JSON object)."""
+    suffix = input_suffix(filename)
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="bcno-motion-run-") as work:
+        work = Path(work)
+        inp = work / f"input{suffix}"
+        inp.write_bytes(data)
+        csv = work / "output.csv"
+        notes_json = work / "notes.json"
+        cmd = [str(bin_path or binary()), "motion", str(inp), str(csv), "--body",
+               "--notes-json", str(notes_json)]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return 504, {"error": f"motion did not finish within {timeout} s"}
+        except OSError as e:
+            return 500, {"error": str(e)}
+        stderr = (proc.stderr or b"").decode("utf-8", errors="replace")
+        stdout = (proc.stdout or b"").decode("utf-8", errors="replace")
+        if proc.returncode != 0 or not csv.is_file():
+            return 500, {"error": (stderr or stdout or "motion failed").strip()}
+        notes = []
+        if suffix in SCORE_SUFFIXES:
+            try:
+                notes = json.loads(notes_json.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as e:
+                return 500, {"error": f"motion notes unreadable: {e}"}
+        with csv.open(encoding="utf-8") as f:
+            frames = sum(1 for _ in f) - 1
+        out = output_dir / f"output_{uuid.uuid4().hex}.csv"
+        shutil.move(str(csv), str(out))
+    prune_outputs(output_dir)
+    return 200, {"csv": "/output/" + out.name, "frames": frames,
+                 "stdout": stdout.strip(), "notes": notes}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    dist = DIST
+    output_dir = OUTPUT_DIR
+    bin_path = None
+
     def do_GET(self):
-        path = self.path.split("?")[0]
-        dist = ROOT / "tools" / "motion-ui" / "dist"
-        if path == "/" or path == "/index.html":
-            idx = dist / "index.html"
-            if idx.is_file():
-                self.serve_file(idx, "text/html; charset=utf-8")
-                return
-            self.send_error(404)
-            return
-        if path == "/viewer.html":
+        path = self.path.split("?", 1)[0]
+        if path in ("/", "/index.html"):
+            path = "/index.html"
+        elif path == "/viewer.html":
             self.send_response(302)
             self.send_header("Location", "/")
             self.end_headers()
             return
-        if dist.is_dir() and path.startswith("/") and not path.startswith("/output/"):
-            rel = path.lstrip("/")
-            f = dist / rel
-            if f.is_file():
-                ctype = "text/plain; charset=utf-8"
-                if f.suffix == ".js":
-                    ctype = "application/javascript; charset=utf-8"
-                elif f.suffix == ".css":
-                    ctype = "text/css; charset=utf-8"
-                elif f.suffix == ".html":
-                    ctype = "text/html; charset=utf-8"
-                elif f.suffix == ".svg":
-                    ctype = "image/svg+xml"
-                elif f.suffix == ".png":
-                    ctype = "image/png"
-                self.serve_file(f, ctype)
-                return
-        if self.path == "/testmxl":
-            try:
-                import json as _j
-                d = _j.load(open(r"I:/temp/run_mxl.json"))
-                body = _j.dumps(d).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(body)
-                return
-            except Exception:
+        if path.startswith("/output/"):
+            p = output_file(self.output_dir, path[len("/output/"):])
+            if p is None:
                 self.send_error(404)
                 return
-        if self.path == "/testmxl":
-            try:
-                import json as _j
-                d = _j.load(open(r"I:/temp/run_mxl.json"))
-                body = _j.dumps(d).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(body)
-                return
-            except Exception:
-                self.send_error(404)
-                return
-        if self.path == "/testmidi":
-            try:
-                import json as _j
-                d = _j.load(open(r"I:/temp/run_midi.json"))
-                body = _j.dumps(d).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(body)
-                return
-            except Exception:
-                self.send_error(404)
-                return
-        if self.path.startswith("/output/"):
-            name = self.path[len("/output/"):]
-            p = OUTPUT_DIR / name
-            if p.is_file():
-                self.serve_file(p, "text/csv; charset=utf-8")
-                return
+            self.serve_file(p, "text/csv; charset=utf-8")
+            return
+        f = static_file(self.dist, path)
+        if f is None:
             self.send_error(404)
             return
-        self.send_error(404)
+        self.serve_file(f, CONTENT_TYPES.get(f.suffix, "text/plain; charset=utf-8"))
 
     def do_POST(self):
-        if self.path != "/run":
+        if self.path.split("?", 1)[0] != "/run":
             self.send_error(404)
             return
-        length = int(self.headers.get("Content-Length", "0"))
-        data = self.rfile.read(length)
-        filename = self.headers.get("X-Filename", "input.mid")
-        suffix = Path(filename).suffix.lower() or ".mid"
-        if suffix not in (".mid", ".midi", ".xml", ".musicxml", ".mxl"):
-            suffix = ".mid"
-        inp = OUTPUT_DIR / f"input_{uuid.uuid4().hex}{suffix}"
-        inp.write_bytes(data)
-        out = OUTPUT_DIR / f"output_{uuid.uuid4().hex}.csv"
-        cmd = [str(BINARY), "motion", str(inp), str(out), "--body"]
+        length, error = upload_length(self.headers.get("Content-Length"))
+        if error:
+            self.close_connection = True
+            self.json_response(error[0], {"error": error[1]})
+            return
+        if not JOBS.acquire(blocking=False):
+            self.close_connection = True
+            self.json_response(503, {"error": "another motion run is in progress"})
+            return
         try:
-            proc = subprocess.run(cmd, capture_output=True, timeout=300)
-        except Exception as e:
-            self.json_response(500, {"error": str(e)})
-            return
-        stderr = (proc.stderr or b"").decode("utf-8", errors="replace")
-        stdout = (proc.stdout or b"").decode("utf-8", errors="replace")
-        if proc.returncode != 0 or not out.is_file():
-            self.json_response(500, {"error": (stderr or stdout or "motion failed").strip()})
-            return
-        frames = sum(1 for _ in out.open(encoding="utf-8")) - 1
-        notes = []
-        if suffix in (".xml", ".musicxml", ".mxl"):
-            notes = extract_musicxml_notes(data, filename)
-        self.json_response(200, {"csv": "/output/" + out.name, "frames": frames, "stdout": stdout.strip(), "notes": notes})
+            data = self.rfile.read(length)
+            if len(data) != length:
+                self.json_response(400, {"error": "incomplete upload"})
+                return
+            code, obj = run_motion(data, self.headers.get("X-Filename", "input.mid"),
+                                   self.output_dir, self.bin_path)
+        finally:
+            JOBS.release()
+        self.json_response(code, obj)
 
     def serve_file(self, path, ctype):
         data = Path(path).read_bytes()
@@ -243,6 +224,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     http.server.ThreadingHTTPServer.allow_reuse_address = True
     with http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler) as httpd:
         print(f"Motion app running at http://127.0.0.1:{PORT}")
