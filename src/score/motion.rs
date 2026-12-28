@@ -37,8 +37,10 @@ const MARKERS: [&str; 21] = [
     "Wrist", "TC", "TM", "TD", "TF", "IM", "IP", "ID", "IF", "MM", "MP", "MD", "MF", "RM", "RP",
     "RD", "RF", "LM", "LP", "LD", "LF",
 ];
-const HELP: &str = "bcno-apf motion INPUT.{mid,midi,xml,musicxml,mxl} OUTPUT.csv [--model FILE] [--body [--body-model FILE] [--body-pose FILE.csv]] [--split-midi N | --left] [--bpm N] [--fps N] [--beam N]\nbcno-apf motion FINGERING.csv OUTPUT.csv --fingering [--model FILE] [--body [--body-model FILE] [--body-pose FILE.csv]] [--fps N]\n  MIDI または MusicXML/MXL の音符と運指から手と指の IK モーションを予測し、\n  120 Hz の CSV に書きます。出力は keyboard frame の 21 マーカー×両手（x,y,z mm）。\n  出力先は新規ファイル。--model 省略時は同梱の models/sky-motion.model を使います。\n  既定は BEM-1 の両手同時探索（自動の手・指の割り当て）。--split-midi N は閾値で\n  手を固定し、--left は左手単独譜用です。MusicXML/MXL では音符を楽譜から読み、\n  テンポは sound tempo（--bpm で固定）を使います。--fingering は SKY-Piano の\n  fingering.csv(.gz) と同じ列（onset,offset,pitch,hand,finger）を使います。\n  --body を付けると、肩・肘・手首・手・胴・頭の18マーカー（MOSA モデル）も\n  同じ keyboard frame で追記します。--body-model FILE でモデルを差し替えます。\n  --body-pose FILE.csv で奏者の基準姿勢を渡すと、モデルの平均姿勢の代わりに\n  その姿勢を使います。CSV には18マーカーの x,y,z 列が必要で、複数行の平均を使います。
-  --body-auto を付けると、MIDI の音符統計から奏者の基準姿勢を自動推定します（実験的）。";
+const HELP: &str = "bcno-apf motion INPUT.{mid,midi,xml,musicxml,mxl} OUTPUT.csv [--model FILE] [--body [--body-model FILE] [--body-pose FILE.csv]] [--split-midi N | --left] [--bpm N] [--fps N] [--beam N] [--notes-json FILE]\nbcno-apf motion FINGERING.csv OUTPUT.csv --fingering [--model FILE] [--body [--body-model FILE] [--body-pose FILE.csv]] [--fps N]\n  MIDI または MusicXML/MXL の音符と運指から手と指の IK モーションを予測し、\n  120 Hz の CSV に書きます。出力は keyboard frame の 21 マーカー×両手（x,y,z mm）。\n  出力先は新規ファイル。--model 省略時は同梱の models/sky-motion.model を使います。\n  既定は BEM-1 の両手同時探索（自動の手・指の割り当て）。--split-midi N は閾値で\n  手を固定し、--left は左手単独譜用です。MusicXML/MXL では音符を楽譜から読み、\n  テンポは sound tempo（--bpm で固定）を使います。--fingering は SKY-Piano の\n  fingering.csv(.gz) と同じ列（onset,offset,pitch,hand,finger）を使います。\n  --body を付けると、肩・肘・手首・手・胴・頭の18マーカー（MOSA モデル）も\n  同じ keyboard frame で追記します。--body-model FILE でモデルを差し替えます。\n  --body-pose FILE.csv で奏者の基準姿勢を渡すと、モデルの平均姿勢の代わりに\n  その姿勢を使います。CSV には18マーカーの x,y,z 列が必要で、複数行の平均を使います。
+  --body-auto を付けると、MIDI の音符統計から奏者の基準姿勢を自動推定します（実験的）。
+  --notes-json FILE を付けると、モーションに使った音符（秒の開始・終了、音高、強さ、手、指）を
+  新規の JSON ファイルに書きます。";
 const MODEL: &str = include_str!("../../models/sky-motion.model");
 const BODY_FEATS: usize = 41;
 const BODY_OUT: usize = 54;
@@ -1524,6 +1526,30 @@ fn score_notes(
     Ok((out, clock))
 }
 
+/// The notes the motion was computed from, as a JSON array sorted by onset.
+/// Times are in seconds on the same clock as the CSV `time_s` column.
+fn notes_json_text(notes: &[PlayNote]) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::from("[");
+    for (i, n) in notes.iter().enumerate() {
+        if i > 0 {
+            s.push(',');
+        }
+        let _ = write!(
+            s,
+            "{{\"start\":{:.6},\"end\":{:.6},\"pitch\":{},\"vel\":{},\"hand\":\"{}\",\"finger\":{}}}",
+            n.on,
+            n.off,
+            n.pitch,
+            n.velocity,
+            ["L", "R"][n.hand],
+            n.finger + 1
+        );
+    }
+    s.push_str("]\n");
+    s
+}
+
 fn csv_header(body: bool) -> String {
     let mut s = String::from("frame,time_s");
     for hand in ["L", "R"] {
@@ -1566,6 +1592,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     let mut bpm: Option<f64> = None;
     let mut fps = FPS_DEFAULT;
     let mut beam: Option<usize> = None;
+    let mut notes_json: Option<String> = None;
     let mut positional: Vec<String> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -1616,6 +1643,12 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
                         .filter(|&n| n > 0)
                         .ok_or("--beam requires a positive integer")?,
                 )
+            }
+            "--notes-json" => {
+                if notes_json.is_some() {
+                    return Err("duplicate --notes-json".into());
+                }
+                notes_json = Some(it.next().ok_or(HELP)?.clone());
             }
             _ if a.starts_with("--") => return Err(format!("unknown option {a}\n{HELP}")),
             _ => positional.push(a.clone()),
@@ -1863,6 +1896,13 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         writeln!(w, "{line}").map_err(|e| e.to_string())?;
     }
     w.flush().map_err(|e| e.to_string())?;
+    if let Some(path) = &notes_json {
+        let file = File::create_new(path).map_err(|e| format!("{path}: {e}"))?;
+        let mut jw = BufWriter::new(file);
+        jw.write_all(notes_json_text(&notes).as_bytes())
+            .and_then(|_| jw.flush())
+            .map_err(|e| format!("{path}: {e}"))?;
+    }
     println!("IKモーションを{n_frames}フレーム出力しました → {output}");
     Ok(())
 }

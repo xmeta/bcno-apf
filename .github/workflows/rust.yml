@@ -60,6 +60,7 @@ jobs:
         run: |
           python3 -B tools/test_midi_fingering.py
           python3 -B tools/test_motion_eval.py
+          python3 -B tools/test_motion_app.py
 
   msrv:
     runs-on: ubuntu-latest
