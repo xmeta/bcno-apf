@@ -12,8 +12,10 @@ fourth) changed, given to the binary with --weights. The hand is the staff, as i
 test: the upper staff right. Scores are cut into the passages of the third test and a failed
 passage has no label correct. The first weight is the baseline; for each other weight the
 report has the gain over it and a 95% interval from 10000 paired resamples of the groups of
-third_test_corpus.json (seed 42), weighting labels or groups equally, and how many labels got
-another finger.
+third_test_corpus.json (seed 42), weighting labels or groups equally, how many labels got
+another finger, and apart from those how many were predicted by only one of the two (a passage
+that failed with one weight). The output also holds each weight vector given to the binary and
+the commit of this code.
 
 The third test is spent, so these are figures for development, not a held-out result. The
 scores stay outside the repository.
@@ -23,6 +25,7 @@ import hashlib
 import json
 import multiprocessing
 import re
+import subprocess
 import tempfile
 from collections import Counter
 from itertools import groupby
@@ -135,9 +138,27 @@ def summarize(table, labels, totals, group, base):
                                groups_ahead=sum(a > b for a, b in zip(row, value[base])),
                                groups_behind=sum(a < b for a, b in zip(row, value[base])))
         result["weighting"][weighting] = rows
-    result["changed_labels"] = {s: sum(a != b for a, b in zip(labels[s], labels[base]))
-                                for s in labels if s != base}
+    result["changed_labels"] = {s: changed(labels[s], labels[base]) for s in labels if s != base}
     return result
+
+
+def changed(labels, base):
+    """Labels given another finger by both, and labels that only one of the two predicted."""
+    pairs = list(zip(labels, base))
+    return dict(finger=sum(a is not None and b is not None and a != b for a, b in pairs),
+                failed_in_one=sum((a is None) != (b is None) for a, b in pairs))
+
+
+def source_commit():
+    """The commit of the evaluation code, with whether the work tree differs from it, or None."""
+    try:
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True,
+                              text=True, check=True).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain", "--", "."], cwd=ROOT.parent,
+                               capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return dict(commit=head, modified=bool(dirty))
 
 
 def main():
@@ -159,15 +180,18 @@ def main():
     base = default_weights()
     binary = args.binary.resolve()
     with tempfile.TemporaryDirectory() as tmp:
-        systems = {}
+        systems, vectors = {}, {}
         for w in args.thumb:
             path = Path(tmp)/f"thumb{w}.txt"
             path.write_text(weights_text(base, w), encoding="utf-8")
             systems[f"thumb {w}"] = bcno(binary, "--weights", path)
+            vectors[f"thumb {w}"] = [int(v) for v in weights_text(base, w).split()[1:]]
         table, labels = count(systems, cases, totals, args.jobs)
     result = summarize(table, labels, totals, group, f"thumb {args.thumb[0]}")
     with args.output.open("x", encoding="utf-8") as f:
-        json.dump(dict(protocol="thumb-weight-printed-v1", default_weights=base,
+        json.dump(dict(protocol="thumb-weight-printed-v1", default_weights=base, weights=vectors,
+                       source=source_commit(),
+                       script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                        corpus=hashlib.sha256(listed).hexdigest(),
                        binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
                        totals=totals, table=table, summary=result), f, indent=1)
