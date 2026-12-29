@@ -29,6 +29,19 @@ class Tests(unittest.TestCase):
         self.assertEqual([overall.told(k, False) for k in ("PDMX", "PianoVAM")], [True, False])
         self.assertFalse(overall.told("PDMX", True))
 
+    def test_the_mode_is_said_and_reaches_the_network(self):
+        self.assertIn("--as-played", overall.mode(True))
+        self.assertNotIn("--as-played", overall.mode(False))
+        import joint_model
+        rows = [(0, 1, 60, 0, 1)]
+        items = [(k, "g", rows, 1) for k in ("PDMX", "PianoVAM")]
+        for as_played, told in ((False, [True, False]), (True, [False, False])):
+            answer = (np.array([-1.]), np.eye(5)[[0]])
+            with unittest.mock.patch.object(joint_model, "restore"), \
+                    unittest.mock.patch.object(joint_model, "predict", return_value=answer) as predict:
+                overall.play(("network", items, as_played))
+            self.assertEqual([c.args[2] for c in predict.call_args_list], told)
+
     def test_a_work_of_no_fold_is_played_by_every_network(self):
         self.assertEqual(overall.played_by(2, 4), [(2, 1)])
         self.assertEqual(overall.played_by(None, 4), [(i, .25) for i in range(4)])

@@ -157,6 +157,12 @@ def told(kind, as_played):
     return kind == "PDMX" and not as_played
 
 
+def mode(as_played):
+    """Said before the figures, as the same runs give other PDMX figures the other way."""
+    how = "read as played (--as-played)" if as_played else "told to be printed scores"
+    return f"PDMX is {how} by networks with a source; others have no such input"
+
+
 def play(task):
     import joint_model
     import torch
@@ -242,6 +248,7 @@ def main():
         groups = tables[options.names[0]][kind]
         print(f"{kind}: {len(groups)} works or groups, {sum(v[0] for v in groups.values()):.0f} notes with a hand, "
               f"{sum(v[2] for v in groups.values()):.0f} with a finger")
+    print(mode(options.as_played))
     for what, kind, name, rate, low, high in summarize(tables, np.random.default_rng(42)):
         print(f"{what:16} {kind:17} {rate:7.2%}  lead {low*100:+.2f} to {high*100:+.2f}  {name}")
 
