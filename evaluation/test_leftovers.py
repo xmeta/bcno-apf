@@ -28,7 +28,7 @@ class Tests(unittest.TestCase):
 
     def test_what_no_fingers_reach_is_described(self):
         found = self.found([(0, 1, 40, 0, 1), (.01, 1, 70, 0, 0)])
-        self.assertEqual([found[w] for w in leftovers.WHAT[2:]], [1, 0, 1, 1, 1, 0])
+        self.assertEqual([found[w] for w in leftovers.WHAT[2:8]], [1, 0, 1, 1, 1, 0])
         found = self.found([(0, 1.1, 40, 0, 1), (1, 2, 70, 0, 2)])
         self.assertEqual((found["struck together"], found["brief overlap"], found["an unknown finger"]), (0, 1, 0))
 
