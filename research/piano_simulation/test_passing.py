@@ -153,7 +153,7 @@ class PassingTest(unittest.TestCase):
             report.passings([lenient])
         with mock.patch("builtins.print") as shown:
             report.passing_table(report.passings([run(0.001), run(-0.0005)]))
-        self.assertIn("| C D E F G A | 0.5 | 8 | 8 | 8 | 4 | 4 | 4 | 1 of 2 |", [c.args[0] for c in shown.call_args_list if c.args])
+        self.assertIn("| C D E F G A | 0.5 | even | 8 | 8 | 8 | 4 | 4 | 4 | 1 of 2 |", [c.args[0] for c in shown.call_args_list if c.args])
 
     def test_a_way_that_misses_between_its_postures_is_refused(self):
         places, strokes, travels, seconds = passage(NOTES[:4])
@@ -316,10 +316,11 @@ class PassingTest(unittest.TestCase):
 
     def test_the_plan_as_it_was_before(self):
         keyboard, places = self.keyboard_and_places()
-        now, before = placement(keyboard, places)[0], placement(keyboard, places, clear=False)[0]
-        for place, a, b in zip(places, now, before):
-            # All but the thumb, not only the finger on E with F next to it, go down a little further left.
-            self.assertTrue(a == b if place.finger == 1 else 0.0004 < b - a < 0.0015, (place, a, b))
+        now, before = (np.array(placement(keyboard, places, clear=clear)) * 1000 for clear in (True, False))
+        moved = {(place.finger, place.note): tuple(np.round(a - b, 1)) for place, a, b in zip(places, now.T, before.T)}
+        # (to the right, further in) in mm. The middle finger on E keeps clear of F and the second thumb of the finger before it.
+        # Once that thumb has passed, the middle finger plays in front of the black keys.
+        self.assertEqual({k: v for k, v in moved.items() if any(v)}, {(3, 76): (-0.9, 0), (1, 77): (2, 0), (3, 81): (0, -6)})
         strokes = passage(NOTES, ioi=0.5, thumb_up=0.1)[1]
         self.assertEqual({s.up for group in strokes.values() for s in group}, {0.1})
         self.assertEqual([strokes_[0].up for strokes_ in passage(NOTES, ioi=0.5)[1].values() if strokes_[0].finger == 1], [passing.THUMB_UP] * 2)
@@ -340,6 +341,46 @@ class PassingTest(unittest.TestCase):
         self.assertEqual((set(asked), row["slips"], row["changed"]), ({(False, False)}, False, False))
         with self.assertRaises(SystemExit):
             passing.main("nowhere.jsonl", "tendons")
+
+    def test_a_finger_on_a_key_that_it_does_not_play_is_recorded(self):
+        piano = BodyPiano((Place("r", 2, 74), Place("r", 3, 76)))
+        ready = piano.ready(aim=True)
+        for middle, strays in ((0.0, []), (-0.0235, [(3, 74)])):        # m to the right: a white key to the left, where it does not belong
+            piano.aside[1] = middle
+            ready = piano.ready(aim=True)
+            watch = piano.step = passing.Watch(piano)
+            Performer(piano, ready, {1: [Stroke(3, 0.3, SPEED)]}, 0.5).play()
+            found = watch.read()["strays"]
+            self.assertEqual([tuple(s[:2]) for s in found], strays)
+            for _, _, seconds, most, down in found:
+                self.assertTrue(0 < seconds <= 0.5 and report.WEIGHT < down <= most < 20, found)
+        watch.clear()
+        self.assertEqual(watch.read()["strays"], [])
+
+    def test_the_report_counts_fingers_on_other_keys(self):
+        row = {"passage": "C D E F G A", "ioi": 0.5, "manner": "even"}
+        light, heavy = (3, 77, 0.2, 0.4, 0.3), (1, 76, 0.1, 2.0, 1.5)
+        tries = [{"flaws": {}, "strays": s} for s in ([], [light], [light, heavy])] + [{"flaws": {"time": 2.0}, "strays": [heavy]}]
+        with redirect_stdout(io.StringIO()) as printed:
+            report.stray_table([{**row, "tries": tries}])
+        self.assertIn("| C D E F G A | 0.5 | even | 3 | 1 | 1 on E (1) | 0.10 | 1.50 |", printed.getvalue())
+
+    def test_the_other_manners_have_their_own_file(self):
+        asked = []
+
+        class Pool:
+            def __init__(self, *_): pass
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+            def submit(self, _, *hand, **__): asked.append(hand)
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(passing, "ProcessPoolExecutor", Pool), mock.patch.object(passing, "as_completed", lambda _: []):
+            passing.main(Path(folder) / "a.jsonl")
+            even, asked[:] = list(asked), []
+            passing.main(Path(folder) / "b.jsonl", "manners")
+        self.assertEqual((len(even), {h[3] for h in even}), (len(passing.CASES) * passing.DRAWS, {"even"}))
+        self.assertEqual({h[3] for h in asked}, set(passing.MANNERS) - {"even"})
+        self.assertEqual(({h[:2] for h in asked}, len(asked)), ({passing.MANNERED}, 5 * passing.DRAWS))
 
     def test_the_work_of_the_slips_is_kept_apart(self):
         for slips in (True, False):

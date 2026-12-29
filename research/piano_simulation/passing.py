@@ -39,6 +39,7 @@ PASSAGES = {                        # [(finger, MIDI number)]
 CASES = [(name, ioi) for name, tempi in (("C D E F G A B C", (0.3, 0.4, 0.5)), ("G A B C D E F G", (0.5,)), ("C D E F G A", (0.3, 0.4, 0.5, 0.6)),
                                          ("G A B C D E", (0.5,)), ("C D E F G A B", (0.4, 0.5)), ("G A B C D E F", (0.5,)))
          for ioi in tempi]          # s from note to note
+MANNERED = CASES[1]                 # the passage that is also played in the other manners
 MANNERS = {                         # (speed of note i of n in m/s, seconds that its key is held, for `ioi` s from note to note)
     "even": lambda i, n, ioi: (SPEED, ioi),
     "soft": lambda i, n, ioi: (0.15, ioi),
@@ -347,8 +348,8 @@ def play(notes, shift=None, guided=True, timestep=STEP, slips=True, changed=True
     """Let the whole body play notes with a thumb that passes under. Returns what each key did and how the body fared.
 
     shift: (aside, deeper) in m that are added to `placement`, one value for each place. slips: see extensor.py.
-    changed: with the three changes to the plan of #377: idle end joints planned as the slips can hold them (also when `slips` is
-    False), fingers clear of the next white keys, and a thumb that comes up more slowly.
+    changed: with the changes to the plan of #377: idle end joints planned as the slips can hold them (also when `slips` is
+    False), fingers clear of the keys beside their own (see `placement`), and a thumb that comes up more slowly.
     """
     places, strokes, travels, seconds = passage(notes, **({} if changed else {"thumb_up": 0.1}), **timing)
     piano = BodyPiano(places, timestep=timestep, slips=slips)
@@ -501,21 +502,24 @@ def attempt(name, ioi, draw, manner="even", slips=True, changed=True):
             "wall_s": round(time.time() - began, 1)}
 
 
-def main(path, *without):
-    options = {name: name not in without for name in ("slips", "changed")}
-    if set(without) - set(options):
-        raise SystemExit("what can be left out: slips, changed")
-    path, wanted = Path(path), [(*case, draw) for case in CASES for draw in range(DRAWS)]
+def main(path, *words):
+    """words: `slips` and `changed` are left out if named; `manners`: the passage of MANNERED in every other manner, not CASES."""
+    options = {name: name not in words for name in ("slips", "changed")}
+    if set(words) - {*options, "manners"}:
+        raise SystemExit("words: slips, changed, manners")
+    manners = [name for name in MANNERS if name != "even"] if "manners" in words else ["even"]
+    path, cases = Path(path), [MANNERED] if "manners" in words else CASES
+    hands = [(*case, draw, manner) for case in cases for manner in manners for draw in range(DRAWS)]
     before = finished(path, REVISION)
-    if any(r[name] != options[name] for r in before for name in options):
+    done = {(r["passage"], r["ioi"], r["draw"], r["manner"]) for r in before}
+    if done - set(hands) or any(r[name] != options[name] for r in before for name in options):
         raise SystemExit(f"{path} holds results of another version")
-    done = {(r["passage"], r["ioi"], r["draw"]) for r in before}
     with ProcessPoolExecutor(int(os.environ.get("WORKERS", os.cpu_count()))) as pool, path.open("a", encoding="utf-8") as out:
-        for future in as_completed([pool.submit(attempt, *case, **options) for case in wanted if case not in done]):
+        for future in as_completed([pool.submit(attempt, *hand, **options) for hand in hands if hand not in done]):
             r = future.result()
             out.write(json.dumps({"revision": REVISION, **r}) + "\n")
             out.flush()
-            print(r["passage"], r["ioi"], r["draw"], [t.get("flaws", t.get("error")) for t in r["tries"]], len(r["replays"]), r["wall_s"], flush=True)
+            print(r["passage"], r["ioi"], r["manner"], r["draw"], [t.get("flaws", t.get("error")) for t in r["tries"]], len(r["replays"]), r["wall_s"], flush=True)
 
 
 if __name__ == "__main__":
