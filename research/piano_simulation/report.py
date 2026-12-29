@@ -12,7 +12,6 @@ import sys
 import numpy as np
 
 from chord import CHORDS, LET_GO, flaws, strain
-from keys import PARAMETERS
 from leap import START, accepted, failures, played_well, strained
 from passing import CASES, MANNERS, NOTE_FLAWS, PASSAGES, counts, wanted, well_played
 from passing import flaws as passing_flaws
@@ -22,7 +21,6 @@ from validate import REFERENCE
 MEASURES = ("activation", "activation_squared", "positive_work", "negative_work", "co_contraction",
             "peak_finger_tension", "peak_mean_activation", "roughness")
 NOTES = "C", "C sharp", "D", "E flat", "E", "F", "F sharp", "G", "G sharp", "A", "B flat", "B"
-WEIGHT = PARAMETERS["downweight_lowest"]["value"]        # N, enough to push down any key
 PARETO = ("activation", "positive_work", "peak_finger_tension")
 # 3CC-r fatigue rates of the hand muscles (1/s), Rakshit et al. 2021, as listed in MyoSim 0.3.0.
 FATIGUE, RECOVERY = 0.01227, 0.00134
@@ -314,15 +312,27 @@ def passing_table(rows):
     print()
 
 
+def presses(t):
+    """The touches of a try in which a finger pressed down with WEIGHT or more on a key where it had no note at that time."""
+    return [s for s in t["strays"] if s[4] > 0]
+
+
 def stray_table(rows):
-    """How often a finger pressed on a key that it does not play, hard enough to push it down, in the tries that count."""
-    print("| Passage | From note to note (s) | Manner | Tries that count | with such a finger | Most common: finger on key | Longest (s) | Largest force down (N) |")
-    print("| --- | ---: | --- | ---: | ---: | --- | ---: | ---: |")
-    for case in dict.fromkeys((r["passage"], r["ioi"], r["manner"]) for r in rows):
-        tries = [[s for s in t["strays"] if s[4] >= WEIGHT] for r in rows if (r["passage"], r["ioi"], r["manner"]) == case for t in r["tries"] if counts(t)]
-        often = Counter((finger, key) for strays in tries for finger, key, *_ in strays).most_common(3)
-        cells = (*case, len(tries), sum(map(bool, tries)), ", ".join(f"{finger} on {NOTES[key % 12]} ({n})" for (finger, key), n in often),
-                 *(f"{max((s[at] for strays in tries for s in strays), default=0):.2f}" for at in (2, 4)))
+    """How long fingers pressed on keys where they had no note, hard enough to push them down, in all tries.
+
+    Apart: keys that the finger never plays, and its own keys at another time. All pressing is counted by the step, so a short
+    peak in a long light touch counts only as long as the peak lasts."""
+    print("| Passage | From note to note (s) | Manner | Tries | with such a press | s per try, a key it never plays | s per try, its own key at another time | Longest (s) | Largest force down (N) | s per try, touches of any force | Most common: finger on key |")
+    print("| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
+    cases = list(dict.fromkeys((r["passage"], r["ioi"], r["manner"]) for r in rows))
+    for case in [*cases, None]:
+        tries = [t for r in rows if case in (None, (r["passage"], r["ioi"], r["manner"])) for t in r["tries"] if "error" not in t]
+        pressed = [s for t in tries for s in presses(t)]
+        mean = [sum(s[4] for s in pressed if s[2] == own) / len(tries) for own in (False, True)]
+        often = Counter((finger, key) for finger, key, *_ in pressed).most_common(3)
+        cells = (*(case or ("Together", "", "")), len(tries), sum(any(presses(t)) for t in tries), *(f"{x:.3f}" for x in mean),
+                 *(f"{max((s[at] for s in pressed), default=0):.2f}" for at in (4, 6)), f"{sum(s[3] for t in tries for s in t['strays']) / len(tries):.3f}",
+                 ", ".join(f"{finger} on {NOTES[key % 12]} ({n})" for (finger, key), n in often))
         print("| " + " | ".join(map(str, cells)) + " |")
     print()
 
@@ -335,7 +345,7 @@ def versions(folder):
         results = load(Path(folder) / f"{name}.jsonl")
         if len({r["revision"] for r in results}) > 1 or any((r.get("slips", slips), r.get("changed", changed)) != (slips, changed) for r in results):
             raise ValueError(f"{name}: results of different versions are mixed")
-        found[name] = [{**r, **{k: [{n: v for n, v in t.items() if n not in ("onsets", "releases")} for t in r[k]] for k in ("tries", "replays", "checks")},
+        found[name] = [{**r, **{k: [{n: v for n, v in t.items() if n not in ("onsets", "releases", "strays")} for t in r[k]] for k in ("tries", "replays", "checks")},
                         "unguided": None} for r in passings(results)]
     return found
 

@@ -26,6 +26,7 @@ from body_piano import BodyPiano, Performer, Place, right_arm, smooth
 from chord import FASTEST, GAIN, SPEED, Meter, strain, worst
 from control import Stroke
 from extensor import SOFT, Slips
+from keys import PARAMETERS
 from runs import finished, revision
 
 PASSAGES = {                        # [(finger, MIDI number)]
@@ -66,6 +67,10 @@ SLIDE = 0.02                        # s, how far the way of the tips along and a
 THUMB_UP = 0.2                      # s, in which the thumb comes up. Faster, its muscles cannot stop it before it hits the index finger
 LAG = 10                            # rows of the plan by which a finger that comes up may stay behind the first plan
 GENTLE = 0.3                        # like GAIN, for when a finger starts up: with more, a key comes up early and late by turns
+WEIGHT = PARAMETERS["downweight_lowest"]["value"]       # N, enough to push down any key
+# s before a note is wanted, and after its key should be let go, in which its finger may be on that key: to get ready, and to
+# leave it (a key may come up 50 ms late, and the finger has to come up from it). At any other time it has no business there.
+READY, LEAVE = 0.1, 0.1
 AFTER = 0.1                         # s, played on after the last key should be up
 EARLIEST = 0.12                     # s, how much sooner than planned a finger may start up, for a key that comes up late
 DEEPEST = -0.012                    # m, how deep thumb and fingers may still overlap when the search starts
@@ -345,12 +350,13 @@ def placement(keyboard, places, clear=True):
     return aside, deeper
 
 
-def play(notes, shift=None, guided=True, timestep=STEP, slips=True, changed=True, **timing):
+def play(notes, shift=None, guided=True, timestep=STEP, slips=True, changed=True, goal=None, **timing):
     """Let the whole body play notes with a thumb that passes under. Returns what each key did and how the body fared.
 
     shift: (aside, deeper) in m that are added to `placement`, one value for each place. slips: see extensor.py.
     changed: with the changes to the plan of #377: idle end joints planned as the slips can hold them (also when `slips` is
     False), fingers clear of the keys beside their own (see `placement`), and a thumb that comes up more slowly.
+    goal: when the notes are wanted, only to tell which touches of the keys belong to them.
     """
     places, strokes, travels, seconds = passage(notes, **({} if changed else {"thumb_up": 0.1}), **timing)
     piano = BodyPiano(places, timestep=timestep, slips=slips)
@@ -360,7 +366,7 @@ def play(notes, shift=None, guided=True, timestep=STEP, slips=True, changed=True
     performer = Performer(piano, piano.ready(aim=True), strokes, seconds, travels=travels, guide=around,
                           arm={"thumb": 1.0, "pro_sup": 1.0, "deviation": 1.0}, apart=APART if guided else None)
     planned = min(nearest(piano, q) for q in performer.path)
-    meter = piano.step = Watch(piano)
+    meter = piano.step = Watch(piano, allowed(notes, goal or wanted(len(notes), timing.get("ioi", 0.4))))
     meter.look()
     performer.play()
     mujoco.mj_forward(piano.model, piano.data)
@@ -382,21 +388,30 @@ def nearest(piano, q=None):
     return min(mujoco.mj_geomDistance(piano.model, data, one, other, FAR, None) for one in thumb for finger in others for other in finger)
 
 
-class Watch(Meter):
-    """Also watches the room between the thumb and the other fingers, whose shapes do not collide in this model, and what the
-    slips of the tendons add to the work of the muscles, and which fingers touch keys that they do not play."""
+def allowed(notes, goal):
+    """{(finger, key): [(from, to)]}: when a finger may be on a key, from the notes that it plays there."""
+    found = {}
+    for note, onset, end in zip(notes, goal.onsets, goal.ends):
+        found.setdefault(tuple(note), []).append((onset - READY, end + LEAVE))
+    return found
 
-    def __init__(self, piano):
-        self.meant = {(place.finger, place.note) for place in piano.places}
+
+class Watch(Meter):
+    """Also watches the room between the thumb and the other fingers, whose shapes do not collide in this model, what the slips
+    of the tendons add to the work of the muscles, and which fingers touch a key when they have no note there (see `allowed`)."""
+
+    def __init__(self, piano, allowed=None):
+        self.allowed = allowed or {}
         super().__init__(piano)
 
     def clear(self):
         super().clear()
         self.room = FAR
         self.slip_work = np.zeros(4)
-        self.strays = {}                            # (finger, key): (s of contact, largest force in N, largest force down in N)
+        self.strays = {}        # (finger, key): [s of contact, s in which it presses down with WEIGHT or more, largest force, largest force down]
 
     def __call__(self, excitation):
+        time = self.piano.data.time                 # of the contacts that the step works out
         events, piano, d = super().__call__(excitation), self.piano, self.piano.data
         if piano.slips:
             power, added = d.actuator_force * d.actuator_velocity, np.zeros(piano.model.nu)
@@ -407,20 +422,25 @@ class Watch(Meter):
         for i, (one, other) in enumerate(d.contact.geom[:d.ncon].tolist()):
             for key, finger, way in (one, other, -1), (other, one, 1):          # the force is that of the first on the second
                 pair = self.finger.get(finger), self.key.get(key)
-                if None not in pair and pair not in self.meant:
+                if None not in pair and not any(a <= time <= b for a, b in self.allowed.get(pair, ())):
                     force = np.zeros(6)
                     mujoco.mj_contactForce(piano.model, d, i, force)
                     now[pair] = now.get(pair, 0) + way * d.contact.frame[i].reshape(3, 3).T @ force[:3]
         for pair, force in now.items():
-            seconds, most, down = self.strays.get(pair, (0.0, 0.0, 0.0))
-            self.strays[pair] = seconds + piano.timestep, float(np.maximum(most, np.linalg.norm(force))), float(np.maximum(down, -force[2]))
+            self.stray(pair, float(np.linalg.norm(force)), float(-force[2]))
         return events
 
+    def stray(self, pair, force, down):
+        """One step in which a finger touches a key where it has no note at that time."""
+        found, step = self.strays.setdefault(pair, [0.0] * 4), self.piano.timestep
+        found[:] = found[0] + step, found[1] + step * (down >= WEIGHT), np.maximum(found[2], force), np.maximum(found[3], down)
+
     def read(self):
-        """strays: (finger, key it does not play, s of contact, largest force in N, largest force down in N).
+        """strays: (finger, key, whether it plays that key at another time, s of contact, s in which it presses down with WEIGHT or
+        more, largest force in N, largest force down in N), only for the time in which the finger has no note on that key.
         slip_: what the slips add to and take from the work of the muscles on the joints. joint_: that work with the slips."""
         names = "slip_work_J", "slip_negative_work_J", "joint_work_J", "joint_negative_work_J"
-        found = {**super().read(), "strays": [(*pair, *(round(x, 5) for x in v)) for pair, v in sorted(self.strays.items())]}
+        found = {**super().read(), "strays": [(*pair, pair in self.allowed, *(round(float(x), 5) for x in v)) for pair, v in sorted(self.strays.items())]}
         return {**found, **(dict(zip(names, self.slip_work.tolist())) if self.piano.slips else {})}
 
     def look(self):
@@ -483,7 +503,7 @@ def attempt(name, ioi, draw, manner="even", slips=True, changed=True):
 
     def once(asked, **more):
         try:
-            found = play(notes, shift, ioi=ioi, asked=asked, slips=slips, changed=changed, **more)
+            found = play(notes, shift, ioi=ioi, asked=asked, slips=slips, changed=changed, goal=goal, **more)
             return {"asked": asked, "flaws": flaws(found, notes, goal), **found}
         except (ArithmeticError, ValueError) as error:
             return {"asked": asked, "error": str(error)}

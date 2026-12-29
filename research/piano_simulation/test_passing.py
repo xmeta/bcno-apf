@@ -350,26 +350,47 @@ class PassingTest(unittest.TestCase):
 
     def test_a_finger_on_a_key_that_it_does_not_play_is_recorded(self):
         piano = BodyPiano((Place("r", 2, 74), Place("r", 3, 76)))
-        ready = piano.ready(aim=True)
-        for middle, strays in ((0.0, []), (-0.0235, [(3, 74)])):        # m to the right: a white key to the left, where it does not belong
-            piano.aside[1] = middle
+        goal = passing.Wanted([0.3], [SPEED], [0.5])
+        # aside: m to the right, a white key to the left, where the finger does not belong. The same stroke of the right finger on the
+        # right key is no stray at its time, one when the note is wanted at another time, and one when another finger has the note.
+        for aside, note, time, strays in ((0.0, (3, 76), 0.0, []), (-0.0235, (3, 76), 0.0, [(3, 74, False)]),
+                                          (0.0, (3, 76), 1.0, [(3, 76, True)]), (0.0, (2, 76), 0.0, [(3, 76, False)])):
+            piano.aside[1] = aside
             ready = piano.ready(aim=True)
-            watch = piano.step = passing.Watch(piano)
+            watch = piano.step = passing.Watch(piano, passing.allowed([note], goal._replace(onsets=[0.3 + time], ends=[0.5 + time])))
             Performer(piano, ready, {1: [Stroke(3, 0.3, SPEED)]}, 0.5).play()
             found = watch.read()["strays"]
-            self.assertEqual([tuple(s[:2]) for s in found], strays)
-            for _, _, seconds, most, down in found:
-                self.assertTrue(0 < seconds <= 0.5 and report.WEIGHT < down <= most < 20, found)
+            self.assertEqual([tuple(s[:3]) for s in found if s[4] > 0], strays)
+            for *_, seconds, pressed, most, down in found:
+                self.assertTrue(0 <= pressed <= seconds <= 0.5 and (pressed > 0) == (down >= passing.WEIGHT) and down <= most < 20, found)
         watch.clear()
         self.assertEqual(watch.read()["strays"], [])
 
-    def test_the_report_counts_fingers_on_other_keys(self):
+    def test_a_finger_has_its_key_only_around_its_note(self):
+        goal = passing.wanted(3, 0.5)
+        found = passing.allowed([(1, 72), (2, 74), (1, 72)], goal)
+        self.assertEqual(set(found), {(1, 72), (2, 74)})
+        np.testing.assert_allclose(found[1, 72], [(0.3, 1.0), (1.3, 2.0)])     # s: 0.1 before the onset, 0.1 after the end
+
+    def test_a_short_press_and_a_long_light_touch_are_told_apart(self):
+        piano = BodyPiano((Place("r", 2, 74),))
+        light, hard = 0.5 * passing.WEIGHT, 3 * passing.WEIGHT
+        for steps in ([hard] * 5, [light] * 500, [light] * 250 + [hard] * 5 + [light] * 245, [passing.WEIGHT] * 500):
+            watch = passing.Watch(piano)
+            for down in steps:
+                watch.stray((3, 76), down, down)
+            (_, _, _, seconds, pressed, _, most), = watch.read()["strays"]
+            self.assertAlmostEqual(seconds, len(steps) * piano.timestep)
+            self.assertAlmostEqual(pressed, sum(d >= passing.WEIGHT for d in steps) * piano.timestep)
+            self.assertAlmostEqual(most, max(steps), 5)
+
+    def test_the_report_adds_up_the_time_of_the_presses(self):
         row = {"passage": "C D E F G A", "ioi": 0.5, "manner": "even"}
-        light, heavy = (3, 77, 0.2, 0.4, 0.3), (1, 76, 0.1, 2.0, 1.5)
-        tries = [{"flaws": {}, "strays": s} for s in ([], [light], [light, heavy])] + [{"flaws": {"time": 2.0}, "strays": [heavy]}]
+        light, peak, own = (3, 77, False, 0.4, 0.0, 0.5, 0.5), (1, 76, False, 0.3, 0.01, 2.0, 1.5), (2, 74, True, 0.1, 0.05, 1.0, 1.0)
+        tries = [{"flaws": {}, "strays": s} for s in ([], [light], [light, peak], [own])] + [{"error": "x"}]
         with redirect_stdout(io.StringIO()) as printed:
             report.stray_table([{**row, "tries": tries}])
-        self.assertIn("| C D E F G A | 0.5 | even | 3 | 1 | 1 on E (1) | 0.10 | 1.50 |", printed.getvalue())
+        self.assertIn("| C D E F G A | 0.5 | even | 4 | 2 | 0.003 | 0.013 | 0.05 | 1.50 | 0.300 | 1 on E (1), 2 on D (1) |", printed.getvalue())
 
     def test_the_other_manners_have_their_own_file(self):
         asked = []
