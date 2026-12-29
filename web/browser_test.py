@@ -46,6 +46,21 @@ def ivory_shots(browser, url, out):
         page.mouse.move(640, 400)
         page.screenshot(path=str(out / f"{name}.png"))
     page.close()
+    # Frames around a thumb attack after the middle finger (#345), with the experimental planned
+    # motion and with the default solve, to compare how the hand moves to the next key.
+    for name, query in (("after", "?motion=legato"), ("before", "")):
+        page = browser.new_page(viewport={"width": 1280, "height": 800})
+        page.goto(url + query)
+        page.wait_for_function("!!window.ivory", timeout=120000)
+        page.evaluate("""ivory.loadJoint({schema:'joint-attack-v1',status:'feasible',divisions:1000,
+            default_bpm:60,notes:[[60,1],[62,2],[64,3],[65,1],[67,2]].map(([pitch,finger],i)=>(
+            {pitch,hand:'right',finger,onset_tick:i*250,physical_end_tick:(i+1)*250}))})""")
+        page.locator("#handsZoom").evaluate("(e) => { e.checked = true; e.dispatchEvent(new Event('change')); }")
+        for i, time in enumerate((.66, .70, .73, .75, .78)):
+            page.evaluate(f"ivory.time = {time}")
+            page.wait_for_timeout(700)
+            page.screenshot(path=str(out / f"ivory-legato-{name}-{i}.png"))
+        page.close()
 
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=sys.argv[1]))
@@ -233,26 +248,37 @@ def main():
             page.wait_for_timeout(4000)
             page.evaluate("ivory.frame()")
             assert not page.evaluate("document.body.classList.contains('cinema')")
-            # Keyboard focus keeps and restores the controls the same way (#396). The
-            # pointer stays still on the canvas, so only the focus can show them.
+            # Keyboard focus alone restores hidden controls (#396). Start with
+            # a stationary pointer outside both control regions.
             page.mouse.move(640, 300)
+            cinema = "document.body.classList.contains('cinema')"
+            focused = "!!document.activeElement.closest('header,footer') && document.activeElement.matches(':focus-visible')"
+            playing = "document.querySelector('#play').textContent.includes('\u505c\u6b62')"
+            page.wait_for_function(cinema, timeout=15000)
+            assert page.evaluate(playing)
+            assert not page.evaluate("!!document.querySelector('header:hover,footer:hover')")
+            # The next keyboard focus must restore controls, even if it first
+            # lands in the header. Then navigate to the footer.
+            page.keyboard.press("Tab")
+            assert page.evaluate(focused)
+            page.wait_for_function("!(" + cinema + ")")
+            for _ in range(40):
+                if page.evaluate("!!document.activeElement.closest('footer')"):
+                    break
+                page.keyboard.press("Tab")
+            assert page.evaluate("!!document.activeElement.closest('footer') && " + focused)
             page.wait_for_timeout(4000)
             page.evaluate("ivory.frame()")
-            assert page.evaluate("document.body.classList.contains('cinema')")
-            in_footer = "document.activeElement.closest('footer') !== null && document.activeElement.matches(':focus-visible')"
+            assert page.evaluate(playing)
+            assert not page.evaluate(cinema)
+            # Leave the controls using real keyboard navigation, not blur().
             for _ in range(40):
                 page.keyboard.press("Tab")
-                if page.evaluate(in_footer):
+                if not page.evaluate("!!document.activeElement.closest('header,footer')"):
                     break
-            assert page.evaluate(in_footer), page.evaluate("document.activeElement.outerHTML")
-            page.evaluate("ivory.frame()")
-            assert not page.evaluate("document.body.classList.contains('cinema')")
-            page.wait_for_timeout(4000)
-            page.evaluate("ivory.frame()")
-            assert not page.evaluate("document.body.classList.contains('cinema')")
-            page.evaluate("document.activeElement.blur()")
-            page.evaluate("ivory.frame()")
-            assert page.evaluate("document.body.classList.contains('cinema')")
+            assert not page.evaluate("!!document.activeElement.closest('header,footer')")
+            page.wait_for_function(cinema, timeout=15000)
+            assert page.evaluate(playing)
             rest_on(play)
             play.click()
             page.wait_for_function("document.querySelector('#play').textContent.includes('\\u518d\\u751f')", timeout=15000)
@@ -393,6 +419,95 @@ def main():
                 assert sum((a-b)**2 for a,b in zip(gaps[i],gaps[i+1])) < 1e-10, gaps
 
             page.evaluate("history.replaceState(null, '', location.pathname)")
+
+            # The experimental ?motion=legato plans the wrist across contiguous, slightly detached
+            # and overlapping notes (#345): no wrist jump between 4 ms samples, every attack on
+            # its key, a finger more than 3 mm off a sounding key only where legatoReleases()
+            # lists an early lift, collisions counted on the pose as shown, wrist speed within
+            # each planned peak (targets 1 m/s, or 2.5 m/s for a lift, unless listed as fast), and
+            # the same pose whatever the seek order. Default playback keeps the solve per frame.
+            def sample_legato(case, legacy=False):
+                return page.evaluate("""({seq,hand,beat,gap,overlap,legacy}) => {
+                    history.replaceState(null,'',legacy?location.pathname:'?motion=legato');
+                    const hi=hand==="left"?0:1;
+                    ivory.loadJoint({schema:"joint-attack-v1",status:"feasible",divisions:1000,default_bpm:60,
+                        notes:seq.map(([pitch,finger],i)=>({pitch,hand,finger,onset_tick:i*beat,
+                            physical_end_tick:(i+1)*beat-gap+(i+1<seq.length?overlap:0)}))});
+                    const notes=ivory.notes,end=Math.max(...notes.map(n=>n.e)),h=ivory.hands[hi];
+                    // Independent key geometry, as for the shared-station checks above.
+                    const expected=p=>{let white=0;for(let q=21;q<p;q++)if(![1,3,6,8,10].includes(q%12))white++;
+                        const black=[1,3,6,8,10].includes(p%12),x=(white-(black?.5:0)-26)*.02358;
+                        const angle=Math.asin(.010/.180),pivot=.015+.075-.180;
+                        return [x,black?.026:.009*Math.cos(angle)-(.05-pivot)*Math.sin(angle)+.003,
+                            black?-.01:pivot+.009*Math.sin(angle)+(.05-pivot)*Math.cos(angle)];};
+                    // Independent finger clearance of the pose as shown: joints, tips and their midpoints.
+                    const names=['thumb','index','middle','ring','pinky'];
+                    const clashes=()=>{const v=()=>h.group.position.clone();
+                        const ps=names.map((f,i)=>{const p=[1,2,3].map(j=>h.by('_'+f+'_'+j).getWorldPosition(v()));
+                            p.push(h.tips[i].getWorldPosition(v()));
+                            return p.flatMap((x,k)=>k===3?[x]:[x,x.clone().lerp(p[k+1],.5)]).slice(1);});
+                        let n=0;for(let i=0;i<5;i++)for(let j=i+1;j<5;j++)
+                            if(ps[i].some(a=>ps[j].some(b=>a.distanceTo(b)<.009)))n++;return n;};
+                    // Planned early lifts, listed before sampling (listing them solves every transition).
+                    const planReleases=legacy?[]:ivory.legatoReleases(hi);
+                    const sample=time=>{
+                        ivory.time=time;const active=notes.filter(n=>n.t<=time&&n.e>time);ivory.pose(active);
+                        const lifted=ivory.motionStats.lifted??[],off=[],attacks=[];
+                        for(const n of active){
+                            const tip=h.tips[n.f-1].getWorldPosition(h.group.position.clone()),[x,y,z]=expected(n.p);
+                            const e=1000*Math.hypot(tip.x-x,tip.y-y,tip.z-z);
+                            if(time-n.t<.004)attacks.push(e);
+                            const planned=lifted.some(([a,b])=>a===n.h&&b===n.p);
+                            if(e>3.01&&!planned)off.push(e);
+                            if(planned&&!legacy&&!planReleases.some(r=>r.p===n.p&&r.t===n.t&&r.lift<=time+1e-9))off.push(-1);
+                        }
+                        return {wrist:h.group.position.toArray(),attacks,off,clashes:clashes(),
+                            collisions:ivory.motionStats.collisionPairs,missed:ivory.motionStats.missed};
+                    };
+                    const times=[];for(let x=0;x<=end;x+=.004)times.push(x);
+                    const rows=times.map(sample),reverse=[...times].reverse().map(sample).reverse();
+                    let step=0;for(let i=1;i<rows.length;i++)step=Math.max(step,Math.hypot(...rows[i].wrist.map((v,k)=>v-rows[i-1].wrist[k])));
+                    const report=legacy?[]:ivory.legatoReport(hi),releases=planReleases;
+                    history.replaceState(null,'',location.pathname);
+                    return {step,attack:Math.max(0,...rows.flatMap(r=>r.attacks)),attacked:rows.filter(r=>r.attacks.length).length,
+                        unplanned:rows.filter(r=>r.off.length).length,
+                        collisions:rows.filter(r=>r.collisions).length,missed:rows.filter(r=>r.missed).length,
+                        mismeasured:rows.filter(r=>r.clashes!==r.collisions).length,report,releases,
+                        same:JSON.stringify(rows)===JSON.stringify(reverse)};
+                }""", {**case, "legacy": legacy})
+
+            for case in [
+                    {"seq": [[60,1],[62,2],[64,3],[65,1],[67,2],[69,3],[71,4],[72,5]],
+                     "hand": "right", "beat": 250, "gap": 0, "overlap": 0},
+                    {"seq": [[64,1],[55,5],[64,1],[55,5]], "hand": "left", "beat": 250, "gap": 0, "overlap": 0},
+                    {"seq": [[60,1],[62,2],[64,3],[65,1],[67,2]], "hand": "right", "beat": 250, "gap": 5, "overlap": 0},
+                    {"seq": [[55,1],[50,2],[48,4],[50,2],[55,1]], "hand": "left", "beat": 250, "gap": 0, "overlap": 10}]:
+                result = sample_legato(case)
+                assert result["step"] <= .012, (case, result)
+                assert result["attack"] <= 3.01 and result["attacked"] == len(case["seq"]), (case, result)
+                assert not result["unplanned"] and not result["mismeasured"], (case, result)
+                assert not result["collisions"] and not result["missed"] and result["same"], (case, result)
+                report = result["report"]
+                assert len(report) == len(case["seq"]) - 1, (case, report)
+                assert all(r["fast"] or r["peak"] <= (1 if r["held"] else 2.5) + 1e-6 for r in report), (case, report)
+                assert result["step"] / .004 <= max(r["peak"] for r in report) * 1.05, (case, result)
+                assert all(0 < r["earlyMs"] <= 125 + case["overlap"] for r in result["releases"]), (case, result)
+            # Default playback still solves each frame on its own and jumps at the thumb attack.
+            legacy = sample_legato({"seq": [[60,1],[62,2],[64,3],[65,1]], "hand": "right",
+                                    "beat": 250, "gap": 0, "overlap": 0}, legacy=True)
+            assert legacy["step"] > .05 and not legacy["releases"], legacy
+            # Splitting a long piece into stretches is one sweep, not a scan per stretch.
+            split = page.evaluate("""() => [4000, 16000].map(count => {
+                history.replaceState(null,'','?motion=legato');
+                ivory.loadJoint({schema:"joint-attack-v1",status:"feasible",divisions:480,default_bpm:120,
+                    notes:Array.from({length:count},(_,i)=>({pitch:60+[0,2,4,5,7,5,4,2][i%8],hand:"right",
+                        finger:[1,2,3,4,5,4,3,2][i%8],onset_tick:i*120,physical_end_tick:i*120+130}))});
+                const start=performance.now(),segments=ivory.legatoSegments(1);
+                history.replaceState(null,'',location.pathname);
+                return {count,segments,ms:performance.now()-start};
+            })""")
+            assert [r["segments"] for r in split] == [4000, 16000], split
+            assert split[1]["ms"] < 2000, split
 
             # Real MXL upload with fixed fingers and two separate parts.
             xml = b"""<score-partwise version="4.0"><part-list><score-part id="R"><part-name>Right</part-name></score-part><score-part id="L"><part-name>Left</part-name></score-part></part-list><part id="R"><measure number="1"><attributes><divisions>4</divisions></attributes><direction><sound tempo="120"/></direction><note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><notations><technical><fingering>3</fingering></technical></notations></note></measure></part><part id="L"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration><notations><technical><fingering>2</fingering></technical></notations></note></measure></part></score-partwise>"""

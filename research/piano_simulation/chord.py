@@ -41,7 +41,7 @@ LET_GO = 0.025                                      # s, how far from RELEASE an
 OVER, OVERLAP, DEEP = 0.05, 0.001, 0.003
 HALF = {"late": 0.02, "uneven": 0.2, "let_go": 0.05}    # the same try at half the time step counts within these
 GAIN = 0.6                                          # share of an error that the next try corrects
-REVISION = revision("body.py", "body_piano.py", "keys.py", "keyboard.py", "keyboard.json", "parameters.json", "control.py",
+REVISION = revision("body.py", "extensor.py", "body_piano.py", "keys.py", "keyboard.py", "keyboard.json", "parameters.json", "control.py",
                     "model.py", "posture.py", "chord.py", budget=STARTS * ROUNDS)
 
 
