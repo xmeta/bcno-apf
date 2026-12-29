@@ -17,6 +17,11 @@ results. A hand's place is the key of a note less one white key for each finger 
 averaged over an attack; it has moved when that place shifts by more than one white key. This is a
 count on the keyboard, not an arm: muscle activity and work are not measured, and no joint is checked.
 
+Beside these, two ways that start from the present prediction: "marginal" is the likeliest finger of
+each note by its own marginals (as overall.py scores it), "marginal, reachable" is playable.decode
+on the same marginals over the whole hand, which leaves them only where a reach would break. Leads
+are over "marginal". Their passages are counted as the others, on the fingers they give.
+
 Per setting: agreement with the known fingers, the share of passages with a sequence that breaks no
 reach among the K (and of those taken that break one), the agreement of the closest of the K and the
 share of passages found exactly among them (both need the labels, so they are ceilings, not results),
@@ -39,6 +44,7 @@ import topk
 CHUNK = 16
 KS = (1, 2, 5, 10)
 WEIGHTS = (0., .1, .3, 1.)
+PRESENT, REPAIRED = (0, 0.), (0, 1.)  # no list: see above
 WHITE = 23.5  # mm from one white key to the next: 22.5 and a gap of 1
 PLACE = np.array([0, .5, 1, 1.5, 2, 3, 3.5, 4, 4.5, 5, 5.5, 6])  # of the pitch classes, in white keys
 FIELDS = ("known", "right", "passages", "feasible", "taken broken", "closest", "labelled passages", "exact",
@@ -87,6 +93,24 @@ def breaks(on, off, key, finger, allowed):
                for i, held in playable.together(on, off) for j in held)
 
 
+def counted(on, off, key, truth, finger, moved, bad, hits, feasible, closest, exact):
+    """The FIELDS of one passage for the fingers taken."""
+    known = truth >= 0
+    whole = bool(known.all())
+    theirs = travel(on, key, truth) if whole else (0, 0.)
+    own = moved if whole else (0, 0.)
+    return np.array([known.sum(), hits, 1, feasible, bad > 0, closest, whole, whole and exact, len(truth), *moved,
+                     len(truth) if whole else 0, *own, *theirs], float)
+
+
+def one(on, off, key, truth, finger, allowed):
+    """The counts of fingers that were not chosen from a list: they are their own only candidate."""
+    bad = breaks(on, off, key, finger, allowed)
+    hits = ((finger == truth) & (truth >= 0)).sum()
+    return counted(on, off, key, truth, finger, travel(on, key, finger), bad, hits, bad == 0, hits,
+                   hits == len(truth))
+
+
 def passage(on, off, key, truth, scores, allowed):
     """{(k, weight): counts of FIELDS} of one passage; truth is 0 to 4, negative where unknown."""
     paths, logp = best(*scores, max(KS))
@@ -95,18 +119,13 @@ def passage(on, off, key, truth, scores, allowed):
     moved = np.array([travel(on, key, p) for p in paths])
     known = truth >= 0
     hits = ((paths == truth) & known).sum(1)
-    whole = bool(known.all())
-    theirs = travel(on, key, truth) if whole else (0, 0.)
     result = {}
     for k in KS:
         n = min(k, len(paths))
         for weight in WEIGHTS:
             chosen = min(range(n), key=lambda i: (bad[i], weight*moved[i, 1] - logp[i], i))
-            own = moved[chosen] if whole else (0, 0.)
-            result[k, weight] = np.array([
-                known.sum(), hits[chosen], 1, (bad[:n] == 0).any(), bad[chosen] > 0, hits[:n].max(),
-                whole, whole and hits[:n].max() == len(truth), len(truth), *moved[chosen],
-                len(truth) if whole else 0, *own, *theirs], float)
+            result[k, weight] = counted(on, off, key, truth, paths[chosen], moved[chosen], bad[chosen], hits[chosen],
+                                        (bad[:n] == 0).any(), hits[:n].max(), hits[:n].max() == len(truth))
     return result
 
 
@@ -132,7 +151,11 @@ def crf_scores(model, rows, score):
 
 def recording(model, rows, score, allowed):
     """Counts of every setting over the passages of one recording."""
+    import joint_model
     total = defaultdict(lambda: np.zeros(len(FIELDS)))
+    hand = np.array([r[3] for r in rows], int)
+    given = joint_model.predict(model, rows, score)[2]
+    present = {PRESENT: given.argmax(1), REPAIRED: playable.decode(rows, hand, given, allowed)}
     for side, notes, scores in crf_scores(model, rows, score):
         for at in range(0, len(notes), CHUNK):
             mine = notes[at:at + CHUNK]
@@ -142,6 +165,8 @@ def recording(model, rows, score, allowed):
             part = [s[at:at + CHUNK] for s in scores]
             for setting, counts in passage(on, off, key, truth, part, allowed).items():
                 total[setting] += counts
+            for setting, finger in present.items():
+                total[setting] += one(on, off, key, truth, finger[mine], allowed)
     return dict(total)
 
 
@@ -159,7 +184,8 @@ def play(task):
 
 
 def label(setting):
-    return f"K={setting[0]} weight={setting[1]:g}"
+    names = {PRESENT: "marginal", REPAIRED: "marginal, reachable"}
+    return names.get(setting) or f"K={setting[0]} weight={setting[1]:g}"
 
 
 def report(tables):
@@ -169,7 +195,7 @@ def report(tables):
     def ratio(v, top, bottom, scale=1.):
         return scale*v[at[top]]/v[at[bottom]] if v[at[bottom]] else float("nan")
     for name, settings in tables.items():
-        base = (min(KS), 0.)
+        base = PRESENT
         for setting, kinds in settings.items():
             # The agreement with its lead over the likeliest sequence, resampling works.
             pair = {which: {k: {g: np.array([v[0], v[0], v[0], v[1]]) for g, v in groups.items()}

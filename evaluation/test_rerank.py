@@ -57,12 +57,21 @@ class Tests(unittest.TestCase):
         self.assertEqual(found[2, 0.][at("taken broken")], 0)
         self.assertEqual((found[2, 0.][at("feasible")], found[2, 0.][at("exact")]), (1, 1))
 
+    def test_fingers_given_without_a_list_are_counted_as_a_passage(self):
+        allowed = np.zeros((5, 5, 2*playable.WIDEST + 1), bool)
+        on, off, key, truth = np.zeros(2), np.ones(2), np.array([60, 67]), np.array([0, -1])
+        found = dict(zip(rerank.FIELDS, rerank.one(on, off, key, truth, np.array([0, 4]), allowed)))
+        self.assertEqual((found["known"], found["right"], found["taken broken"], found["feasible"]), (1, 1, 1, 0))
+        self.assertEqual((found["labelled passages"], found["exact"], found["labelled notes"]), (0, 0, 0))
+
     def test_every_setting_is_reported(self):
         counts = np.zeros(len(rerank.FIELDS))
         counts[:2] = 10, 8
-        tables = {"n": {(k, w): {"PDMX": {"g": counts}} for k in rerank.KS for w in rerank.WEIGHTS}}
+        settings = [rerank.PRESENT, rerank.REPAIRED, *((k, w) for k in rerank.KS for w in rerank.WEIGHTS)]
+        tables = {"n": {s: {"PDMX": {"g": counts}} for s in settings}}
         lines = list(rerank.report(tables))
-        self.assertEqual(sum("PDMX" in s for s in lines), len(rerank.KS)*len(rerank.WEIGHTS))
+        self.assertEqual(sum("PDMX" in s for s in lines), len(settings))
+        self.assertTrue(lines[0].startswith("n marginal "))
 
     @unittest.skipUnless(torch, "needs torch")
     def test_the_scores_are_those_that_predict_uses(self):
