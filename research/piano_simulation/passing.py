@@ -24,6 +24,7 @@ from scipy.ndimage import gaussian_filter1d, maximum_filter1d, minimum_filter1d
 from body_piano import BodyPiano, Performer, Place, right_arm, smooth
 from chord import FASTEST, GAIN, SPEED, Meter, strain, worst
 from control import Stroke
+from extensor import SOFT
 from runs import finished, revision
 
 PASSAGES = {                        # [(finger, MIDI number)]
@@ -52,19 +53,22 @@ INNER, CAREFUL = 6, 0.05            # times that a step is worked out anew, for 
 NEAR, BENT = 1e-4, 1e-3             # m, rad, that count as small: misses of tips and room, joints beyond their range
 HOME, FIRM = 0.5, 0.05              # rad, the same for the distance from the first plan, and for that joint of the little finger
 SLIDE = 0.02                        # s, how far the way of the tips along and across the keys is evened out
+THUMB_UP = 0.2                      # s, in which the thumb comes up. Faster, its muscles cannot stop it before it hits the index finger
 LAG = 10                            # rows of the plan by which a finger that comes up may stay behind the first plan
 GENTLE = 0.3                        # like GAIN, for when a finger starts up: with more, a key comes up early and late by turns
 AFTER = 0.1                         # s, played on after the last key should be up
 EARLIEST = 0.12                     # s, how much sooner than planned a finger may start up, for a key that comes up late
 DEEPEST = -0.012                    # m, how deep thumb and fingers may still overlap when the search starts
 
+TIP, BESIDE = 0.007, 0.0025          # m, half as wide as a fingertip, and its room to the next white key
 WHITE = (0, 2, 4, 5, 7, 9, 11)
 APART = 0.004                       # m, planned between the thumb and the other fingers
 CLEAR = 0.004                       # m, idle fingertips above the tops of the black keys
 OFF, TIGHT, BEYOND = 0.0005, 0.0005, 0.002     # m, m, rad: a posture of the plan may miss its tips, the room and the joint ranges by this
 REFINE = 8                          # times that postures are added between two others where the way in between misses by more
 FAR = 0.03                          # m, distances beyond this are not told apart
-REVISION = revision("body.py", "body_piano.py", "keys.py", "keyboard.py", "keyboard.json", "parameters.json", "control.py",
+STEP = 0.0005                       # s, time step. With 1 ms the slips of the tendons shake
+REVISION = revision("body.py", "extensor.py", "body_piano.py", "keys.py", "keyboard.py", "keyboard.json", "parameters.json", "control.py",
                     "model.py", "chord.py", "posture.py", "passing.py", budget=DRAWS * ROUNDS)
 
 
@@ -135,7 +139,8 @@ def calmest(performer, kept, goals, floors, ranges, apart, over, log=None):
     """The calmest way near `kept`: least squares over all its postures at once.
 
     What counts, each in units of what is thought small: accelerations of the joints, misses of the tips, lack of room for the
-    thumb, sunk fingertips, joints beyond their range, and a little the distance from where the way began.
+    thumb, sunk fingertips, joints beyond their range, end joints straighter than the tendons can hold them, and a little the
+    distance from where the way began.
     """
     piano, m, n = performer.body, performer.body.model, len(kept)
     mine = np.flatnonzero(right_arm(m)[piano.free])
@@ -145,13 +150,15 @@ def calmest(performer, kept, goals, floors, ranges, apart, over, log=None):
     # The first plan has a straight little finger. That one gives way when it presses.
     home = np.full(size, HOME)
     middle = np.array([m.joint(int(j)).name.startswith("pm5") for j in m.dof_jntid[np.asarray(piano.free)[mine]]])
-    ease = smooth(np.arange(n) * step / EASE)[:, None]
-    begin[:, middle] += ease * np.maximum(CURVED - begin[:, middle], 0)
+    eased = smooth(np.arange(n) * step / EASE)
+    begin[:, middle] += eased[:, None] * np.maximum(CURVED - begin[:, middle], 0)
     home[middle] = FIRM
     second = np.diff(np.eye(n), 2, axis=0)
     second = second.T @ second                    # of which only five diagonals are not zero
     low, high, limited = ranges
     low, high = (np.array([dict(zip(limited, side)).get(j, end) for j in at]) for side, end in ((low, -np.inf), (high, np.inf)))
+    fingers = [piano.places[i].finger for i in performer.first]
+    free = [{f for f, floor in zip(fingers, row) if not np.isnan(floor)} for row in floors]
     for number in range(STEPS):
         share = min(1.0, (number + 1) / (STEPS / 2))
         room, bottom = DEEPEST + (apart - DEEPEST) * share, piano.key_height - 0.01
@@ -175,6 +182,14 @@ def calmest(performer, kept, goals, floors, ranges, apart, over, log=None):
                 J.append(slope @ G)
                 miss.append(short)
                 oneway.append(True)
+            if piano.slips:
+                # A key pushes the end joint straight, so only fingers in the air are held to this.
+                for finger, short, slope in piano.slips.stretched(q):
+                    if finger not in free[k]:
+                        continue
+                    J.append(slope @ G * NEAR / SOFT * eased[k])
+                    miss.append(short * NEAR / SOFT * eased[k])
+                    oneway.append(True)
             rows.append((np.array(J) / NEAR, np.array(miss) / NEAR, np.array(oneway)))
         x, change = kept[:, at], np.zeros((n, size))
         for _ in range(INNER):                    # which one-way rows matter depends on the step itself
@@ -249,7 +264,7 @@ def passage(notes, start=START, ioi=0.4, gap=0.06, up=0.1, settle=0.1, asked=Non
     Each key is held until `gap` before the next one sounds. Once a thumb that has passed under sounds its key, the other
     fingers move on together and are over their next keys `settle` before the next note. A finger that has no note before or
     after that waits where it would play in a hand with a white key for each finger. asked: (onsets, speeds, times at which the
-    fingers start up) to ask for instead of these.
+    fingers start up) to ask for instead of these. up: s, in which a finger comes up; the thumb takes THUMB_UP.
     """
     onsets, scale = [start + i * ioi for i in range(len(notes))], [n for n in range(21, 109) if n % 12 in WHITE]
     if any(n not in scale for _, n in notes):
@@ -272,7 +287,8 @@ def passage(notes, start=START, ioi=0.4, gap=0.06, up=0.1, settle=0.1, asked=Non
             if finger in plays:
                 i = plays[finger]
                 places.append(Place("r", finger, notes[i][1]))
-                strokes[place] = [Stroke(finger, asked[0][i], asked[1][i], hold=asked[2][i] - asked[0][i], up=up)]
+                strokes[place] = [Stroke(finger, asked[0][i], asked[1][i], hold=asked[2][i] - asked[0][i],
+                                         up=THUMB_UP if finger == 1 else up)]
             else:
                 places.append(Place("r", finger, scale[scale.index(notes[turn][1]) + finger - 1]))
             if number and finger != 1:
@@ -281,9 +297,9 @@ def passage(notes, start=START, ioi=0.4, gap=0.06, up=0.1, settle=0.1, asked=Non
 
 
 def placement(keyboard, places):
-    """(aside, deeper) of the places: fingers in the middle of the gap between the black keys, and a thumb that has passed
-    a little away from the finger that it passed. After the ring finger it reaches so far that it slips off the front of a key
-    unless it goes down further in."""
+    """(aside, deeper) of the places: fingers in the middle of the gap between the black keys but clear of the next white key,
+    and a thumb that has passed a little away from the finger that it passed. After the ring finger it reaches so far that it
+    slips off the front of a key unless it goes down further in."""
     aside, deeper, thumbs = np.zeros(len(places)), np.zeros(len(places)), []
     for i, place in enumerate(places):
         if place.finger == 1:
@@ -297,17 +313,17 @@ def placement(keyboard, places):
             left = max(left, keyboard.middle(place.note - 1) + keyboard.black_width / 2)
         if keyboard.is_black(place.note + 1):
             right = min(right, keyboard.middle(place.note + 1) - keyboard.black_width / 2)
-        aside[i], deeper[i] = (left + right) / 2 - middle, {3: -0.005}.get(place.finger, 0.0)
+        aside[i], deeper[i] = min((left + right) / 2, right + keyboard.gap - TIP - BESIDE) - middle, {3: -0.005}.get(place.finger, 0.0)
     return aside, deeper
 
 
-def play(notes, shift=None, guided=True, timestep=0.001, **timing):
+def play(notes, shift=None, guided=True, timestep=STEP, slips=True, **timing):
     """Let the whole body play notes with a thumb that passes under. Returns what each key did and how the body fared.
 
-    shift: (aside, deeper) in m that are added to `placement`, one value for each place.
+    shift: (aside, deeper) in m that are added to `placement`, one value for each place. slips: see extensor.py.
     """
     places, strokes, travels, seconds = passage(notes, **timing)
-    piano = BodyPiano(places, timestep=timestep)
+    piano = BodyPiano(places, timestep=timestep, slips=slips)
     piano.aside[:], piano.deeper[:] = np.array(placement(piano.keyboard, places)) + (0 if shift is None else np.asarray(shift))
     around = partial(guide, held=needed(places, strokes, travels)) if guided else None
     performer = Performer(piano, piano.ready(aim=True), strokes, seconds, travels=travels, guide=around,
@@ -400,7 +416,7 @@ def wanted_onsets(name, ioi):
 
 
 def attempt(name, ioi, draw):
-    """One hand: ROUNDS tries. Those that count are played again with half the time step, by effort, until one counts there too.
+    """One hand: ROUNDS tries. Those that count are all played again with half the time step, by effort.
 
     checks: the tries that do not count, though their notes are right and the thumb touches nothing, with half the time step.
     """
@@ -422,12 +438,10 @@ def attempt(name, ioi, draw):
             break
         asked = correct(tries[-1], notes, onsets, asked)
     for t in sorted(filter(counts, tries), key=lambda t: t["arm_effort"]):
-        replays.append({"coarse_arm_effort": t["arm_effort"], **once(t["asked"], timestep=0.0005)})
-        if counts(replays[-1]):
-            break
+        replays.append({"coarse_arm_effort": t["arm_effort"], **once(t["asked"], timestep=STEP / 2)})
     for t in tries:
         if well_played(t) and not counts(t):
-            checks.append({"coarse_arm_effort": t["arm_effort"], **once(t["asked"], timestep=0.0005)})
+            checks.append({"coarse_arm_effort": t["arm_effort"], **once(t["asked"], timestep=STEP / 2)})
     plain = once(first_asked(onsets), guided=False) if draw == 0 else None
     return {"passage": name, "ioi": ioi, "draw": draw, "shift": shift.tolist(), "tries": tries, "replays": replays, "checks": checks, "unguided": plain,
             "wall_s": round(time.time() - began, 1)}

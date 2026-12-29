@@ -41,7 +41,7 @@ ROOT_N, ROOT_NM = 1.0, 1.0                          # what bench and floor may f
 ONSET, SPEED_SHARE = 0.020, 0.2                     # a note is played well within these: s, share of SPEED
 
 
-REVISION = revision("body.py", "body_piano.py", "keys.py", "keyboard.py", "keyboard.json", "parameters.json", "control.py",
+REVISION = revision("body.py", "extensor.py", "body_piano.py", "keys.py", "keyboard.py", "keyboard.json", "parameters.json", "control.py",
                     "model.py", "leap.py", budget=BUDGET)
 
 
