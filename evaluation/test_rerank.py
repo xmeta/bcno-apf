@@ -41,6 +41,28 @@ class Tests(unittest.TestCase):
         self.assertEqual(rerank.travel(on, key, np.array([0, 1, 2, 0])), (1, 4.))
         self.assertEqual(rerank.travel(on[:1], key[:1], np.array([0])), (0, 0.))
 
+    def test_the_distance_is_that_on_the_real_keys_of_either_hand(self):
+        def white(p):
+            return p//12*7 + rerank.PLACE[p % 12]
+        pitch = np.arange(21, 109)
+        np.testing.assert_allclose(white(pitch) + white(124 - pitch), white(62)*2)  # a mirror, not a stretch
+        on, real = np.arange(5.), np.array([60, 61, 66, 71, 53])
+        finger = np.array([0, 1, 2, 0, 4])
+        # A left hand is given mirrored keys. On the real keys its thumb is the high side: key plus finger.
+        self.assertAlmostEqual(rerank.travel(on, 124 - real, finger)[1], np.abs(np.diff(white(real) + finger)).sum())
+
+    def test_a_pair_cut_apart_by_passages_is_still_counted(self):
+        allowed = np.zeros((5, 5, 2*playable.WIDEST + 1), bool)
+        at = rerank.FIELDS.index
+        for onset in (0, 1):  # struck together, or while the first is still held
+            rows = [(0, 9, 60, 0, 1), (onset, 9, 67, 0, 5)]
+            finger = np.array([0, 4])
+            found = rerank.whole_hands(rows, np.array([0, 0]), finger, allowed)
+            self.assertEqual((found[at("held pairs")], found[at("pairs outside reach")]), (1, 1))
+            alone = [rerank.one(np.array([r[0]], float), np.array([r[1]], float), np.array([r[2]]),
+                                np.array([r[4] - 1]), finger[i:i + 1], allowed) for i, r in enumerate(rows)]
+            self.assertEqual(sum(v[at("taken broken")] for v in alone), 0)  # passages of one note see nothing
+
     def test_a_reach_is_not_traded_for_probability(self):
         allowed = np.zeros((5, 5, 2*playable.WIDEST + 1), bool)
         allowed[0, 4, playable.WIDEST + 7] = True  # only thumb below little finger spans a fifth
@@ -51,17 +73,18 @@ class Tests(unittest.TestCase):
         pair[1][0, 4] = 1.
         found = rerank.passage(on, off, key, truth, (first, pair, np.zeros((2, 5, 5, 5))), allowed)
         at = rerank.FIELDS.index
-        self.assertEqual(found[1, 0.][at("right")], 1)
-        self.assertEqual(found[1, 0.][at("taken broken")], 1)
-        self.assertEqual(found[2, 0.][at("right")], 2)
-        self.assertEqual(found[2, 0.][at("taken broken")], 0)
-        self.assertEqual((found[2, 0.][at("feasible")], found[2, 0.][at("exact")]), (1, 1))
+        self.assertEqual(found[1, 0.][0][at("right")], 1)
+        self.assertEqual(found[1, 0.][0][at("taken broken")], 1)
+        self.assertEqual(found[2, 0.][0][at("right")], 2)
+        self.assertEqual(found[2, 0.][0][at("taken broken")], 0)
+        self.assertEqual((found[2, 0.][0][at("within reach")], found[2, 0.][0][at("exact")]), (1, 1))
+        np.testing.assert_array_equal(found[2, 0.][1], [0, 4])
 
     def test_fingers_given_without_a_list_are_counted_as_a_passage(self):
         allowed = np.zeros((5, 5, 2*playable.WIDEST + 1), bool)
         on, off, key, truth = np.zeros(2), np.ones(2), np.array([60, 67]), np.array([0, -1])
         found = dict(zip(rerank.FIELDS, rerank.one(on, off, key, truth, np.array([0, 4]), allowed)))
-        self.assertEqual((found["known"], found["right"], found["taken broken"], found["feasible"]), (1, 1, 1, 0))
+        self.assertEqual((found["known"], found["right"], found["taken broken"], found["within reach"]), (1, 1, 1, 0))
         self.assertEqual((found["labelled passages"], found["exact"], found["labelled notes"]), (0, 0, 0))
 
     def test_every_setting_is_reported(self):

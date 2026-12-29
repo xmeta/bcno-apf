@@ -146,11 +146,11 @@ def play(task):
             for kind, group, rows, weight in items]
 
 
-def same_denominators(tables):
-    """Fail unless every system was counted on as many notes of each of the same works.
+def same_denominators(tables, at=(0,)):
+    """Fail unless every system has the same counts `at` for each of the same works.
 
-    The notes themselves are not compared."""
-    found = [{k: {g: float(v[0]) for g, v in groups.items()} for k, groups in t.items()} for t in tables.values()]
+    These are numbers of notes (or passages): the notes themselves are not compared."""
+    found = [{k: {g: [float(v[i]) for i in at] for g, v in groups.items()} for k, groups in t.items()} for t in tables.values()]
     for one, name in zip(found[1:], list(tables)[1:]):
         if one.keys() != found[0].keys() or any(
                 one[k].keys() != found[0][k].keys()

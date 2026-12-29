@@ -7,26 +7,30 @@ Arguments and notes are those of overall.py, and every network is given the labe
 Each hand's notes are cut into passages of CHUNK notes (a hand of a single note has no scores and is
 left out, as are moves from one passage to the next). For each passage the K likeliest finger
 sequences under the CRF scores of the passage are listed (exactly, but without the transitions across
-its ends). Of the first K, the one that breaks the fewest reaches of playable.py is taken (learned from
-the FurElise training recordings of the fold), and among those the largest
+its ends). Of the first K, the one that breaks the fewest reaches of playable.py inside the passage is
+taken (learned from the FurElise training recordings of the fold), and among those the largest
 
     log probability - WEIGHT * distance the hand travels, in white keys
 
-The limit is never traded for probability. Every K and WEIGHT is reported; none is chosen from the
+Within a list the reaches are never traded for probability. Passages cut chords and held notes, so the
+fingers taken are also put together again and every held pair of each whole hand is counted. Every K and WEIGHT is reported; none is chosen from the
 results. A hand's place is the key of a note less one white key for each finger above the thumb,
 averaged over an attack; it has moved when that place shifts by more than one white key. This is a
-count on the keyboard, not an arm: muscle activity and work are not measured, and no joint is checked.
+count on the keyboard, not an arm: muscle activity and work are not measured. "Within reach" only means
+that no pair of held keys is wider or narrower than the fingering labels showed for those two fingers:
+joints, collisions and forces are not checked.
 
 Beside these, two ways that start from the present prediction: "marginal" is the likeliest finger of
 each note by its own marginals (as overall.py scores it), "marginal, reachable" is playable.decode
-on the same marginals over the whole hand, which leaves them only where a reach would break. Leads
-are over "marginal". Their passages are counted as the others, on the fingers they give.
+on the same marginals over the whole hand: a search with a finite cost for a broken reach and a
+beam of 500. It can trade probability against reaches and change notes around a break, and promises
+neither no break nor the fewest changes. Leads are over "marginal". Their passages are counted as the others, on the fingers they give.
 
-Per setting: agreement with the known fingers, the share of passages with a sequence that breaks no
-reach among the K (and of those taken that break one), the agreement of the closest of the K and the
+Per setting: agreement with the known fingers, the share of held pairs of the whole hands outside reach,
+the share of passages with a sequence within reach among the K (and of those taken that are not), the agreement of the closest of the K and the
 share of passages found exactly among them (both need the labels, so they are ceilings, not results),
 and moves and distance per 100 notes, beside those of the labels on passages whose fingers are all
-known. All are development data.
+known (moves from one passage to the next are not in these). All are development data.
 """
 import argparse
 import json
@@ -45,11 +49,13 @@ CHUNK = 16
 KS = (1, 2, 5, 10)
 WEIGHTS = (0., .1, .3, 1.)
 PRESENT, REPAIRED = (0, 0.), (0, 1.)  # no list: see above
-WHITE = 23.5  # mm from one white key to the next: 22.5 and a gap of 1
 PLACE = np.array([0, .5, 1, 1.5, 2, 3, 3.5, 4, 4.5, 5, 5.5, 6])  # of the pitch classes, in white keys
-FIELDS = ("known", "right", "passages", "feasible", "taken broken", "closest", "labelled passages", "exact",
+FIELDS = ("known", "right", "passages", "within reach", "taken broken", "closest", "labelled passages", "exact",
           "notes", "moves", "distance", "labelled notes", "own moves", "own distance", "label moves",
-          "label distance")
+          "label distance", "held pairs", "pairs outside reach")
+# What must be the same for every setting and run.
+DENOMINATORS = tuple(FIELDS.index(f) for f in ("known", "passages", "labelled passages", "notes",
+                                                "labelled notes", "held pairs"))
 
 
 def best(first, pair, triple, k):
@@ -80,7 +86,10 @@ def best(first, pair, triple, k):
 
 
 def travel(on, key, finger):
-    """Moves of the hand and the distance it travels in white keys, over notes in playing order."""
+    """Moves of the hand and the distance it travels in white keys, over notes in playing order.
+
+    A left hand is given mirrored (124 - pitch). That is the mirror about D, under which the
+    keyboard is the same, so distances are those on the real keys."""
     at = key//12*7 + PLACE[key % 12] - finger
     _, attack = np.unique(on, return_inverse=True)
     place = np.bincount(attack, at)/np.bincount(attack)
@@ -100,7 +109,7 @@ def counted(on, off, key, truth, finger, moved, bad, hits, feasible, closest, ex
     theirs = travel(on, key, truth) if whole else (0, 0.)
     own = moved if whole else (0, 0.)
     return np.array([known.sum(), hits, 1, feasible, bad > 0, closest, whole, whole and exact, len(truth), *moved,
-                     len(truth) if whole else 0, *own, *theirs], float)
+                     len(truth) if whole else 0, *own, *theirs, 0, 0], float)
 
 
 def one(on, off, key, truth, finger, allowed):
@@ -112,7 +121,7 @@ def one(on, off, key, truth, finger, allowed):
 
 
 def passage(on, off, key, truth, scores, allowed):
-    """{(k, weight): counts of FIELDS} of one passage; truth is 0 to 4, negative where unknown."""
+    """{(k, weight): (counts of FIELDS, fingers taken)} of one passage; truth is negative where unknown."""
     paths, logp = best(*scores, max(KS))
     logp = logp - np.logaddexp.reduce(logp)  # any one constant: only differences matter
     bad = np.array([breaks(on, off, key, p, allowed) for p in paths])
@@ -125,7 +134,14 @@ def passage(on, off, key, truth, scores, allowed):
         for weight in WEIGHTS:
             chosen = min(range(n), key=lambda i: (bad[i], weight*moved[i, 1] - logp[i], i))
             result[k, weight] = counted(on, off, key, truth, paths[chosen], moved[chosen], bad[chosen], hits[chosen],
-                                        (bad[:n] == 0).any(), hits[:n].max(), hits[:n].max() == len(truth))
+                                        (bad[:n] == 0).any(), hits[:n].max(), hits[:n].max() == len(truth)), paths[chosen]
+    return result
+
+
+def whole_hands(rows, hand, finger, allowed):
+    """Counts of FIELDS over the whole hands, across the cuts of the passages."""
+    result = np.zeros(len(FIELDS))
+    result[FIELDS.index("held pairs"):] = playable.broken(rows, hand, finger, allowed)
     return result
 
 
@@ -155,6 +171,7 @@ def recording(model, rows, score, allowed):
     total = defaultdict(lambda: np.zeros(len(FIELDS)))
     hand = np.array([r[3] for r in rows], int)
     given = joint_model.predict(model, rows, score)[2]
+    taken = defaultdict(lambda: np.full(len(rows), -1))  # -1 for a hand with no scores
     present = {PRESENT: given.argmax(1), REPAIRED: playable.decode(rows, hand, given, allowed)}
     for side, notes, scores in crf_scores(model, rows, score):
         for at in range(0, len(notes), CHUNK):
@@ -163,10 +180,14 @@ def recording(model, rows, score, allowed):
             key = np.array([124 - rows[i][2] if side else rows[i][2] for i in mine], int)
             truth = np.array([rows[i][4] for i in mine], int) - 1
             part = [s[at:at + CHUNK] for s in scores]
-            for setting, counts in passage(on, off, key, truth, part, allowed).items():
+            for setting, (counts, finger) in passage(on, off, key, truth, part, allowed).items():
                 total[setting] += counts
+                taken[setting][mine] = finger
             for setting, finger in present.items():
                 total[setting] += one(on, off, key, truth, finger[mine], allowed)
+                taken[setting][mine] = finger[mine]
+    for setting, finger in taken.items():
+        total[setting] += whole_hands(rows, hand, finger, allowed)
     return dict(total)
 
 
@@ -209,7 +230,8 @@ def report(tables):
                     continue
                 v = sum(kinds[kind].values())
                 yield (f"{name} {label(setting):18} {kind:17} agreement {rate:.2%}{lead}, "
-                       f"feasible {ratio(v, 'feasible', 'passages', 100):.2f}%, "
+                       f"held pairs outside reach {ratio(v, 'pairs outside reach', 'held pairs', 100):.2f}%, "
+                       f"within reach {ratio(v, 'within reach', 'passages', 100):.2f}%, "
                        f"taken broken {ratio(v, 'taken broken', 'passages', 100):.2f}%, "
                        f"closest {ratio(v, 'closest', 'known', 100):.2f}%, "
                        f"exact {ratio(v, 'exact', 'labelled passages', 100):.2f}%, "
@@ -264,7 +286,8 @@ def main():
                     for setting, counts in settings.items():
                         table[setting][kind][group] += counts
             tables[name] = {s: table[s] for s in sorted(table)}
-    topk.same_denominators({f"{n} {label(s)}": kinds for n, settings in tables.items() for s, kinds in settings.items()})
+    topk.same_denominators({f"{n} {label(s)}": kinds for n, settings in tables.items() for s, kinds in settings.items()},
+                           DENOMINATORS)
     options.save.write_text(json.dumps(dict(
         made_by=topk.made_by(options), fields=FIELDS, passage=CHUNK, mode=overall.mode(options.as_played), cache=cache, candidates=candidates,
         networks={f"{n}.{i}": external.digest(options.cv/f"{n}.{i}.pt")
