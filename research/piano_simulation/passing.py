@@ -320,12 +320,14 @@ def passage(notes, start=START, ioi=0.4, gap=0.06, up=0.1, settle=0.1, asked=Non
 def placement(keyboard, places, clear=True):
     """(aside, deeper) of the places: fingers in the middle of the gap between the black keys but clear of the next white keys,
     and a thumb that has passed a little away from the finger that it passed. After the ring finger it reaches so far that it
-    slips off the front of a key unless it goes down further in. clear=False: without regard to those keys."""
+    slips off the front of a key unless it goes down further in. There is little more room between two black keys than a fingertip
+    needs, so the middle and ring fingers play in front of them once no thumb has to pass there any more. clear=False: without regard
+    to the next white keys and the black keys, and with less room between the thumb and the key before it."""
     aside, deeper, thumbs = np.zeros(len(places)), np.zeros(len(places)), []
     for i, place in enumerate(places):
         if place.finger == 1:
             far = thumbs and sum(not keyboard.is_black(n) for n in range(thumbs[-1], place.note)) > 3
-            aside[i], deeper[i] = (0.004, 0.007) if far else (0.002 * bool(thumbs), -0.003)
+            aside[i], deeper[i] = (0.004, 0.007) if far else ((0.004 if clear else 0.002) * bool(thumbs), -0.003)
             thumbs.append(place.note)
             continue
         middle, half = keyboard.middle(place.note), keyboard.white_width / 2
@@ -335,7 +337,9 @@ def placement(keyboard, places, clear=True):
         if keyboard.is_black(place.note + 1):
             right = min(right, keyboard.middle(place.note + 1) - keyboard.black_width / 2)
         room = half + keyboard.gap - TIP - BESIDE if clear else np.inf       # to either side, clear of the next white keys
-        aside[i], deeper[i] = np.clip((left + right) / 2 - middle, -room, room), {3: -0.005}.get(place.finger, 0.0)
+        aside[i] = np.clip((left + right) / 2 - middle, -room, room)
+        passed = any(later.finger == 1 for later in places[i:])                         # by a thumb, under this finger
+        deeper[i] = ({3: -0.011, 4: -0.01} if clear and not passed else {3: -0.005}).get(place.finger, 0.0)
     return aside, deeper
 
 
