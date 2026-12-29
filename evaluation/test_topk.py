@@ -56,13 +56,13 @@ class Tests(unittest.TestCase):
             list(topk.report({"theirs": table(6), "ours": {k: {"g": np.array([9.]*6)} for k in ("PianoVAM", "PDMX")}},
                              ["ours"]))
 
-    def test_systems_on_other_notes_are_refused(self):
+    def test_systems_on_other_denominators_are_refused(self):
         def table(notes, group="g"):
             return {"PDMX": {group: np.array([notes, 0, 0, 0, 0, 0.])}}
-        topk.same_notes({"a": table(3), "b": table(3)})
+        topk.same_denominators({"a": table(3), "b": table(3)})
         for other in (table(2), table(3, "h"), {"PianoVAM": table(3)["PDMX"]}):
             with self.assertRaises(ValueError):
-                topk.same_notes({"a": table(3), "b": other})
+                topk.same_denominators({"a": table(3), "b": other})
 
     def test_the_saved_file_names_its_code_and_inputs(self):
         import pathlib
