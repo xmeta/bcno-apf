@@ -231,9 +231,10 @@ def main():
             assert "\u518d\u751f" in play.inner_text()
             page.locator("#settings").click()
             assert not page.locator("#panel").is_visible()
-            # Cinema mode keeps the controls while the pointer rests on them and hides
-            # them once it leaves (#359). frame() is called directly so slow rendering
-            # cannot skip the check.
+            # Cinema mode hides the controls 3.5 s after the last pointer movement, but
+            # keeps them while the pointer rests on them (#359). The count starts at the
+            # last movement, not when the pointer leaves, so each check waits 4 s after
+            # the last move. frame() is called directly so slow rendering cannot skip it.
             play.click()
             page.wait_for_function("document.querySelector('#play').textContent.includes('\\u505c\\u6b62')")
             page.wait_for_timeout(4000)
@@ -247,6 +248,38 @@ def main():
             page.wait_for_timeout(4000)
             page.evaluate("ivory.frame()")
             assert not page.evaluate("document.body.classList.contains('cinema')")
+            # Keyboard focus alone restores hidden controls (#396). Start with
+            # a stationary pointer outside both control regions.
+            page.mouse.move(640, 300)
+            cinema = "document.body.classList.contains('cinema')"
+            focused = "!!document.activeElement.closest('header,footer') && document.activeElement.matches(':focus-visible')"
+            playing = "document.querySelector('#play').textContent.includes('\u505c\u6b62')"
+            page.wait_for_function(cinema, timeout=15000)
+            assert page.evaluate(playing)
+            assert not page.evaluate("!!document.querySelector('header:hover,footer:hover')")
+            # The next keyboard focus must restore controls, even if it first
+            # lands in the header. Then navigate to the footer.
+            page.keyboard.press("Tab")
+            assert page.evaluate(focused)
+            page.wait_for_function("!(" + cinema + ")")
+            for _ in range(40):
+                if page.evaluate("!!document.activeElement.closest('footer')"):
+                    break
+                page.keyboard.press("Tab")
+            assert page.evaluate("!!document.activeElement.closest('footer') && " + focused)
+            page.wait_for_timeout(4000)
+            page.evaluate("ivory.frame()")
+            assert page.evaluate(playing)
+            assert not page.evaluate(cinema)
+            # Leave the controls using real keyboard navigation, not blur().
+            for _ in range(40):
+                page.keyboard.press("Tab")
+                if not page.evaluate("!!document.activeElement.closest('header,footer')"):
+                    break
+            assert not page.evaluate("!!document.activeElement.closest('header,footer')")
+            page.wait_for_function(cinema, timeout=15000)
+            assert page.evaluate(playing)
+            rest_on(play)
             play.click()
             page.wait_for_function("document.querySelector('#play').textContent.includes('\\u518d\\u751f')", timeout=15000)
             # Cross-track MIDI overlap must load with the default repair settings.
