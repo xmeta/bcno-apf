@@ -388,9 +388,11 @@ def main():
             page.evaluate("history.replaceState(null, '', location.pathname)")
 
             # Default playback plans the wrist across contiguous, slightly detached and
-            # overlapping notes (#345): no wrist jump between 4 ms samples, every attack still
-            # on its key, and the same pose whatever the seek order. ?motion=legacy keeps the
-            # old solve, which jumps at each attack.
+            # overlapping notes (#345): no wrist jump between 4 ms samples, every attack on its
+            # key, a finger more than 3 mm off a sounding key only where the plan lists an early
+            # lift, collisions counted on the pose as shown, wrist speed within each planned peak
+            # (targets 1 m/s, or 2.5 m/s for a lift, unless listed as fast), and the same pose
+            # whatever the seek order. ?motion=legacy keeps the old solve, which jumps.
             def sample_legato(case, legacy=False):
                 return page.evaluate("""({seq,hand,beat,gap,overlap,legacy}) => {
                     if(legacy)history.replaceState(null,'','?motion=legacy');
@@ -405,20 +407,35 @@ def main():
                         const angle=Math.asin(.010/.180),pivot=.015+.075-.180;
                         return [x,black?.026:.009*Math.cos(angle)-(.05-pivot)*Math.sin(angle)+.003,
                             black?-.01:pivot+.009*Math.sin(angle)+(.05-pivot)*Math.cos(angle)];};
+                    // Independent finger clearance of the pose as shown: joints, tips and their midpoints.
+                    const names=['thumb','index','middle','ring','pinky'];
+                    const clashes=()=>{const v=()=>h.group.position.clone();
+                        const ps=names.map((f,i)=>{const p=[1,2,3].map(j=>h.by('_'+f+'_'+j).getWorldPosition(v()));
+                            p.push(h.tips[i].getWorldPosition(v()));
+                            return p.flatMap((x,k)=>k===3?[x]:[x,x.clone().lerp(p[k+1],.5)]).slice(1);});
+                        let n=0;for(let i=0;i<5;i++)for(let j=i+1;j<5;j++)
+                            if(ps[i].some(a=>ps[j].some(b=>a.distanceTo(b)<.009)))n++;return n;};
                     const sample=time=>{
                         ivory.time=time;const active=notes.filter(n=>n.t<=time&&n.e>time);ivory.pose(active);
-                        const attacks=active.filter(n=>time-n.t<.004).map(n=>{
+                        const lifted=ivory.motionStats.lifted??[],off=[],attacks=[];
+                        for(const n of active){
                             const tip=h.tips[n.f-1].getWorldPosition(h.group.position.clone()),[x,y,z]=expected(n.p);
-                            return 1000*Math.hypot(tip.x-x,tip.y-y,tip.z-z);});
-                        return {wrist:h.group.position.toArray(),attacks,
+                            const e=1000*Math.hypot(tip.x-x,tip.y-y,tip.z-z);
+                            if(time-n.t<.004)attacks.push(e);
+                            if(e>3.01&&!lifted.some(([a,b])=>a===n.h&&b===n.p))off.push(e);
+                        }
+                        return {wrist:h.group.position.toArray(),attacks,off,clashes:clashes(),
                             collisions:ivory.motionStats.collisionPairs,missed:ivory.motionStats.missed};
                     };
                     const times=[];for(let x=0;x<=end;x+=.004)times.push(x);
                     const rows=times.map(sample),reverse=[...times].reverse().map(sample).reverse();
                     let step=0;for(let i=1;i<rows.length;i++)step=Math.max(step,Math.hypot(...rows[i].wrist.map((v,k)=>v-rows[i-1].wrist[k])));
+                    const report=legacy?[]:ivory.legatoReport(hi);
                     if(legacy)history.replaceState(null,'',location.pathname);
                     return {step,attack:Math.max(0,...rows.flatMap(r=>r.attacks)),attacked:rows.filter(r=>r.attacks.length).length,
+                        unplanned:rows.filter(r=>r.off.length).length,
                         collisions:rows.filter(r=>r.collisions).length,missed:rows.filter(r=>r.missed).length,
+                        mismeasured:rows.filter(r=>r.clashes!==r.collisions).length,report,
                         same:JSON.stringify(rows)===JSON.stringify(reverse)};
                 }""", {**case, "legacy": legacy})
 
@@ -431,10 +448,25 @@ def main():
                 result = sample_legato(case)
                 assert result["step"] <= .012, (case, result)
                 assert result["attack"] <= 3.01 and result["attacked"] == len(case["seq"]), (case, result)
+                assert not result["unplanned"] and not result["mismeasured"], (case, result)
                 assert not result["collisions"] and not result["missed"] and result["same"], (case, result)
+                report = result["report"]
+                assert len(report) == len(case["seq"]) - 1, (case, report)
+                assert all(r["fast"] or r["peak"] <= (1 if r["held"] else 2.5) + 1e-6 for r in report), (case, report)
+                assert result["step"] / .004 <= max(r["peak"] for r in report) * 1.05, (case, result)
             legacy = sample_legato({"seq": [[60,1],[62,2],[64,3],[65,1]], "hand": "right",
                                     "beat": 250, "gap": 0, "overlap": 0}, legacy=True)
             assert legacy["step"] > .05, legacy
+            # Splitting a long piece into stretches is one sweep, not a scan per stretch.
+            split = page.evaluate("""() => [4000, 16000].map(count => {
+                ivory.loadJoint({schema:"joint-attack-v1",status:"feasible",divisions:480,default_bpm:120,
+                    notes:Array.from({length:count},(_,i)=>({pitch:60+[0,2,4,5,7,5,4,2][i%8],hand:"right",
+                        finger:[1,2,3,4,5,4,3,2][i%8],onset_tick:i*120,physical_end_tick:i*120+130}))});
+                const start=performance.now(),segments=ivory.legatoSegments(1);
+                return {count,segments,ms:performance.now()-start};
+            })""")
+            assert [r["segments"] for r in split] == [4000, 16000], split
+            assert split[1]["ms"] < 2000, split
 
             # Real MXL upload with fixed fingers and two separate parts.
             xml = b"""<score-partwise version="4.0"><part-list><score-part id="R"><part-name>Right</part-name></score-part><score-part id="L"><part-name>Left</part-name></score-part></part-list><part id="R"><measure number="1"><attributes><divisions>4</divisions></attributes><direction><sound tempo="120"/></direction><note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><notations><technical><fingering>3</fingering></technical></notations></note></measure></part><part id="L"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration><notations><technical><fingering>2</fingering></technical></notations></note></measure></part></score-partwise>"""
