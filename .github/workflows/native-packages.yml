@@ -1,0 +1,107 @@
+name: Native packages
+# Builds the Windows x64, Linux x64 and macOS arm64 packages, runs each on the
+# same inputs, and checks that Linux and macOS write exactly what Windows writes.
+# The packages themselves stay inside this workflow: nothing is uploaded but the
+# converted outputs.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            package: windows-x64
+            triple: x86_64-pc-windows-msvc
+          - os: ubuntu-latest
+            package: linux-x64
+            triple: x86_64-unknown-linux-gnu
+          - os: macos-latest
+            package: macos-arm64
+            triple: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+      - name: Packaging tests
+        run: |
+          python distribution/test_package.py
+          python distribution/test_parity.py
+      - name: Bundled model from the published preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.2.0-event-preview --repo "$GITHUB_REPOSITORY" \
+            --pattern bcno-apf-windows-x64.zip --dir "$RUNNER_TEMP/preview"
+          python distribution/parity.py model "$RUNNER_TEMP/preview/bcno-apf-windows-x64.zip" "$RUNNER_TEMP/event.packed"
+      - name: Build package
+        run: |
+          python distribution/package.py --target ${{ matrix.package }} --model "$RUNNER_TEMP/event.packed" \
+            --revision "$(git rev-parse HEAD)" --output "$RUNNER_TEMP/bcno-apf-${{ matrix.package }}.zip"
+      - name: Extract package
+        run: |
+          dest="$RUNNER_TEMP/extracted package"
+          if [ "$RUNNER_OS" = Windows ]; then
+            python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
+              "$RUNNER_TEMP/bcno-apf-${{ matrix.package }}.zip" "$dest"
+          else
+            unzip -q "$RUNNER_TEMP/bcno-apf-${{ matrix.package }}.zip" -d "$dest"
+            test -x "$dest/bcno-apf-${{ matrix.package }}/bcno-apf"
+            test -x "$dest/bcno-apf-${{ matrix.package }}/finger.sh"
+          fi
+      - name: Runtime dependencies
+        run: |
+          exe="$RUNNER_TEMP/extracted package/bcno-apf-${{ matrix.package }}/bcno-apf"
+          {
+            echo "## ${{ matrix.package }}"
+            echo
+            echo '```'
+            case "$RUNNER_OS" in
+              Linux)
+                ldd "$exe"
+                echo "newest glibc symbol: $(objdump -T "$exe" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)" ;;
+              macOS)
+                otool -L "$exe"
+                otool -l "$exe" | grep -A4 LC_BUILD_VERSION ;;
+              *)
+                echo "Windows x64 (see MANIFEST.json)" ;;
+            esac
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Convert the parity inputs
+        run: |
+          python distribution/parity.py run "$RUNNER_TEMP/extracted package/bcno-apf-${{ matrix.package }}" \
+            "$RUNNER_TEMP/outputs/${{ matrix.package }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parity-${{ matrix.package }}
+          path: ${{ runner.temp }}/outputs/${{ matrix.package }}
+          retention-days: 14
+          if-no-files-found: error
+
+  compare:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: parity-*
+          path: outputs
+      - name: Linux and macOS match Windows
+        run: python3 distribution/parity.py compare outputs/parity-windows-x64 outputs/parity-linux-x64 outputs/parity-macos-arm64
