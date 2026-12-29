@@ -8,7 +8,8 @@ whose published weights (trained on PIG) are used unchanged. NAME are runs as fo
 The published networks need the hand of each note, so every system is given the same hands: those of
 the labels, of the staff in PDMX. Only fingers are compared, on the notes whose finger is known. MOSA
 has none and is left out. The published networks read each recording as it is and once more with
-onsets of a hand within 30 ms made one chord; ours read it as it is.
+onsets of a hand within 30 ms made one chord; ours read it as it is. --as-played is that of
+overall.py: it changes only what networks with a source are told of PDMX.
 
 Only PDMX has fingers printed by people, and no system learned the scores scored here; ours may have
 read printed fingers of other PDMX scores in pretraining. The other labels are automatic, of the kind
@@ -31,6 +32,11 @@ PUBLISHED = tuple(f"{kind}{way}" for kind in ("ArLSTM", "ArGNN") for way in ("",
 
 def count(rows, fingers):
     """Counts as overall.summarize reads them: notes with a known finger, and those right."""
+    fingers = np.asarray(fingers)
+    # Checked for every note, so that a short or broken prediction cannot be spread over them.
+    if (fingers.shape != (len(rows),) or not np.issubdtype(fingers.dtype, np.integer)
+            or not ((np.abs(fingers) >= 1) & (np.abs(fingers) <= 5)).all()):
+        raise ValueError("a system did not give one finger from 1 to 5 to every note")
     known = np.array([r[4] > 0 for r in rows])
     right = int((known & (np.abs(fingers) == [r[4] for r in rows])).sum())
     return np.array([known.sum(), known.sum(), known.sum(), right], float)
@@ -54,11 +60,11 @@ def play(task):
     import joint_model
     import torch
     torch.set_num_threads(1)
-    network, items = task
+    network, items, as_played = task
     model = joint_model.restore(network)
     result = []
     for kind, group, rows, weight in items:
-        given = joint_model.predict(model, rows, overall.told(kind, False))[2]
+        given = joint_model.predict(model, rows, overall.told(kind, as_played))[2]
         result.append((kind, group, weight*count(rows, given.argmax(1) + 1)))
     return result
 
@@ -85,6 +91,7 @@ def main():
         p.add_argument(name, type=Path)
     p.add_argument("names", nargs="+")
     p.add_argument("--jobs", type=int, default=4)
+    p.add_argument("--as-played", action="store_true", help="as for overall.py")
     p.add_argument("--unrecorded", action="store_true", help="accept runs that did not record their networks")
     options = p.parse_args()
     options.argnn = options.argnn.resolve()
@@ -112,7 +119,7 @@ def main():
                 for kind, group, rows, fold in others:
                     for i, weight in overall.played_by(fold, len(held)):
                         mine[i].append((kind, group, rows, weight))
-                found = pool.map(play, [(options.cv/f"{name}.{i}.pt", mine[i][j::8])
+                found = pool.map(play, [(options.cv/f"{name}.{i}.pt", mine[i][j::8], options.as_played)
                                         for i in range(len(held)) for j in range(8)])
             for part in found:
                 for kind, group, counts in part:
@@ -121,6 +128,7 @@ def main():
             print(f"played: {name}", file=sys.stderr, flush=True)
     for kind, groups in tables[options.names[0]].items():
         print(f"{kind}: {len(groups)} works or groups, {sum(v[0] for v in groups.values()):.0f} notes with a finger")
+    print(overall.mode(options.as_played))
     for line in report(tables):
         print(line)
 
