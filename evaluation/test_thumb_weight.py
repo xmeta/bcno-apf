@@ -71,13 +71,41 @@ class ThumbWeight(unittest.TestCase):
     def test_summary_compares_with_the_first_weight(self):
         table = {"thumb 3": dict(correct={1: 5, 2: 4}, failed={}),
                  "thumb 1": dict(correct={1: 7, 2: 4}, failed={})}
-        labels = {"thumb 3": [1, 2, 3], "thumb 1": [1, 3, 3]}
+        labels = {"thumb 3": [1, 2, 3, 4], "thumb 1": [1, 3, 3, None]}
         result = thumb_weight.summarize(table, labels, {1: 10, 2: 10}, {1: "a", 2: "b"}, "thumb 3")
         rows = result["weighting"]["labels"]
         self.assertAlmostEqual(rows["thumb 3"]["agreement"], 9/20)
         self.assertAlmostEqual(rows["thumb 1"]["gain"], 2/20)
         self.assertEqual((rows["thumb 1"]["groups_ahead"], rows["thumb 1"]["groups_behind"]), (1, 0))
-        self.assertEqual(result["changed_labels"], {"thumb 1": 1})
+        self.assertEqual(result["changed_labels"], {"thumb 1": dict(finger=1, failed_in_one=1)})
+
+    @unittest.skipUnless(BINARY.is_file(), "needs a release build")
+    def test_a_thumb_weight_changes_the_fingers(self):
+        up = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84]
+        tune = up + up[-2::-1]
+        data = score(tune, [1]*len(tune))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"0001.mxl").write_bytes(data)
+            item = dict(entry(1, data, "x.mxl"), notes=len(tune), labels=len(tune))
+            cases, totals, group = thumb_weight.cases_of(root, [item])
+            base = thumb_weight.default_weights()
+            systems = {}
+            for w in (3, 1000):
+                path = root/f"w{w}.txt"
+                path.write_text(thumb_weight.weights_text(base, w), encoding="utf-8")
+                systems[f"thumb {w}"] = thumb_weight.bcno(BINARY, "--weights", path)
+            table, labels = thumb_weight.count(systems, cases, totals, 1)
+        result = thumb_weight.summarize(table, labels, totals, group, "thumb 3")
+        # A two-octave scale passes the thumb; a heavy weight avoids it with other fingers.
+        self.assertGreater(result["changed_labels"]["thumb 1000"]["finger"], 0)
+        self.assertEqual(result["changed_labels"]["thumb 1000"]["failed_in_one"], 0)
+        self.assertGreater(labels["thumb 3"].count(1), labels["thumb 1000"].count(1))
+
+    def test_source_commit(self):
+        found = thumb_weight.source_commit()
+        if found is not None:
+            self.assertRegex(found["commit"], "^[0-9a-f]{40}$")
 
     @unittest.skipUnless(BINARY.is_file(), "needs a release build")
     def test_runs_the_binary_with_each_weight(self):
