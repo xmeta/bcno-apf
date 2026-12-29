@@ -8,6 +8,7 @@ def package(base, target):
     exe = base / 'bcno-apf'
     # Writes its arguments, one per line, to the output file named on the command line.
     exe.write_text('#!/bin/sh\nif [ "$1" = motion ]; then out=$3; else out=$2; fi\n'
+                   'case "$out" in wide-event-auto.json) echo "no hand split" >&2; exit 1;; esac\n'
                    'printf "%s\\n" "$@" > "$out"\n')
     exe.chmod(0o755)
     (base / 'finger.sh').write_bytes((Path(parity.__file__).parent / 'finger.sh').read_bytes())
@@ -68,6 +69,9 @@ class Parity(unittest.TestCase):
             self.assertEqual((outs[0] / 'scale-default.musicxml').read_text().splitlines(),
                              ['scale.musicxml', 'scale-default.musicxml'])
             self.assertEqual((outs[0] / 'scale-motion.csv').read_text().splitlines()[0], 'motion')
+            self.assertFalse((outs[0] / 'wide-event-auto.json').exists())
+            self.assertEqual((outs[0] / 'wide-event-auto.json.stderr.txt').read_text(), 'no hand split\n')
+            self.assertIn('wide-event-auto.json.stderr.txt', info['sha256'])
             # The two stub packages differ only in where their model lies, which shows in the launcher outputs.
             with self.assertRaises(SystemExit): parity.compare(outs[0], [outs[1]])
             for path in outs[1].iterdir():

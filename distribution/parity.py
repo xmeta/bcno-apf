@@ -8,7 +8,8 @@
 (v0.2.0-event-preview) after checking the archive's SHA-256. `run` checks SHA256SUMS.txt, then converts the MusicXML examples and a generated
 two-hand MIDI file with the bundled model (through the launcher), with the
 executable's own default model, and with `motion`. Every output is written to
-OUTPUT_DIR under the same name on every platform. `compare` fails unless every
+OUTPUT_DIR under the same name on every platform (for an expected error, its
+message is written instead). `compare` fails unless every
 OTHER_DIR holds exactly the same files, byte for byte, as BASE_DIR.
 """
 import difflib
@@ -29,6 +30,9 @@ INFO = "platform.json"
 # bcno-apf-windows-x64.zip of the v0.2.0-event-preview release (recorded in #305).
 PREVIEW_SHA256 = "28603450b46bfeca6e3a3dcd943bc4b6e458f0b2821ab3a0d8666f7efee94122"
 PREVIEW_MODEL = "bcno-apf-windows-x64/models/event.packed"
+# wide.musicxml has a chord that no hand split can play, so --auto-hands stops on it.
+# Its error message is compared instead of an output file.
+EXPECTED_ERRORS = {"wide-event-auto.json"}
 
 
 def extract_model(archive, output, digest=PREVIEW_SHA256):
@@ -110,9 +114,16 @@ def run(package, output, examples=EXAMPLES):
         (work / "two-hands.mid").write_bytes(two_hand_midi())
         for name, use_launcher, args in cases(examples):
             command = (launcher if use_launcher else [str(exe)]) + [name if a == "OUT" else a for a in args]
-            result = subprocess.run(command, cwd=work, capture_output=True, text=True)
+            result = subprocess.run(command, cwd=work, capture_output=True)
+            stderr = result.stderr.decode("utf-8", "replace").replace("\r\n", "\n")
+            if name in EXPECTED_ERRORS:
+                if result.returncode == 0 or (work / name).exists():
+                    failures.append(f"{name}: expected an error, got exit {result.returncode}")
+                else:
+                    (output / (name + ".stderr.txt")).write_text(stderr, encoding="utf-8", newline="\n")
+                continue
             if result.returncode != 0 or not (work / name).is_file():
-                failures.append(f"{name}: exit {result.returncode}\n{result.stderr.strip()}")
+                failures.append(f"{name}: exit {result.returncode}\n{stderr.strip()}")
                 continue
             shutil.copyfile(work / name, output / name)
     info = {"package_target": manifest["target"], "build_target": manifest["build"]["target"],
