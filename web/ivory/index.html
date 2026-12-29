@@ -152,8 +152,11 @@ const KEY_TRAVEL=.010,TIP_PAD_OFFSET=.003;
 const WHITE_LEVER=.180,WHITE_ANGLE=Math.asin(KEY_TRAVEL/WHITE_LEVER);
 function keyPoint(k,z,y,pressed=true){if(!pressed)return V(k.x,y,z);if(k.b)return V(k.x,y-.003,z);const pivot=k.z+.075-WHITE_LEVER,r=z-pivot,h=y-k.y,c=Math.cos(WHITE_ANGLE),s=Math.sin(WHITE_ANGLE);return V(k.x,k.y+h*c-r*s,pivot+h*s+r*c);}
 const target=n=>{const k=keys.get(n.p);const v=keyPoint(k,k.z+.035,k.y+(k.b?.012:.009));v.y+=TIP_PAD_OFFSET;return v;};
+const surface=n=>{const k=keys.get(n.p);const v=keyPoint(k,k.z+.035,k.y+(k.b?.012:.009),false);v.y+=TIP_PAD_OFFSET;return v;};
 let motionStats={};
-function solvePose(active,wrist=null,spread=null,onlyHand=-1){
+// extra: notes whose fingers rest on the surface of their unpressed keys as contacts, for blends
+// around a legato attack (#345). They are not active notes and add no contact error.
+function solvePose(active,wrist=null,spread=null,onlyHand=-1,extra=null){
  let errors=[],minGap=Infinity,collisions=0,missed=0;
  for(const [hi,h] of hands.entries()){
   if(onlyHand!==-1&&onlyHand!==hi)continue;
@@ -168,9 +171,12 @@ function solvePose(active,wrist=null,spread=null,onlyHand=-1){
   for(let f=0;f<5;f++)for(let j=1;j<=3;j++)apply(f,j);
   const restTips=h.tips.map(b=>b.getWorldPosition(V()));
   const goals=[],contacts=[];
+  // With planned legato motion, a short overlap tail is posed as released (see legatoEnd).
+  const end=legatoEnabled()?legatoEnd:n=>n.e;
   for(let f=0;f<5;f++){
-   const ns=list.filter(n=>n.f===f+1),now=ns.filter(n=>n.t<=t&&n.e>t),prev=ns.filter(n=>n.e<=t).at(-1),next=ns.find(n=>n.t>t);
+   const ns=list.filter(n=>n.f===f+1),now=ns.filter(n=>n.t<=t&&end(n)>t),prev=ns.filter(n=>end(n)<=t).at(-1),next=ns.find(n=>n.t>t);
    if(now.length){goals.push({f,g:target(now[0]),w:1,contact:true});contacts.push({f,n:now[0]});missed+=now.length-1;continue;}
+   const rest=extra?.find(n=>n.h===hi&&n.f===f+1);if(rest){goals.push({f,g:surface(rest),w:1,contact:true});continue;}
    if(wide){
      const near=station.find(n=>n.f===f+1);
      if(near){const k=keys.get(near.p),g=keyPoint(k,k.z+.035,k.y+(k.b?.012:.009),false);g.y+=TIP_PAD_OFFSET+.018;goals.push({f,g,w:1,contact:false});}
@@ -178,10 +184,12 @@ function solvePose(active,wrist=null,spread=null,onlyHand=-1){
     }
     if(!prev&&!next)continue;
    const from=prev?target(prev):restTips[f],to=next?target(next):restTips[f];
-   const start=prev?Math.max(prev.e,(next?.t??prev.e+.24)-.32):(next.t-.32);
-   const end=next?next.t:prev.e+.24,u=ease((t-start)/Math.max(.001,end-start));
+   const released=prev?end(prev):0,start=prev?Math.max(released,(next?.t??released+.24)-.32):(next.t-.32);
+   const stop=next?next.t:released+.24,u=ease((t-start)/Math.max(.001,stop-start));
    const g=from.clone().lerp(to,u);g.y+=.018*Math.sin(Math.PI*u);
-   const w=next&&next.t-t<.32?.65:prev&&t-prev.e<.24?.45:0;
+   let w=next&&next.t-t<.32?.65:prev&&t-prev.e<.24?.45:0;
+   // With planned legato motion, fade these weights in and out so a finger does not snap (#345).
+   if(legatoEnabled()){const fade=(x,a,b)=>ease((a-x)/(a-b));w=Math.max(next?.65*fade(next.t-t,.32,.24):0,prev?.45*fade(t-released,.24,.16):0)*fade(g.distanceTo(restTips[f]),.10,.08);}
    if(w>0&&g.distanceTo(restTips[f])<.10)goals.push({f,g,w,contact:false});
   }
   const primary=goals.filter(g=>g.contact);const anchors=primary.length?primary:goals;
@@ -323,9 +331,173 @@ function capturePose(time){
  const saved=t;t=time;solvePose(notes.filter(n=>n.t<=t&&n.e>t));
  const result=hands.map(h=>({p:h.group.position.clone(),q:h.group.quaternion.clone(),b:h.bones.map(b=>b.quaternion.clone()),a:h.angles.map(f=>f.map(j=>j.slice()))}));t=saved;return result;
 }
+// Contiguous notes (#345): the free solve places the wrist from the current contacts alone, so the
+// wrist jumped to a new place at every attack, and across the short gaps of a real performance,
+// and the fingers snapped to their new shapes. Plan one wrist path per hand instead. Hold the
+// solved wrist while the contacts stay the same. Around each change, ease it (quintic) to a
+// midpoint from which the attacking finger reaches its key, and from which the released finger also
+// stays on its key where the hand can reach both, then on to the next solved wrist.
+// Fingers: where both reach, the attacking finger comes down onto the surface of its key while the
+// released one holds, and after the attack the released one lifts from the surface of its key.
+// Where they do not, or the same finger plays both, the released finger lifts before its note
+// ends: such a planned early lift is listed in motionStats.lifted. Note times and fingers do not
+// change. LEGATO_SPEED and LEGATO_LEAP_SPEED are targets for the peak wrist speed: a move that does
+// not fit in the time available goes faster, and legatoReport() lists it as fast.
+const LEGATO_SPEED=1.0,LEGATO_LEAP_SPEED=2.5,LEGATO_LEAP_TIME=.12,LEGATO_FADE=.035,LEGATO_GAP=.25,LEGATO_TOLERANCE_MM=3;
+let legatoNotes=null,legatoPlans=[null,null];
+// Experimental and opt-in (?motion=legato): the released finger may still lift before its
+// physical release, so the default keeps the solve per frame until contact is shown not to worsen.
+function legatoEnabled(){
+ return new URLSearchParams(location.search).get('motion')==='legato'&&!location.search.match(/(?:[?&])(?:spread=on|station=1|trajectory=experimental|hold=|wristSearch=|jointRefine=|neutralWrist=|ergonomic=|contactPriority=|finalContact=|contactPolish=|releasePlan=|fixedSearch=)/);
+}
+// A note held a little past the next attack of the same hand (overlapping legato) is posed as
+// released at that attack, so the overlap does not become its own short wrist target. Its key and
+// sound still last to the note's end, and the lift is listed as planned.
+const LEGATO_OVERLAP=.06;let legatoEnds=new WeakMap();
+function legatoEnd(n){legatoPlan(n.h);return legatoEnds.get(n)??n.e;}
+function legatoPlan(hi){
+ if(legatoNotes!==notes){legatoNotes=notes;legatoPlans=[null,null];legatoEnds=new WeakMap();}
+ if(legatoPlans[hi])return legatoPlans[hi];
+ const ns=notes.filter(n=>n.h===hi).sort((a,b)=>a.t-b.t);
+ // Only attacks in the last LEGATO_OVERLAP of a note can shorten it: find the first by bisection.
+ const starts=ns.map(n=>n.t);
+ for(const n of ns){let lo=0,up=starts.length;while(lo<up){const m=(lo+up)>>1;if(starts[m]<=n.e-LEGATO_OVERLAP)lo=m+1;else up=m;}
+  let end=n.e;for(let j=lo;j<ns.length&&ns[j].t<n.e;j++){const m=ns[j];if(m.t>n.t&&m.t<end&&m.e>=n.e)end=m.t;}if(end<n.e)legatoEnds.set(n,end);}
+ // Sweep the attacks and releases once: the set of held notes changes only at these times.
+ const endOf=n=>legatoEnds.get(n)??n.e,ev=[...new Set(ns.flatMap(n=>[n.t,endOf(n)]))].sort((a,b)=>a-b),segs=[];
+ let held=[],k=0;
+ for(let i=0;i+1<ev.length;i++){
+  while(k<ns.length&&ns[k].t<=ev[i])held.push(ns[k++]);
+  held=held.filter(n=>endOf(n)>ev[i]);
+  if(held.length)segs.push({start:ev[i],end:ev[i+1],set:held.slice(),wrist:null,into:null});
+ }
+ // A gap up to LEGATO_GAP joins the move; a longer rest keeps the rest interpolation.
+ for(let i=1;i<segs.length;i++){const gap=segs[i].start-segs[i-1].end;if(gap<=LEGATO_GAP)segs[i].into={prev:segs[i-1],seg:segs[i],gap:Math.max(0,gap),mid:null};}
+ return legatoPlans[hi]={segs};
+}
+function legatoFree(seg,hi){
+ if(!seg.wrist){const saved=t;t=seg.start;solvePose(seg.set,null,null,hi);seg.wrist=hands[hi].group.position.clone();t=saved;}
+ return seg.wrist;
+}
+// Plan one transition in steps of one solve each, so playback can plan ahead a little per frame.
+function legatoStep(into,hi){
+ if(!into.prev.wrist){legatoFree(into.prev,hi);return;}
+ if(!into.seg.wrist){legatoFree(into.seg,hi);return;}
+ const seg=into.seg,a=into.prev.wrist,b=seg.wrist,saved=t,w=[null,null];
+ const clash=()=>motionStats.collisionPairs+motionStats.missed;
+ // Holding the released key needs no gap and different fingers for the two notes.
+ if(!into.cands){into.cands=[.5,.75,.25,1];into.ci=0;into.pick=null;into.landed=null;
+  into.holdable=into.gap===0&&!into.prev.set.some(n=>seg.set.some(m=>m.f===n.f&&m!==n));return;}
+ // An even split first; s=1 puts the wrist where the free solve puts it, so the attack still lands.
+ const s=into.cands[into.ci];w[hi]=a.clone().lerp(b,s);
+ if(into.landed===null){t=seg.start;into.landed=Math.max(0,...solvePose(seg.set,w,null,hi))<=LEGATO_TOLERANCE_MM&&!clash();t=saved;
+  if(!into.landed&&s<1){into.ci++;into.landed=null;}return;}
+ t=into.prev.end-1e-6;const before=Math.max(0,...solvePose(into.prev.set,w,null,hi)),held=into.holdable&&before<=LEGATO_TOLERANCE_MM&&!clash();t=saved;
+ const pick=into.pick;if(!pick||held&&!pick.held||held===pick.held&&before<pick.before)into.pick={s,held,before,p:w[hi].clone()};
+ into.ci++;into.landed=null;
+ if(!held&&into.ci<into.cands.length)return;
+ const best=into.pick,d1=a.distanceTo(best.p),d2=best.p.distanceTo(b),room=.5*(into.prev.end-into.prev.start),space=.5*(seg.end-seg.start);
+ // A quintic ease peaks at 1.875 times its mean speed. The move into the attack uses the gap and
+ // at most half of the note before it. When the released finger cannot stay on its key, move
+ // later and faster, as a pianist does for a leap, so that the finger lifts late.
+ const need=best.held?1.875*d1/LEGATO_SPEED:Math.min(Math.max(LEGATO_FADE,1.875*d1/LEGATO_LEAP_SPEED),LEGATO_LEAP_TIME+into.gap);
+ const early=Math.min(Math.max(0,need-into.gap),room);
+ into.held=best.held;into.total=into.gap+early;
+ into.after=Math.min(1.875*d2/LEGATO_SPEED,space);
+ into.peak=Math.max(d1>1e-6?1.875*d1/Math.max(1e-6,into.total):0,d2>1e-6?1.875*d2/Math.max(1e-6,into.after):0);
+ into.fast=into.peak>(best.held?LEGATO_SPEED:LEGATO_LEAP_SPEED)+1e-6;
+ // Finger blends: around the attack when the released key is held, otherwise a lift before it.
+ if(best.held){into.pre=Math.min(room,LEGATO_FADE);into.post=Math.min(space,LEGATO_FADE);into.lift=0;}
+ else{into.pre=Math.min(room,Math.max(LEGATO_FADE-into.gap,into.gap>=LEGATO_FADE?0:early));into.post=0;into.lift=into.pre;}
+ into.mid=best.p;
+}
+function legatoMid(seg,hi){const into=seg.into;while(!into.mid)legatoStep(into,hi);return into;}
+function legatoReady(into){return !!into.mid&&(into.held||!(into.pre>0)||!!into.preSnap);}
+// During playback, plan the transitions of the next 1.5 s within a small time budget per frame,
+// so that a transition does not cost its solves in the frame that first needs it.
+function legatoPrefetch(budget=4){
+ if(!legatoEnabled()||!notes.length)return;
+ const start=performance.now(),queue=[];
+ for(let hi=0;hi<hands.length;hi++){
+  const segs=legatoPlan(hi).segs;let lo=0,up=segs.length;
+  while(lo<up){const m=(lo+up)>>1;if(segs[m].end<=t)lo=m+1;else up=m;}
+  for(let i=lo;i<segs.length&&segs[i].start<t+1.5;i++)if(segs[i].into&&!legatoReady(segs[i].into))queue.push([segs[i].start,hi,segs[i].into]);
+ }
+ // Nearest transitions first, for both hands.
+ queue.sort((a,b)=>a[0]-b[0]);
+ for(const [,hi,into] of queue)while(!legatoReady(into)){if(performance.now()-start>budget)return;
+  if(!into.mid)legatoStep(into,hi);else legatoAttackPose(into,hi);}
+}
+// The planned wrist and finger blends at a time inside a hand's stretch of notes or in a joined
+// gap, or null.
+function legatoWrist(hi,time){
+ const segs=legatoPlan(hi).segs;let lo=0,up=segs.length-1;
+ while(lo<up){const m=(lo+up+1)>>1;if(segs[m].start<=time)lo=m;else up=m-1;}
+ const seg=segs[lo],next=segs[lo+1];if(!seg||time<seg.start)return null;
+ const inside=time<seg.end;if(!inside&&!next?.into)return null;
+ const p=legatoFree(seg,hi).clone(),out={p,pre:null,post:null};
+ if(inside&&seg.into){const into=legatoMid(seg,hi);
+  if(time<seg.start+into.after)p.copy(into.mid).lerp(legatoFree(seg,hi),ease((time-seg.start)/Math.max(1e-6,into.after)));
+  if(into.post>0&&time<seg.start+into.post)out.post={into,u:ease((time-seg.start)/into.post)};}
+ // The move into the next attack starts at most half a stretch before its gap; plan it from there.
+ if(next?.into&&time>seg.start+.5*(seg.end-seg.start)-1e-9){const into=legatoMid(next,hi);
+  if(time>next.start-into.total)p.lerp(into.mid,ease((time-next.start+into.total)/Math.max(1e-6,into.total)));
+  if(inside&&into.pre>0&&time>seg.end-into.pre)out.pre={into,held:into.held,u:ease((time-seg.end+into.pre)/into.pre)};}
+ else if(!inside&&!next?.into)return null;
+ return out;
+}
+// The joints just after an attack that the released key is not held through, solved once at the
+// midpoint wrist (into.seg is the attacked stretch).
+function legatoAttackPose(into,hi){
+ if(into.preSnap)return into.preSnap;
+ const saved=t,w=[null,null];w[hi]=into.mid;t=into.seg.start;solvePose(into.seg.set,w,null,hi);t=saved;
+ return into.preSnap=snapshotHand(hands[hi]);
+}
+function snapshotHand(h){return {q:h.group.quaternion.clone(),b:h.bones.map(b=>b.quaternion.clone()),a:h.angles.map(f=>f.map(j=>j.slice()))};}
+function blendHand(h,s,u){h.group.quaternion.slerp(s.q,u);h.bones.forEach((b,i)=>b.quaternion.slerp(s.b[i],u));h.angles=h.angles.map((f,i)=>f.map((j,k)=>j.map((v,l)=>T.MathUtils.lerp(v,s.a[i][k][l],u))));h.group.updateMatrixWorld(true);}
+// Finger clearance measured on the pose as shown, with the same samples and 9 mm limit as solvePose.
+function handClearance(h){
+ const ps=fingers.map((f,i)=>{const p=[1,2,3].map(j=>h.by('_'+f+'_'+j).getWorldPosition(V()));p.push(h.tips[i].getWorldPosition(V()));return p.flatMap((v,k)=>k===3?[v]:[v,v.clone().lerp(p[k+1],.5)]).slice(1);});
+ let minGap=Infinity,collisions=0;
+ for(let i=0;i<5;i++)for(let j=i+1;j<5;j++){let d=Infinity;for(const a of ps[i])for(const b of ps[j])d=Math.min(d,a.distanceTo(b));minGap=Math.min(minGap,d);if(d<.009)collisions++;}
+ return {minGapMm:minGap*1000,collisionPairs:collisions};
+}
+function legatoSolve(active,onlyHand=-1){
+ const sounding=active;active=active.filter(n=>legatoEnd(n)>t);
+ const errors=[],lifted=sounding.filter(n=>legatoEnd(n)<=t).map(n=>[n.h,n.p]);let minGapMm=Infinity,collisionPairs=0,missed=0;
+ for(let hi=0;hi<hands.length;hi++){
+  if(onlyHand!==-1&&onlyHand!==hi)continue;
+  const plan=active.some(n=>n.h===hi)?legatoWrist(hi,t):null,w=[null,null],h=hands[hi];if(plan)w[hi]=plan.p;
+  if(plan&&(plan.pre||plan.post)){
+   // Blend the joints of this time's pose toward the pose at the attack: with both keys under
+   // the fingers when the released key is held, or, solved once at the midpoint wrist, as after
+   // the attack when it is not.
+   const blend=plan.pre??plan.post;
+   if(plan.pre&&!plan.pre.held)for(const n of active)if(n.h===hi&&!plan.pre.into.seg.set.includes(n))lifted.push([n.h,n.p]);
+   // A held blend keeps both fingers on their keys, so solve it at this time's wrist.
+   let other;if(plan.pre&&!plan.pre.held)other=legatoAttackPose(blend.into,hi);
+   else{solvePose(active,w,null,hi,plan.pre?blend.into.seg.set:blend.into.prev.set);other=snapshotHand(h);}
+   solvePose(active,w,null,hi);missed+=motionStats.missed;blendHand(h,other,plan.pre?plan.pre.u:1-plan.post.u);
+  }else{solvePose(active,plan?w:null,null,hi);missed+=motionStats.missed;}
+  errors.push(...active.filter(n=>n.h===hi).map(n=>h.tips[n.f-1].getWorldPosition(V()).distanceTo(target(n))*1000));
+  const c=handClearance(h);minGapMm=Math.min(minGapMm,c.minGapMm);collisionPairs+=c.collisionPairs;
+ }
+ motionStats={minGapMm,collisionPairs,missed,lifted};return errors;
+}
+// Each note whose finger the plan lifts before its physical release, with the planned lift time
+// and how early that is; this solves every transition of the hand.
+function legatoReleases(hi){
+ const plan=legatoPlan(hi),out=new Map();
+ for(const n of notes)if(n.h===hi&&legatoEnd(n)<n.e)out.set(n,legatoEnd(n));
+ for(const s of plan.segs)if(s.into){const i=legatoMid(s,hi);if(!i.held&&i.pre>0)for(const n of i.prev.set)if(!s.set.includes(n)){const lift=s.start-i.gap-i.pre;if(lift<(out.get(n)??n.e))out.set(n,lift);}}
+ return [...out].map(([n,lift])=>({p:n.p,f:n.f,t:n.t,e:n.e,lift,earlyMs:(n.e-lift)*1000}));
+}
+// Every planned transition of a hand, for tests and measurements; this solves them all.
+function legatoReport(hi){return legatoPlan(hi).segs.filter(s=>s.into).map(s=>{const i=legatoMid(s,hi);return {time:s.start,gap:i.gap,held:i.held,lift:i.lift,peak:i.peak,fast:i.fast};});}
 function gapPose(active,preSolved=null){
  if(motionNotes!==notes){motionNotes=notes;motionCache.clear();}
- const errors=preSolved??solvePose(active),actualStats=motionStats;
+ const errors=preSolved??(legatoEnabled()?legatoSolve(active):solvePose(active)),actualStats=motionStats;
+ const gapStats={minGapMm:Infinity,collisionPairs:0};
  for(let hi=0;hi<hands.length;hi++){
   const h=hands[hi];if(active.some(n=>n.h===hi))continue;
   const ns=notes.filter(n=>n.h===hi);let prev=-Infinity,next=Infinity;
@@ -340,6 +512,7 @@ function gapPose(active,preSolved=null){
    const capture=time=>{
  const spread=captureSpreadPose(time,hi);
  if(spread)return spread;
+ if(legatoEnabled()){const saved=t;t=time;legatoSolve(notes.filter(n=>n.t<=time&&n.e>time),hi);const r=snapshotHand(hands[hi]);r.p=hands[hi].group.position.clone();t=saved;return r;}
  if(!location.search.includes('stationGap=1')||!stationPlan)return capturePose(time)[hi];
  const saved=t;t=time;
  const active=notes.filter(n=>n.t<=time&&n.e>time);
@@ -352,10 +525,13 @@ function gapPose(active,preSolved=null){
    hands.forEach((x,i)=>{x.group.position.copy(current[i].p);x.group.quaternion.copy(current[i].q);x.bones.forEach((y,j)=>y.quaternion.copy(current[i].b[j]));x.angles=current[i].a;x.group.updateMatrixWorld(true);});
   }
   let u=T.MathUtils.clamp((t-a)/Math.max(.00001,b-a),0,1);u=u*u*u*(10+u*(-15+6*u));
-  h.group.position.copy(pair[0].p).lerp(pair[1].p,u);h.group.quaternion.copy(pair[0].q).slerp(pair[1].q,u);
+  const planned=legatoEnabled()?legatoWrist(hi,t):null;
+  if(planned)h.group.position.copy(planned.p);else h.group.position.copy(pair[0].p).lerp(pair[1].p,u);h.group.quaternion.copy(pair[0].q).slerp(pair[1].q,u);
   h.bones.forEach((bone,j)=>bone.quaternion.copy(pair[0].b[j]).slerp(pair[1].b[j],u));h.angles=pair[0].a.map((f,i)=>f.map((j,k)=>j.map((v,l)=>T.MathUtils.lerp(v,pair[1].a[i][k][l],u))));h.group.updateMatrixWorld(true);
+  // Measure the interpolated pose itself, not only its two ends.
+  const c=handClearance(h);gapStats.minGapMm=Math.min(gapStats.minGapMm,c.minGapMm);gapStats.collisionPairs+=c.collisionPairs;
  }
- motionStats=actualStats;return errors;
+ motionStats={...actualStats,minGapMm:Math.min(actualStats.minGapMm??Infinity,gapStats.minGapMm),collisionPairs:(actualStats.collisionPairs??0)+gapStats.collisionPairs};return errors;
 }
 let trajectoryNotes=null,trajectory=null;
 function buildTrajectory(){
@@ -537,10 +713,11 @@ function spreadEnabled(){
 const roll=$('roll'),ctx=roll.getContext('2d');function resize(){const a=innerWidth/innerHeight;const w=Math.max(1.36,.76*a);camera.left=-w/2;camera.right=w/2;camera.top=w/a/2;camera.bottom=-w/a/2;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);vfx.resize(innerWidth,innerHeight);roll.width=innerWidth*devicePixelRatio;roll.height=innerHeight*devicePixelRatio;ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);}resize();addEventListener('resize',resize);
 $('lace').onchange=e=>{for(const h of hands){h.laceOverlay.visible=e.target.checked;h.laceAccessories.visible=e.target.checked;if(h.laceAccessories.userData.ring)h.laceAccessories.userData.ring.visible=e.target.checked;}};$('handsZoom').onchange=e=>{const near=e.target.checked;camera.zoom=near?2.35:1;camera.position.z=near?.135:-.14;camera.lookAt(0,0,near?.135:-.14);camera.updateProjectionMatrix();};$('settings').onclick=()=>{$('panel').hidden=!$('panel').hidden;$('settings').setAttribute('aria-expanded',String(!$('panel').hidden));};$('reset').onclick=()=>{stop();t=0};$('fullscreen').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
 function drawRoll(){ctx.clearRect(0,0,innerWidth,innerHeight);if(!$('showRoll').checked)return;const project=(x,z)=>{let v=V(x,0,z).project(camera);return [(v.x+1)*innerWidth/2,(1-v.y)*innerHeight/2]};const line=project(0,-.061)[1],look=+$('look').value,scale=Math.max(1,line-80)/look;for(const n of notes){if(n.e<t||n.t>t+look)continue;const k=keys.get(n.p),x=project(k.x,0)[0],width=Math.abs(project(k.x+(k.b?.013:.022),0)[0]-x)*.83,y=line-(n.e-t)*scale,h=Math.max(5,(n.e-n.t)*scale),bottom=Math.min(line,y+h);if(bottom<=y)continue;const color=$(n.h?'rightColor':'leftColor').value;ctx.shadowColor=color;ctx.shadowBlur=+$('glow').value;const g=ctx.createLinearGradient(x-width/2,0,x+width/2,0);g.addColorStop(0,color);g.addColorStop(.13,"#fff8e9");g.addColorStop(.28,color);g.addColorStop(.76,color+"88");g.addColorStop(.93,"#fff8e9");g.addColorStop(1,color);ctx.fillStyle=g;ctx.beginPath();ctx.roundRect(x-width/2,y,width,bottom-y,Math.min(5,width/3));ctx.fill();ctx.shadowBlur=0;ctx.strokeStyle="#ffffff99";ctx.lineWidth=.65;ctx.stroke();}ctx.shadowBlur=0;for(const n of notes){if(n.t>t||t-n.t>.42)continue;const k=keys.get(n.p),x=project(k.x,0)[0],age=(t-n.t)/.42,color=$(n.h?'rightColor':'leftColor').value;const halo=ctx.createRadialGradient(x,line,0,x,line,42);halo.addColorStop(0,color+'aa');halo.addColorStop(1,color+'00');ctx.fillStyle=halo;ctx.fillRect(x-42,line-42,84,84);ctx.fillStyle=color;for(let j=0;j<14;j++){let a=j*2.399+n.p,rad=age*(12+j*2);ctx.globalAlpha=(1-age)*.7;ctx.fillRect(x+Math.cos(a)*rad,line-Math.abs(Math.sin(a)*rad)-age*15,1.5,1.5);}ctx.globalAlpha=1;}ctx.strokeStyle='#e5c48e88';ctx.beginPath();ctx.moveTo(0,line);ctx.lineTo(innerWidth,line);ctx.stroke();}
-let lastMotion=performance.now();addEventListener('pointermove',()=>{lastMotion=performance.now();document.body.classList.remove('cinema')});// Keep the controls while the pointer rests on them or the keyboard is in them (#359): hiding
-// them under a still pointer sent the next press to the canvas.
+let lastMotion=performance.now();addEventListener('pointermove',()=>{lastMotion=performance.now();document.body.classList.remove('cinema')});// Cinema mode hides the controls 3.5 s after the last pointer movement (not after the pointer
+// leaves them), except while the pointer rests on them or keyboard focus is in them (#359, #396):
+// hiding them under a still pointer sent the next press to the canvas.
 const controlsInUse=()=>!!document.querySelector('header:hover,footer:hover,header :focus-visible,footer :focus-visible');
-const intro=$('intro');function frame(){intro.hidden=notes.length>0||pending!==null;document.body.classList.toggle('cinema',playing&&performance.now()-lastMotion>3500&&panel.hidden&&!controlsInUse());if(playing){t=base+(ac.currentTime-anchor)*(+$('speed').value);while(next<notes.length&&notes[next].t<=t)sound(notes[next++]);if(t>=duration){t=duration;stop()}}const active=notes.filter(n=>n.t<=t&&n.e>t);for(const [p,k] of keys){const a=active.some(n=>n.p===p);const center=keyPoint(k,k.z,k.y,a);k.o.position.copy(center);k.o.rotation.x=a&&!k.b?WHITE_ANGLE:0;k.o.material=a?on:k.b?black:white;}const errors=pose(active);for(const h of hands)setFingerFolds(h.skinMat,h.angles);$('seek').value=t;const clock=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');$('clock').textContent=clock(t)+' / '+clock(duration);vfx.update(notes,t,{look:+$('look').value,blueHex:$('leftColor').value,goldHex:$('rightColor').value,enabled:$('showRoll').checked,bloomAmount:+$('bloom').value/100,baseWhite:white,baseBlack:black});vfx.render();return errors;}
+const intro=$('intro');function frame(){intro.hidden=notes.length>0||pending!==null;document.body.classList.toggle('cinema',playing&&performance.now()-lastMotion>3500&&panel.hidden&&!controlsInUse());if(playing){t=base+(ac.currentTime-anchor)*(+$('speed').value);while(next<notes.length&&notes[next].t<=t)sound(notes[next++]);if(t>=duration){t=duration;stop()}}const active=notes.filter(n=>n.t<=t&&n.e>t);for(const [p,k] of keys){const a=active.some(n=>n.p===p);const center=keyPoint(k,k.z,k.y,a);k.o.position.copy(center);k.o.rotation.x=a&&!k.b?WHITE_ANGLE:0;k.o.material=a?on:k.b?black:white;}legatoPrefetch();const errors=pose(active);for(const h of hands)setFingerFolds(h.skinMat,h.angles);$('seek').value=t;const clock=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');$('clock').textContent=clock(t)+' / '+clock(duration);vfx.update(notes,t,{look:+$('look').value,blueHex:$('leftColor').value,goldHex:$('rightColor').value,enabled:$('showRoll').checked,bloomAmount:+$('bloom').value/100,baseWhite:white,baseBlack:black});vfx.render();return errors;}
 window.ivory={loadJoint(d){if(d.schema!=='joint-attack-v1'||d.status!=='feasible'||!Number.isInteger(d.divisions)||d.divisions<=0||!Array.isArray(d.notes))throw Error('Invalid joint plan');const bpm=d.override_bpm??d.default_bpm;if(!Number.isFinite(bpm)||bpm<=0)throw Error('Invalid tempo');const changes=d.override_bpm!=null?[]:(d.tempo_changes??[]);let previous=0;for(const [tick,rate] of changes){if(!Number.isInteger(tick)||tick<previous||!Number.isFinite(rate)||rate<=0)throw Error('Invalid tempo map');previous=tick;}const sec=x=>{let last=0,rate=bpm,seconds=0;for(const [tick,next] of changes){if(tick>x)break;seconds+=(tick-last)*60/(rate*d.divisions);last=tick;rate=next;}return seconds+(x-last)*60/(rate*d.divisions);};const ns=d.notes.map(n=>{const on=n.physical_onset_tick??n.onset_tick;if(!keys.has(n.pitch)||!['left','right'].includes(n.hand)||!Number.isInteger(n.finger)||n.finger<1||n.finger>5||!Number.isInteger(n.onset_tick)||!Number.isInteger(on)||!Number.isInteger(n.physical_end_tick)||n.onset_tick<0||on<n.onset_tick||n.physical_end_tick<=on)throw Error('Invalid joint note');return {p:n.pitch,h:n.hand==='left'?0:1,f:n.finger,t:sec(on),e:sec(n.physical_end_tick)};}).sort((a,b)=>a.t-b.t);stop();notes=ns;duration=Math.max(0,...ns.map(n=>n.e));t=0;
  if(location.search.includes('releasePlan=1')){
  const times=[...new Set(ns.map(n=>n.t))].sort((a,b)=>a-b),saved=t,poses=new Map();
@@ -560,7 +737,7 @@ window.ivory={loadJoint(d){if(d.schema!=='joint-attack-v1'||d.status!=='feasible
  for(const n of old){n.logicalEnd=n.e;n.e=Math.max(n.t+.025,b-gap);}
  }
  }
- }},loadAnnotated(xml){stop();notes=parse(xml);duration=Math.max(0,...notes.map(n=>n.e));t=0;},load,pose,frame,vfx,hands,camera,get motionStats(){return motionStats},get notes(){return notes},set time(v){t=v}};renderer.setAnimationLoop(frame);setState('楽譜を開くかデモ演奏を選んでください');
+ }},legatoReport,legatoReleases,legatoSegments:hi=>legatoPlan(hi).segs.length,loadAnnotated(xml){stop();notes=parse(xml);duration=Math.max(0,...notes.map(n=>n.e));t=0;},load,pose,frame,vfx,hands,camera,get motionStats(){return motionStats},get notes(){return notes},set time(v){t=v}};renderer.setAnimationLoop(frame);setState('楽譜を開くかデモ演奏を選んでください');
 // The generator page hands over the score it converted; IVORY converts it again for playback.
 if(new URLSearchParams(location.search).get('from')==='main'&&window.opener){addEventListener('message',e=>{const d=e.data;if(e.origin!==location.origin||e.source!==window.opener||d?.type!=='bcno-apf-score'||!(d.input instanceof ArrayBuffer)||typeof d.name!=='string')return;if(['0','1','2'].includes(String(d.mode))&&!/\.midi?$/i.test(d.name))$('handMode').value=String(d.mode);if(Number.isInteger(d.flags)){$('midiReattack').checked=!!(d.flags&512);$('midiRepair').checked=!!(d.flags&1024);$('midiAdaptive').checked=!!(d.flags&2048);}load(async()=>d.input,d.name);});window.opener.postMessage('ivory-ready',location.origin);}
 </script>

@@ -501,7 +501,7 @@ class BodyPiano(SeatedBody, KeyMechanics):
         depth, velocity = self.key_depth(), self.key_velocity()
         pedal = self.pedal.depth(self.data) if self.pedal else 0.0
         self.data.ctrl[:] = np.clip(excitation, 0, 1)
-        mujoco.mj_step(self.model, self.data)
+        self.advance()
         if not np.isfinite(self.data.qpos).all() or self.data.warning.number.any():
             raise FloatingPointError("the simulation became unstable")
         if self.pedal:

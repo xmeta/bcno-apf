@@ -9,6 +9,7 @@ import numpy as np
 from scipy.linalg import cho_factor, cho_solve, solve_triangular
 from scipy.optimize import least_squares
 
+from extensor import Slips, dense_levers
 from model import set_finger_inertia
 
 THIGH = 0.065      # radius of the upper thigh on the bench (0.08 in MyoSim, below the pelvis shape)
@@ -101,11 +102,12 @@ class SeatedBody:
     `expand` applies them and `tangent` gives d(all velocities)/d(independent velocities).
     """
 
-    def __init__(self, bench=0.46, edge=-0.02, timestep=0.001, as_shipped=False):
+    def __init__(self, bench=0.46, edge=-0.02, timestep=0.001, as_shipped=False, slips=False):
         """bench: height of the seat. edge: y of its front edge; the hips are near y = 0.06.
 
         as_shipped keeps MyoSim's segment masses, sluggish fingers, narrow knuckles, short little-finger muscles and
-        overstretched abdominal muscles.
+        overstretched abdominal muscles. slips: the tendons that straighten the fingers split in two, see extensor.py. That
+        needs a time step of 0.5 ms.
         """
         import myo_sim
 
@@ -144,6 +146,14 @@ class SeatedBody:
             mujoco.mj_setConst(m, self.data)
             for name in OVERSTRETCHED:
                 m.actuator_biasprm[m.actuator(name).id, 7] = 0   # no passive force
+        self.slips = Slips(m) if slips else None
+
+    def advance(self):
+        """One time step of `data`."""
+        if self.slips:
+            self.slips.step(self.data)
+        else:
+            mujoco.mj_step(self.model, self.data)
 
     def _free_knuckles(self, side):
         """Give the knuckles the range of KNUCKLES and the little finger's own muscles the fibres of FIBRES."""
@@ -356,8 +366,9 @@ class SeatedBody:
         slack = data.actuator_force.copy()
         data.act[:] = 1
         mujoco.mj_fwdActuation(m, data)
-        R = np.zeros((m.nu, m.nv))
-        mujoco.mju_sparse2dense(R, data.actuator_moment, data.moment_rownnz, data.moment_rowadr, data.moment_colind)
+        R = dense_levers(m, data)
+        if self.slips:
+            self.slips.correct(data.qpos, R)
         return slack, data.actuator_force - slack, R
 
     def bounds(self, columns, support):
@@ -511,7 +522,7 @@ class Holder:
         for i in range(1, rounds + 1):
             d.ctrl[:] = self.excitation()[0]
             for _ in range(self.steps):
-                mujoco.mj_step(m, d)
+                b.advance()
             if i % every == 0:
                 off = np.zeros(m.nv)
                 mujoco.mj_differentiatePos(m, off, 1.0, self.q, d.qpos)
