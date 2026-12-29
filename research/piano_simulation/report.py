@@ -12,7 +12,7 @@ import numpy as np
 
 from chord import CHORDS, LET_GO, flaws, strain
 from leap import START, accepted, failures, played_well, strained
-from passing import CASES, NOTE_FLAWS, PASSAGES, counts, wanted_onsets, well_played
+from passing import CASES, NOTE_FLAWS, PASSAGES, counts, wanted, well_played
 from passing import flaws as passing_flaws
 from repetition import TRIES
 from validate import REFERENCE
@@ -277,10 +277,11 @@ def passings(results):
     keep = ("flaws", "error", "arm_effort", "coarse_arm_effort", "thumb_clear", "room_m", "planned_room_m", "over_rad", "over_joint", "onsets", "releases")
     rows = []
     for r in sorted(results, key=lambda r: (CASES.index((r["passage"], r["ioi"])), r["draw"])):
-        notes, onsets = PASSAGES[r["passage"]], wanted_onsets(r["passage"], r["ioi"])
+        notes = PASSAGES[r["passage"]]
+        goal = wanted(len(notes), r["ioi"], r.get("manner", "even"))
 
         def judged(t):
-            return t if "error" in t else {**t, "flaws": passing_flaws(t, notes, onsets), "thumb_clear": t["room_m"] > 0}
+            return t if "error" in t else {**t, "flaws": passing_flaws(t, notes, goal), "thumb_clear": t["room_m"] > 0}
 
         def short(t):
             return t and {k: round(t[k], 4) if isinstance(t[k], float) else t[k] for k in keep if k in t}

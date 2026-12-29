@@ -17,12 +17,13 @@ from control import Stroke
 from passing import APART, PASSAGES, attempt, correct, counts, first_asked, flaws, nearest, passage, placement, play, well_played
 
 NOTES = PASSAGES["C D E F G A"]
-ONSETS = [0.4 + 0.5 * i for i in range(6)]
+GOAL = passing.wanted(6, 0.5)
+ONSETS = GOAL.onsets
 
 
 def found(**changes):
     keys = [n for _, n in NOTES]
-    return {"onsets": [(k, t, SPEED) for k, t in zip(keys, ONSETS)], "releases": [(k, t, 0.1) for k, t in zip(keys, passing.let_go(ONSETS))],
+    return {"onsets": [(k, t, SPEED) for k, t in zip(keys, ONSETS)], "releases": [(k, t, 0.1) for k, t in zip(keys, GOAL.ends)],
             "room_m": 0.001, "thumb_clear": True, "over_rad": 0.0, "overlap_m": 0.0, "penetration_m": 0.0, "arm_effort": 2.0, **changes}
 
 
@@ -110,7 +111,7 @@ class PassingTest(unittest.TestCase):
 
     def test_flaws(self):
         good = found()
-        self.assertEqual(flaws(good, NOTES, ONSETS), {})
+        self.assertEqual(flaws(good, NOTES, GOAL), {})
         on, up = good["onsets"], good["releases"]
         for name, wrong in (("missed notes", {"onsets": on[:-1]}), ("extra notes", {"onsets": on + [(75, 1.0, 0.1)]}),
                             ("extra notes", {"onsets": on + [on[0]]}), ("time", {"onsets": [(72, 0.421, SPEED)] + on[1:]}),
@@ -120,12 +121,12 @@ class PassingTest(unittest.TestCase):
                             ("thumb in finger", {"room_m": 0.0}),
                             ("thumb in finger", {"room_m": float("nan")}), ("time", {"onsets": [(72, float("nan"), SPEED)] + on[1:]}),
                             ("speed", {"onsets": [(72, 0.4, float("nan"))] + on[1:]})):
-            self.assertEqual(list(flaws(found(**wrong), NOTES, ONSETS)), [name], wrong)
-        self.assertEqual(len(flaws(found(over_rad=0.06), NOTES, ONSETS)), 1)
+            self.assertEqual(list(flaws(found(**wrong), NOTES, GOAL)), [name], wrong)
+        self.assertEqual(len(flaws(found(over_rad=0.06), NOTES, GOAL)), 1)
 
     def test_a_thumb_that_touches_a_finger_never_counts(self):
         for room, clear in ((0.0001, True), (0.0, False), (-0.0005, False), (-0.0011, False), (float("nan"), False)):
-            wrong = flaws(found(room_m=room), NOTES, ONSETS)
+            wrong = flaws(found(room_m=room), NOTES, GOAL)
             self.assertEqual((counts({"flaws": wrong}), well_played({"flaws": wrong})), (clear, clear), room)
             if np.isfinite(room):
                 with mock.patch.object(passing, "nearest", return_value=room), mock.patch.object(passing.Performer, "play"):
@@ -354,14 +355,26 @@ class PassingTest(unittest.TestCase):
                                        + read["slip_work_J"] - read["slip_negative_work_J"], places=12)
 
     def test_correct(self):
-        asked = first_asked(ONSETS)
-        self.assertEqual(correct(found(), NOTES, ONSETS, asked)[0], ONSETS)
+        asked = first_asked(GOAL)
+        self.assertEqual(correct(found(), NOTES, GOAL, asked)[0], ONSETS)
         on = found()["onsets"]
-        times, speeds, lifts = correct(found(onsets=[(72, 0.41, 0.8 * SPEED)] + on[1:], releases=[(72, 0.92, 0.1)]), NOTES, ONSETS, asked)
+        times, speeds, lifts = correct(found(onsets=[(72, 0.41, 0.8 * SPEED)] + on[1:], releases=[(72, 0.92, 0.1)]), NOTES, GOAL, asked)
         self.assertLess(times[0], ONSETS[0])
         self.assertGreater(speeds[0], SPEED)
         self.assertLess(lifts[0], asked[2][0])
         self.assertEqual((times[1:], lifts[1:]), (asked[0][1:], asked[2][1:]))
+
+    def test_each_note_has_its_own_speed_and_end(self):
+        goal = passing.wanted(6, 0.5, "accented")
+        self.assertEqual((goal.speeds[:2], goal.ends[1]), ([0.35, 0.2], ONSETS[2]))
+        self.assertAlmostEqual(goal.ends[0], ONSETS[0] + 0.3)
+        good = found(onsets=[(k, t, v) for (_, k), t, v in zip(NOTES, goal.onsets, goal.speeds)],
+                     releases=[(k, t, 0.1) for (_, k), t in zip(NOTES, goal.ends)])
+        self.assertEqual((flaws(good, NOTES, goal), list(flaws(good, NOTES, GOAL))), ({}, ["speed", "release"]))
+        asked = first_asked(goal)
+        self.assertEqual(correct(good, NOTES, goal, asked), tuple(asked))
+        speeds, lifts = correct(found(), NOTES, goal, asked)[1:]
+        self.assertTrue(speeds[0] > 0.35 and speeds[1] < 0.2 and lifts[0] < asked[2][0] and lifts[1] == asked[2][1])
 
     def test_every_try_that_counts_is_played_again_by_effort(self):
         efforts, replayed = iter((3.0, 2.0, 2.5, 4.0)), []
@@ -405,10 +418,11 @@ class PassingTest(unittest.TestCase):
         self.play_all("C D E F G A B C")
 
     def play_all(self, name):
-        notes, onsets = PASSAGES[name], passing.wanted_onsets(name, 0.5)
+        notes = PASSAGES[name]
+        goal = passing.wanted(len(notes), 0.5)
         result = play(notes, ioi=0.5)
-        result = play(notes, ioi=0.5, asked=correct(result, notes, onsets, first_asked(onsets)))
-        self.assertEqual(passing.NOTE_FLAWS & set(flaws(result, notes, onsets)), set())
+        result = play(notes, ioi=0.5, asked=correct(result, notes, goal, first_asked(goal)))
+        self.assertEqual(passing.NOTE_FLAWS & set(flaws(result, notes, goal)), set())
         self.assertGreater(result["room_m"], 0)
 
 
