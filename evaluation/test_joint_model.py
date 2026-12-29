@@ -62,6 +62,14 @@ class Joint(unittest.TestCase):
             b = joint_model.finger_loss(model, state, [(*item[:7], hidden)], [wrong])
         self.assertAlmostEqual(float(a), float(b), places=5)
 
+    def test_source_is_refused_without_the_joint_network(self):
+        base = ["x", "run", "p", "l", "w", "o", "--name", "n", "--source"]
+        for more, reason in (([], "--source needs --printed"), (["--printed", "s", "--kind", "split"], "not of --kind split")):
+            with unittest.mock.patch("sys.argv", base + more), contextlib.redirect_stderr(io.StringIO()) as said:
+                with self.assertRaises(SystemExit):
+                    joint_model.main()
+            self.assertIn(reason, said.getvalue())
+
     def test_the_source_starts_at_nothing_and_leaves_the_hand(self):
         torch.manual_seed(0)
         model = joint_model.Joint(32, 1, 4, 16, source=True).eval()

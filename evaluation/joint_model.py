@@ -113,7 +113,8 @@ class Joint(nn.Module):
         self.triple = nn.Parameter(torch.zeros(STEPS, 125))
         self.any = nn.Parameter(torch.zeros(125))
         # With `source`, the finger steps are told when the notes are those of a printed score.
-        # It starts at nothing and never touches the hand.
+        # It starts at nothing and is not read by the hand step, so the flag does not change the hand
+        # output of one set of weights. Training it still moves the shared encoder, and so the hand.
         self.adapter = None
         if source:
             self.adapter = nn.Sequential(nn.Linear(width, 64), nn.ReLU(), nn.Linear(64, width))
@@ -524,7 +525,7 @@ def printed(options):
         part = rows[end - count:end]
         if (part[:, 4] > 0).any():
             notes = [(on, off, int(p), int(h), int(f)) for on, off, p, h, f in part.tolist()]
-            if options.fingers_only:  # finger 0 says nothing, not even the hand
+            if options.fingers_only:  # no loss; finger_loss still reads them in the hand of their staff
                 notes = [(*v[:4], max(v[4], 0)) for v in notes]
             data |= {f"printed_{i}_{n}": notes for n in range(options.repeat)}
     if not data:
@@ -652,7 +653,8 @@ def main():
         c.add_argument("--mosa", action="store_true", help="with --sky: also learn the hands of MOSA in that cache")
         c.add_argument("--printed", type=Path, help="file of score_hands.py: also learn its scores that print fingers")
         c.add_argument("--fingers-only", action="store_true",
-                       help="learn nothing, not even the hand, from the notes of --printed without a finger")
+                       help="no loss, not of the hand either, on the notes of --printed without a finger; "
+                            "their staff still says which hand's sequence they are read in")
         c.add_argument("--source", action="store_true",
                        help="with --printed: tell the finger steps which notes are those of a score")
         c.add_argument("--repeat", type=int, default=8, help="how often each of the --printed scores is learned")
@@ -670,6 +672,8 @@ def main():
         p.error("--mosa needs --sky")
     if getattr(options, "source", False) and not options.printed:
         p.error("--source needs --printed")
+    if getattr(options, "source", False) and getattr(options, "kind", "joint") == "split":
+        p.error("--source is of the joint network, not of --kind split")
     {"run": run, "fit": fit, "pretrain": pretrain, "report": report}[options.command](options)
 
 
