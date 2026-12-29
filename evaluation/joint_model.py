@@ -91,7 +91,7 @@ def attacks(on):
 
 
 class Joint(nn.Module):
-    def __init__(self, width=160, layers=3, heads=8, hidden=128, drop=.2):
+    def __init__(self, width=160, layers=3, heads=8, hidden=128, drop=.2, source=False):
         super().__init__()
         self.inner = nn.Linear(INPUTS, 96)
         self.enter = nn.Dropout(.2)
@@ -112,6 +112,21 @@ class Joint(nn.Module):
         self.near = nn.Parameter(torch.zeros(2, STEPS, 25))
         self.triple = nn.Parameter(torch.zeros(STEPS, 125))
         self.any = nn.Parameter(torch.zeros(125))
+        # With `source`, the finger steps are told when the notes are those of a printed score.
+        # It starts at nothing and is not read by the hand step, so the flag does not change the hand
+        # output of one set of weights. Training it still moves the shared encoder, and so the hand.
+        self.adapter = None
+        if source:
+            self.adapter = nn.Sequential(nn.Linear(width, 64), nn.ReLU(), nn.Linear(64, width))
+            nn.init.zeros_(self.adapter[2].weight)
+            nn.init.zeros_(self.adapter[2].bias)
+
+    def told(self, state, score):
+        """The state for the finger steps; `score` is true, false or one flag per sequence."""
+        if self.adapter is None:
+            return state
+        score = torch.as_tensor(score, device=state.device, dtype=state.dtype)
+        return state + score.reshape(-1, *[1]*(state.ndim - 1))*self.adapter(state)
 
     def encode(self, x, on, off, pitch, attack, mask):
         x = read_notes(self.lstm, self.enter(torch.relu(self.inner(x))), mask)
@@ -206,18 +221,24 @@ def chunks(versions, rng):
     return groups
 
 
-def train(recordings, options, watch=None, once=False):
-    """With `once` each recording is prepared in one way only, drawn by lot, to save memory."""
+def train(recordings, options, watch=None, once=False, scores=None):
+    """With `once` each recording is prepared in one way only, drawn by lot, to save memory.
+    With --source, `scores` says of each recording whether it is a printed score."""
     torch.manual_seed(options.seed)
     torch.set_num_threads(1)
     rng = random.Random(options.seed)
     ways = [(c, m) for c in (0, CHORD) for m in (False, True)]
-    versions = [[prepare(rows, *way) for way in (rng.sample(ways, 1) if once else ways)]
-                for rows in recordings if len(rows) > 3]
+    scores = scores or [False]*len(recordings)
+    versions = [[(*prepare(rows, *way), np.full(len(rows), score))
+                 for way in (rng.sample(ways, 1) if once else ways)]
+                for rows, score in zip(recordings, scores, strict=True) if len(rows) > 3]
     device = getattr(options, "device", "cpu")
-    model = Joint(options.width, options.layers)
+    model = Joint(options.width, options.layers, source=getattr(options, "source", False))
     if getattr(options, "start", None):
-        model.load_state_dict(torch.load(options.start, map_location="cpu", weights_only=True))
+        saved = torch.load(options.start, map_location="cpu", weights_only=True)
+        missing, unknown = model.load_state_dict(saved, strict=False)
+        if unknown or any(not k.startswith("adapter.") for k in missing):
+            raise ValueError(f"{options.start} is another network: missing {missing}, unknown {unknown}")
     model.to(device)
     plain = {id(p) for n, p in model.named_parameters() if p.ndim < 2 or "relation" in n}
     optimizer = torch.optim.AdamW([
@@ -238,12 +259,13 @@ def train(recordings, options, watch=None, once=False):
             finger = pad([c[7] for c in group], size, int, -1).to(device)
             known, sure = finger >= 0, finger != -1
             first = nn.functional.binary_cross_entropy_with_logits(odds[sure], hand[sure])
-            digit = nn.functional.cross_entropy(model.digit(model.drop(state))[known],
+            marked = model.told(state, [bool(c[8][0]) for c in group])
+            digit = nn.functional.cross_entropy(model.digit(model.drop(marked))[known],
                                                 (finger + 5*hand.long())[known], reduction="sum")/known.sum().clamp(min=1)
             chosen = (odds > 0).cpu().numpy()
             lefts = [chosen[i, :len(c[0])].astype(int) if rng.random() < OWN and epoch else c[6]
                      for i, c in enumerate(group)]
-            second = finger_loss(model, state, group, lefts)
+            second = finger_loss(model, marked, group, lefts)
             value = first + second + DIGIT*digit
             value = value + 1e-4*(model.pair.square().sum() + model.triple.square().sum())
             optimizer.zero_grad()
@@ -258,14 +280,17 @@ def train(recordings, options, watch=None, once=False):
 
 def restore(path):
     """A saved network, of the default size, on the CPU."""
-    model = Joint()
-    model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
+    saved = torch.load(path, map_location="cpu", weights_only=True)
+    model = Joint(source=any(k.startswith("adapter.") for k in saved))
+    model.load_state_dict(saved)
     return model.eval()
 
 
 @torch.no_grad()
-def predict(model, rows):
-    """Log-odds of the left hand, and finger probabilities on the chosen hand and on the labelled one."""
+def predict(model, rows, score=False):
+    """Log-odds of the left hand, and finger probabilities on the chosen hand and on the labelled one.
+
+    With `score` the notes are those of a printed score, which a network with a source is told."""
     item = prepare(rows, 0, False)
     size, states, device = len(rows), [], next(model.parameters()).device
     stride = WINDOW - 2*MARGIN
@@ -275,6 +300,7 @@ def predict(model, rows):
         states.append(state[a - low:min(size, a + stride) - low])
     state = torch.cat(states)
     odds = model.hand(state)[:, 0].cpu().numpy()
+    state = model.told(state[None], score)[0]
     result = []
     for left in ((odds > 0).astype(int), item[6]):
         p = np.full((size, 5), .2, "f4")
@@ -381,7 +407,8 @@ def added(options, works):
     if options.mosa:
         more = mosa(options.sky, options, works)
         data, about = data | more[0], about | more[1]
-    return data, about
+    scores = printed(options)
+    return data | scores[0], about | scores[1]
 
 
 def split_fold(rest, held, options):
@@ -417,12 +444,13 @@ def beside(data, works, held, number, more, about):
 def run_fold(task):
     data, held, number, options, more, about = task
     began, rest = time.time(), [rows for k, rows in data.items() if k not in held]
+    extra = {}
     if more:
         # Other performances of a work that is scored here must not teach it.
         works = json.loads(options.works.read_text(encoding="utf-8"))
         extra = beside(data, works, held, number, more, about)
         rest += extra.values()
-        for kind in ("sky", "mosa"):
+        for kind in ("sky", "mosa", "printed"):
             mine = [len(v) for k, v in extra.items() if k.startswith(kind)]
             print(f"fold {number}: {len(mine)} of {sum(k.startswith(kind) for k in more)} recordings of {kind}, "
                   f"{sum(mine)} notes", flush=True)
@@ -434,7 +462,8 @@ def run_fold(task):
     def watch(epoch, steps, sums):
         print(f"fold {number} epoch {epoch}: {steps} steps, hand {sums[0]:.3f}, finger "
               f"{sums[1]:.3f}, digit {sums[2]:.3f}, {time.time() - began:.0f} s", flush=True)
-    model = train(rest, options, watch)
+    told = [False]*(len(rest) - len(extra)) + [k.startswith("printed") for k in extra]
+    model = train(rest, options, watch, scores=told)
     torch.save({k: v.cpu() for k, v in model.state_dict().items()}, options.out/f"{options.name}.{number}.pt")
     return ({k: predict(model, rows) for k, rows in here.items()},
             sum(p.numel() for p in model.parameters()), time.time() - began)
@@ -443,28 +472,69 @@ def run_fold(task):
 def sources(options):
     """Which SKY-Piano cache and first network were used, by their digests."""
     start = dict(start=hashlib.sha256(options.start.read_bytes()).hexdigest()) if options.start else {}
+    if getattr(options, "printed", None):
+        start |= dict(printed=hashlib.sha256(options.printed.read_bytes()).hexdigest())
     if not options.sky:
         return start
     import motion_model
     return start | dict(sky=motion_model.digest(motion_model.manifest(options.sky)))
 
 
-def pretraining(options):
-    """The record of the network given as --start. It must have kept apart what this run scores."""
-    if not options.start:
-        return None
-    record = training_record.load(options.start)
+def kept_apart(options, record, path):
+    """Fail unless scores_hands.py, as `record` says, kept apart what this run scores."""
     wanted = dict(works=options.works, labels=options.labels)
     for key, path in wanted.items():
         if record.get(key) != hashlib.sha256(path.read_bytes()).hexdigest():
-            raise ValueError(f"{options.start} was pretrained with another {key} file")
+            raise ValueError(f"{path} was made with another {key} file")
     if options.sky and record.get("sky") != sources(options)["sky"]:
-        raise ValueError(f"{options.start} was pretrained without keeping this SKY-Piano and MOSA cache apart")
+        raise ValueError(f"{path} was made without keeping this SKY-Piano and MOSA cache apart")
     return record
 
 
+def pretraining(options):
+    """The record of the network given as --start."""
+    if not options.start:
+        return None
+    return kept_apart(options, training_record.load(options.start), options.start)
+
+
+def check_scores(rows, size, path):
+    """Fail unless the rows are those of score_hands.py: int() would hide a broken file."""
+    fine = (rows.ndim == 2 and rows.shape[1] == 5 and size.ndim == 1 and size.dtype.kind in "iu"
+            and (size > 0).all() and size.sum() == len(rows) and np.isfinite(rows).all())
+    if fine:
+        on, off, pitch, hand, finger = rows.T
+        fine = ((on >= 0).all() and (off > on).all() and np.isin(pitch, np.arange(21, 109)).all()
+                and np.isin(hand, (0, 1)).all() and np.isin(finger, (-1, 0, 1, 2, 3, 4, 5)).all())
+    if not fine:
+        raise ValueError(f"{path} does not hold scores of score_hands.py")
+
+
+def printed(options):
+    """Scores of score_hands.py that print some fingers, --repeat times each, and their record."""
+    if not getattr(options, "printed", None):
+        return {}, {}, None
+    with np.load(options.printed) as saved:
+        rows, size, record = saved["rows"], saved["size"], json.loads(str(saved["about"]))
+    kept_apart(options, record, options.printed)
+    if options.repeat < 1:
+        raise ValueError("--repeat must be at least 1")
+    check_scores(rows, size, options.printed)
+    data, ends = {}, np.cumsum(size)
+    for i, (end, count) in enumerate(zip(ends, size)):
+        part = rows[end - count:end]
+        if (part[:, 4] > 0).any():
+            notes = [(on, off, int(p), int(h), int(f)) for on, off, p, h, f in part.tolist()]
+            if options.fingers_only:  # no loss; finger_loss still reads them in the hand of their staff
+                notes = [(*v[:4], max(v[4], 0)) for v in notes]
+            data |= {f"printed_{i}_{n}": notes for n in range(options.repeat)}
+    if not data:
+        raise ValueError(f"no fingers in {options.printed}")
+    return data, {k: dict(work="printed", player="printed", train=True) for k in data}, record
+
+
 def run(options):
-    pretrained = pretraining(options)
+    pretrained, scores = pretraining(options), printed(options)[2]
     works = json.loads(options.works.read_text(encoding="utf-8"))
     data = load(options.pianovam, options.labels, works)
     options.out.mkdir(exist_ok=True)
@@ -480,7 +550,7 @@ def run(options):
     settings = {k: v for k, v in vars(options).items() if isinstance(v, (int, float, str))} | sources(options)
     keys = sorted({k.split("/")[0] for k in found})
     np.savez(options.out/f"{options.name}.npz", **found, identity=json.dumps(
-        dict(**identity(data, works), scored=keys, settings=settings, pretrained=pretrained,
+        dict(**identity(data, works), scored=keys, settings=settings, pretrained=pretrained, printed=scores,
              mosa=[apart(about, i) for i in range(len(folds(works)))] if options.mosa else None,
              models={i: hashlib.sha256((options.out/f"{options.name}.{i}.pt").read_bytes()).hexdigest()
                      for _, _, i, *_ in tasks} if options.kind == "joint" else {})),
@@ -496,7 +566,7 @@ def fit(options):
     data, works = data | more, works | about
     model = train(list(data.values()), options, lambda epoch, steps, sums: print(
         f"epoch {epoch}: {steps} steps, hand, finger, digit {sums.round(3)}, "
-        f"{time.time() - began:.0f} s", flush=True))
+        f"{time.time() - began:.0f} s", flush=True), scores=[k.startswith("printed") for k in data])
     torch.save({k: v.cpu() for k, v in model.state_dict().items()}, options.out)
     settings = {k: v for k, v in vars(options).items() if isinstance(v, (int, float, str))} | sources(options)
     training_record.file(options.out).write_text(json.dumps(dict(
@@ -581,6 +651,13 @@ def main():
         c.add_argument("--start", type=Path, help="begin with this network, made by pretrain")
         c.add_argument("--sky", type=Path, help="cache of motion_model.py: also learn from its SKY-Piano fingerings")
         c.add_argument("--mosa", action="store_true", help="with --sky: also learn the hands of MOSA in that cache")
+        c.add_argument("--printed", type=Path, help="file of score_hands.py: also learn its scores that print fingers")
+        c.add_argument("--fingers-only", action="store_true",
+                       help="no loss, not of the hand either, on the notes of --printed without a finger; "
+                            "their staff still says which hand's sequence they are read in")
+        c.add_argument("--source", action="store_true",
+                       help="with --printed: tell the finger steps which notes are those of a score")
+        c.add_argument("--repeat", type=int, default=8, help="how often each of the --printed scores is learned")
         if command == "run":
             c.add_argument("--name", required=True)
             c.add_argument("--kind", choices=("joint", "split"), default="joint")
@@ -593,6 +670,10 @@ def main():
     options = p.parse_args()
     if getattr(options, "mosa", False) and not options.sky:
         p.error("--mosa needs --sky")
+    if getattr(options, "source", False) and not options.printed:
+        p.error("--source needs --printed")
+    if getattr(options, "source", False) and getattr(options, "kind", "joint") == "split":
+        p.error("--source is of the joint network, not of --kind split")
     {"run": run, "fit": fit, "pretrain": pretrain, "report": report}[options.command](options)
 
 

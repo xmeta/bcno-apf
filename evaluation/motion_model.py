@@ -16,8 +16,11 @@ body joints, FurElise ten joints per hand, MOSA 18 upper body markers without fi
 Hands are predicted relative to the place the fingering puts them. In the loss fingertips and
 wrists count most and the head least (WEIGHTS).
 
-`fit` keeps the step with the smallest hand error on the watched player: later steps learn the
-habits of the training players.
+`fit` keeps the step with the smallest hand error on what it watches: later steps learn the
+habits of the training players and pieces. --watch-players and --watch-pieces take more SKY-Piano
+recordings out of training to be watched. The step then counts watched players and watched pieces
+alike, as the scored players and pieces are two different tests. The cache stays as it is; a note
+network that was trained on these recordings has still seen their fingering.
 
 SKY-Piano: players 7 and 16 and the pieces of PIECES are for scoring, player 13 for
 watching the training. The works of BARRED are kept for another test and are not read
@@ -519,6 +522,24 @@ def rounded(result):
             for k, found in result.items()}
 
 
+def held_to_watch(data, players, pieces):
+    """(training, watched): the SKY-Piano recordings of these players or pieces leave the training."""
+    players = {f"sky{p}" for p in players}
+    for given, found, what in ((players, {a["player"] for _, a, _ in data if a["kind"] == "sky"}, "players"),
+                               (set(pieces), {a["piece"] for _, a, _ in data if a["kind"] == "sky"}, "pieces")):
+        if given - found:
+            raise ValueError(f"no training recordings of the {what} {sorted(given - found)}")
+    out = [a["kind"] == "sky" and (a["player"] in players or a["piece"] in pieces) for _, a, _ in data]
+    return [v for v, o in zip(data, out) if not o], [v for v, o in zip(data, out) if o]
+
+
+def parts(watch, players):
+    """The watched recordings as new players and new pieces; one of them may be empty."""
+    names = {f"sky{p}" for p in (*WATCH, *players)}
+    found = [[v for v in watch if (v[1]["player"] in names) == new] for new in (True, False)]
+    return [v for v in found if v]
+
+
 def fit(options):
     torch.manual_seed(options.seed)
     rng, device = np.random.default_rng(options.seed), options.device
@@ -526,6 +547,13 @@ def fit(options):
     kinds = options.kinds
     data = gather(options.cache, options.trunk, ("train",), both=True, jobs=options.jobs, kinds=kinds)
     watch = gather(options.cache, options.trunk, ("watch",), jobs=options.jobs, kinds=("sky",))
+    players = getattr(options, "watch_players", None) or []
+    pieces = getattr(options, "watch_pieces", None) or []
+    data, held = held_to_watch(data, players, pieces)
+    watch += held
+    if not data or not watch:
+        raise ValueError(f"{len(data)} recordings for training and {len(watch)} to watch: both are needed")
+    watched = parts(watch, players) if players or pieces else [watch]
     print(f"{len(data)} recordings for training, {len(watch)} to watch, {time.time() - began:.0f} s", flush=True)
     model = Motion(data[0][2][0][3].shape[1], options.width).to(device)
     pools = {}
@@ -581,11 +609,15 @@ def fit(options):
             for old, new in zip(steady.parameters(), model.parameters()):
                 old.lerp_(new, 1 - share_old)
         if (step + 1) % options.every == 0 or step + 1 == options.steps:
-            found = errors(steady, watch, device)  # not rounded: it chooses the step
-            wrong = found["hand"]["mm"]
+            # Not rounded: it chooses the step.
+            results = [errors(steady, v, device) for v in watched]
+            found = results[0] if len(results) == 1 else errors(steady, watch, device)
+            seen = [v["hand"]["mm"] for v in results]
+            wrong = None if None in seen else float(np.mean(seen))
             better = wrong is not None and wrong < best
             print(f"step {step + 1}: " + ", ".join(f"{k} {np.mean(v):.3f}" for k, v in running.items() if v),
-                  json.dumps(rounded(found)), f"{time.time() - began:.0f} s", "kept" if better else "", flush=True)
+                  json.dumps(rounded(found)), *([f"players, pieces {np.round(seen, 2).tolist()}"] if len(seen) > 1 else []),
+                  f"{time.time() - began:.0f} s", "kept" if better else "", flush=True)
             running = {k: [] for k in names}
             if better:
                 best = wrong
@@ -593,7 +625,11 @@ def fit(options):
                                 width=options.width, state=model.note.in_features, trunk=trunk,
                                 settings={k: v for k, v in vars(options).items()
                                           if isinstance(v, (int, float, str, list))},
-                                step=step + 1, watched=rounded(found)), options.out)
+                                step=step + 1, watched=rounded(found),
+                                # What the step was chosen by: the mean of the hand errors of these groups.
+                                chosen=wrong, groups=[dict(recordings=[name for name, *_ in group],
+                                                           mm=r["hand"]["mm"], seen=r["hand"].get("seen"))
+                                                      for group, r in zip(watched, results)]), options.out)
     if not np.isfinite(best):
         raise ValueError("no observed hand to watch the training with: nothing was saved")
 
@@ -644,6 +680,8 @@ def main():
     c.add_argument("--width", type=int, default=192)
     c.add_argument("--rate", type=float, default=1e-3)
     c.add_argument("--seed", type=int, default=0)
+    c.add_argument("--watch-players", type=int, nargs="+", help="more players to watch and not to learn")
+    c.add_argument("--watch-pieces", nargs="+", help="pieces to watch and not to learn")
     c = commands.add_parser("score")
     c.add_argument("cache", type=Path)
     c.add_argument("model", type=Path)

@@ -104,6 +104,11 @@ class Tests(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()) as printed:
                     self.assertFalse(check(learned, unrecorded=True))
                 self.assertIn("MOSA is left out", printed.getvalue())
+                learned = dict(settings=about["settings"] | dict(printed="p"))
+                check(learned | dict(printed=dict(candidates="s", sky="c")))
+                for record in (None, dict(candidates="x", sky="c"), dict(candidates="s", sky=None)):
+                    with self.assertRaisesRegex(ValueError, "printed fingers"):
+                        check(learned | dict(printed=record))
                 del about["models"]
                 with self.assertRaisesRegex(ValueError, "--unrecorded"):
                     check()
