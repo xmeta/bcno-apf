@@ -152,14 +152,24 @@ def tally(rows, left, own):
             known.sum(), (same & known & (np.asarray(own).argmax(1) + 1 == finger)).sum())
 
 
+def told(kind, as_played):
+    """Whether a network with a source is told that it reads a printed score, as the PDMX test is."""
+    return kind == "PDMX" and not as_played
+
+
+def mode(as_played):
+    """Said before the figures, as the same runs give other PDMX figures the other way."""
+    how = "read as played (--as-played)" if as_played else "told to be printed scores"
+    return f"PDMX is {how} by networks with a source; others have no such input"
+
+
 def play(task):
     import joint_model
     import torch
     torch.set_num_threads(1)
-    network, items = task
+    network, items, as_played = task
     model = joint_model.restore(network)
-    # The PDMX test is printed scores, everything else is played: a network with a source is told.
-    return [(kind, group, weight*np.array(tally(rows, *joint_model.predict(model, rows, kind == "PDMX")[:2])))
+    return [(kind, group, weight*np.array(tally(rows, *joint_model.predict(model, rows, told(kind, as_played))[:2])))
             for kind, group, rows, weight in items]
 
 
@@ -200,6 +210,8 @@ def main():
         p.add_argument(name, type=Path)
     p.add_argument("names", nargs="+")
     p.add_argument("--jobs", type=int, default=4)
+    p.add_argument("--as-played", action="store_true",
+                   help="tell no network that the PDMX scores are scores (see joint_model.py --source)")
     p.add_argument("--unrecorded", action="store_true", help="accept runs that did not record their networks")
     options = p.parse_args()
     works = json.loads(options.works.read_text(encoding="utf-8"))
@@ -224,7 +236,7 @@ def main():
             for kind, group, rows, fold in others:
                 for i, weight in played_by(fold, len(held)):
                     mine[i].append((kind, group, rows, weight))
-            tasks = [(options.cv/f"{name}.{i}.pt", mine[i][j::8]) for i in range(len(held)) for j in range(8)]
+            tasks = [(options.cv/f"{name}.{i}.pt", mine[i][j::8], options.as_played) for i in range(len(held)) for j in range(8)]
             for found in pool.map(play, tasks):
                 for kind, group, counts in found:
                     table[kind][group] += counts
@@ -236,6 +248,7 @@ def main():
         groups = tables[options.names[0]][kind]
         print(f"{kind}: {len(groups)} works or groups, {sum(v[0] for v in groups.values()):.0f} notes with a hand, "
               f"{sum(v[2] for v in groups.values()):.0f} with a finger")
+    print(mode(options.as_played))
     for what, kind, name, rate, low, high in summarize(tables, np.random.default_rng(42)):
         print(f"{what:16} {kind:17} {rate:7.2%}  lead {low*100:+.2f} to {high*100:+.2f}  {name}")
 
