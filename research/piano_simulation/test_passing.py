@@ -321,6 +321,12 @@ class PassingTest(unittest.TestCase):
         # (to the right, further in) in mm. The middle finger on E keeps clear of F and the second thumb of the finger before it.
         # Once that thumb has passed, the middle finger plays in front of the black keys.
         self.assertEqual({k: v for k, v in moved.items() if any(v)}, {(3, 76): (-0.9, 0), (1, 77): (2, 0), (3, 81): (0, -6)})
+        # Clear of the white key to the left as well, but not a finger over which the hand will lean to the right.
+        for name, last in (("C D E F G A B C", (5, 84)), ("C D E F G A B", (4, 77))):
+            places = passage(PASSAGES[name])[0]
+            i = [(p.finger, p.note) for p in places].index(last)
+            now, before = (placement(BodyPiano(places).keyboard, places, clear=clear)[0][i] for clear in (True, False))
+            self.assertTrue(now == before if last[0] == 4 else now > before + 0.0005, (name, now, before))
         strokes = passage(NOTES, ioi=0.5, thumb_up=0.1)[1]
         self.assertEqual({s.up for group in strokes.values() for s in group}, {0.1})
         self.assertEqual([strokes_[0].up for strokes_ in passage(NOTES, ioi=0.5)[1].values() if strokes_[0].finger == 1], [passing.THUMB_UP] * 2)

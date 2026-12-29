@@ -337,9 +337,10 @@ def placement(keyboard, places, clear=True):
             left = max(left, keyboard.middle(place.note - 1) + keyboard.black_width / 2)
         if keyboard.is_black(place.note + 1):
             right = min(right, keyboard.middle(place.note + 1) - keyboard.black_width / 2)
-        room = half + keyboard.gap - TIP - BESIDE if clear else np.inf       # to either side, clear of the next white keys
-        aside[i] = np.clip((left + right) / 2 - middle, -room, room)
         passed = any(later.finger == 1 for later in places[i:])                         # by a thumb, under this finger
+        room = half + keyboard.gap - TIP - BESIDE                                       # to either side, clear of the next white keys
+        # The hand leans to the right over a thumb that passes, and with it the finger, away from the key on the left.
+        aside[i] = np.clip((left + right) / 2 - middle, -np.inf if passed or not clear else -room, room if clear else np.inf)
         deeper[i] = ({3: -0.011, 4: -0.01} if clear and not passed else {3: -0.005}).get(place.finger, 0.0)
     return aside, deeper
 
