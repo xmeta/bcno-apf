@@ -255,18 +255,26 @@ The right hand plays white keys going up: six notes with 1-2-3-1-2-3, a whole oc
 - The middle and ring fingers go down 6 and 10 mm nearer to the player, in front of the black keys, once no thumb has to pass under them any more. Between two black keys there are about 15 mm, and a fingertip here is 14 mm wide.
 - All fingers but the thumb keep 2.5 mm clear of the white key on the left too, not only of the one on the right. The little finger on C had also rested on B. A finger under which a thumb still has to pass is left out: the hand leans to the right over the thumb, and the ring finger on F sounded G as well when it kept clear of E (in 6 of 32 tries of a run that was stopped for this).
 
-**Fingers on keys that they do not play** are now recorded with the time and the force of each contact (`strays`). They are reported apart and are no reason for a try to fail, as before, as long as no wrong key sounds. Counted here are contacts that at some moment press down with 0.54 N or more, the weight that sinks the heaviest key. The fourth try of each hand, in the last version played again with these measurements (onsets and effort came out the same to the last digit):
+**Fingers on keys where they have no note** are now recorded (`strays`): each finger and key, only for the time in which that finger has no note there. A finger may be on a key from 0.1 s before its note is wanted, to get ready, until 0.1 s after the key should be let go: a key may come up 50 ms late, and the finger still has to leave it (`allowed`). So its own key counts too at any other time, and a finger that only waits over a key has none there. The two margins are choices of ours, made before these numbers were known. Added up by the step are the time of all touches and, apart from it, the time in which the finger presses down with 0.54 N or more, the weight that sinks the heaviest key. The touches are reported apart and are no reason for a try to fail, as before, as long as no wrong key sounds.
 
-| Last try of 96 hands | Last version | Now |
+All 384 tries, the same hands and tries before and now. The last version was played again with these measurements, and onsets, releases and effort came out the same to the last digit in every try:
+
+| Pressing with 0.54 N or more, no note there | Last version | Now |
 | --- | ---: | ---: |
-| Hands with such a finger | 86 | 86 |
-| Such fingers per try, mean | 3.7 | 2.7 |
-| Time of these contacts per try, mean, all fingers added (s) | 0.33 | 0.16 |
-| The same in the four octaves (s) | 0.66 | 0.20 |
-| Longest contact (s) | 1.04 | 0.32 |
-| Largest force down (N) | 5.2 | 4.8 |
+| Tries with such a press | 372 | 376 |
+| Seconds per try, all fingers added, mean | 0.058 | 0.031 |
+| – on a key that the finger never plays | 0.055 | 0.027 |
+| – on its own key at another time | 0.003 | 0.004 |
+| – the octaves from C (96 tries) | 0.113 | 0.020 |
+| – the octave from G (32) | 0.064 | 0.048 |
+| – the six and seven notes (256) | 0.037 | 0.032 |
+| Longest for one finger and key in a try (s) | 0.17 | 0.08 |
+| Largest force down (N) | 5.3 | 4.8 |
+| Seconds per try, touches of any force | 0.561 | 0.331 |
 
-So the contacts are shorter and fewer, but not gone: most hands still press on some other key for a moment, mostly the thumb on its way under the hand, and in the seven notes from G they last a little longer than before (0.24 and 0.28 s).
+So fingers press on other keys for less time in the octaves from C, and hardly less in the shorter passages. Pressing got shorter in 285 tries and longer in 89. It is not gone: nearly every try still has a short press, mostly by the thumb on its way under the hand. Taken over the last tries only, or over those that passed, the picture is the same (0.060 and 0.033 s; 0.068 and 0.030 s). `report.stray_table` prints it for each passage.
+
+An earlier form of this table added up the whole time of every touch that had at some moment reached 0.54 N, and left out a finger's own keys at all times. Its numbers are withdrawn.
 
 **Other manners.** The octave from C at 0.4 s, 32 tries each. The margins are the same as above, around the speed and the end wanted for each note (`reference/passing_manners.json`):
 
@@ -279,6 +287,7 @@ So the contacts are shorter and fewer, but not gone: most hands still press on s
 | detached | 0.25 | 60% of the step | 25 | 15 | 15 | 6 of 8 |
 | loud | 0.4 | the whole step | 25 | 0 | 0 | 0 of 8 |
 
+- *Presses where a finger has no note* last 0.020 s (growing), 0.048 s (loud), 0.073 s (accented), 0.076 s (detached) and 0.115 s (soft) per try on average, against 0.015 s for the even one. With soft notes most of it is a finger on its own key at another time.
 - *Loud* was not found in these tries. The second thumb, just passed under, reached 0.24 to 0.35 m/s, mostly less than the 0.32 that would do, though it was asked for up to 0.5; asking for up to 0.7 did not help the one hand that was looked at. In the fourth try a key sounded twice in 6 of 8 hands, in 5 of them E, next to the thumb on F.
 - *Detached* failed in two hands because B sounded a second time while the little finger was on C, and in the first try of two hands the thumb went 12 mm into a finger.
 - The first try of every hand failed in all these manners. They need the corrections, and the placement was chosen by looking at the first of the eight hands.
