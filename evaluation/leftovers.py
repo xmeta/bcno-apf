@@ -5,7 +5,11 @@
 Arguments and notes are those of overall.py; no network is read. With the labelled hands,
 playable.decode is given no preference among the fingers, so it returns a fingering with as few
 broken held pairs as its beam of 500 finds: an upper bound on what cannot be avoided under these
-hands, release times and reach tables. The same pairs of the labelled fingering are counted beside it.
+hands, release times and reach tables.
+
+A pair is known if the labels give both its fingers. The labelled fingering can be counted only on
+known pairs, so the rates of the labels and of the best are both given over those, and that of the
+best over the other pairs beside them.
 
 What is left is described by shares that overlap: the hand holds more than five keys then; the two
 keys are further apart than any two fingers reach; the finger of one of the two is unknown (in
@@ -26,7 +30,8 @@ import playable
 
 TOGETHER, BRIEF = .03, .2
 WHAT = ("held pairs", "outside reach by the labels", "outside reach at best", "more than five held",
-        "wider than any two fingers", "an unknown finger", "struck together", "brief overlap")
+        "wider than any two fingers", "an unknown finger", "struck together", "brief overlap", "known pairs",
+        "known outside reach at best")
 
 
 def left_over(rows, allowed):
@@ -41,11 +46,14 @@ def left_over(rows, allowed):
             for j in held:
                 a, b, distance = mine[j], mine[i], key[i] - key[j]
                 result["held pairs"] += 1
-                if label[a] >= 0 and label[b] >= 0:
+                known = label[a] >= 0 and label[b] >= 0
+                result["known pairs"] += known
+                if known:
                     result["outside reach by the labels"] += not playable.fits(allowed, label[a], label[b], distance)
                 if playable.fits(allowed, free[a], free[b], distance):
                     continue
                 result["outside reach at best"] += 1
+                result["known outside reach at best"] += known
                 result["more than five held"] += len(held) + 1 > 5
                 result["wider than any two fingers"] += abs(distance) > widest
                 result["an unknown finger"] += label[a] < 0 or label[b] < 0
@@ -59,10 +67,14 @@ def lines(totals):
     """totals[data set] = counts of WHAT."""
     for kind, v in totals.items():
         n = dict(zip(WHAT, v))
-        pairs, best = max(n["held pairs"], 1e-9), max(n["outside reach at best"], 1e-9)
-        yield (f"{kind}: {n['held pairs']:.0f} held pairs; outside reach {n['outside reach by the labels']/pairs:.2%} "
-               f"by the labels, {n['outside reach at best']/pairs:.2%} at best. Of the latter: "
-               + ", ".join(f"{w} {n[w]/best:.1%}" for w in WHAT[3:]))
+        def share(top, bottom):
+            return f"{top/bottom:.2%}" if bottom else "n/a"
+        best, known = n["outside reach at best"], n["known pairs"]
+        yield (f"{kind}: {n['held pairs']:.0f} held pairs, {known:.0f} of them known; outside reach at best "
+               f"{share(best, n['held pairs'])}. Over known pairs: {share(n['outside reach by the labels'], known)} "
+               f"by the labels, {share(n['known outside reach at best'], known)} at best; over the others "
+               f"{share(best - n['known outside reach at best'], n['held pairs'] - known)} at best. Of those at best: "
+               + ", ".join(f"{w} {share(n[w], best)}" for w in WHAT[3:8]))
 
 
 def main():

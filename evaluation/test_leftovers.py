@@ -32,13 +32,22 @@ class Tests(unittest.TestCase):
         found = self.found([(0, 1.1, 40, 0, 1), (1, 2, 70, 0, 2)])
         self.assertEqual((found["struck together"], found["brief overlap"], found["an unknown finger"]), (0, 1, 0))
 
+    def test_known_pairs_are_counted_apart(self):
+        found = self.found([(0, 1, 40, 0, 1), (0, 1, 70, 0, 0)])
+        self.assertEqual((found["known pairs"], found["known outside reach at best"], found["outside reach at best"]),
+                         (0, 0, 1))
+        found = self.found([(0, 1, 40, 0, 1), (0, 1, 70, 0, 5)])
+        self.assertEqual((found["known pairs"], found["known outside reach at best"]), (1, 1))
+
     def test_six_held_keys_cannot_all_be_fingered(self):
         found = self.found([(0, 1, 60 + k, 0, 0) for k in range(6)])
         self.assertGreater(found["outside reach at best"], 0)
         self.assertGreater(found["more than five held"], 0)
 
     def test_every_set_has_a_line(self):
-        out = list(leftovers.lines({"PDMX": np.arange(8.), "PianoVAM": np.zeros(8)}))
+        counts = np.array([10, 1, 4, 0, 0, 3, 0, 0, 5, 1.])
+        out = list(leftovers.lines({"PDMX": counts, "PianoVAM": np.zeros(10)}))
+        self.assertIn("Over known pairs: 20.00% by the labels, 20.00% at best; over the others 60.00%", out[0])
         self.assertEqual(len(out), 2)
         self.assertTrue(out[0].startswith("PDMX:"))
 
