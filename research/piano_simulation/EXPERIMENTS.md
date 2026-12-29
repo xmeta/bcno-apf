@@ -10,8 +10,9 @@ python transfer.py                              # after report.py, about 1.5 min
 python choice.py runs/choice.jsonl              # 12 searches, about 1 h
 python leap.py runs/leap.jsonl                  # 48 searches, about 45 min
 python chord.py runs/chord.jsonl                # 55 cases twice, about 100 min
-python passing.py runs/passing.jsonl            # 40 hands, about 40 min
-python report.py runs                           # tables below, and repetition.json, choice.json, leap.json, chord.json and passing.json in reference/
+python passing.py runs/passing.jsonl            # 96 hands, about 3 h on 4 cores
+python passing.py runs/passing_manners.jsonl manners   # soft, loud, growing, detached and accented: 40 hands, about 80 min
+python report.py runs                           # tables below, and repetition.json, choice.json, leap.json, chord.json, passing.json and passing_manners.json in reference/
 python leap_angles.py runs/leap.jsonl
 ```
 
@@ -219,36 +220,70 @@ The right hand plays white keys going up: six notes with 1-2-3-1-2-3, a whole oc
 
 **What counts.** Three things are judged apart, and a try must pass all three, at the usual time step and again at half of it:
 
-- *Notes:* all of them once and no other, each within 20 ms and 20% of 0.25 m/s, and each key let go within 50 ms of the next onset, the last one within 50 ms of when another note would have come.
+- *Notes:* all of them once and no other, each within 20 ms of its time and 20% of the key speed wanted for it, and each key let go within 50 ms of the time wanted for it. Unless a manner is named, all want 0.25 m/s and to be held until the next note, the last one until another would have come.
 - *Thumb:* it touches no other finger, that is, more than 0 mm lie between their shapes at every step.
 - *Body:* the same limits as for the chords. The 1 mm that parts of the body may overlap there is not granted to the thumb.
 
 **What these limits are.** They are fixed so that versions can be compared, and say nothing about other ways of playing:
 
-- *Time, speed and release* hold for one loudness and for keys held until the next one sounds. 20 ms are 7% of the time from note to note at 0.3 s and 3% at 0.6 s. A soft, loud, staccato or overlapping way of playing would fail them without being impossible. The key is judged by its own movement and no pedal is used, so nothing is said about how long a note is heard. A note counts when the hammer lets off, which does not show that a very slow one would sound.
+- *Time, speed and release* are judged against what is wanted of each note (`Wanted` in `passing.py`). 20 ms are 7% of the time from note to note at 0.3 s and 3% at 0.6 s, and the margins stay the same for every manner. A key held on into the next note has not been tried. The key is judged by its own movement and no pedal is used, so nothing is said about how long a note is heard. A note counts when the hammer lets off, which does not show that a very slow one would sound.
 - *0.05 rad beyond a joint's range* is an assumption, not measured on people, and the same for every joint. It is there because the simulator's joint limits are springs that give way under load, by 0.05 rad at about 0.07 N m in the end joints here. The 0.002 rad for the plan is something else: how exactly the search for postures has to meet the range, with no forces at work.
 - *1 mm of overlap* is an assumption too. The shapes are stiff and stand for skin and bone together, so it does not tell soft tissue that gives way from an error of the contact.
 
 **The tendons that straighten the fingers are split in two here** (`extensor.py`), which needs steps of 0.5 ms instead of 1 ms; half of that is 0.25 ms. In MyoSim one tendon runs to the end of each finger, so whatever lifts a finger also pulls its end joint straight. In a hand the slip to the end joint goes slack once the middle joint bends (after the finger model of [Leijnse 1997](https://repub.eur.nl/pub/61369/1-s2.0-S002192909700095X-main.pdf)). Every try that counts was played again at half the step.
 
-| Passage | From note to note (s) | Tries | Only the right keys | Notes right | and the thumb touches nothing | and the body within its limits | also at half the time step | Hands with right notes and a thumb that touches nothing |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| C D E F G A B C | 0.3 | 32 | 32 | 28 | 28 | 28 | 28 | 8 of 8 |
-| C D E F G A B C | 0.4 | 32 | 32 | 32 | 32 | 32 | 32 | 8 of 8 |
-| C D E F G A B C | 0.5 | 32 | 32 | 32 | 32 | 32 | 32 | 8 of 8 |
-| G A B C D E F G | 0.5 | 32 | 32 | 29 | 29 | 29 | 29 | 8 of 8 |
-| C D E F G A | 0.3 | 32 | 32 | 14 | 14 | 14 | 14 | 7 of 8 |
-| C D E F G A | 0.4 | 32 | 32 | 13 | 13 | 13 | 12 | 8 of 8 |
-| C D E F G A | 0.5 | 32 | 32 | 16 | 16 | 16 | 16 | 8 of 8 |
-| C D E F G A | 0.6 | 32 | 32 | 10 | 10 | 10 | 8 | 7 of 8 |
-| G A B C D E | 0.5 | 32 | 32 | 18 | 18 | 18 | 18 | 8 of 8 |
-| C D E F G A B | 0.4 | 32 | 32 | 28 | 28 | 28 | 28 | 8 of 8 |
-| C D E F G A B | 0.5 | 32 | 32 | 22 | 22 | 22 | 22 | 8 of 8 |
-| G A B C D E F | 0.5 | 32 | 32 | 24 | 24 | 24 | 24 | 8 of 8 |
+| Passage | From note to note (s) | Tries | Only the right keys | Notes right | and the thumb touches nothing | and the body within its limits | also at half the time step | within all limits in the last version | Hands with right notes and a thumb that touches nothing |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| C D E F G A B C | 0.3 | 32 | 32 | 32 | 32 | 32 | 31 | 28 | 8 of 8 |
+| C D E F G A B C | 0.4 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 8 of 8 |
+| C D E F G A B C | 0.5 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 8 of 8 |
+| G A B C D E F G | 0.5 | 32 | 32 | 32 | 32 | 32 | 32 | 29 | 8 of 8 |
+| C D E F G A | 0.3 | 32 | 32 | 21 | 21 | 21 | 19 | 14 | 8 of 8 |
+| C D E F G A | 0.4 | 32 | 32 | 9 | 9 | 9 | 9 | 13 | 8 of 8 |
+| C D E F G A | 0.5 | 32 | 32 | 20 | 20 | 20 | 20 | 16 | 8 of 8 |
+| C D E F G A | 0.6 | 32 | 32 | 11 | 11 | 11 | 11 | 10 | 8 of 8 |
+| G A B C D E | 0.5 | 32 | 31 | 18 | 18 | 18 | 18 | 18 | 8 of 8 |
+| C D E F G A B | 0.4 | 32 | 32 | 26 | 26 | 26 | 26 | 28 | 8 of 8 |
+| C D E F G A B | 0.5 | 32 | 32 | 19 | 19 | 19 | 19 | 22 | 8 of 8 |
+| G A B C D E F | 0.5 | 32 | 32 | 25 | 25 | 25 | 25 | 24 | 8 of 8 |
 
-**266 of 384 tries passed everything**, 263 of them also at half the step. No joint went further than 0.047 rad beyond its range in any of the 384. No limit was changed. 94 of the 96 hands have a try that passed, 92 at both steps.
+**277 of 384 tries passed everything**, 274 of them also at half the step, and every one of the 96 hands has a try that passed at both steps. The last version (`reference/passing_split.json`) had 266, 263 and 92. No joint went further than 0.044 rad beyond its range. No limit was changed. It is not better in everything: the six notes at 0.4 s went from 13 to 9 and the seven notes from C from 28 to 26 and from 22 to 19, and in one try, the first of its hand in G A B C D E, a wrong key sounded, which none of the 384 did before.
 
-**What made the difference.** Between the last version (`reference/passing_one_tendon.json`, 1 ms steps) and this one the tendons, the plan and the time step all changed, so 30 before and 266 now do not show what the tendons do. All four combinations of split tendons and changed plan were therefore played with the same hands, tries, limits and 0.5 ms steps (`reference/passing_versions.json`; `python passing.py OUT.jsonl slips changed` leaves out one or both). Tries that passed everything, of 384, and in brackets those that also passed at half the step:
+**What changed since the last version** is where fingers go down (`placement`), found by looking at which fingers touched which keys. All of it together was compared, not one change at a time, and no change was tried on passages that had not been looked at.
+
+- The second thumb goes down 4 mm instead of 2 mm to the right of the middle of its key. On F it had held down E as well.
+- The middle and ring fingers go down 6 and 10 mm nearer to the player, in front of the black keys, once no thumb has to pass under them any more. Between two black keys there are about 15 mm, and a fingertip here is 14 mm wide.
+- All fingers but the thumb keep 2.5 mm clear of the white key on the left too, not only of the one on the right. The little finger on C had also rested on B. A finger under which a thumb still has to pass is left out: the hand leans to the right over the thumb, and the ring finger on F sounded G as well when it kept clear of E (in 6 of 32 tries of a run that was stopped for this).
+
+**Fingers on keys that they do not play** are now recorded with the time and the force of each contact (`strays`). They are reported apart and are no reason for a try to fail, as before, as long as no wrong key sounds. Counted here are contacts that at some moment press down with 0.54 N or more, the weight that sinks the heaviest key. The fourth try of each hand, in the last version played again with these measurements (onsets and effort came out the same to the last digit):
+
+| Last try of 96 hands | Last version | Now |
+| --- | ---: | ---: |
+| Hands with such a finger | 86 | 86 |
+| Such fingers per try, mean | 3.7 | 2.7 |
+| Time of these contacts per try, mean, all fingers added (s) | 0.33 | 0.16 |
+| The same in the four octaves (s) | 0.66 | 0.20 |
+| Longest contact (s) | 1.04 | 0.32 |
+| Largest force down (N) | 5.2 | 4.8 |
+
+So the contacts are shorter and fewer, but not gone: most hands still press on some other key for a moment, mostly the thumb on its way under the hand, and in the seven notes from G they last a little longer than before (0.24 and 0.28 s).
+
+**Other manners.** The octave from C at 0.4 s, 32 tries each. The margins are the same as above, around the speed and the end wanted for each note (`reference/passing_manners.json`):
+
+| Manner | Speed wanted (m/s) | Held for | Only the right keys | Everything passed | also at half the time step | Hands that have such a try |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| even, from the table above | 0.25 | the whole step | 32 | 32 | 32 | 8 of 8 |
+| soft | 0.15 | the whole step | 32 | 18 | 18 | 8 of 8 |
+| growing | from 0.15 to 0.4 | the whole step | 32 | 24 | 24 | 8 of 8 |
+| accented | 0.35 and 0.2 by turns | 60% and the whole step by turns | 32 | 24 | 23 | 8 of 8 |
+| detached | 0.25 | 60% of the step | 25 | 15 | 15 | 6 of 8 |
+| loud | 0.4 | the whole step | 25 | 0 | 0 | 0 of 8 |
+
+- *Loud* was not found in these tries. The second thumb, just passed under, reached 0.24 to 0.35 m/s, mostly less than the 0.32 that would do, though it was asked for up to 0.5; asking for up to 0.7 did not help the one hand that was looked at. In the fourth try a key sounded twice in 6 of 8 hands, in 5 of them E, next to the thumb on F.
+- *Detached* failed in two hands because B sounded a second time while the little finger was on C, and in the first try of two hands the thumb went 12 mm into a finger.
+- The first try of every hand failed in all these manners. They need the corrections, and the placement was chosen by looking at the first of the eight hands.
+
+**What split tendons do.** This was worked out with the last version, before the changes above. Between the version with one tendon (`reference/passing_one_tendon.json`, 1 ms steps) and that one the tendons, the plan and the time step all changed, so 30 tries that passed with one tendon and 266 with split ones do not show what the tendons do. All four combinations of split tendons and changed plan were therefore played with the same hands, tries, limits and 0.5 ms steps (`reference/passing_versions.json`, made with commit `e2908e2`; there `python passing.py OUT.jsonl slips changed` leaves out one or both). Tries that passed everything, of 384, and in brackets those that also passed at half the step:
 
 | | Plan as it was | Changed plan |
 | --- | ---: | ---: |
@@ -284,11 +319,11 @@ Tries of 32, notes right and a clear thumb / everything passed, and the median e
 
 **It is not better in everything.** Counting only notes and thumb, the octave at 0.3 s got worse by the changed plan (32, 28), and split tendons made some passages worse with either plan, among them the six notes at 0.5 and 0.6 s and the seven notes from C at 0.5 s. The changes were found by looking at what failed on these same passages, so this is no untouched test. No bound on how much a passage may lose was set beforehand, so none is claimed to be kept.
 
-**What the effort does and does not say.** It is the sum of the squared activations over time, not work. With split tendons it was 1.1 to 1.8 times as large at the same plan. The muscles still have the length and the speed of MyoSim's single tendon, so their forces are not worked out for the split one, and what the muscles give and what the joints get do not match. That difference was measured apart, for the cheapest try of each of the 94 hands that have one: what the slips add and take is 1.4% of the work, given and taken, of all muscles of arm and hand, and 8.7% of that of the six muscles that they belong to (medians; at most 2.7% and 14.5%; `Watch` in `passing.py` measures it). These 94 were played with the code as it is now and came out the same to the last digit as in the search. So it is small as work here, but whether a person's muscles would have to do that much more cannot be read from the effort.
+**What the effort does and does not say.** It is the sum of the squared activations over time, not work. With split tendons it was 1.1 to 1.8 times as large at the same plan. The muscles still have the length and the speed of MyoSim's single tendon, so their forces are not worked out for the split one, and what the muscles give and what the joints get do not match. That difference was measured apart, for the cheapest try of each of the 94 hands that have one: what the slips add and take is 1.4% of the work, given and taken, of all muscles of arm and hand, and 8.7% of that of the six muscles that they belong to (medians; at most 2.7% and 14.5%; `Watch` in `passing.py` measures it). These 94 were played with the code of that version and came out the same to the last digit as in the search. So it is small as work here, but whether a person's muscles would have to do that much more cannot be read from the effort.
 
-**Known limit: a finger may touch a neighbouring key** without this being counted, as long as that key does not sound. In the octave from C the little finger on the last C can also rest on B, which the ring finger still holds. Judging such contacts is left for later.
+**What fails now**, of the 107 tries in the first table that did not pass: 98 only by speed or release, one by a wrong key, and in 8 the thumb touches a finger. 57 are the first try of a hand and 26 the second, before the corrections have worked. 7 of the 8 contacts of the thumb are in the fourth try of a hand whose third passed, all in the seven notes from C: the corrections go on after a good try and can lead away from it.
 
-**What fails now**, of 118 tries: 110 only by speed or release, 92 of them among the first two of a hand, before the corrections have worked. In 8 the thumb touches a finger, 7 of them in the last try of a hand whose try before passed: the corrections go on after a good try and can lead away from it.
+**The effort went up.** The median activation effort of the tries that passed is 1.08 to 1.23 times that of the last version in the four octaves, and 0.98 to 1.16 times in the other passages. Holding the fingers further out seems to cost more in this model; this was not taken apart.
 
 **Without the way around the fingers** (`guided=False`, first hand only, one try per case) the thumb goes through a finger.
 
