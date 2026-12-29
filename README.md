@@ -426,8 +426,8 @@ cargo build --release
 
 ```powershell
 python tools\motion_to_bvh.py motion.csv motion.bvh
-python toolsvh_to_fbx.py motion.bvh motion.fbx
-python toolsingering_to_midi.py fingering.csv output.mid --bpm 120
+python tools\bvh_to_fbx.py motion.bvh motion.fbx
+python tools\fingering_to_midi.py fingering.csv output.mid --bpm 120
 ```
 
 - BVH の各関節は position チャンネル（X/Y/Z position）を使います。
@@ -438,12 +438,9 @@ python toolsingering_to_midi.py fingering.csv output.mid --bpm 120
 `tools/midi_fingering.py` は MIDI から SKY-Piano 形式の fingering CSV を作り、そのまま `bcno-apf motion --fingering` を呼べます。Rust バイナリは変更しません。モデルは `tools/midi_fingering_model.pkl` に同梱しています（scikit-learn の RandomForest、約 6.4 MB）。
 
 ```powershell
-python tools\midi_fingering.py input.mid fingering.csv --binary .	arget
-eleasecno-apf.exe
-python tools\midi_fingering.py input.mid fingering.csv --binary .	arget
-eleasecno-apf.exe --run-motion --motion-output motion.csv
-python tools\midi_fingering.py input.mid fingering.csv --binary .	arget
-eleasecno-apf.exe --run-motion --motion-output motion.csv --body
+python tools\midi_fingering.py input.mid fingering.csv --binary .\target\release\bcno-apf.exe
+python tools\midi_fingering.py input.mid fingering.csv --binary .\target\release\bcno-apf.exe --run-motion --motion-output motion.csv
+python tools\midi_fingering.py input.mid fingering.csv --binary .\target\release\bcno-apf.exe --run-motion --motion-output motion.csv --body
 ```
 
 - 第1引数は入力 MIDI、第2引数は出力 fingering CSV です。`--binary` で bcno-apf の実行ファイルを指定します（既定は PATH 上の `bcno-apf`）。
