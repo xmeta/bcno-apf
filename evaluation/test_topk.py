@@ -20,21 +20,32 @@ class Tests(unittest.TestCase):
     def test_ranks_and_mrr_by_hand(self):
         p = [[.5, .2, .1, .1, .1], [.4, .3, .2, .05, .05], [.3, .3, .2, .1, .1], [.2]*5, [.2]*5]
         # Ranks of the truth 1, 3 and 5: the last ties with finger 4, which is lower and goes first.
-        np.testing.assert_allclose(topk.count(self.rows, p), [3, 1, 1, 1, 2, 1 + 1/3 + 1/5])
+        np.testing.assert_allclose(topk.count(self.rows, p)[:6], [3, 1, 1, 1, 2, 1 + 1/3 + 1/5])
+
+    def test_the_probabilities_are_judged_by_hand(self):
+        rows = [(0, 1, 60, 0, 1), (1, 2, 62, 0, 2)]
+        p = [[.75, .25, 0, 0, 0], [.95, .05, 0, 0, 0]]
+        found = topk.count(rows, p)
+        self.assertAlmostEqual(found[6], -np.log(.75) - np.log(.05))
+        self.assertAlmostEqual(found[7], 2*.25**2 + 2*.95**2)
+        # One bin is right with .75, the other wrong with .95.
+        self.assertAlmostEqual(topk.calibration_error(found), (.25 + .95)/2)
+        self.assertAlmostEqual(topk.count(rows, [[0, 1, 0, 0, 0]]*2)[6], -np.log(topk.FLOOR))
+        np.testing.assert_array_equal(topk.count(rows, p, True)[6:], 0)
 
     def test_ties_go_to_the_lower_finger(self):
         rows = [(0, 1, 60, 0, f) for f in range(1, 6)]
-        np.testing.assert_allclose(topk.count(rows, [[.2]*5]*5), [5, 1, 1, 2, 3, 1 + 1/2 + 1/3 + 1/4 + 1/5])
+        np.testing.assert_allclose(topk.count(rows, [[.2]*5]*5)[:6], [5, 1, 1, 2, 3, 1 + 1/2 + 1/3 + 1/4 + 1/5])
 
     def test_an_unlisted_finger_is_a_miss_and_the_prediction_is_counted_apart(self):
         rows = self.rows[:2]
         p = [[0, 1, 0, 0, 0], [0, 0, .6, .4, 0]]
-        np.testing.assert_allclose(topk.count(rows, p, True, [-1, 4]), [2, 1, 1, 1, 1, 1])
+        np.testing.assert_allclose(topk.count(rows, p, True, [-1, 4])[:8], [2, 1, 1, 1, 1, 1, 0, 0])
         self.assertGreater(topk.count(rows, p)[5], 1)
 
     def test_no_known_finger_counts_nothing(self):
-        np.testing.assert_array_equal(topk.count(self.rows[3:], [[.2]*5]*2), np.zeros(6))
-        np.testing.assert_array_equal(topk.count([], np.zeros((0, 5))), np.zeros(6))
+        np.testing.assert_array_equal(topk.count(self.rows[3:], [[.2]*5]*2), np.zeros(38))
+        np.testing.assert_array_equal(topk.count([], np.zeros((0, 5))), np.zeros(38))
 
     def test_broken_probabilities_are_refused(self):
         good = [[.2]*5]*len(self.rows)
@@ -48,12 +59,12 @@ class Tests(unittest.TestCase):
 
     def test_every_metric_is_reported_on_the_same_notes(self):
         def table(hits):
-            return {k: {"g": np.array([10, *[hits]*5], float)} for k in ("PianoVAM", "PDMX")}
+            return {k: {"g": np.array([10, *[hits]*7, *[0]*30], float)} for k in ("PianoVAM", "PDMX")}
         lines = list(topk.report({"theirs": table(6), "ours": table(8)}, ["ours"]))
         for metric in topk.METRICS:
             self.assertTrue(any(s.startswith(metric) and "lead +0.2000 to +0.2000  ours over theirs" in s for s in lines))
         with self.assertRaises(ValueError):
-            list(topk.report({"theirs": table(6), "ours": {k: {"g": np.array([9.]*6)} for k in ("PianoVAM", "PDMX")}},
+            list(topk.report({"theirs": table(6), "ours": {k: {"g": np.array([9.]*38)} for k in ("PianoVAM", "PDMX")}},
                              ["ours"]))
 
     def test_systems_on_other_denominators_are_refused(self):
