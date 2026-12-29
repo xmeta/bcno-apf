@@ -216,9 +216,10 @@ def main():
             assert "\u518d\u751f" in play.inner_text()
             page.locator("#settings").click()
             assert not page.locator("#panel").is_visible()
-            # Cinema mode keeps the controls while the pointer rests on them and hides
-            # them once it leaves (#359). frame() is called directly so slow rendering
-            # cannot skip the check.
+            # Cinema mode hides the controls 3.5 s after the last pointer movement, but
+            # keeps them while the pointer rests on them (#359). The count starts at the
+            # last movement, not when the pointer leaves, so each check waits 4 s after
+            # the last move. frame() is called directly so slow rendering cannot skip it.
             play.click()
             page.wait_for_function("document.querySelector('#play').textContent.includes('\\u505c\\u6b62')")
             page.wait_for_timeout(4000)
@@ -232,6 +233,27 @@ def main():
             page.wait_for_timeout(4000)
             page.evaluate("ivory.frame()")
             assert not page.evaluate("document.body.classList.contains('cinema')")
+            # Keyboard focus keeps and restores the controls the same way (#396). The
+            # pointer stays still on the canvas, so only the focus can show them.
+            page.mouse.move(640, 300)
+            page.wait_for_timeout(4000)
+            page.evaluate("ivory.frame()")
+            assert page.evaluate("document.body.classList.contains('cinema')")
+            in_footer = "document.activeElement.closest('footer') !== null && document.activeElement.matches(':focus-visible')"
+            for _ in range(40):
+                page.keyboard.press("Tab")
+                if page.evaluate(in_footer):
+                    break
+            assert page.evaluate(in_footer), page.evaluate("document.activeElement.outerHTML")
+            page.evaluate("ivory.frame()")
+            assert not page.evaluate("document.body.classList.contains('cinema')")
+            page.wait_for_timeout(4000)
+            page.evaluate("ivory.frame()")
+            assert not page.evaluate("document.body.classList.contains('cinema')")
+            page.evaluate("document.activeElement.blur()")
+            page.evaluate("ivory.frame()")
+            assert page.evaluate("document.body.classList.contains('cinema')")
+            rest_on(play)
             play.click()
             page.wait_for_function("document.querySelector('#play').textContent.includes('\\u518d\\u751f')", timeout=15000)
             # Cross-track MIDI overlap must load with the default repair settings.
