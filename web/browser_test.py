@@ -46,6 +46,21 @@ def ivory_shots(browser, url, out):
         page.mouse.move(640, 400)
         page.screenshot(path=str(out / f"{name}.png"))
     page.close()
+    # Frames around a thumb attack after the middle finger (#345), with the planned motion
+    # and with the old solve, to compare how the hand moves to the next key.
+    for name, query in (("after", ""), ("before", "?motion=legacy")):
+        page = browser.new_page(viewport={"width": 1280, "height": 800})
+        page.goto(url + query)
+        page.wait_for_function("!!window.ivory", timeout=120000)
+        page.evaluate("""ivory.loadJoint({schema:'joint-attack-v1',status:'feasible',divisions:1000,
+            default_bpm:60,notes:[[60,1],[62,2],[64,3],[65,1],[67,2]].map(([pitch,finger],i)=>(
+            {pitch,hand:'right',finger,onset_tick:i*250,physical_end_tick:(i+1)*250}))})""")
+        page.locator("#handsZoom").evaluate("(e) => { e.checked = true; e.dispatchEvent(new Event('change')); }")
+        for i, time in enumerate((.66, .70, .73, .75, .78)):
+            page.evaluate(f"ivory.time = {time}")
+            page.wait_for_timeout(700)
+            page.screenshot(path=str(out / f"ivory-legato-{name}-{i}.png"))
+        page.close()
 
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=sys.argv[1]))
@@ -371,6 +386,55 @@ def main():
                 assert sum((a-b)**2 for a,b in zip(gaps[i],gaps[i+1])) < 1e-10, gaps
 
             page.evaluate("history.replaceState(null, '', location.pathname)")
+
+            # Default playback plans the wrist across contiguous, slightly detached and
+            # overlapping notes (#345): no wrist jump between 4 ms samples, every attack still
+            # on its key, and the same pose whatever the seek order. ?motion=legacy keeps the
+            # old solve, which jumps at each attack.
+            def sample_legato(case, legacy=False):
+                return page.evaluate("""({seq,hand,beat,gap,overlap,legacy}) => {
+                    if(legacy)history.replaceState(null,'','?motion=legacy');
+                    const hi=hand==="left"?0:1;
+                    ivory.loadJoint({schema:"joint-attack-v1",status:"feasible",divisions:1000,default_bpm:60,
+                        notes:seq.map(([pitch,finger],i)=>({pitch,hand,finger,onset_tick:i*beat,
+                            physical_end_tick:(i+1)*beat-gap+(i+1<seq.length?overlap:0)}))});
+                    const notes=ivory.notes,end=Math.max(...notes.map(n=>n.e)),h=ivory.hands[hi];
+                    // Independent key geometry, as for the shared-station checks above.
+                    const expected=p=>{let white=0;for(let q=21;q<p;q++)if(![1,3,6,8,10].includes(q%12))white++;
+                        const black=[1,3,6,8,10].includes(p%12),x=(white-(black?.5:0)-26)*.02358;
+                        const angle=Math.asin(.010/.180),pivot=.015+.075-.180;
+                        return [x,black?.026:.009*Math.cos(angle)-(.05-pivot)*Math.sin(angle)+.003,
+                            black?-.01:pivot+.009*Math.sin(angle)+(.05-pivot)*Math.cos(angle)];};
+                    const sample=time=>{
+                        ivory.time=time;const active=notes.filter(n=>n.t<=time&&n.e>time);ivory.pose(active);
+                        const attacks=active.filter(n=>time-n.t<.004).map(n=>{
+                            const tip=h.tips[n.f-1].getWorldPosition(h.group.position.clone()),[x,y,z]=expected(n.p);
+                            return 1000*Math.hypot(tip.x-x,tip.y-y,tip.z-z);});
+                        return {wrist:h.group.position.toArray(),attacks,
+                            collisions:ivory.motionStats.collisionPairs,missed:ivory.motionStats.missed};
+                    };
+                    const times=[];for(let x=0;x<=end;x+=.004)times.push(x);
+                    const rows=times.map(sample),reverse=[...times].reverse().map(sample).reverse();
+                    let step=0;for(let i=1;i<rows.length;i++)step=Math.max(step,Math.hypot(...rows[i].wrist.map((v,k)=>v-rows[i-1].wrist[k])));
+                    if(legacy)history.replaceState(null,'',location.pathname);
+                    return {step,attack:Math.max(0,...rows.flatMap(r=>r.attacks)),attacked:rows.filter(r=>r.attacks.length).length,
+                        collisions:rows.filter(r=>r.collisions).length,missed:rows.filter(r=>r.missed).length,
+                        same:JSON.stringify(rows)===JSON.stringify(reverse)};
+                }""", {**case, "legacy": legacy})
+
+            for case in [
+                    {"seq": [[60,1],[62,2],[64,3],[65,1],[67,2],[69,3],[71,4],[72,5]],
+                     "hand": "right", "beat": 250, "gap": 0, "overlap": 0},
+                    {"seq": [[64,1],[55,5],[64,1],[55,5]], "hand": "left", "beat": 250, "gap": 0, "overlap": 0},
+                    {"seq": [[60,1],[62,2],[64,3],[65,1],[67,2]], "hand": "right", "beat": 250, "gap": 5, "overlap": 0},
+                    {"seq": [[55,1],[50,2],[48,4],[50,2],[55,1]], "hand": "left", "beat": 250, "gap": 0, "overlap": 10}]:
+                result = sample_legato(case)
+                assert result["step"] <= .012, (case, result)
+                assert result["attack"] <= 3.01 and result["attacked"] == len(case["seq"]), (case, result)
+                assert not result["collisions"] and not result["missed"] and result["same"], (case, result)
+            legacy = sample_legato({"seq": [[60,1],[62,2],[64,3],[65,1]], "hand": "right",
+                                    "beat": 250, "gap": 0, "overlap": 0}, legacy=True)
+            assert legacy["step"] > .05, legacy
 
             # Real MXL upload with fixed fingers and two separate parts.
             xml = b"""<score-partwise version="4.0"><part-list><score-part id="R"><part-name>Right</part-name></score-part><score-part id="L"><part-name>Left</part-name></score-part></part-list><part id="R"><measure number="1"><attributes><divisions>4</divisions></attributes><direction><sound tempo="120"/></direction><note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><notations><technical><fingering>3</fingering></technical></notations></note></measure></part><part id="L"><measure number="1"><attributes><divisions>4</divisions></attributes><note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration><notations><technical><fingering>2</fingering></technical></notations></note></measure></part></score-partwise>"""
