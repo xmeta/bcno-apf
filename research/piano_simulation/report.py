@@ -10,7 +10,7 @@ import numpy as np
 
 from chord import CHORDS, LET_GO, flaws, strain
 from leap import START, accepted, failures, played_well, strained
-from passing import CASES, FINGERS, NOTE_FLAWS, PASSAGES, counts, well_played
+from passing import CASES, NOTE_FLAWS, PASSAGES, counts, wanted_onsets, well_played
 from passing import flaws as passing_flaws
 from repetition import TRIES
 from validate import REFERENCE
@@ -271,7 +271,7 @@ def passings(results):
     keep = ("flaws", "error", "arm_effort", "coarse_arm_effort", "thumb_clear", "room_m", "planned_room_m", "over_rad", "over_joint", "onsets", "releases")
     rows = []
     for r in sorted(results, key=lambda r: (CASES.index((r["passage"], r["ioi"])), r["draw"])):
-        notes, onsets = list(zip(FINGERS, PASSAGES[r["passage"]])), [0.4 + i * r["ioi"] for i in range(len(FINGERS))]
+        notes, onsets = PASSAGES[r["passage"]], wanted_onsets(r["passage"], r["ioi"])
 
         def judged(t):
             return t if "error" in t else {**t, "flaws": passing_flaws(t, notes, onsets), "thumb_clear": t["room_m"] > 0}

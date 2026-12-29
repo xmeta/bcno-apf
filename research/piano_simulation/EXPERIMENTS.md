@@ -211,37 +211,80 @@ Limits: one loudness, one tempo, chords from rest, one hand at one place for eac
 
 ## The thumb passes under the hand
 
-The right hand plays six white keys going up with 1-2-3-1-2-3, so the thumb passes under the middle finger once. The fingers are given here. This asks whether the body can do it, not whether it is the best way.
+The right hand plays white keys going up: six notes with 1-2-3-1-2-3, a whole octave with 1-2-3-1-2-3-4-5, and seven notes with 1-2-3-4-1-2-3, where the thumb passes after the ring finger. The fingers are given here. This asks whether the model can do it, not whether it is the best way or whether people can.
 
 **Tries.** For each tempo eight hands go down on slightly different places of their keys: the first where `placement` puts them, the others up to 1 mm away, drawn at random. Each plays four times, and after each try the wanted onset, speed and release of every finger are corrected by what its key did.
 
-**The plan is checked in every posture**, one per 2 ms, not only in those that were worked on. A tip may be 0.5 mm off its place, the thumb 0.5 mm nearer to a finger than the 4 mm asked for, a joint 0.002 rad beyond its range. Where the way in between misses by more, postures are added; if that does not help the try fails. None failed here.
+**The plan is checked in every posture**, one per 2 ms, not only in those that were worked on. A tip may be 0.5 mm off its place, the thumb 0.5 mm nearer to a finger than the 4 mm asked for, a joint 0.002 rad beyond its range, an idle finger 0.5 mm below the height that it has to keep. None failed here.
 
 **What counts.** Three things are judged apart, and a try must pass all three, at the usual time step and again at half of it:
 
-- *Notes:* all of them once and no other, each within 20 ms and 20% of 0.25 m/s, and each key let go within 50 ms of the next onset (the last one is not judged).
+- *Notes:* all of them once and no other, each within 20 ms and 20% of 0.25 m/s, and each key let go within 50 ms of the next onset, the last one within 50 ms of when another note would have come.
 - *Thumb:* it touches no other finger, that is, more than 0 mm lie between their shapes at every step.
 - *Body:* the same limits as for the chords. The 1 mm that parts of the body may overlap there is not granted to the thumb.
 
+**What these limits are.** They are fixed so that versions can be compared, and say nothing about other ways of playing:
+
+- *Time, speed and release* hold for one loudness and for keys held until the next one sounds. 20 ms are 7% of the time from note to note at 0.3 s and 3% at 0.6 s. A soft, loud, staccato or overlapping way of playing would fail them without being impossible. The key is judged by its own movement and no pedal is used, so nothing is said about how long a note is heard. A note counts when the hammer lets off, which does not show that a very slow one would sound.
+- *0.05 rad beyond a joint's range* is an assumption, not measured on people, and the same for every joint. It is there because the simulator's joint limits are springs that give way under load, by 0.05 rad at about 0.07 N m in the end joints here. The 0.002 rad for the plan is something else: how exactly the search for postures has to meet the range, with no forces at work.
+- *1 mm of overlap* is an assumption too. The shapes are stiff and stand for skin and bone together, so it does not tell soft tissue that gives way from an error of the contact.
+
 | Passage | From note to note (s) | Tries | Only the right keys | Notes right | and the thumb touches nothing | and the body within its limits | also at half the time step | Hands with right notes and a thumb that touches nothing |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| C D E F G A | 0.3 | 32 | 0 | 0 | 0 | 0 | 0 | 0 of 8 |
-| C D E F G A | 0.4 | 32 | 18 | 8 | 8 | 0 | 0 | 5 of 8 |
-| C D E F G A | 0.5 | 32 | 31 | 16 | 16 | 3 | 1 | 8 of 8 |
-| C D E F G A | 0.6 | 32 | 32 | 16 | 16 | 1 | 0 | 8 of 8 |
-| G A B C D E | 0.5 | 32 | 28 | 14 | 14 | 0 | 0 | 8 of 8 |
+| C D E F G A B C | 0.3 | 32 | 25 | 12 | 10 | 6 | 2 | 6 of 8 |
+| C D E F G A B C | 0.4 | 32 | 32 | 19 | 15 | 8 | 4 | 7 of 8 |
+| C D E F G A B C | 0.5 | 32 | 32 | 20 | 18 | 8 | 4 | 7 of 8 |
+| G A B C D E F G | 0.5 | 32 | 31 | 22 | 22 | 6 | 2 | 8 of 8 |
+| C D E F G A | 0.3 | 32 | 31 | 5 | 5 | 0 | 0 | 5 of 8 |
+| C D E F G A | 0.4 | 32 | 28 | 13 | 13 | 0 | 0 | 7 of 8 |
+| C D E F G A | 0.5 | 32 | 25 | 16 | 16 | 0 | 0 | 7 of 8 |
+| C D E F G A | 0.6 | 32 | 23 | 13 | 13 | 0 | 0 | 6 of 8 |
+| G A B C D E | 0.5 | 32 | 24 | 15 | 15 | 2 | 1 | 6 of 8 |
+| C D E F G A B | 0.4 | 32 | 27 | 24 | 24 | 0 | 0 | 8 of 8 |
+| C D E F G A B | 0.5 | 32 | 30 | 26 | 26 | 0 | 0 | 8 of 8 |
+| G A B C D E F | 0.5 | 32 | 14 | 13 | 13 | 0 | 0 | 5 of 8 |
 
-**One try passed everything at both time steps** (0.5 s). In 54 tries the notes were right, and in all of these the thumb touched nothing: at least 0.5 mm of room at 0.4 s and 2 mm at 0.5 and 0.6 s. Fifty of them failed only because the end joint of the index or middle finger bent back 0.0505 to 0.072 rad beyond its range, where 0.05 is allowed. No muscle moves these joints alone, and muscles that lift a finger also straighten it. The limit was not widened.
+**A whole octave works.** At 0.5 s 18 of 32 tries from C and 22 of 32 from G had right notes and a thumb that touched nothing, at 0.4 s 15 and at 0.3 s 10 of 32. Thirteen tries passed everything at both time steps, twelve of them octaves.
 
-**Finer time step.** All 54 were played again with half the time step. The notes stayed right and the thumb clear in 53; one missed the limit for the speed by 1%. Three of the 54 were then within the limits of the body, and only one of these had been so before. So whether a try passes the joint limit is close to chance, while the notes and the thumb do not depend on the step.
+**The thumb after the ring finger works too**, in 24 and 26 of 32 tries from C and 13 of 32 from G, but no try kept the end joints of the fingers within their limit.
 
-**Without the way around the fingers** (`guided=False`, first hand only, one try per case) the thumb goes 7 to 10 mm through a finger.
+The octave from G and the seven notes from G were never used while the plan was worked out, the passages from C were. At seven notes the untouched passage did clearly worse.
 
-The tries were made while a thumb up to 1 mm inside a finger still counted. `report.py` judges all of them again by the rule above, from what was measured. No count in the table changed, and the same tries are played again at half the time step, so nothing was simulated anew.
+**What still fails is mostly one joint.** Of the 190 tries with right notes and a clear thumb 160 failed only because the end joint of the index or middle finger bent back 0.05 to 0.11 rad beyond its range, where 0.05 is allowed. No muscle moves these joints alone, and muscles that lift a finger also straighten it. The limit was not widened.
 
-**These numbers replace those of the first round**, in which 7 tries had right notes. There the tips followed the naive plan exactly, which leaves open where on the key a finger slides while it goes down and changes that abruptly. Between two worked-on postures the tips were up to 2.5 mm off, which only a check of every posture showed. Now that way is evened out over 20 ms.
+**Finer time step.** The tries within the limits of the body are played again with half the time step, by effort and until one of a hand passes, and all those that only failed in the body: 186 of the 190. In 179 the notes stayed right and the thumb clear. The other seven missed the limit for the speed by up to 1.2% or that for the release by 9%. Whether a try stays within the joint limit changes with the step, so that count is close to chance.
 
-Limits: at 0.3 s no try had only the right keys. A whole octave with 1-2-3-1-2-3-4-5 and the thumb after the ring finger (1-2-3-4-1-2-3) failed in one try each at 0.5 and 0.6 s. `placement` was found by trying out C D E F G A at 0.4 and 0.5 s, so these are not untouched tests. One loudness, one direction, one hand, white keys, no comparison with people. "No try passed" means these tries did not find a way, not that there is none.
+**Without the way around the fingers** (`guided=False`, first hand only, one try per case) the thumb goes 6 to 12 mm through a finger.
+
+**What made it possible**, each found by looking at what went wrong:
+
+- The plan is now worked out for all its postures at once. Before, each posture was put right by itself, which left jerks in the arm of up to 400 rad/s² and drove shoulder muscles to their full strength.
+- A finger that has no note for a while only has to stay above the keys. Before, it had to follow a place of its own, also when that was in the thumb's way.
+- A tip stays where it touches the key. Before, the plan pulled it up to 4 cm towards the player while the key went down, and the little finger slipped and let go of the last key.
+- A finger that leaves its key may do so in the way that comes easiest. Before, its tip had to go straight up; it stuck to the key, sprang loose, and now and then the index finger flew 6 cm into the thumb.
+- The middle joint of the little finger is planned bent. Straight, it gave way under the load.
+- After the ring finger the thumb goes down 10 mm further in. Before, it slipped off the front of its key 0.25 s too early, in every try.
+
+**Compared with the version before, this is not better throughout.** That version (commit `b11d899`, revision `fc9c2f97d046`) lacked the last two changes about leaving a key, the gentler correction of the releases and the place for the thumb after the ring finger. Its results stay in `reference/passing_before.json`, for comparison only, and its code stays in the history of pull request 376 (`git fetch origin refs/pull/376/head`). Out of 32 tries each:
+
+| Passage | From note to note (s) | Notes right and a clear thumb, before | now | Everything passed at both time steps, before | now |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| C D E F G A B C | 0.3 | 1 | 10 | 0 | 2 |
+| C D E F G A B C | 0.4 | 8 | 15 | 1 | 4 |
+| C D E F G A B C | 0.5 | 22 | 18 | 1 | 4 |
+| G A B C D E F G | 0.5 | 23 | 22 | 1 | 2 |
+| C D E F G A | 0.3 | 3 | 5 | 0 | 0 |
+| C D E F G A | 0.4 | 16 | 13 | 0 | 0 |
+| C D E F G A | 0.5 | 20 | 16 | 0 | 0 |
+| C D E F G A | 0.6 | 18 | 13 | 0 | 0 |
+| G A B C D E | 0.5 | 20 | 15 | 0 | 1 |
+| C D E F G A B | 0.5 | 0 | 26 | 0 | 0 |
+
+Better are the octave at 0.3 and 0.4 s and the thumb after the ring finger. Worse are the octave at 0.5 s and the six notes from 0.4 s on, 77 before and 62 now of all 160 tries at six notes. No bound on how much a passage may lose was set beforehand, so none is claimed to be kept. Eight hands with four tries that build on each other are too few to tell small differences from chance. The new version is kept because only it passes the thumb after the ring finger, not because it is better in general, and it does not complete #227.
+
+In the first round (pull request 366) 54 of 160 tries at six notes had right notes and a clear thumb and one passed everything. The last key was not judged then.
+
+Limits: later tries of a hand are not always better, because the correction takes one note at a time. `placement` and the plan were worked out on passages from C at 0.3 to 0.6 s, so those are not untouched tests. One loudness, one direction, one hand, white keys, no comparison with people. Thirteen of 384 show that this model, simulated in steps of 1 and 0.5 ms and with all that is assumed in it, can do it. They show nothing about a human body, and are no reliable way of playing. "No try passed" means these tries did not find a way, not that there is none.
 
 ## Repeated notes with one and with several fingers
 
