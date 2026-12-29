@@ -344,7 +344,7 @@ def play(notes, shift=None, guided=True, timestep=STEP, slips=True, changed=True
 
     shift: (aside, deeper) in m that are added to `placement`, one value for each place. slips: see extensor.py.
     changed: with the three changes to the plan of #377: idle end joints planned as the slips can hold them (also when `slips` is
-    False), fingers clear of the next key to the right, and a thumb that comes up more slowly.
+    False), fingers clear of the next white keys, and a thumb that comes up more slowly.
     """
     places, strokes, travels, seconds = passage(notes, **({} if changed else {"thumb_up": 0.1}), **timing)
     piano = BodyPiano(places, timestep=timestep, slips=slips)
@@ -378,12 +378,17 @@ def nearest(piano, q=None):
 
 class Watch(Meter):
     """Also watches the room between the thumb and the other fingers, whose shapes do not collide in this model, and what the
-    slips of the tendons add to the work of the muscles."""
+    slips of the tendons add to the work of the muscles, and which fingers touch keys that they do not play."""
+
+    def __init__(self, piano):
+        self.meant = {(place.finger, place.note) for place in piano.places}
+        super().__init__(piano)
 
     def clear(self):
         super().clear()
         self.room = FAR
         self.slip_work = np.zeros(4)
+        self.strays = {}                            # (finger, key): (s of contact, largest force in N, largest force down in N)
 
     def __call__(self, excitation):
         events, piano, d = super().__call__(excitation), self.piano, self.piano.data
@@ -392,12 +397,25 @@ class Watch(Meter):
             added[piano.slips.muscles] = piano.slips.power
             added, both = added[self.own], (power + added)[self.own]
             self.slip_work += [np.clip(x, 0, None).sum() * piano.timestep for x in (added, -added, both, -both)]
+        now = {}
+        for i, (one, other) in enumerate(d.contact.geom[:d.ncon].tolist()):
+            for key, finger, way in (one, other, -1), (other, one, 1):          # the force is that of the first on the second
+                pair = self.finger.get(finger), self.key.get(key)
+                if None not in pair and pair not in self.meant:
+                    force = np.zeros(6)
+                    mujoco.mj_contactForce(piano.model, d, i, force)
+                    now[pair] = now.get(pair, 0) + way * d.contact.frame[i].reshape(3, 3).T @ force[:3]
+        for pair, force in now.items():
+            seconds, most, down = self.strays.get(pair, (0.0, 0.0, 0.0))
+            self.strays[pair] = seconds + piano.timestep, float(np.maximum(most, np.linalg.norm(force))), float(np.maximum(down, -force[2]))
         return events
 
     def read(self):
-        """slip_: what the slips add to and take from the work of the muscles on the joints. joint_: that work with the slips."""
+        """strays: (finger, key it does not play, s of contact, largest force in N, largest force down in N).
+        slip_: what the slips add to and take from the work of the muscles on the joints. joint_: that work with the slips."""
         names = "slip_work_J", "slip_negative_work_J", "joint_work_J", "joint_negative_work_J"
-        return {**super().read(), **(dict(zip(names, self.slip_work.tolist())) if self.piano.slips else {})}
+        found = {**super().read(), "strays": [(*pair, *(round(x, 5) for x in v)) for pair, v in sorted(self.strays.items())]}
+        return {**found, **(dict(zip(names, self.slip_work.tolist())) if self.piano.slips else {})}
 
     def look(self):
         super().look()
