@@ -146,8 +146,10 @@ def play(task):
             for kind, group, rows, weight in items]
 
 
-def same_notes(tables):
-    """Fail unless every system was counted on the same notes of the same works."""
+def same_denominators(tables):
+    """Fail unless every system was counted on as many notes of each of the same works.
+
+    The notes themselves are not compared."""
     found = [{k: {g: float(v[0]) for g, v in groups.items()} for k, groups in t.items()} for t in tables.values()]
     for one, name in zip(found[1:], list(tables)[1:]):
         if one.keys() != found[0].keys() or any(
@@ -207,6 +209,8 @@ def main():
     p.add_argument("--as-played", action="store_true", help="as for overall.py")
     p.add_argument("--unrecorded", action="store_true", help="accept runs that did not record their networks")
     options = p.parse_args()
+    if len(set(options.names)) != len(options.names):
+        p.error("a run is named twice; its counts would be added up")
     options.argnn = options.argnn.resolve()
     external.verify_clone("argnn", options.argnn)
     works = json.loads(options.works.read_text(encoding="utf-8"))
@@ -238,7 +242,7 @@ def main():
         items = [(kind, group, rows) for kind, group, rows, _ in others]
         for system in published.PUBLISHED:
             add(pool.map(play_published, [(options.argnn, system, items[i::32]) for i in range(32)]), system)
-    same_notes(tables)
+    same_denominators(tables)
     options.save.write_text(json.dumps(dict(
         made_by=made_by(options), metrics=["notes", *METRICS], beam=BEAM, mode=overall.mode(options.as_played), cache=cache,
         candidates=candidates, clone=external.COMMITS["argnn"], weights=external.CHECKPOINTS,

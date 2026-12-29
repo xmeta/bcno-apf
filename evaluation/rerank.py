@@ -34,6 +34,7 @@ import numpy as np
 import external
 import overall
 import playable
+import topk
 
 CHUNK = 16
 KS = (1, 2, 5, 10)
@@ -207,6 +208,8 @@ def main():
     p.add_argument("--as-played", action="store_true", help="as for overall.py")
     p.add_argument("--unrecorded", action="store_true", help="accept runs that did not record their networks")
     options = p.parse_args()
+    if len(set(options.names)) != len(options.names):
+        p.error("a run is named twice; its counts would be added up")
     works = json.loads(options.works.read_text(encoding="utf-8"))
     data = joint_model.load(options.pianovam, options.labels, works)
     held = joint_model.folds(works)
@@ -235,8 +238,9 @@ def main():
                     for setting, counts in settings.items():
                         table[setting][kind][group] += counts
             tables[name] = {s: table[s] for s in sorted(table)}
+    topk.same_denominators({f"{n} {label(s)}": kinds for n, settings in tables.items() for s, kinds in settings.items()})
     options.save.write_text(json.dumps(dict(
-        fields=FIELDS, passage=CHUNK, mode=overall.mode(options.as_played), cache=cache, candidates=candidates,
+        made_by=topk.made_by(options), fields=FIELDS, passage=CHUNK, mode=overall.mode(options.as_played), cache=cache, candidates=candidates,
         networks={f"{n}.{i}": external.digest(options.cv/f"{n}.{i}.pt")
                   for n in options.names for i in range(len(held))},
         counts={n: {label(s): {k: {g: v.tolist() for g, v in groups.items()} for k, groups in kinds.items()}
