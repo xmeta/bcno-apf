@@ -83,6 +83,7 @@ class Parity(unittest.TestCase):
             (outs[1] / 'extra.json').unlink()
             (outs[1] / 'scale-motion.csv').unlink()
             with self.assertRaises(SystemExit): parity.compare(outs[0], [outs[1]])
+            with self.assertRaises(SystemExit): parity.compare(outs[0], [root / 'missing'])
 
     @unittest.skipIf(os.name == 'nt', 'POSIX stub')
     def test_run_rejects_bad_package(self):

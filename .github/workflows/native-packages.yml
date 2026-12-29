@@ -27,6 +27,7 @@ jobs:
             package: macos-arm64
             triple: aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -96,6 +97,9 @@ jobs:
 
   compare:
     needs: package
+    # Also compare when one platform did not finish, so the others are still checked;
+    # the missing platform makes this job fail.
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

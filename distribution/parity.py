@@ -134,6 +134,8 @@ def run(package, output, examples=EXAMPLES):
     if failures:
         raise SystemExit("\n".join(failures))
     print(f"{manifest['target']}: {len(info['sha256'])} outputs")
+    for name, digest in info["sha256"].items():
+        print(f"{digest}  {name}")
 
 
 def files(directory):
@@ -147,6 +149,10 @@ def compare(base, others):
     lines = []
     ok = True
     for other in others:
+        if not other.is_dir():
+            ok = False
+            lines.append(f"- {other.name}: no outputs (the job did not finish)")
+            continue
         actual = files(other)
         same = True
         for name in sorted(set(expected) | set(actual)):
