@@ -13,13 +13,19 @@ marginals, so two rankings are read from each, both labelled:
     step   their five probabilities at each note, given the fingers of the best sequence before it.
            Every finger is ranked, but this is not a marginal.
 
-"top1" is the finger of the best sequence, the prediction that published.py scores; recall@1 of
-either ranking may differ from it. Ties go to the lower finger. Unknown fingers are not counted.
+"top1" is the point prediction of each system, the one that published.py scores. It is not the same
+kind of prediction on both sides: ours is the likeliest finger of each note by its own marginals (not
+the likeliest sequence), a published network's is its finger in the best sequence of the beam. So
+recall@1 is top1 for ours and may differ from it for theirs. Ties go to the lower finger.
+
+The search upstream does not give out its scores. The sequences are scored again here and only their
+order is checked against the order in which the search returned them. Unknown fingers are not counted.
 Ranking hand and finger together (ten classes) is not done here: neither side has those probabilities.
 All are development data; see published.py for how the labels differ.
 """
 import argparse
 import json
+import subprocess
 import sys
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
@@ -32,6 +38,7 @@ import overall
 import published
 
 BEAM = 10
+SEED = 42
 METRICS = ("top1", "recall@1", "recall@2", "recall@3", "mrr")
 
 
@@ -86,8 +93,9 @@ def decode(model, x, graph, beam=BEAM):
         out, _ = model.decoder.ar_lstm(torch.cat((state.expand(len(paths), -1, -1), previous), 2))
         logs = torch.log_softmax(model.decoder.FC(out), 2)
         scores = logs.gather(2, paths[:, :, None])[:, :, 0].double().sum(1).numpy()
-    if scores[0] < scores.max() - .01:
-        raise ValueError("the sequences are not scored as the upstream search scored them")
+    # The search returns them best first. A score that differs by less than their gaps goes unseen.
+    if (np.diff(scores) > .01).any():
+        raise ValueError("the sequences are not scored in the order of the upstream search")
     return dict(best=np.array(candidates[0]) + 1, beam=beam_probabilities(candidates, scores),
                 step=logs[0].exp().numpy())
 
@@ -138,6 +146,30 @@ def play(task):
             for kind, group, rows, weight in items]
 
 
+def same_notes(tables):
+    """Fail unless every system was counted on the same notes of the same works."""
+    found = [{k: {g: float(v[0]) for g, v in groups.items()} for k, groups in t.items()} for t in tables.values()]
+    for one, name in zip(found[1:], list(tables)[1:]):
+        if one.keys() != found[0].keys() or any(
+                one[k].keys() != found[0][k].keys()
+                or not np.allclose([one[k][g] for g in one[k]], [found[0][k][g] for g in one[k]]) for k in one):
+            raise ValueError(f"{name} was not counted on the notes of {next(iter(tables))}")
+
+
+def made_by(options):
+    """The code, inputs and settings behind a saved file."""
+    here = Path(__file__).resolve().parent
+    git = subprocess.run(["git", "-C", str(here), "rev-parse", "HEAD"], capture_output=True, text=True)
+    changed = subprocess.run(["git", "-C", str(here), "status", "--porcelain", "--", "."],
+                             capture_output=True, text=True)
+    return dict(
+        commit=git.stdout.strip() or None, changed=bool(changed.stdout.strip()) if git.returncode == 0 else None,
+        code={f.name: external.digest(f) for f in sorted(here.glob("*.py"))},
+        labels=external.digest(options.labels), works=external.digest(options.works),
+        unrecorded=options.unrecorded, as_played=options.as_played,
+        bootstrap=dict(draws=overall.DRAWS, seed=SEED, unit="work or group", interval="2.5 to 97.5 percentile"))
+
+
 def as_counts(table, at):
     """A table of count() with one metric, as overall.summarize reads them."""
     return {kind: {g: np.array([v[0], v[0], v[0], v[at]]) for g, v in groups.items()} for kind, groups in table.items()}
@@ -150,7 +182,7 @@ def report(tables, ours):
         said = set()
         for base in others:
             names = [base, *ours]
-            found = overall.summarize({n: as_counts(tables[n], at) for n in names}, np.random.default_rng(42))
+            found = overall.summarize({n: as_counts(tables[n], at) for n in names}, np.random.default_rng(SEED))
             for what, kind, name, rate, low, high in found:
                 if what != "hand and finger":
                     continue
@@ -206,8 +238,9 @@ def main():
         items = [(kind, group, rows) for kind, group, rows, _ in others]
         for system in published.PUBLISHED:
             add(pool.map(play_published, [(options.argnn, system, items[i::32]) for i in range(32)]), system)
+    same_notes(tables)
     options.save.write_text(json.dumps(dict(
-        metrics=["notes", *METRICS], beam=BEAM, mode=overall.mode(options.as_played), cache=cache,
+        made_by=made_by(options), metrics=["notes", *METRICS], beam=BEAM, mode=overall.mode(options.as_played), cache=cache,
         candidates=candidates, clone=external.COMMITS["argnn"], weights=external.CHECKPOINTS,
         networks={f"{n}.{i}": external.digest(options.cv/f"{n}.{i}.pt")
                   for n in options.names for i in range(len(held))},
