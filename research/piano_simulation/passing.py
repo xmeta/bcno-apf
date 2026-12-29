@@ -318,9 +318,9 @@ def passage(notes, start=START, ioi=0.4, gap=0.06, up=0.1, settle=0.1, asked=Non
 
 
 def placement(keyboard, places, clear=True):
-    """(aside, deeper) of the places: fingers in the middle of the gap between the black keys but clear of the next key to the right,
+    """(aside, deeper) of the places: fingers in the middle of the gap between the black keys but clear of the next white keys,
     and a thumb that has passed a little away from the finger that it passed. After the ring finger it reaches so far that it
-    slips off the front of a key unless it goes down further in. clear=False: without regard to that key."""
+    slips off the front of a key unless it goes down further in. clear=False: without regard to those keys."""
     aside, deeper, thumbs = np.zeros(len(places)), np.zeros(len(places)), []
     for i, place in enumerate(places):
         if place.finger == 1:
@@ -334,7 +334,8 @@ def placement(keyboard, places, clear=True):
             left = max(left, keyboard.middle(place.note - 1) + keyboard.black_width / 2)
         if keyboard.is_black(place.note + 1):
             right = min(right, keyboard.middle(place.note + 1) - keyboard.black_width / 2)
-        aside[i], deeper[i] = min((left + right) / 2, right + keyboard.gap - TIP - BESIDE if clear else np.inf) - middle, {3: -0.005}.get(place.finger, 0.0)
+        room = half + keyboard.gap - TIP - BESIDE if clear else np.inf       # to either side, clear of the next white keys
+        aside[i], deeper[i] = np.clip((left + right) / 2 - middle, -room, room), {3: -0.005}.get(place.finger, 0.0)
     return aside, deeper
 
 

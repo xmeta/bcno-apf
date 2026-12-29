@@ -60,9 +60,10 @@ class PassingTest(unittest.TestCase):
                 tip = keyboard.middle(place.note) + x
                 rooms = [abs(tip - keyboard.middle(n)) for n in (place.note - 1, place.note + 1) if keyboard.is_black(n)]
                 self.assertGreater(min(rooms), keyboard.black_width / 2 + 0.005)
-                if not keyboard.is_black(place.note + 1):
-                    edge = keyboard.middle(place.note) + keyboard.white_width / 2 + keyboard.gap
-                    self.assertGreaterEqual(edge - tip, passing.TIP + passing.BESIDE - 1e-12)
+                for side in (-1, 1):
+                    if not keyboard.is_black(place.note + side):       # a white key follows on that side
+                        edge = keyboard.middle(place.note) + side * (keyboard.white_width / 2 + keyboard.gap)
+                        self.assertGreaterEqual(side * (edge - tip), passing.TIP + passing.BESIDE - 1e-12)
 
     def test_the_room_for_the_thumb_and_its_slope(self):
         piano = BodyPiano(passage(NOTES)[0])
