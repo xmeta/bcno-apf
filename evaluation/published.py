@@ -10,8 +10,9 @@ the labels, of the staff in PDMX. Only fingers are compared, on the notes whose 
 has none and is left out. The published networks read each recording as it is and once more with
 onsets of a hand within 30 ms made one chord; ours read it as it is.
 
-Only PDMX has fingers printed by people, and none of the systems learned from it. The other labels are
-automatic, of the kind our networks learned from, which favours ours there. All are development data.
+Only PDMX has fingers printed by people, and no system learned the scores scored here; ours may have
+read printed fingers of other PDMX scores in pretraining. The other labels are automatic, of the kind
+our networks learned from, which favours ours there. All are development data.
 """
 import argparse
 import json
