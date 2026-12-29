@@ -46,9 +46,9 @@ def ivory_shots(browser, url, out):
         page.mouse.move(640, 400)
         page.screenshot(path=str(out / f"{name}.png"))
     page.close()
-    # Frames around a thumb attack after the middle finger (#345), with the planned motion
-    # and with the old solve, to compare how the hand moves to the next key.
-    for name, query in (("after", ""), ("before", "?motion=legacy")):
+    # Frames around a thumb attack after the middle finger (#345), with the experimental planned
+    # motion and with the default solve, to compare how the hand moves to the next key.
+    for name, query in (("after", "?motion=legato"), ("before", "")):
         page = browser.new_page(viewport={"width": 1280, "height": 800})
         page.goto(url + query)
         page.wait_for_function("!!window.ivory", timeout=120000)
@@ -387,15 +387,15 @@ def main():
 
             page.evaluate("history.replaceState(null, '', location.pathname)")
 
-            # Default playback plans the wrist across contiguous, slightly detached and
-            # overlapping notes (#345): no wrist jump between 4 ms samples, every attack on its
-            # key, a finger more than 3 mm off a sounding key only where the plan lists an early
-            # lift, collisions counted on the pose as shown, wrist speed within each planned peak
-            # (targets 1 m/s, or 2.5 m/s for a lift, unless listed as fast), and the same pose
-            # whatever the seek order. ?motion=legacy keeps the old solve, which jumps.
+            # The experimental ?motion=legato plans the wrist across contiguous, slightly detached
+            # and overlapping notes (#345): no wrist jump between 4 ms samples, every attack on
+            # its key, a finger more than 3 mm off a sounding key only where legatoReleases()
+            # lists an early lift, collisions counted on the pose as shown, wrist speed within
+            # each planned peak (targets 1 m/s, or 2.5 m/s for a lift, unless listed as fast), and
+            # the same pose whatever the seek order. Default playback keeps the solve per frame.
             def sample_legato(case, legacy=False):
                 return page.evaluate("""({seq,hand,beat,gap,overlap,legacy}) => {
-                    if(legacy)history.replaceState(null,'','?motion=legacy');
+                    history.replaceState(null,'',legacy?location.pathname:'?motion=legato');
                     const hi=hand==="left"?0:1;
                     ivory.loadJoint({schema:"joint-attack-v1",status:"feasible",divisions:1000,default_bpm:60,
                         notes:seq.map(([pitch,finger],i)=>({pitch,hand,finger,onset_tick:i*beat,
@@ -415,6 +415,8 @@ def main():
                             return p.flatMap((x,k)=>k===3?[x]:[x,x.clone().lerp(p[k+1],.5)]).slice(1);});
                         let n=0;for(let i=0;i<5;i++)for(let j=i+1;j<5;j++)
                             if(ps[i].some(a=>ps[j].some(b=>a.distanceTo(b)<.009)))n++;return n;};
+                    // Planned early lifts, listed before sampling (listing them solves every transition).
+                    const planReleases=legacy?[]:ivory.legatoReleases(hi);
                     const sample=time=>{
                         ivory.time=time;const active=notes.filter(n=>n.t<=time&&n.e>time);ivory.pose(active);
                         const lifted=ivory.motionStats.lifted??[],off=[],attacks=[];
@@ -422,7 +424,9 @@ def main():
                             const tip=h.tips[n.f-1].getWorldPosition(h.group.position.clone()),[x,y,z]=expected(n.p);
                             const e=1000*Math.hypot(tip.x-x,tip.y-y,tip.z-z);
                             if(time-n.t<.004)attacks.push(e);
-                            if(e>3.01&&!lifted.some(([a,b])=>a===n.h&&b===n.p))off.push(e);
+                            const planned=lifted.some(([a,b])=>a===n.h&&b===n.p);
+                            if(e>3.01&&!planned)off.push(e);
+                            if(planned&&!legacy&&!planReleases.some(r=>r.p===n.p&&r.t===n.t&&r.lift<=time+1e-9))off.push(-1);
                         }
                         return {wrist:h.group.position.toArray(),attacks,off,clashes:clashes(),
                             collisions:ivory.motionStats.collisionPairs,missed:ivory.motionStats.missed};
@@ -430,12 +434,12 @@ def main():
                     const times=[];for(let x=0;x<=end;x+=.004)times.push(x);
                     const rows=times.map(sample),reverse=[...times].reverse().map(sample).reverse();
                     let step=0;for(let i=1;i<rows.length;i++)step=Math.max(step,Math.hypot(...rows[i].wrist.map((v,k)=>v-rows[i-1].wrist[k])));
-                    const report=legacy?[]:ivory.legatoReport(hi);
-                    if(legacy)history.replaceState(null,'',location.pathname);
+                    const report=legacy?[]:ivory.legatoReport(hi),releases=planReleases;
+                    history.replaceState(null,'',location.pathname);
                     return {step,attack:Math.max(0,...rows.flatMap(r=>r.attacks)),attacked:rows.filter(r=>r.attacks.length).length,
                         unplanned:rows.filter(r=>r.off.length).length,
                         collisions:rows.filter(r=>r.collisions).length,missed:rows.filter(r=>r.missed).length,
-                        mismeasured:rows.filter(r=>r.clashes!==r.collisions).length,report,
+                        mismeasured:rows.filter(r=>r.clashes!==r.collisions).length,report,releases,
                         same:JSON.stringify(rows)===JSON.stringify(reverse)};
                 }""", {**case, "legacy": legacy})
 
@@ -454,15 +458,19 @@ def main():
                 assert len(report) == len(case["seq"]) - 1, (case, report)
                 assert all(r["fast"] or r["peak"] <= (1 if r["held"] else 2.5) + 1e-6 for r in report), (case, report)
                 assert result["step"] / .004 <= max(r["peak"] for r in report) * 1.05, (case, result)
+                assert all(0 < r["earlyMs"] <= 125 + case["overlap"] for r in result["releases"]), (case, result)
+            # Default playback still solves each frame on its own and jumps at the thumb attack.
             legacy = sample_legato({"seq": [[60,1],[62,2],[64,3],[65,1]], "hand": "right",
                                     "beat": 250, "gap": 0, "overlap": 0}, legacy=True)
-            assert legacy["step"] > .05, legacy
+            assert legacy["step"] > .05 and not legacy["releases"], legacy
             # Splitting a long piece into stretches is one sweep, not a scan per stretch.
             split = page.evaluate("""() => [4000, 16000].map(count => {
+                history.replaceState(null,'','?motion=legato');
                 ivory.loadJoint({schema:"joint-attack-v1",status:"feasible",divisions:480,default_bpm:120,
                     notes:Array.from({length:count},(_,i)=>({pitch:60+[0,2,4,5,7,5,4,2][i%8],hand:"right",
                         finger:[1,2,3,4,5,4,3,2][i%8],onset_tick:i*120,physical_end_tick:i*120+130}))});
                 const start=performance.now(),segments=ivory.legatoSegments(1);
+                history.replaceState(null,'',location.pathname);
                 return {count,segments,ms:performance.now()-start};
             })""")
             assert [r["segments"] for r in split] == [4000, 16000], split

@@ -345,8 +345,10 @@ function capturePose(time){
 // not fit in the time available goes faster, and legatoReport() lists it as fast.
 const LEGATO_SPEED=1.0,LEGATO_LEAP_SPEED=2.5,LEGATO_LEAP_TIME=.12,LEGATO_FADE=.035,LEGATO_GAP=.25,LEGATO_TOLERANCE_MM=3;
 let legatoNotes=null,legatoPlans=[null,null];
+// Experimental and opt-in (?motion=legato): the released finger may still lift before its
+// physical release, so the default keeps the solve per frame until contact is shown not to worsen.
 function legatoEnabled(){
- return !location.search.match(/(?:[?&])(?:motion=legacy|spread=on|station=1|trajectory=experimental|hold=|wristSearch=|jointRefine=|neutralWrist=|ergonomic=|contactPriority=|finalContact=|contactPolish=|releasePlan=|fixedSearch=)/);
+ return new URLSearchParams(location.search).get('motion')==='legato'&&!location.search.match(/(?:[?&])(?:spread=on|station=1|trajectory=experimental|hold=|wristSearch=|jointRefine=|neutralWrist=|ergonomic=|contactPriority=|finalContact=|contactPolish=|releasePlan=|fixedSearch=)/);
 }
 // A note held a little past the next attack of the same hand (overlapping legato) is posed as
 // released at that attack, so the overlap does not become its own short wrist target. Its key and
@@ -357,7 +359,10 @@ function legatoPlan(hi){
  if(legatoNotes!==notes){legatoNotes=notes;legatoPlans=[null,null];legatoEnds=new WeakMap();}
  if(legatoPlans[hi])return legatoPlans[hi];
  const ns=notes.filter(n=>n.h===hi).sort((a,b)=>a.t-b.t);
- ns.forEach((n,i)=>{let end=n.e;for(let j=i+1;j<ns.length&&ns[j].t<n.e;j++){const m=ns[j];if(m.t>n.t&&m.t<end&&n.e-m.t<LEGATO_OVERLAP&&m.e>=n.e)end=m.t;}if(end<n.e)legatoEnds.set(n,end);});
+ // Only attacks in the last LEGATO_OVERLAP of a note can shorten it: find the first by bisection.
+ const starts=ns.map(n=>n.t);
+ for(const n of ns){let lo=0,up=starts.length;while(lo<up){const m=(lo+up)>>1;if(starts[m]<=n.e-LEGATO_OVERLAP)lo=m+1;else up=m;}
+  let end=n.e;for(let j=lo;j<ns.length&&ns[j].t<n.e;j++){const m=ns[j];if(m.t>n.t&&m.t<end&&m.e>=n.e)end=m.t;}if(end<n.e)legatoEnds.set(n,end);}
  // Sweep the attacks and releases once: the set of held notes changes only at these times.
  const endOf=n=>legatoEnds.get(n)??n.e,ev=[...new Set(ns.flatMap(n=>[n.t,endOf(n)]))].sort((a,b)=>a-b),segs=[];
  let held=[],k=0;
@@ -478,6 +483,14 @@ function legatoSolve(active,onlyHand=-1){
   const c=handClearance(h);minGapMm=Math.min(minGapMm,c.minGapMm);collisionPairs+=c.collisionPairs;
  }
  motionStats={minGapMm,collisionPairs,missed,lifted};return errors;
+}
+// Each note whose finger the plan lifts before its physical release, with the planned lift time
+// and how early that is; this solves every transition of the hand.
+function legatoReleases(hi){
+ const plan=legatoPlan(hi),out=new Map();
+ for(const n of notes)if(n.h===hi&&legatoEnd(n)<n.e)out.set(n,legatoEnd(n));
+ for(const s of plan.segs)if(s.into){const i=legatoMid(s,hi);if(!i.held&&i.pre>0)for(const n of i.prev.set)if(!s.set.includes(n)){const lift=s.start-i.gap-i.pre;if(lift<(out.get(n)??n.e))out.set(n,lift);}}
+ return [...out].map(([n,lift])=>({p:n.p,f:n.f,t:n.t,e:n.e,lift,earlyMs:(n.e-lift)*1000}));
 }
 // Every planned transition of a hand, for tests and measurements; this solves them all.
 function legatoReport(hi){return legatoPlan(hi).segs.filter(s=>s.into).map(s=>{const i=legatoMid(s,hi);return {time:s.start,gap:i.gap,held:i.held,lift:i.lift,peak:i.peak,fast:i.fast};});}
@@ -723,7 +736,7 @@ window.ivory={loadJoint(d){if(d.schema!=='joint-attack-v1'||d.status!=='feasible
  for(const n of old){n.logicalEnd=n.e;n.e=Math.max(n.t+.025,b-gap);}
  }
  }
- }},legatoReport,legatoSegments:hi=>legatoPlan(hi).segs.length,loadAnnotated(xml){stop();notes=parse(xml);duration=Math.max(0,...notes.map(n=>n.e));t=0;},load,pose,frame,vfx,hands,camera,get motionStats(){return motionStats},get notes(){return notes},set time(v){t=v}};renderer.setAnimationLoop(frame);setState('楽譜を開くかデモ演奏を選んでください');
+ }},legatoReport,legatoReleases,legatoSegments:hi=>legatoPlan(hi).segs.length,loadAnnotated(xml){stop();notes=parse(xml);duration=Math.max(0,...notes.map(n=>n.e));t=0;},load,pose,frame,vfx,hands,camera,get motionStats(){return motionStats},get notes(){return notes},set time(v){t=v}};renderer.setAnimationLoop(frame);setState('楽譜を開くかデモ演奏を選んでください');
 // The generator page hands over the score it converted; IVORY converts it again for playback.
 if(new URLSearchParams(location.search).get('from')==='main'&&window.opener){addEventListener('message',e=>{const d=e.data;if(e.origin!==location.origin||e.source!==window.opener||d?.type!=='bcno-apf-score'||!(d.input instanceof ArrayBuffer)||typeof d.name!=='string')return;if(['0','1','2'].includes(String(d.mode))&&!/\.midi?$/i.test(d.name))$('handMode').value=String(d.mode);if(Number.isInteger(d.flags)){$('midiReattack').checked=!!(d.flags&512);$('midiRepair').checked=!!(d.flags&1024);$('midiAdaptive').checked=!!(d.flags&2048);}load(async()=>d.input,d.name);});window.opener.postMessage('ivory-ready',location.origin);}
 </script>
