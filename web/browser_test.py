@@ -59,6 +59,15 @@ def main():
             page.on("pageerror", lambda e: DIAGNOSTICS.append("pageerror: " + str(e)))
             page.on("console", lambda m: DIAGNOSTICS.append(f"console.{m.type}: {m.text}"[:500]))
             DIAGNOSTICS.append(page)
+            def rest_on(control):
+                """Put the real pointer on a control in the cinema-mode footer (#359)."""
+                box = control.bounding_box()
+                x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+                # The first move wakes hidden controls; the second hits the visible one.
+                page.mouse.move(x, y)
+                page.mouse.move(x + 1, y)
+                page.wait_for_function("document.querySelector('footer').matches(':hover')"
+                                       " && !document.body.classList.contains('cinema')")
             page.on("response", lambda r: errors.append(f"{r.status} {r.url}") if r.status >= 400 else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             assert page.locator("h1").inner_text() == "ピアノ自動運指生成"
@@ -207,6 +216,24 @@ def main():
             assert "\u518d\u751f" in play.inner_text()
             page.locator("#settings").click()
             assert not page.locator("#panel").is_visible()
+            # Cinema mode keeps the controls while the pointer rests on them and hides
+            # them once it leaves (#359). frame() is called directly so slow rendering
+            # cannot skip the check.
+            play.click()
+            page.wait_for_function("document.querySelector('#play').textContent.includes('\\u505c\\u6b62')")
+            page.wait_for_timeout(4000)
+            page.evaluate("ivory.frame()")
+            assert not page.evaluate("document.body.classList.contains('cinema')")
+            page.mouse.move(640, 300)
+            page.wait_for_timeout(4000)
+            page.evaluate("ivory.frame()")
+            assert page.evaluate("document.body.classList.contains('cinema')")
+            rest_on(play)
+            page.wait_for_timeout(4000)
+            page.evaluate("ivory.frame()")
+            assert not page.evaluate("document.body.classList.contains('cinema')")
+            play.click()
+            page.wait_for_function("document.querySelector('#play').textContent.includes('\\u518d\\u751f')", timeout=15000)
             # Cross-track MIDI overlap must load with the default repair settings.
             def track(hex_data):
                 data = bytes.fromhex(hex_data)
@@ -242,9 +269,9 @@ def main():
             # Exercise the actual playback clock, then seek while paused.
             page.locator("#play").click()
             page.wait_for_function("Number(document.querySelector('#seek').value) > 0.1", timeout=15000)
-            # Wake the auto-hidden cinema controls with real pointer movement.
-            page.mouse.move(0, 0)
-            page.wait_for_function("!document.body.classList.contains('cinema')")
+            # Rest the pointer on the button, as a person does: the controls then stay
+            # (#359), so the press below cannot land on the canvas.
+            rest_on(page.locator("#play"))
             # While it plays, software rendering can hold the page for seconds per frame: on a slow
             # runner this click was done, but only after the usual 30 seconds.
             page.locator("#play").click(timeout=120000)
