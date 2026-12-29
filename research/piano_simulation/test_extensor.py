@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 import mujoco
 import numpy as np
@@ -69,19 +70,44 @@ class ExtensorTest(unittest.TestCase):
                     slope = (length(up) - length(down))[tendon] / 2e-4
                     self.assertAlmostEqual(levers[slips.muscles[tendon], dof[tendon]], slope, delta=2.5e-4)
 
-    def test_the_simulation_moves_the_joints_with_the_levers_that_the_controller_sees(self):
-        piano, d = self.piano, self.piano.data
-        q = piano.ready(aim=True)[0]
-        piano.advance()
-        plain = dense_levers(piano.model, d)
-        middle, end = self.slips.change(d.qpos, plain)
-        force = d.actuator_force[self.slips.muscles]
-        wanted = np.zeros(piano.model.nv)
-        np.add.at(wanted, self.slips.middle, force * middle)
-        np.add.at(wanted, self.slips.end, force * end)
-        np.testing.assert_allclose(d.qfrc_applied, wanted, atol=0.02 * np.abs(wanted).max())
-        self.assertGreater(np.abs(wanted).max(), 0.001)
-        self.assertTrue(np.isfinite(q).all())
+    def moving(self, load=None):
+        """The hand in motion, with forces from outside on all its joints."""
+        m, d = self.piano.model, mujoco.MjData(self.piano.model)
+        d.qpos[:] = self.piano.ready(aim=True)[0]
+        d.qvel[:] = 0.3 * np.sin(np.arange(m.nv))
+        d.act[:] = d.ctrl[:] = 0.2
+        d.qfrc_applied[:] = 0 if load is None else load
+        return m, d
+
+    def test_what_the_slips_add_comes_on_top_of_forces_from_outside(self):
+        load = 0.002 * np.cos(np.arange(self.piano.model.nv))
+        m, d = self.moving(load)
+        _, by_hand = self.moving(load)
+        self.slips.step(d)
+        np.testing.assert_array_equal(d.qfrc_applied, load)              # as the caller left them
+        mujoco.mj_step1(m, by_hand)
+        mujoco.mj_fwdActuation(m, by_hand)
+        added = np.zeros(m.nv)
+        force = by_hand.actuator_force[self.slips.muscles]
+        for dof, change in zip((self.slips.middle, self.slips.end), self.slips.change(by_hand.qpos, dense_levers(m, by_hand))):
+            np.add.at(added, dof, force * change)
+        self.assertGreater(np.abs(added).max(), 0.001)
+        self.assertAlmostEqual(self.slips.power.sum(), added @ by_hand.qvel, places=12)
+        by_hand.qfrc_applied[:] = load + added
+        mujoco.mj_step2(m, by_hand)
+        np.testing.assert_allclose(d.qpos, by_hand.qpos, rtol=0, atol=1e-13)
+        np.testing.assert_allclose(d.qvel, by_hand.qvel, rtol=0, atol=1e-10)
+        _, without = self.moving()
+        self.slips.step(without)
+        self.assertGreater(np.abs(without.qvel[self.slips.end] - d.qvel[self.slips.end]).max(), 1e-3)     # they count
+        np.testing.assert_array_equal(without.qfrc_applied, 0)
+
+    def test_forces_from_outside_stay_when_a_step_fails(self):
+        load = np.full(self.piano.model.nv, 0.001)
+        _, d = self.moving(load)
+        with mock.patch("extensor.mujoco.mj_step2", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            self.slips.step(d)
+        np.testing.assert_array_equal(d.qfrc_applied, load)
 
     def test_without_slips_nothing_changes(self):
         plain = BodyPiano((Place("r", 3, 76),))

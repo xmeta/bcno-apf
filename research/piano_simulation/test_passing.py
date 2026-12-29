@@ -1,3 +1,8 @@
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import tempfile
 import unittest
 from unittest import mock
 
@@ -275,13 +280,78 @@ class PassingTest(unittest.TestCase):
         places, strokes, travels, seconds = passage(PASSAGES["C D E F G A B"], ioi=0.5)
         piano = BodyPiano(places, slips=True, timestep=passing.STEP)
         piano.aside[:], piano.deeper[:] = placement(piano.keyboard, places)
-        performer = Performer(piano, piano.ready(aim=True), strokes, seconds, travels=travels, apart=APART,
-                              guide=lambda p: passing.guide(p, passing.needed(places, strokes, travels)),
-                              arm={"thumb": 1.0, "pro_sup": 1.0, "deviation": 1.0})
-        middle = [piano.places[i].finger for i in performer.first].index(3)
-        up = (performer.times > passing.EASE) & (performer.height[:, middle] > 0)      # in the air
-        short = [s for q in performer.path[up][::10] for finger, s, _ in piano.slips.stretched(q) if finger == 3]
-        self.assertLess(np.median(short or [0]), passing.SOFT)
+        ready, found = piano.ready(aim=True), []
+        for tight in (piano.slips, None):
+            performer = Performer(piano, ready, strokes, seconds, travels=travels, apart=APART,
+                                  guide=lambda p: passing.guide(p, passing.needed(places, strokes, travels), tight=tight),
+                                  arm={"thumb": 1.0, "pro_sup": 1.0, "deviation": 1.0})
+            middle = [piano.places[i].finger for i in performer.first].index(3)
+            up = (performer.times > passing.EASE) & (performer.height[:, middle] > 0)      # in the air
+            short = [s for q in performer.path[up][::10] for finger, s, _ in piano.slips.stretched(q) if finger == 3]
+            found.append(np.median(short or [0]))
+        self.assertTrue(found[0] < passing.SOFT < found[1], found)          # with and without that part of the plan
+
+    def test_versions_are_kept_apart(self):
+        good = {**found(), "asked": None, "flaws": {}}
+        row = {"revision": "a", "passage": "C D E F G A", "ioi": 0.5, "draw": 0, "shift": [], "tries": [good], "checks": [], "unguided": None,
+               "replays": [{**good, "coarse_arm_effort": good["arm_effort"]}]}
+        with tempfile.TemporaryDirectory() as folder:
+            def write(**wrong):
+                for name, (slips, changed) in report.VERSIONS.items():
+                    (Path(folder) / f"{name}.jsonl").write_text(json.dumps({**row, "slips": slips, "changed": changed, **wrong}) + "\n")
+
+            write()
+            versions = report.versions(folder)
+            self.assertEqual(list(versions), list(report.VERSIONS))
+            self.assertTrue(all(counts(v[0]["tries"][0]) and "onsets" not in v[0]["tries"][0] for v in versions.values()))
+            printed = io.StringIO()
+            with redirect_stdout(printed):
+                report.versions_table(versions)
+            self.assertIn("| Together |  | 1 / 1 / 1 | 1 / 1 / 1 | 1 / 1 / 1 | 1 / 1 / 1 |", printed.getvalue())
+            write(slips=True)
+            with self.assertRaises(ValueError):
+                report.versions(folder)
+
+    def test_the_plan_as_it_was_before(self):
+        keyboard, places = self.keyboard_and_places()
+        now, before = placement(keyboard, places)[0], placement(keyboard, places, clear=False)[0]
+        for place, a, b in zip(places, now, before):
+            # All but the thumb, not only the finger on E with F next to it, go down a little further left.
+            self.assertTrue(a == b if place.finger == 1 else 0.0004 < b - a < 0.0015, (place, a, b))
+        strokes = passage(NOTES, ioi=0.5, thumb_up=0.1)[1]
+        self.assertEqual({s.up for group in strokes.values() for s in group}, {0.1})
+        self.assertEqual([strokes_[0].up for strokes_ in passage(NOTES, ioi=0.5)[1].values() if strokes_[0].finger == 1], [passing.THUMB_UP] * 2)
+
+    def keyboard_and_places(self):
+        places = passage(NOTES)[0]
+        return BodyPiano(places).keyboard, places
+
+    def test_what_is_left_out_is_handed_on_and_written_down(self):
+        asked = []
+
+        def played(*_, slips, changed, **__):
+            asked.append((slips, changed))
+            return found(onsets=[])
+
+        with mock.patch.object(passing, "play", played):
+            row = attempt("C D E F G A", 0.5, 1, slips=False, changed=False)
+        self.assertEqual((set(asked), row["slips"], row["changed"]), ({(False, False)}, False, False))
+        with self.assertRaises(SystemExit):
+            passing.main("nowhere.jsonl", "tendons")
+
+    def test_the_work_of_the_slips_is_kept_apart(self):
+        for slips in (True, False):
+            piano = BodyPiano((Place("r", 3, 76),), slips=slips, timestep=passing.STEP)
+            piano.start(*piano.ready(aim=True))
+            piano.data.qvel[:] = 0.3 * np.sin(np.arange(piano.model.nv))
+            meter = passing.Watch(piano)
+            meter(np.full(piano.model.nu, 0.2))
+            read = meter.read()
+            self.assertEqual("slip_work_J" in read, slips)
+            if slips:
+                self.assertGreater(read["slip_work_J"] + read["slip_negative_work_J"], 0)
+                self.assertAlmostEqual(read["joint_work_J"] - read["joint_negative_work_J"], read["work_J"] - read["negative_work_J"]
+                                       + read["slip_work_J"] - read["slip_negative_work_J"], places=12)
 
     def test_correct(self):
         asked = first_asked(ONSETS)

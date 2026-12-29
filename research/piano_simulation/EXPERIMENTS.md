@@ -246,31 +246,47 @@ The right hand plays white keys going up: six notes with 1-2-3-1-2-3, a whole oc
 | C D E F G A B | 0.5 | 32 | 32 | 22 | 22 | 22 | 22 | 8 of 8 |
 | G A B C D E F | 0.5 | 32 | 32 | 24 | 24 | 24 | 24 | 8 of 8 |
 
-**266 of 384 tries passed everything**, 263 of them also at half the step. With one tendon 30 passed, and 13 of the 26 of these that were played again. No joint went further than 0.047 rad beyond its range in any of the 384. No limit was changed. 94 of the 96 hands have a try that passed, 92 at both steps.
+**266 of 384 tries passed everything**, 263 of them also at half the step. No joint went further than 0.047 rad beyond its range in any of the 384. No limit was changed. 94 of the 96 hands have a try that passed, 92 at both steps.
 
-**Three versions compared**, tries of 32. *One* is the version with one tendon (`reference/passing_one_tendon.json`, revision `851b8e5676b0`), *split* the first with split tendons and the plan as it was (its raw tries are not in the repository), *now* has the split tendons and three changes to the plan:
+**What made the difference.** Between the last version (`reference/passing_one_tendon.json`, 1 ms steps) and this one the tendons, the plan and the time step all changed, so 30 before and 266 now do not show what the tendons do. All four combinations of split tendons and changed plan were therefore played with the same hands, tries, limits and 0.5 ms steps (`reference/passing_versions.json`; `python passing.py OUT.jsonl slips changed` leaves out one or both). Tries that passed everything, of 384, and in brackets those that also passed at half the step:
 
-| Passage | From note to note (s) | Notes right and a clear thumb, one | split | now | Everything passed, one | split | now | Median effort of arm and hand where notes and thumb were right, one | split | now |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| C D E F G A B C | 0.3 | 10 | 32 | 28 | 6 | 32 | 28 | 1.87 | 2.40 | 2.20 |
-| C D E F G A B C | 0.4 | 15 | 24 | 32 | 8 | 24 | 32 | 2.10 | 2.52 | 2.31 |
-| C D E F G A B C | 0.5 | 18 | 28 | 32 | 8 | 28 | 32 | 2.27 | 2.96 | 2.50 |
-| G A B C D E F G | 0.5 | 22 | 23 | 29 | 6 | 23 | 29 | 1.85 | 2.81 | 2.22 |
-| C D E F G A | 0.3 | 5 | 8 | 14 | 0 | 8 | 14 | 0.99 | 1.38 | 1.49 |
-| C D E F G A | 0.4 | 13 | 12 | 13 | 0 | 12 | 13 | 0.97 | 1.62 | 1.66 |
-| C D E F G A | 0.5 | 16 | 14 | 16 | 0 | 14 | 16 | 1.00 | 1.48 | 1.41 |
-| C D E F G A | 0.6 | 13 | 5 | 10 | 0 | 5 | 10 | 1.08 | 1.62 | 1.51 |
-| G A B C D E | 0.5 | 15 | 12 | 18 | 2 | 12 | 18 | 1.14 | 1.76 | 1.64 |
-| C D E F G A B | 0.4 | 24 | 19 | 28 | 0 | 19 | 28 | 2.35 | 3.27 | 2.96 |
-| C D E F G A B | 0.5 | 26 | 6 | 22 | 0 | 6 | 22 | 2.71 | 3.59 | 3.31 |
-| G A B C D E F | 0.5 | 13 | 20 | 24 | 0 | 20 | 24 | 2.92 | 3.72 | 3.20 |
+| | Plan as it was | Changed plan |
+| --- | ---: | ---: |
+| One tendon | 29 (7) | 15 (3) |
+| Split tendons | 203 (202) | 266 (263) |
 
-- *Split tendons* let the end joints stay within their limits, which was why hardly any try passed before.
-- *The end joints are planned as the tendons allow.* An idle finger's end joint is not planned straighter than its slips can hold it.
-- *The middle finger goes down 2.5 mm clear of the next white key.* `placement` had put it midway between the black key and the edge of its own key, and 16 hands also pressed the next key. Now no try presses a wrong key.
-- *The thumb takes 0.2 s to come up instead of 0.1 s.* Faster, its muscles cannot stop it, and it flew into the index finger.
+- *Split tendons.* With either plan many more tries passed. With one tendon the end joints went beyond their limit in 316 and 326 of the 384 tries, by up to 0.11 rad, and with split ones in none. The gain is in the limits of the body: with the plan as it was, notes and thumb were right about as often, in 204 and 203 tries.
+- *The changed plan* let more tries pass only together with split tendons. With one tendon fewer passed: in 94 of the 96 tries of the octaves at 0.4 and 0.5 s a finger struck a black key next to its own. In most of the shorter passages notes and thumb were right more often with it, but the end joints still went too far.
+- *The time step* alone made little difference with one tendon: 30 passed at 1 ms and 29 at 0.5 ms.
 
-**It is not better in everything.** Counting only notes and thumb, the seven notes from C at 0.5 s (26 with one tendon, 22 now) and the six notes at 0.6 s (13, 10) are worse than with one tendon, and the octave at 0.3 s is worse than before the changes to the plan (32, 28). The effort is 1.1 to 1.7 times that with one tendon. The versions differ in the time step as well as in the tendons. The changes were found by looking at what failed on these same passages, so this is no untouched test. No bound on how much a passage may lose was set beforehand, so none is claimed to be kept.
+This holds for this model, these passages and this controller. It is no evidence that the same goes on in a person's finger. The changed plan holds three changes, which were not tried one by one:
+
+- An idle finger's end joint is not planned straighter than its slips can hold it.
+- The middle finger on E or B goes down 2.5 mm clear of the next white key. `placement` had put it midway between the black key and the edge of its own key, and in 48 tries of 16 hands the next key sounded too. The same rule moves the other fingers, except the thumb, 0.4 to 1.4 mm to the left.
+- The thumb takes 0.2 s to come up instead of 0.1 s. In the hands that were looked at its muscles could not stop it sooner, and it flew into the index finger.
+
+Tries of 32, notes right and a clear thumb / everything passed, and the median effort of arm and hand where notes and thumb were right:
+
+| Passage | From note to note (s) | One tendon, plan as it was | One tendon, changed plan | Split, plan as it was | Split, changed plan | Effort: one, as it was | one, changed | split, as it was | split, changed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| C D E F G A B C | 0.3 | 21 / 6 | 16 / 6 | 32 / 32 | 28 / 28 | 1.96 | 1.99 | 2.40 | 2.20 |
+| C D E F G A B C | 0.4 | 15 / 6 | 0 / 0 | 24 / 24 | 32 / 32 | 2.05 | – | 2.52 | 2.31 |
+| C D E F G A B C | 0.5 | 18 / 5 | 0 / 0 | 28 / 28 | 32 / 32 | 2.26 | – | 2.96 | 2.50 |
+| G A B C D E F G | 0.5 | 22 / 7 | 2 / 0 | 23 / 23 | 29 / 29 | 1.83 | 1.82 | 2.81 | 2.22 |
+| C D E F G A | 0.3 | 2 / 0 | 1 / 0 | 8 / 8 | 14 / 14 | 1.09 | 0.99 | 1.38 | 1.49 |
+| C D E F G A | 0.4 | 11 / 0 | 17 / 1 | 12 / 12 | 13 / 13 | 0.95 | 0.92 | 1.62 | 1.66 |
+| C D E F G A | 0.5 | 16 / 0 | 27 / 5 | 14 / 14 | 16 / 16 | 1.00 | 0.96 | 1.48 | 1.41 |
+| C D E F G A | 0.6 | 11 / 1 | 20 / 1 | 5 / 5 | 10 / 10 | 1.09 | 1.02 | 1.62 | 1.51 |
+| G A B C D E | 0.5 | 14 / 4 | 23 / 2 | 12 / 12 | 18 / 18 | 1.14 | 1.10 | 1.76 | 1.64 |
+| C D E F G A B | 0.4 | 24 / 0 | 29 / 0 | 19 / 19 | 28 / 28 | 2.36 | 2.26 | 3.27 | 2.96 |
+| C D E F G A B | 0.5 | 25 / 0 | 28 / 0 | 6 / 6 | 22 / 22 | 2.70 | 2.55 | 3.59 | 3.31 |
+| G A B C D E F | 0.5 | 25 / 0 | 25 / 0 | 20 / 20 | 24 / 24 | 2.85 | 2.78 | 3.72 | 3.20 |
+
+**It is not better in everything.** Counting only notes and thumb, the octave at 0.3 s got worse by the changed plan (32, 28), and split tendons made some passages worse with either plan, among them the six notes at 0.5 and 0.6 s and the seven notes from C at 0.5 s. The changes were found by looking at what failed on these same passages, so this is no untouched test. No bound on how much a passage may lose was set beforehand, so none is claimed to be kept.
+
+**What the effort does and does not say.** It is the sum of the squared activations over time, not work. With split tendons it was 1.1 to 1.8 times as large at the same plan. The muscles still have the length and the speed of MyoSim's single tendon, so their forces are not worked out for the split one, and what the muscles give and what the joints get do not match. That difference was measured apart, for the cheapest try of each of the 94 hands that have one: what the slips add and take is 1.4% of the work, given and taken, of all muscles of arm and hand, and 8.7% of that of the six muscles that they belong to (medians; at most 2.7% and 14.5%; `Watch` in `passing.py` measures it). These 94 were played with the code as it is now and came out the same to the last digit as in the search. So it is small as work here, but whether a person's muscles would have to do that much more cannot be read from the effort.
+
+**Known limit: a finger may touch a neighbouring key** without this being counted, as long as that key does not sound. In the octave from C the little finger on the last C can also rest on B, which the ring finger still holds. Judging such contacts is left for later.
 
 **What fails now**, of 118 tries: 110 only by speed or release, 92 of them among the first two of a hand, before the corrections have worked. In 8 the thumb touches a finger, 7 of them in the last try of a hand whose try before passed: the corrections go on after a good try and can lead away from it.
 

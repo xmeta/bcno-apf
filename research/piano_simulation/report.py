@@ -1,5 +1,7 @@
 """Summarise the searches of study.py, leap.py, chord.py and passing.py: python report.py RUN_DIR
 
+`versions` and `versions_table` compare the passages with and without split tendons and the changed plan.
+
 Writes reference/repetition.json, leap.json, chord.json and passing.json (summaries) and prints Markdown tables.
 """
 import json
@@ -20,6 +22,10 @@ MEASURES = ("activation", "activation_squared", "positive_work", "negative_work"
 PARETO = ("activation", "positive_work", "peak_finger_tension")
 # 3CC-r fatigue rates of the hand muscles (1/s), Rakshit et al. 2021, as listed in MyoSim 0.3.0.
 FATIGUE, RECOVERY = 0.01227, 0.00134
+
+
+# The versions of the passages with a thumb that passes under: with split tendons, with the changed plan (see passing.play)
+VERSIONS = {"one_before": (False, False), "one_now": (False, True), "split_before": (True, False), "split_now": (True, True)}
 
 
 def load(path):
@@ -300,6 +306,31 @@ def passing_table(rows):
         found = [len(tries), *(sum(map(rule, tries)) for rule in (keys, notes, well_played, counts)),
                   sum(counts(t) for r in hands for t in r["replays"]), sum(any(map(well_played, r["tries"])) for r in hands)]
         print(f"| {name} | {ioi} | " + " | ".join(map(str, found[:-1])) + f" | {found[-1]} of {len(hands)} |")
+    print()
+
+
+def versions(folder):
+    """Tries of the passages with and without the split tendons and with and without the changes to the plan, all in the same
+    time step: {name: rows}, from files that passing.py wrote. Without the notes, to keep the file small."""
+    found = {}
+    for name, (slips, changed) in VERSIONS.items():
+        results = load(Path(folder) / f"{name}.jsonl")
+        if len({r["revision"] for r in results}) > 1 or any((r.get("slips", slips), r.get("changed", changed)) != (slips, changed) for r in results):
+            raise ValueError(f"{name}: results of different versions are mixed")
+        found[name] = [{**r, **{k: [{n: v for n, v in t.items() if n not in ("onsets", "releases")} for t in r[k]] for k in ("tries", "replays", "checks")},
+                        "unguided": None} for r in passings(results)]
+    return found
+
+
+def versions_table(found):
+    """Tries of each version with right notes and a clear thumb / that passed everything / also at half the time step."""
+    print("| Passage | From note to note (s) | " + " | ".join(VERSIONS) + " |")
+    print("| --- | ---: |" + " ---: |" * len(VERSIONS))
+    for case in [*CASES, None]:
+        hands = [[r for r in found[name] if case in (None, (r["passage"], r["ioi"]))] for name in VERSIONS]
+        cells = [[sum(map(rule, (t for r in rows for t in r[kind]))) for rule, kind in ((well_played, "tries"), (counts, "tries"), (counts, "replays"))]
+                 for rows in hands]
+        print(f"| {case[0] if case else 'Together'} | {case[1] if case else ''} | " + " | ".join(" / ".join(map(str, c)) for c in cells) + " |")
     print()
 
 

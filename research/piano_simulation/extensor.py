@@ -10,7 +10,8 @@ Here both slips begin tight with the finger straight, and the one with the longe
 tendon of MyoSim, whose lever at the middle joint shrinks like that. The middle slip keeps the lever that it has with the joint
 straight. The only new number is SOFT.
 
-The muscle itself still sees the length of MyoSim's tendon, at most 2 mm less than the longer way.
+The muscle itself still sees the length and the speed of MyoSim's tendon, at most 2 mm less than the longer way. So its work and
+the work of the slips on the joints do not match; `power` holds the difference.
 """
 import mujoco
 import numpy as np
@@ -27,6 +28,7 @@ class Slips:
 
     def __init__(self, model, soft=SOFT):
         self.model, self.soft, d = model, soft, mujoco.MjData(model)
+        self.power = np.zeros(2 * len(SLIPS))
         joints = {model.joint(j).name: j for j in range(model.njnt)}
         muscles, middle, end, lever, self.way, self.reach = [], [], [], [], [], []
 
@@ -60,7 +62,6 @@ class Slips:
         # The tendons of the muscle that all fingers share, one for each finger.
         self.main = {side: [i for i, m in enumerate(muscles) if model.actuator(m).name in [f"EDC{f}" + end for f in (2, 3, 4, 5)]]
                      for side, end in (("r", ""), ("l", "_l"))}
-        self.dofs = np.unique([self.middle, self.end])
 
     def longer(self, q):
         """m, how much longer the way over the end slip is than that over the middle slip, for each tendon."""
@@ -95,16 +96,21 @@ class Slips:
         levers[self.muscles, self.end] += end
 
     def step(self, data):
-        """mj_step with the slips. Sets `qfrc_applied` of the joints that they move."""
+        """mj_step with the slips. What they add to the joints goes in through `qfrc_applied`, on top of what the caller applies
+        there, and is taken out again. `power` keeps what they add to the power of each muscle (W, positive: the muscle gives)."""
         m = self.model
         mujoco.mj_step1(m, data)
         mujoco.mj_fwdActuation(m, data)
         middle, end = self.change(data.qpos, dense_levers(m, data))
         force = data.actuator_force[self.muscles]
-        data.qfrc_applied[self.dofs] = 0
+        self.power = force * (middle * data.qvel[self.middle] + end * data.qvel[self.end])
+        applied = data.qfrc_applied.copy()
         np.add.at(data.qfrc_applied, self.middle, force * middle)
         np.add.at(data.qfrc_applied, self.end, force * end)
-        mujoco.mj_step2(m, data)
+        try:
+            mujoco.mj_step2(m, data)
+        finally:
+            data.qfrc_applied[:] = applied
 
 
 def dense_levers(model, data):
