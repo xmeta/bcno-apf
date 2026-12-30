@@ -2,7 +2,7 @@
 
     python -B field.py plans DIR        plan every hand of `passing.py`, and keep the postures (6 minutes on 4 cores)
     python -B field.py shares           how much of the time of a plan goes into distances
-    python -B field.py compare DIR      fit the fields to some of the hands, and measure them on others (45 minutes, needs torch)
+    python -B field.py compare DIR      fit the fields to some of the hands, and measure them on others (45 minutes, needs torch). Keeps the networks in DIR
 
 All methods get the same postures and answer the same question: for each finger the signed distance to the thumb, and how it
 changes with the joints. Fields only look for room. Whether a performance counts is still judged by the shapes themselves.
@@ -34,6 +34,7 @@ UNSEEN = (6, 7)                     # hands that no field sees, in any passage
 LOOSE = 0.1                         # rad, by which postures of the plans are shaken for the fitting
 WIDER = 0.05                        # share by which the joint ranges are widened for the random postures of the fitting
 ROOM = 0.02                         # m around a link that its polynomials cover
+SLOPES = 200                        # postures of each set on which slopes are measured
 DEEP = 0.004                        # m of overlap beyond which "how deep" is no longer one number for all methods
 
 
@@ -233,7 +234,7 @@ def plans(folder):
 def postures(folder):
     """What the plans hold: joint angles before and after `guide`, for the hands to fit and for those to measure on."""
     found = {"fit": [], "before": [], "after": []}
-    for path in sorted(Path(folder).glob("*_*.npz")):
+    for path in sorted(Path(folder).glob("??_?.npz")):
         case, draw = map(int, re.fullmatch(r"(\d+)_(\d+)", path.stem).groups())
         with np.load(path) as f:
             if str(f["revision"]) != passing.REVISION:
@@ -440,8 +441,23 @@ def by_parts(measure, angles, size=300):
     return np.concatenate([measure(angles[a:a + size]) for a in range(0, len(angles), size)])
 
 
+def sampled_first(angles, count, rng):
+    """The same postures, each once, with a random `count` of them in front. Slopes are measured on those only."""
+    order = rng.permutation(len(angles))
+    return np.r_[angles[order[:count]], angles[np.sort(order[count:])]]
+
+
 def judged(found, true, turned=None, wanted=None):
-    """Errors in mm. missed: touches that are taken for room. invented: room that is taken for a touch."""
+    """Errors in mm. missed: touches that are taken for room. invented: room that is taken for a touch.
+
+    Raises if anything is not a finite number: nan is neither below nor above zero, so such a field would seem to miss nothing."""
+    for name, one, other in (("distances", found, true), ("slopes", turned, wanted)):
+        if one is None and other is None:
+            continue
+        if one is None or other is None or np.shape(one) != np.shape(other):
+            raise ValueError(f"{name}: expected one for each true one")
+        if not (np.isfinite(one).all() and np.isfinite(other).all()):
+            raise ValueError(f"{name}: not all are finite")
     kept = (true > -DEEP) & (true < 0.02)
     near = np.abs(true) < 0.005
     off = 1000 * np.abs(found - true)
@@ -470,13 +486,16 @@ def compare(folder, out="reference/field.json", seconds=600, wide=128):
     hand, sets, rng = Hand(), postures(folder), np.random.default_rng(1)
     low, high = hand.ranges.T
     tests = {"plans": sets["after"][::3], "before": sets["before"][::3], "anywhere": rng.uniform(low, high, (3000, 20))}
-    kinds, networks = ("joints", "chain", "pair"), {}
-    with ProcessPoolExecutor(int(os.environ.get("WORKERS", os.cpu_count()))) as pool:
-        jobs = {kind: [pool.submit(fit, kind, f, sets["fit"], seconds, wide) for f in range(4)] for kind in kinds}
-        for kind, futures in jobs.items():
-            found = [f.result() for f in futures]
-            networks[kind] = Networks(hand, kind, [w for w, _ in found], wide), [n for _, n in found]
-            print(kind, networks[kind][1], flush=True)
+    kinds, networks, kept = ("joints", "chain", "pair"), {}, Path(folder) / f"networks_{seconds}_{wide}.npz"
+    if not kept.exists():
+        with ProcessPoolExecutor(int(os.environ.get("WORKERS", os.cpu_count()))) as pool:
+            jobs = {(kind, f): pool.submit(fit, kind, f, sets["fit"], seconds, wide) for kind in kinds for f in range(4)}
+            done = {key: job.result() for key, job in jobs.items()}
+        np.savez(kept, **{f"{kind}/{f}/{name}": x for (kind, f), (weights, steps) in done.items() for name, x in {**weights, "steps": steps}.items()})
+    with np.load(kept) as saved:
+        for kind in kinds:
+            each = [{name.split("/")[2]: saved[name] for name in saved.files if name.startswith(f"{kind}/{f}/")} for f in range(4)]
+            networks[kind] = Networks(hand, kind, [{k: v for k, v in w.items() if k != "steps"} for w in each], wide), [int(w["steps"]) for w in each]
     import torch
     torch.set_num_threads(1)
     links = {order: Links(hand, order - 1, rng) for order in (8, 12)}
@@ -486,8 +505,8 @@ def compare(folder, out="reference/field.json", seconds=600, wide=128):
                **{f"links {n}": (lambda q, field=field: by_points(hand, field, q), 16 * n ** 3) for n, field in links.items()},
                **{kind: (net, net.size) for kind, (net, _) in networks.items()}}
     methods = {name: (partial(by_parts, measure), numbers) for name, (measure, numbers) in methods.items()}
-    few = {name: q[rng.choice(len(q), min(200, len(q)), replace=False)] for name, q in tests.items()}
-    tests = {name: np.r_[few[name], q] for name, q in tests.items()}            # slopes are measured on the first of them
+    tests = {name: sampled_first(q, SLOPES, rng) for name, q in tests.items()}
+    few = {name: q[:SLOPES] for name, q in tests.items()}
     true = {name: hand.exact(q) for name, q in tests.items()}
     steep = {name: slopes(hand.searched, q) for name, q in few.items()}       # `exact` gives the same (see the test) and takes 300 times as long
     rows = {}

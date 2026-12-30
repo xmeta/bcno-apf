@@ -370,22 +370,23 @@ Limits: later tries of a hand are not always better, because the correction take
 
 `passing.guide` asks again and again how near the thumb is to the other fingers. Learned distance fields are a faster way to ask that of robots with detailed shapes (Neural JSDF, RDF, RNDF; see `field.py` for the papers). Here they are compared with what the plan uses now, MuJoCo's own search (`mj_geomDistance`).
 
-**The search is already exact here.** The fingers of this model are capsules with an ellipsoid at the end, for which `field.py` works out the distance in another way. On 11,200 postures the two never differ by more than 0.001 mm for shapes that are less than 20 mm apart or overlap by less than 4 mm. Deeper than that, "how deep" can mean several things, and in a check on 500 postures they differed by up to 1.5 mm.
+**The search is already exact here.** The fingers of this model are capsules with an ellipsoid at the end, for which `field.py` works out the distance in another way. On 10,600 postures the two never differ by more than 0.001 mm for shapes that are less than 20 mm apart or overlap by less than 4 mm. Deeper than that, "how deep" can mean several things, and in a check on 500 postures they differed by up to 1.5 mm.
 
 **Distances take little of the time.** Of the 10.7 s that `guide` needed for six notes, all 490,000 searches took 0.36 s, and 0.61 s with everything around them. For the octave it was 0.44 s and 0.77 s of 17.3 s. So even distances that cost nothing would make a plan at most 4 to 6% faster. The rest goes into the slopes of the tips and the joints, single postures that are put right, and the least squares.
 
 **The learned fields are less exact.** Each network had 10 minutes of one core for each finger (width 128, one seed). They were fitted to 46,704 postures of the plans, shaken by 0.1 rad (standard deviation), and to as many random ones. They were measured on hands, and on one passage (G A B C D E F G), that none of them had seen. Errors within 20 mm of distance, down to 4 mm of overlap:
 
-| Method | New plans: error, middle / 99% / largest (mm) | Shapes that touch, taken for clear: before `guide`, of 816 | – at random postures, of 974 | Error of the slope on new plans, middle / 99% | Time per posture (µs) |
+| Method | New plans: error, middle / 99% / largest (mm) | Shapes that touch, taken for clear: before `guide`, of 770 | – at random postures, of 912 | Error of the slope on new plans, middle / 99% | Time per posture (µs) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| MuJoCo's search (used now) | 0.00 / 0.00 / 0.00 | 0 | 0 | what the others are measured by | 52 |
-| Exact links, thumb as points | 0.00 / 0.11 / 0.15 | 0 | 0 | 0% / 14% | 1,970 |
-| `links`, degree 7 (after RDF) | 0.25 / 0.73 / 0.80 | 11 | 9 | 5% / 38% | 991 |
-| `links`, degree 11 | 0.07 / 0.34 / 0.62 | 4 | 5 | 3% / 21% | 1,881 |
-| `joints` (after Neural JSDF) | 0.04 / 0.25 / 0.38 | 1 | 2 | 1% / 13% | 1,935 |
-| `chain` (after RNDF) | 0.08 / 0.53 / 1.71 | 4 | 8 | 2% / 19% | 5,795 |
-| `pair` (joints straight to the distance) | 0.04 / 0.29 / 0.46 | 0 | 7 | 3% / 16% | 8 |
+| MuJoCo's search (used now) | 0.00 / 0.00 / 0.00 | 0 | 0 | what the others are measured by | 46 |
+| Exact links, thumb as points | 0.00 / 0.11 / 0.15 | 0 | 0 | 0% / 8% | 1,852 |
+| `links`, degree 7 (after RDF) | 0.25 / 0.73 / 0.80 | 9 | 9 | 6% / 46% | 996 |
+| `links`, degree 11 | 0.07 / 0.34 / 0.62 | 4 | 5 | 4% / 18% | 1,681 |
+| `joints` (after Neural JSDF) | 0.04 / 0.23 / 0.43 | 1 | 2 | 2% / 19% | 1,457 |
+| `chain` (after RNDF) | 0.07 / 0.52 / 1.63 | 3 | 5 | 3% / 18% | 5,210 |
+| `pair` (joints straight to the distance) | 0.04 / 0.28 / 0.45 | 0 | 7 | 3% / 18% | 7 |
 
+- Every posture counts once, and a method that gives anything but finite numbers is refused, not scored. None did. Slopes are measured on 200 postures of each set.
 - No learned field reaches the 0.1 mm at 99% that #377 names as a goal for now. The thumb taken as points does not quite reach it either (0.11 mm), even in exact fields, and `links`, `joints` and `chain` all use these points.
 - Every learned one takes some touching shapes for clear ones somewhere. Finished plans hold no touching shapes, so the misses were counted before `guide` and at random postures.
 - Only `pair` is faster than the search, 6 times, when it gets 300 postures at once. The times of the point methods say more about our plain programs than about the methods: each asks about 150 points for each of 16 links.

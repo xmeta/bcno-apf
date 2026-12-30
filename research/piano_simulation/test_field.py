@@ -69,6 +69,29 @@ class FieldTest(unittest.TestCase):
         self.assertEqual(row["pairs"], 6)                           # neither the far one nor the deep one
         self.assertAlmostEqual(row["error_mm"][3], 2.0)
 
+    def test_a_field_that_gives_no_number_is_refused(self):
+        true = np.array([[-0.001, 0.001, 0.002, 0.003]])
+        steep = np.ones((1, 4, 20))
+        field.judged(true, true, steep, steep)
+        for bad in (np.nan, np.inf, -np.inf):
+            for place in range(4):
+                found, turned = true.copy(), steep.copy()
+                found[0, place] = turned[0, place, 3] = bad
+                for given in ((found, true), (true, found), (true, true, turned, steep), (true, true, steep, turned)):
+                    with self.assertRaises(ValueError):
+                        field.judged(*given)
+        for given in ((true[:, :3], true), (true[0], true), (true, true, steep[:, :2], steep), (true, true, steep)):
+            with self.assertRaises(ValueError):
+                field.judged(*given)
+
+    def test_every_posture_is_measured_once(self):
+        angles = np.arange(700.0).reshape(-1, 1) * np.ones(20)
+        for count in (0, 200, 700, 900):
+            mixed = field.sampled_first(angles, count, np.random.default_rng(0))
+            self.assertEqual(mixed.shape, angles.shape)
+            np.testing.assert_array_equal(np.sort(mixed[:, 0]), angles[:, 0])
+        self.assertGreater(field.sampled_first(angles, 200, np.random.default_rng(0))[:200, 0].max(), 500)      # from everywhere
+
     def test_hands_to_measure_on_are_not_fitted_to(self):
         with tempfile.TemporaryDirectory() as folder:
             for case, (name, _) in enumerate(passing.CASES):
