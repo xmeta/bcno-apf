@@ -1,0 +1,102 @@
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+import field
+import passing
+
+
+class FieldTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.hand = field.Hand()
+        low, high = cls.hand.ranges.T
+        cls.angles = np.random.default_rng(0).uniform(low, high, (150, 20))
+
+    def test_a_finger_has_its_four_joints(self):
+        names = [[self.hand.model.joint(int(j)).name[:3] for j in joints] for joints in self.hand.joints]
+        self.assertEqual(names[0], ["ip_", "mp_", "cmc", "cmc"])
+        self.assertEqual(names[1:], [[f"md{f}", f"pm{f}", "mcp", "mcp"] for f in range(2, 6)])
+
+    def test_known_distances(self):
+        one = lambda *x: np.array([x], float)
+        far, s, t = field.segments(one(0, 0, 0), one(1, 0, 0), np.ones(1), one(0, 0, 2), one(0, 1, 0), np.ones(1))      # crossing
+        self.assertEqual((far[0], s[0], t[0]), (2, 0, 0))
+        self.assertAlmostEqual(field.segments(one(0, 0, 0), one(1, 0, 0), np.ones(1), one(4, 0, 0), one(1, 0, 0), np.ones(1))[0][0], 2)  # in a line
+        off, near = field.to_ellipsoid(np.array([[5.0, 0, 0], [0, 0, 0.5], [0, -4, 0]]), (3, 2, 1))
+        np.testing.assert_allclose(off, [2, -0.5, 2], atol=1e-6)
+        np.testing.assert_allclose(near, [[3, 0, 0], [0, 0, 1], [0, -2, 0]], atol=1e-5)
+        same = np.eye(3)[None]
+        for apart in (6.0, 4.5):                                    # 1 apart, and 0.5 into each other
+            self.assertAlmostEqual(field.ellipsoids(one(0, 0, 0), same, (3, 2, 1), one(apart, 0, 0), same, (2, 3, 1))[0], apart - 5, 9)
+        found = field.capsule_ellipsoid(one(0, 0, 4), one(1, 0, 0), np.ones(1), 0.5, one(0, 0, 0), same, (3, 2, 1))
+        self.assertAlmostEqual(found[0], 2.5, 6)
+
+    def test_the_search_of_mujoco_finds_the_exact_distance(self):
+        exact, searched = self.hand.exact(self.angles), self.hand.searched(self.angles)
+        use = exact > -field.DEEP
+        self.assertGreater((use & (exact < 0)).sum(), 5)
+        self.assertLess(np.abs(exact - searched)[use].max(), 1e-8)
+        few = self.angles[:4]
+        use = np.abs(exact[:4]) > 1e-4
+        np.testing.assert_allclose(field.slopes(self.hand.searched, few)[use], field.slopes(self.hand.exact, few)[use], atol=1e-5)
+
+    def test_points_on_the_thumb_in_exact_fields_of_the_links(self):
+        exact = self.hand.exact(self.angles)
+        found = field.by_points(self.hand, lambda g, x: field.to_link(self.hand, g, x), self.angles)
+        use = exact > 0
+        self.assertGreater((found - exact)[use].min(), -1e-9)      # points can only miss the nearest place
+        self.assertLess((found - exact)[use].max(), 1.5e-3)
+
+    def test_polynomials_follow_a_link(self):
+        rng = np.random.default_rng(0)
+        links, g = field.Links(self.hand, 7, rng, count=6000), self.hand.fingers[0][0]
+        x = rng.uniform(-links.half[g], links.half[g], (2000, 3))
+        true = field.to_link(self.hand, g, x)
+        near = np.abs(true) < 0.003
+        self.assertLess(np.median(np.abs(links(g, x) - true)[near]), 1e-3)
+        out = np.array([[0, 0, links.half[g][2] + 0.01]])           # 1 cm outside the box, 3 cm from the link
+        self.assertAlmostEqual(links(g, out)[0], 0.03, delta=2e-3)
+
+    def test_mistakes_about_touching_are_counted_by_kind(self):
+        true = np.array([[-0.001, -0.001, 0.001, 0.001], [0.0030, 0.0036, 0.1, -0.02]])
+        found = np.array([[0.0005, -0.002, -0.001, 0.002], [0.0041, 0.0041, 0.2, 0.0]])
+        row = field.judged(found, true)
+        self.assertEqual((row["touching"], row["missed"], row["apart"], row["invented"], row["taken_for_planned_room"]), (3, 2, 5, 1, 1))
+        self.assertEqual(row["pairs"], 6)                           # neither the far one nor the deep one
+        self.assertAlmostEqual(row["error_mm"][3], 2.0)
+
+    def test_hands_to_measure_on_are_not_fitted_to(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for case, (name, _) in enumerate(passing.CASES):
+                for draw in range(passing.DRAWS):
+                    mark = 100 * case + draw
+                    np.savez(Path(folder) / f"{case:02}_{draw}.npz", revision=passing.REVISION, first=np.full((1, 20), mark), plan=np.full((1, 20), mark + 0.5))
+            found = {name: {int(x) for x in rows[:, 0]} for name, rows in field.postures(folder).items()}
+            self.assertEqual(found["before"], found["after"])
+            self.assertFalse(found["fit"] & found["after"])
+            self.assertEqual(len(found["fit"]) + len(found["after"]), 96)
+            for mark in found["fit"]:
+                self.assertNotIn(mark % 100, field.UNSEEN)
+                self.assertNotEqual(passing.CASES[mark // 100][0], field.HELD_OUT)
+            np.savez(Path(folder) / "00_0.npz", revision="x", first=np.zeros((1, 20)), plan=np.zeros((1, 20)))
+            with self.assertRaises(ValueError):
+                field.postures(folder)
+
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "the networks need torch, which nothing else here does")
+    def test_networks_learn(self):
+        from unittest import mock
+        with mock.patch.object(field, "drawn", side_effect=lambda hand, plans, count, rng: np.repeat(self.angles, 4, 0)):
+            for kind in ("joints", "chain", "pair"):
+                weights, steps = field.fit(kind, 0, None, 10, 64)
+                net = field.Networks(self.hand, kind, [weights] * 4, 64)
+                true = self.hand.exact(self.angles)[:, 0]
+                off = np.abs(net(self.angles)[:, 0] - true)
+                self.assertLess(np.median(off), 0.3 * np.std(true), kind)
+
+
+if __name__ == "__main__":
+    unittest.main()

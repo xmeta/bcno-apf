@@ -366,6 +366,32 @@ In the first round (pull request 366) 54 of 160 tries at six notes had right not
 
 Limits: later tries of a hand are not always better, because the correction takes one note at a time. `placement` and the plan were worked out on passages from C at 0.3 to 0.6 s, so those are not untouched tests. One loudness, one direction, one hand, white keys, no comparison with people. These tries show that this model, simulated in steps of 0.5 and 0.25 ms and with all that is assumed in it, can do it. They show nothing about a human body. "No try passed" means these tries did not find a way, not that there is none.
 
+### Would a learned distance field help the plan?
+
+`passing.guide` asks again and again how near the thumb is to the other fingers. Learned distance fields are a faster way to ask that of robots with detailed shapes (Neural JSDF, RDF, RNDF; see `field.py` for the papers). Here they are compared with what the plan uses now, MuJoCo's own search (`mj_geomDistance`).
+
+**The search is already exact here.** The fingers of this model are capsules with an ellipsoid at the end, for which `field.py` works out the distance in another way. On 11,200 postures the two never differ by more than 0.001 mm for shapes that are less than 20 mm apart or overlap by less than 4 mm. Deeper than that, "how deep" can mean several things, and in a check on 500 postures they differed by up to 1.5 mm.
+
+**Distances take little of the time.** Of the 10.7 s that `guide` needed for six notes, all 490,000 searches took 0.36 s, and 0.61 s with everything around them. For the octave it was 0.44 s and 0.77 s of 17.3 s. So even distances that cost nothing would make a plan at most 4 to 6% faster. The rest goes into the slopes of the tips and the joints, single postures that are put right, and the least squares.
+
+**The learned fields are less exact.** Each network had 10 minutes of one core for each finger (width 128, one seed). They were fitted to 46,704 postures of the plans, shaken by 0.1 rad (standard deviation), and to as many random ones. They were measured on hands, and on one passage (G A B C D E F G), that none of them had seen. Errors within 20 mm of distance, down to 4 mm of overlap:
+
+| Method | New plans: error, middle / 99% / largest (mm) | Shapes that touch, taken for clear: before `guide`, of 816 | – at random postures, of 974 | Error of the slope on new plans, middle / 99% | Time per posture (µs) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| MuJoCo's search (used now) | 0.00 / 0.00 / 0.00 | 0 | 0 | what the others are measured by | 52 |
+| Exact links, thumb as points | 0.00 / 0.11 / 0.15 | 0 | 0 | 0% / 14% | 1,970 |
+| `links`, degree 7 (after RDF) | 0.25 / 0.73 / 0.80 | 11 | 9 | 5% / 38% | 991 |
+| `links`, degree 11 | 0.07 / 0.34 / 0.62 | 4 | 5 | 3% / 21% | 1,881 |
+| `joints` (after Neural JSDF) | 0.04 / 0.25 / 0.38 | 1 | 2 | 1% / 13% | 1,935 |
+| `chain` (after RNDF) | 0.08 / 0.53 / 1.71 | 4 | 8 | 2% / 19% | 5,795 |
+| `pair` (joints straight to the distance) | 0.04 / 0.29 / 0.46 | 0 | 7 | 3% / 16% | 8 |
+
+- No learned field reaches the 0.1 mm at 99% that #377 names as a goal for now. The thumb taken as points does not quite reach it either (0.11 mm), even in exact fields, and `links`, `joints` and `chain` all use these points.
+- Every learned one takes some touching shapes for clear ones somewhere. Finished plans hold no touching shapes, so the misses were counted before `guide` and at random postures.
+- Only `pair` is faster than the search, 6 times, when it gets 300 postures at once. The times of the point methods say more about our plain programs than about the methods: each asks about 150 points for each of 16 links.
+
+**So the plan keeps MuJoCo's search**, and the learned fields stay out of it. This holds for these simple shapes. With the skin as a mesh, or with very many postures judged at once, `pair` would be the one to try first, with the exact search for whatever it finds near. These are small networks of ours after the papers' ideas, not the authors' programs, so this does not rank the published methods. `chain` is the largest and got through less than half as many steps as the others in its time. No plan was made with a field, so nothing is known about whether one would play better or worse. Fields around the keys, which would keep fingers off keys they do not play, are not compared here.
+
 ## Repeated notes with one and with several fingers
 
 The single right hand repeats one key. Six notes are played and the last four scored: each onset within 15% of the interval (8 to 20 ms) and each key speed within 20%, every note sounding once. Five finger patterns, named in the plan, were searched separately with the same budget: 192 plans each, on 14 to 22 numbers such as lift, hold, stiffness and timing per finger. The cost is the error of the notes and then the activation of the 39 muscles. Nothing rewards or punishes changing fingers.
