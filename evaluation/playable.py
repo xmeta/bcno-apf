@@ -49,7 +49,7 @@ def together(on, off):
         held.append(i)
 
 
-def reaches(recordings):
+def reaches(recordings, rare=RARE):
     """allowed[a, b, distance + WIDEST]: whether finger b may hold the key that far above finger a's."""
     seen = np.zeros((5, 5, 2*WIDEST + 1))
     for rows in recordings:
@@ -68,7 +68,7 @@ def reaches(recordings):
             count = seen[a, b]
             if a != b and count.sum() >= FEW:
                 share = np.cumsum(count)/count.sum()
-                inside = np.flatnonzero((share > RARE) & (share - count/count.sum() < 1 - RARE))
+                inside = np.flatnonzero((share > rare) & (share - count/count.sum() < 1 - rare))
                 allowed[a, b, inside[0]:inside[-1] + 1] = True
         # One finger can press two neighbouring keys, and a repeated note may overlap itself.
         allowed[a, a, WIDEST - 2:WIDEST + 3] = True
@@ -92,16 +92,18 @@ def broken(rows, left, finger, allowed):
     return pairs, bad
 
 
-def share(rows, odds, allowed, beam=500):
+def share(rows, odds, allowed, beam=500, fixed=None):
     """1 for each note of the left hand: the likeliest split in which each hand can span what it holds.
 
     odds are log-odds of the left hand. A hand may hold five notes, none further apart than its
-    widest pair of fingers.
+    widest pair of fingers. fixed gives each note its hand, 0 or 1, or -1 where it is to be found;
+    the search never moves a note whose hand is given.
     """
     wide = np.flatnonzero(allowed.any((0, 1)))[-1] - WIDEST
     order = np.lexsort(([r[2] for r in rows], [r[0] for r in rows]))
     on, off, key = (np.array([rows[i][k] for i in order], float) for k in range(3))
     cost = np.logaddexp(0, np.stack([1., -1.])[:, None]*np.asarray(odds, float)[order])  # right, left
+    forced = np.full(len(rows), -1) if fixed is None else np.asarray(fixed, int)[order]
     states, back, before = {(): 0.}, [], []
     for i, held in together(on, off):
         keep = [before.index(j) for j in held]
@@ -112,7 +114,7 @@ def share(rows, odds, allowed, beam=500):
                 merged[short] = value, state
         table, found = {}, {}
         for state, (value, old) in merged.items():
-            for h in (0, 1):
+            for h in (0, 1) if forced[i] < 0 else (forced[i],):
                 mine = [abs(key[i] - key[j]) for g, j in zip(state, held) if g == h]
                 wrong = sum(d > wide for d in mine) + (len(mine) >= 5)
                 found[state + (h,)] = value + cost[h, i] + BREAK*wrong
