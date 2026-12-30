@@ -17,6 +17,7 @@
 #### 資料
 
 - 外部の運指推定手法（Nakamura 2020、Ramoneda 2022 の ArGNNThumb-s、Gao 2023、Chen・Lin 2026）が論文に書いている値を、出典の表、評価に使った曲、指標、左右の手の扱いと一緒に [docs/published-results.md](docs/published-results.md) にまとめました。分割と指標が論文ごとに違うため順位にはせず、#381 でこちらが測った値とは別の表にしています。本文を読めなかった Iman・Ahn 2024 は値を載せず未確認としています（#15、#418、#419）。
+- タグ `v<版>` を押すと3つの OS の zip を作って確かめ、zip と `SHA256SUMS.txt` とリリースノートを付けた下書きの Release を作るワークフロー（Release）と、その手順を [docs/releasing.md](docs/releasing.md) に加えました。公開・署名・公証は手で行い、このワークフローはしません（#305、#424）。
 
 ### 2026-12-29
 

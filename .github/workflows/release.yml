@@ -1,0 +1,131 @@
+name: Release
+# On a pushed tag v<version>, builds the Windows x64, Linux x64 and macOS arm64
+# packages through the Native packages workflow (which also requires the Linux and
+# macOS outputs to match Windows byte for byte), and creates a DRAFT GitHub Release
+# with the three zips, SHA256SUMS.txt and notes made from CHANGELOG.md. Publishing
+# the draft is left to a maintainer. Nothing is signed or notarized.
+# On a pull request that changes the release files, the same jobs run up to the
+# assembled release files, without creating a release.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/workflows/native-packages.yml
+      - distribution/release_notes.py
+      - distribution/test_release_notes.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Version
+        id: version
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+      - name: Release notes tests
+        working-directory: distribution
+        run: python test_release_notes.py
+      - name: Release notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # On a tag, unreleased CHANGELOG entries are an error: they would be in the
+          # tagged revision but missing from the notes.
+          strict=
+          if [ "$GITHUB_REF_TYPE" = tag ]; then strict=--strict; fi
+          mkdir -p "$RUNNER_TEMP/notes"
+          python distribution/release_notes.py "$VERSION" --repo "$GITHUB_REPOSITORY" $strict > "$RUNNER_TEMP/notes/release-notes.md"
+          cat "$RUNNER_TEMP/notes/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/notes/release-notes.md
+          retention-days: 7
+          if-no-files-found: error
+
+  packages:
+    needs: notes
+    uses: ./.github/workflows/native-packages.yml
+    with:
+      keep-packages: true
+
+  assemble:
+    needs: [notes, packages]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: release
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: notes
+      - name: Checksums
+        working-directory: release
+        run: |
+          for p in windows-x64 linux-x64 macos-arm64; do
+            test -f "bcno-apf-$p.zip" || { echo "::error::missing bcno-apf-$p.zip"; exit 1; }
+          done
+          test "$(ls | wc -l)" -eq 3
+          sha256sum bcno-apf-*.zip > SHA256SUMS.txt
+          {
+            echo "## Release files"
+            echo
+            echo '```'
+            ls -l
+            cat SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: |
+            release/
+            notes/release-notes.md
+          retention-days: 7
+          if-no-files-found: error
+
+  draft:
+    # Only a pushed tag creates the release, and only as a draft.
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [notes, assemble]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: files
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.notes.outputs.version }}
+        run: |
+          # Fails if a release for this tag already exists, so nothing is replaced.
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "BCNO-APF $VERSION" --notes-file files/notes/release-notes.md \
+            files/release/bcno-apf-windows-x64.zip files/release/bcno-apf-linux-x64.zip \
+            files/release/bcno-apf-macos-arm64.zip files/release/SHA256SUMS.txt
