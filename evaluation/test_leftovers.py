@@ -1,3 +1,4 @@
+import itertools
 import unittest
 
 try:
@@ -44,12 +45,28 @@ class Tests(unittest.TestCase):
         self.assertGreater(found["outside reach at best"], 0)
         self.assertGreater(found["more than five held"], 0)
 
+    def test_no_preference_finds_the_fewest_broken_pairs_of_a_full_search(self):
+        rng = np.random.default_rng(0)
+        allowed = np.zeros((5, 5, 2*playable.WIDEST + 1), bool)
+        allowed[:] = rng.random(allowed.shape) < .2
+        broke = 0
+        for _ in range(100):
+            rows = [(float(rng.integers(3)), 4., int(rng.integers(55, 70)), 0, 0) for _ in range(4)]
+            hand = np.zeros(4, int)
+            fewest = min(playable.broken(rows, hand, np.array(f), allowed)[1]
+                         for f in itertools.product(range(5), repeat=4))
+            found = playable.decode(rows, hand, np.full((4, 5), .2), allowed)
+            self.assertEqual(playable.broken(rows, hand, found, allowed)[1], fewest)
+            broke += fewest > 0
+        self.assertGreater(broke, 0)
+
     def test_every_set_has_a_line(self):
         counts = np.array([10, 1, 4, 0, 0, 3, 0, 0, 5, 1.])
         out = list(leftovers.lines({"PDMX": counts, "PianoVAM": np.zeros(10)}))
-        self.assertIn("Over known pairs: 20.00% by the labels, 20.00% at best; over the others 60.00%", out[0])
-        self.assertEqual(len(out), 2)
-        self.assertTrue(out[0].startswith("PDMX:"))
+        self.assertIn("Over known pairs: 20.00% by the labels, 20.00% at best; over the others 60.00%", out[1])
+        self.assertEqual(len(out), 3)
+        self.assertIn("upper bound", out[0])
+        self.assertTrue(out[1].startswith("PDMX:"))
 
 
 if __name__ == "__main__":

@@ -23,8 +23,8 @@ order is checked against the order in which the search returned them. Unknown fi
 Ranking hand and finger together (ten classes) is not done here: neither side has those probabilities.
 
 For rankings of all five fingers (not "beam") the probabilities are also judged: "nll" is the mean of
-minus the log probability of the finger (at least FLOOR), "brier" the mean squared error of the five
-probabilities, "ece" the calibration error of the most probable finger over BINS equal bins, pooled
+minus the log probability of the finger (at least FLOOR), "brier" the multiclass Brier score (the
+squared errors of the five probabilities summed, then averaged over notes: 0 to 2), "ece" the calibration error of the most probable finger over BINS equal bins, pooled
 over all notes. Lower is better for all three. Ours are marginals and theirs "step" conditionals.
 No set here has several accepted fingerings for a note, so only one is counted right.
 All are development data; see published.py for how the labels differ.
@@ -218,11 +218,13 @@ def report(tables, ours):
                     said.add((kind, name))
                     yield f"{metric:9} {kind:17} {value}  {name}"
                 if name != base:
-                    yield f"{metric:9} {kind:17} lead {low:+.4f} to {high:+.4f}  {name} over {base}"
+                    better = "" if judged else f" (lower is better: below 0, {name} is better)"
+                    yield f"{metric:9} {kind:17} lead {low:+.4f} to {high:+.4f}  {name} over {base}{better}"
     for name, table in tables.items():
         if not name.endswith(" beam"):
             for kind, groups in table.items():
-                yield f"{'ece':9} {kind:17} {calibration_error(sum(groups.values())):.4f}  {name}"
+                error = calibration_error(sum(groups.values()))
+                yield f"{'ece':9} {kind:17} {error:.4f}  {name} (lower is better)"
 
 
 def main():

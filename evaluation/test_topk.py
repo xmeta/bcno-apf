@@ -63,6 +63,10 @@ class Tests(unittest.TestCase):
         lines = list(topk.report({"theirs": table(6), "ours": table(8)}, ["ours"]))
         for metric in topk.METRICS:
             self.assertTrue(any(s.startswith(metric) and "lead +0.2000 to +0.2000  ours over theirs" in s for s in lines))
+        for s in lines:
+            if "lead" in s:
+                self.assertEqual("lower is better" in s, s.split()[0] in ("nll", "brier"), s)
+        self.assertTrue(all("lower is better" in s for s in lines if s.startswith("ece")))
         with self.assertRaises(ValueError):
             list(topk.report({"theirs": table(6), "ours": {k: {"g": np.array([9.]*38)} for k in ("PianoVAM", "PDMX")}},
                              ["ours"]))

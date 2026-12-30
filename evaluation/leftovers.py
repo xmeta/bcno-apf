@@ -29,6 +29,9 @@ import overall
 import playable
 
 TOGETHER, BRIEF = .03, .2
+NOTE = ("'at best' is what a search with a beam of 500 found, so an upper bound on the fewest pairs outside reach "
+        "under these hands, release times and tables; it does not prove that they cannot be avoided, and a table "
+        "of seen reaches is no measurement of a hand.")
 WHAT = ("held pairs", "outside reach by the labels", "outside reach at best", "more than five held",
         "wider than any two fingers", "an unknown finger", "struck together", "brief overlap", "known pairs",
         "known outside reach at best")
@@ -65,6 +68,7 @@ def left_over(rows, allowed):
 
 def lines(totals):
     """totals[data set] = counts of WHAT."""
+    yield NOTE
     for kind, v in totals.items():
         n = dict(zip(WHAT, v))
         def share(top, bottom):
