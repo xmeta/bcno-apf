@@ -17,8 +17,9 @@ fn recovery(weight: i64, t: i64) -> Recovery {
     Recovery::new(weight, [t; 5]).unwrap()
 }
 
-// Recovery cost of a whole path from the last attack time of each finger, with
-// no elapsed-time state and no merging of recovered fingers.
+// Recovery cost of a whole path from the absolute onset time of each finger's
+// last attack, with no elapsed-time state, no sum of gaps and no merging of
+// recovered fingers.
 fn recovery_oracle(
     notes: &[Note],
     path: &[usize],
@@ -27,22 +28,22 @@ fn recovery_oracle(
     ms: [i64; 5],
 ) -> i64 {
     let mut last = [None::<i64>; 5];
-    let (mut time, mut prev, mut total, mut start) = (0, 0, 0, 0);
+    let (mut total, mut start) = (0, 0);
     while start < notes.len() {
         let on = notes[start].on;
         let end = start + notes[start..].partition_point(|v| v.on == on);
-        time += clock.ms(prev, on);
+        let time = (clock.seconds(on) * 1e6).round() as i64;
         for &f in &path[start..end] {
-            if let Some(d) = last[f].map(|l| time - l) {
-                if d < ms[f] {
-                    total += weight * (ms[f] - d).pow(2) / d.pow(2);
+            if let Some(d) = last[f].map(|l| (time - l).max(1000)) {
+                let t = ms[f] * 1000;
+                if d < t {
+                    total += weight * (t - d).pow(2) / d.pow(2);
                 }
             }
         }
         for &f in &path[start..end] {
             last[f] = Some(time);
         }
-        prev = on;
         start = end;
     }
     total
@@ -104,30 +105,43 @@ fn penalty_formula_and_bounds() {
         (200, 0),
         (500, 0),
     ] {
-        assert_eq!(r.penalty(1, delta), expected, "delta={delta}");
+        assert_eq!(r.penalty(1, delta * 1000), expected, "delta={delta} ms");
     }
+    // Fractions of a millisecond count; a delta below 1 ms counts as 1 ms.
+    assert_eq!(
+        r.penalty(1, 66_667),
+        12 * 133_333i64.pow(2) / 66_667i64.pow(2)
+    );
+    assert_eq!(r.penalty(1, 500), r.penalty(1, 1000));
+    assert_eq!(r.penalty(1, 199_999), 0);
+    assert_eq!(
+        recovery(1000, 200).penalty(1, 199_000),
+        1000 * 1000i64.pow(2) / 199_000i64.pow(2)
+    );
     assert!(Recovery::new(-1, [200; 5]).is_err());
     assert!(Recovery::new(1001, [200; 5]).is_err());
     assert!(Recovery::new(1, [0, 200, 200, 200, 200]).is_err());
     assert!(Recovery::new(1, [200, 200, 200, 200, 2001]).is_err());
     // The largest penalty stays far inside i64.
-    assert_eq!(
-        Recovery::new(1000, [2000; 5]).unwrap().penalty(0, 1),
-        1000 * 1999 * 1999
-    );
+    let most = Recovery::new(1000, [2000; 5]).unwrap();
+    assert_eq!(most.penalty(0, 1), 1000 * 1999 * 1999);
+    assert_eq!(most.penalty(0, 0), 1000 * 1999 * 1999);
 }
 
 #[test]
 fn elapsed_state_merges_only_recovered_fingers() {
     let r = Recovery::new(1, [100, 200, 300, 400, 500]).unwrap();
-    let (rest, cost) = r.step([RESTED; 5], 60_000, &[0, 2]);
+    let (rest, cost) = r.step([RESTED; 5], 60_000_000, &[0, 2]);
     assert_eq!((rest, cost), ([0, RESTED, 0, RESTED, RESTED], 0));
-    let (rest, cost) = r.step(rest, 150, &[1]);
+    let (rest, cost) = r.step(rest, 150_000, &[1]);
     // Thumb reached 100 ms and is recovered; the middle finger is not.
-    assert_eq!((rest, cost), ([RESTED, 0, 150, RESTED, RESTED], 0));
-    let (rest, cost) = r.step(rest, 50, &[2]);
+    assert_eq!((rest, cost), ([RESTED, 0, 150_000, RESTED, RESTED], 0));
+    let (rest, cost) = r.step(rest, 50_000, &[2]);
     assert_eq!(cost, (300 - 200i64).pow(2) / 200i64.pow(2));
-    assert_eq!(rest, [RESTED, 50, 0, RESTED, RESTED]);
+    assert_eq!(rest, [RESTED, 50_000, 0, RESTED, RESTED]);
+    // The index finger is recovered exactly at 200 ms, not 1 us before.
+    assert_eq!(r.step(rest, 149_999, &[0]).0[1], 199_999);
+    assert_eq!(r.step(rest, 150_000, &[0]).0[1], RESTED);
 }
 
 #[test]
@@ -202,13 +216,14 @@ fn matches_exhaustive_enumeration() {
     };
     let mut checked = 0;
     for case in 0..240 {
-        // One tick is 62.5 ms, rounded per gap; some cases change tempo.
+        // A tick is 62.5 ms or 166.67 ms, so gaps are not whole milliseconds;
+        // some cases change tempo.
         let mut clock = Clock {
-            divisions: 8,
+            divisions: if case % 2 == 0 { 8 } else { 3 },
             ..Clock::default()
         };
         if case % 5 == 0 {
-            clock.changes.insert(3, 60.);
+            clock.changes.insert(3, 70.);
         }
         let mut on = 0;
         let mut notes = Vec::new();
@@ -297,6 +312,70 @@ fn pinned(notes: &[Note], fingers: &[usize], weights: Features, r: Recovery) -> 
     solve_r(notes, &pins, &ms_clock(), None, weights, r)
         .unwrap()
         .total_cost
+}
+
+// A clock with one tempo from the start.
+fn fine_clock(bpm: f64, divisions: i32) -> Clock {
+    let mut clock = Clock {
+        divisions,
+        ..Clock::default()
+    };
+    clock.changes.insert(0, bpm);
+    clock
+}
+
+// Recovery cost of pinned fingers, beside the plain cost of the same path.
+fn added(notes: &[Note], fingers: &[usize], clock: &Clock, r: Recovery) -> i64 {
+    let pins: Vec<_> = fingers.iter().map(|&f| Some(f)).collect();
+    let with = solve_recovery_located(notes, &pins, clock, None, DEFAULT, true, r).unwrap();
+    let plain = solve_history_located(notes, &pins, clock, None, DEFAULT, true, None).unwrap();
+    assert_eq!(with.path, fingers);
+    with.total_cost - plain.total_cost
+}
+
+#[test]
+fn elapsed_time_does_not_drift_over_short_gaps() {
+    // 40 BPM and 1000 divisions: a tick is 1.5 ms, and each gap rounds to 2 ms
+    // in the other timing features. The thumb comes back after 100 such gaps:
+    // 150 ms, not 200 ms.
+    let clock = fine_clock(40., 1000);
+    assert_eq!(clock.ms(0, 1), 2);
+    let notes: Vec<_> = (0..=100).map(|i| n(60 + 2 * (i % 2), i, i + 1)).collect();
+    let mut fingers: Vec<usize> = (0..=100).map(|i| 2 + i as usize % 2).collect();
+    fingers[0] = 0;
+    fingers[100] = 0;
+    // Only the thumb has a recovery time that a 3 ms reuse does not reach.
+    let r = Recovery::new(900, [200, 1, 1, 1, 1]).unwrap();
+    assert_eq!(
+        added(&notes, &fingers, &clock, r),
+        900 * 50i64.pow(2) / 150i64.pow(2)
+    );
+    assert_eq!(
+        recovery_oracle(&notes, &fingers, &clock, 900, [200, 1, 1, 1, 1]),
+        100
+    );
+}
+
+#[test]
+fn recovery_boundary_and_tempo_changes() {
+    // A tick is 0.5 ms: a reuse after 399 ticks pays, after 400 it does not.
+    let clock = fine_clock(120., 1000);
+    let r = recovery(1000, 200);
+    let notes = |later| [n(60, 0, 1), n(62, later, later + 1)];
+    assert_eq!(
+        added(&notes(399), &[1, 1], &clock, r),
+        1000 * 500i64.pow(2) / 199_500i64.pow(2)
+    );
+    assert_eq!(added(&notes(400), &[1, 1], &clock, r), 0);
+    // The tempo halves between the attacks: 100 ticks at 120 BPM and 100 at 60
+    // BPM with 500 divisions are 100 ms and 200 ms, so the reuse is after 300 ms.
+    let mut clock = fine_clock(120., 500);
+    clock.changes.insert(100, 60.);
+    let notes = [n(60, 0, 1), n(62, 100, 101), n(64, 200, 201)];
+    assert_eq!(
+        added(&notes, &[1, 2, 1], &clock, recovery(1000, 400)),
+        1000 * 100i64.pow(2) / 300i64.pow(2)
+    );
 }
 
 #[test]

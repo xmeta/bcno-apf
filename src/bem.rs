@@ -241,10 +241,12 @@ pub const DEFAULT: Features = [2, 2, 16, 3, 5, 12, 6, 2, 10];
 /// Opt-in cost for using a finger again before it has recovered (#224, phase A).
 /// An attack by finger f `delta` ms after that finger's previous attack costs
 /// `floor(weight * (ms[f] - delta)^2 / delta^2)` while `delta < ms[f]`; the first
-/// attack of a finger costs nothing. Times run from onset to onset and add up the
-/// rounded gaps between attacks, as the other timing features do. `ms` is a
-/// tunable hypothesis, not a measured physiological constant. Weight 0 is the
-/// plain BEM-1 objective.
+/// attack of a finger costs nothing. `delta` runs from onset to onset and is the
+/// difference of the two absolute onset times from `Clock::seconds`, each rounded
+/// to a microsecond, so it does not drift over many short gaps the way a sum of
+/// the per-gap milliseconds of the other timing features would. A delta below
+/// 1 ms counts as 1 ms. `ms` is a tunable hypothesis, not a measured
+/// physiological constant. Weight 0 is the plain BEM-1 objective.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Recovery {
     weight: i64,
@@ -255,8 +257,9 @@ pub struct Recovery {
 pub const RECOVERY_DEFAULT_MS: i64 = 200;
 
 impl Recovery {
-    /// `weight` 0..=1000 and every time 1..=2000 ms. These bounds keep each
-    /// penalty below 1000 * 2000^2 = 4e9.
+    /// `weight` 0..=1000 and every time 1..=2000 ms. With delta at least 1 ms
+    /// these bounds keep each penalty below 1000 * 2000^2 = 4e9, and every
+    /// product below 1000 * (2e6 us)^2 = 4e15.
     pub fn new(weight: i64, ms: [i64; 5]) -> Result<Self, String> {
         if !(0..=1000).contains(&weight) {
             return Err("--recovery-weight は 0〜1000 の整数です".into());
@@ -267,15 +270,17 @@ impl Recovery {
         Ok(Self { weight, ms })
     }
 
+    // `delta` in microseconds.
     fn penalty(&self, f: usize, delta: i64) -> i64 {
-        let t = self.ms[f];
+        let t = self.ms[f] * 1000;
         if delta >= t {
             return 0;
         }
-        self.weight * (t - delta).pow(2) / delta.pow(2)
+        let d = delta.max(1000);
+        self.weight * (t - d).pow(2) / d.pow(2)
     }
 
-    // One attack `gap` ms after the previous one, played by `fingers`. Costs are
+    // One attack `gap` microseconds after the previous one, played by `fingers`. Costs are
     // taken from the state before the attack and every finger of a chord is then
     // updated at once. A finger whose elapsed time reaches its recovery time is
     // `RESTED`: every later delta is larger, so every later penalty is 0 and
@@ -288,17 +293,19 @@ impl Recovery {
             if fingers.contains(&f) {
                 total += elapsed.map_or(0, |d| self.penalty(f, d));
                 *new = 0;
-            } else if let Some(d) = elapsed.filter(|&d| d < self.ms[f]) {
-                *new = u16::try_from(d).expect("elapsed below 2000 ms");
+            } else if let Some(d) = elapsed.filter(|&d| d < self.ms[f] * 1000) {
+                *new = u32::try_from(d).expect("elapsed below 2000 ms");
             }
         }
         (next, total)
     }
 }
 
-// Elapsed ms since each finger's last attack, as of the latest attack.
-type Rest = [u16; 5];
-const RESTED: u16 = u16::MAX;
+// Elapsed microseconds since each finger's last attack, as of the latest attack.
+// Each is the difference of two rounded absolute times, so adding the gaps of
+// the attacks between them telescopes to that difference exactly.
+type Rest = [u32; 5];
+const RESTED: u32 = u32::MAX;
 
 fn cost(a: Features, b: Features) -> i64 {
     a.into_iter().zip(b).map(|(x, y)| x * y).sum()
@@ -332,6 +339,10 @@ impl Clock {
         }
         let beats = self.override_bpm.map_or(beats, |v| f64::from(end) / v);
         beats * 60. / f64::from(self.divisions.max(1))
+    }
+    // Absolute time of `tick` in whole microseconds, for the recovery cost.
+    fn micros(&self, tick: i32) -> i64 {
+        (self.seconds(tick) * 1e6).round() as i64
     }
     fn ms(&self, start: i32, end: i32) -> i64 {
         let mut bpm = self
@@ -1528,6 +1539,9 @@ fn sparse_core(
     let (mut last, mut prior) = (None, None);
     let mut trace = Vec::new();
     let mut attacks: Vec<Attack> = vec![];
+    // With a recovery cost: microseconds from the previous attack to each attack.
+    let mut gaps: Vec<i64> = vec![];
+    let mut prev_us = 0;
     let mut start = 0;
     let mut prev = 0;
     let mut grips = Grips::default();
@@ -1543,6 +1557,14 @@ fn sparse_core(
         };
         let single = attack.notes.len() == 1;
         let weights = model(&attack, start == 0);
+        let gap = if recovery.is_some() {
+            let now = clock.micros(on);
+            let gap = now - prev_us;
+            prev_us = now;
+            gap
+        } else {
+            0
+        };
         let mut candidates = choices(&pins[start..end]);
         candidates.sort_unstable();
         let mut occupied = 0;
@@ -1635,7 +1657,7 @@ fn sparse_core(
                 }
                 let mut slot = posture as usize * ORIGINS + origin;
                 if let Some(recovery) = recovery {
-                    let (rest, penalty) = recovery.step(old.rest, attack.ms, &fs[..end - start]);
+                    let (rest, penalty) = recovery.step(old.rest, gap, &fs[..end - start]);
                     node.rest = rest;
                     total += penalty;
                     slot = *keyed.entry((slot, rest)).or_insert_with(|| {
@@ -1704,6 +1726,7 @@ fn sparse_core(
             _ => (None, None),
         };
         attacks.push(attack);
+        gaps.push(gap);
         prev = on;
         start = end;
     }
@@ -1726,7 +1749,7 @@ fn sparse_core(
     for (t, (attack, fs)) in attacks.iter().zip(seq.into_iter().rev()).enumerate() {
         if let Some(recovery) = recovery {
             let penalty;
-            (rest, penalty) = recovery.step(rest, attack.ms, &fs[..attack.notes.len()]);
+            (rest, penalty) = recovery.step(rest, gaps[t], &fs[..attack.notes.len()]);
             replay += penalty;
         }
         let weights = model(attack, t == 0);
