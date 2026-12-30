@@ -390,7 +390,31 @@ class PassingTest(unittest.TestCase):
         tries = [{"flaws": {}, "strays": s} for s in ([], [light], [light, peak], [own])] + [{"error": "x"}]
         with redirect_stdout(io.StringIO()) as printed:
             report.stray_table([{**row, "tries": tries}])
-        self.assertIn("| C D E F G A | 0.5 | even | 4 | 2 | 0.003 | 0.013 | 0.05 | 1.50 | 0.300 | 1 on E (1), 2 on D (1) |", printed.getvalue())
+        self.assertIn("| C D E F G A | 0.5 | even | 5 | 1 | 4 | 2 | 0.003 | 0.013 | 0.05 | 1.50 | 0.300 | 1 on E (1), 2 on D (1) |", printed.getvalue())
+
+    def test_a_case_in_which_every_try_broke_off_does_not_stop_the_report(self):
+        broken = {"passage": "C D E F G A", "ioi": 0.4, "manner": "even", "tries": [{"error": "x"}] * 4}
+        good = {**broken, "ioi": 0.5, "tries": [{"flaws": {}, "strays": [(1, 76, False, 0.4, 0.2, 2.0, 1.5)]}, {"error": "x"}]}
+        nothing = " | ".join(["N/A"] * 7)
+        for rows, lines in (([broken, good], ("| C D E F G A | 0.4 | even | 4 | 4 | 0 | " + nothing, "| C D E F G A | 0.5 | even | 2 | 1 | 1 | 1 | 0.200",
+                                              "| Together |  |  | 6 | 5 | 1 | 1 | 0.200")),
+                            ([broken], ("| Together |  |  | 4 | 4 | 0 | " + nothing,)), ([], ("| Together |  |  | 0 | 0 | 0 | " + nothing,))):
+            with redirect_stdout(io.StringIO()) as printed:
+                report.stray_table(rows)
+            for line in lines:
+                self.assertIn(line, printed.getvalue())
+            self.assertEqual(len({line.count("|") for line in printed.getvalue().splitlines() if line}), 1)     # as many cells in every row
+
+    def test_the_other_tables_take_a_case_in_which_every_try_broke_off(self):
+        with mock.patch.object(passing, "play", side_effect=ValueError("x")):
+            row = {**attempt("C D E F G A", 0.5, 1), "revision": "x"}
+        self.assertEqual([t["error"] for t in row["tries"]], ["x"])
+        with redirect_stdout(io.StringIO()) as printed:
+            rows = report.passings([row])
+            report.passing_table(rows)
+            report.stray_table(rows)
+            report.versions_table({name: rows for name in report.VERSIONS})
+        self.assertIn("| C D E F G A | 0.5 | even | 1 | 0 | 0 | 0 | 0 | 0 | 0 of 1 |", printed.getvalue())
 
     def test_the_other_manners_have_their_own_file(self):
         asked = []

@@ -53,6 +53,23 @@ class BodyPianoTest(unittest.TestCase):
         self.assertAlmostEqual(x[78] - x[80], piano.keyboard.distance(78, 80))
         self.assertAlmostEqual(piano.key_levers[piano.keys.index(78)], piano.p["key_length"] - 0.05)
 
+    def test_height_and_dip_of_the_white_keys(self):
+        """The tops lie 730 mm above the floor, and a key pushed to its end stop is 10 mm lower at the front edge."""
+        piano, model = self.piano, self.piano.model
+        data = mujoco.MjData(model)
+        top = lambda i: (data.geom(f"key{i}").xpos + data.geom(f"key{i}").xmat.reshape(3, 3) @ [0, *model.geom(f"key{i}").size[1:]])[2]
+        for i, note in enumerate(piano.keys):
+            if piano.keyboard.is_black(note):
+                continue
+            joint = model.joint(f"key{i}")
+            data.qpos[joint.qposadr[0]] = 0
+            mujoco.mj_forward(model, data)
+            up = top(i)
+            data.qpos[joint.qposadr[0]] = joint.range[1]
+            mujoco.mj_forward(model, data)
+            self.assertAlmostEqual(up, 0.730, 6)
+            self.assertAlmostEqual(up - top(i), 0.010, 4)
+
     def test_downweight(self):
         """A weight 1 g below the wanted one leaves a key in place just above the let-off, 1 g more sinks it."""
         piano = BodyPiano((Place("r", 3, 108), Place("l", 3, 22)))

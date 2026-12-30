@@ -321,16 +321,22 @@ def stray_table(rows):
     """How long fingers pressed on keys where they had no note, hard enough to push them down, in all tries.
 
     Apart: keys that the finger never plays, and its own keys at another time. All pressing is counted by the step, so a short
-    peak in a long light touch counts only as long as the peak lasts."""
-    print("| Passage | From note to note (s) | Manner | Tries | with such a press | s per try, a key it never plays | s per try, its own key at another time | Longest (s) | Largest force down (N) | s per try, touches of any force | Most common: finger on key |")
-    print("| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
+    peak in a long light touch counts only as long as the peak lasts. Tries that broke off have no measurements: they are counted
+    apart, and all other columns are only about the measured ones."""
+    print("| Passage | From note to note (s) | Manner | Tries | broken off | measured | with such a press | s per try, a key it never plays | s per try, its own key at another time | Longest (s) | Largest force down (N) | s per try, touches of any force | Most common: finger on key |")
+    print("| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
     cases = list(dict.fromkeys((r["passage"], r["ioi"], r["manner"]) for r in rows))
     for case in [*cases, None]:
-        tries = [t for r in rows if case in (None, (r["passage"], r["ioi"], r["manner"])) for t in r["tries"] if "error" not in t]
+        played = [t for r in rows if case in (None, (r["passage"], r["ioi"], r["manner"])) for t in r["tries"]]
+        tries = [t for t in played if "error" not in t]
+        cells = (*(case or ("Together", "", "")), len(played), len(played) - len(tries), len(tries))
+        if not tries:
+            print("| " + " | ".join(map(str, (*cells, *["N/A"] * 7))) + " |")
+            continue
         pressed = [s for t in tries for s in presses(t)]
         mean = [sum(s[4] for s in pressed if s[2] == own) / len(tries) for own in (False, True)]
         often = Counter((finger, key) for finger, key, *_ in pressed).most_common(3)
-        cells = (*(case or ("Together", "", "")), len(tries), sum(any(presses(t)) for t in tries), *(f"{x:.3f}" for x in mean),
+        cells = (*cells, sum(any(presses(t)) for t in tries), *(f"{x:.3f}" for x in mean),
                  *(f"{max((s[at] for s in pressed), default=0):.2f}" for at in (4, 6)), f"{sum(s[3] for t in tries for s in t['strays']) / len(tries):.3f}",
                  ", ".join(f"{finger} on {NOTES[key % 12]} ({n})" for (finger, key), n in often))
         print("| " + " | ".join(map(str, cells)) + " |")

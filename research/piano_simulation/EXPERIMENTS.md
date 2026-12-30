@@ -272,7 +272,7 @@ All 384 tries, the same hands and tries before and now. The last version was pla
 | Largest force down (N) | 5.3 | 4.8 |
 | Seconds per try, touches of any force | 0.561 | 0.331 |
 
-So fingers press on other keys for less time in the octaves from C, and hardly less in the shorter passages. Pressing got shorter in 285 tries and longer in 89. It is not gone: nearly every try still has a short press, mostly by the thumb on its way under the hand. Taken over the last tries only, or over those that passed, the picture is the same (0.060 and 0.033 s; 0.068 and 0.030 s). `report.stray_table` prints it for each passage.
+So fingers press on other keys for less time in the octaves from C, and hardly less in the shorter passages. Pressing got shorter in 285 tries and longer in 89. It is not gone: nearly every try still has a short press, mostly by the thumb on its way under the hand. Taken over the last tries only, or over those that passed, the picture is the same (0.060 and 0.033 s; 0.068 and 0.030 s). `report.stray_table` prints it for each passage. It counts all tries, those that broke off with an error and those that were measured, and gives N/A where none was measured. A try that broke off has no contacts to add up, so a mean over the measured tries leaves out what may have been the worst ones. It would flatter a version in which more tries break off, so the numbers of tries belong with every mean. Here that plays no part: all 384 tries were measured in both versions, and so were all 160 of the manners below.
 
 An earlier form of this table added up the whole time of every touch that had at some moment reached 0.54 N, and left out a finger's own keys at all times. Its numbers are withdrawn.
 
