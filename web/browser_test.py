@@ -484,7 +484,11 @@ def main():
                     {"seq": [[55,1],[50,2],[48,4],[50,2],[55,1]], "hand": "left", "beat": 250, "gap": 0, "overlap": 10},
                     # Two-note chords held 10 ms into the next chord: tails kept together stay on their keys (#427).
                     {"seq": [[[60,1],[62,2]],[[64,3],[65,4]],[[60,1],[62,2]],[[64,3],[65,4]]], "hand": "right",
-                     "beat": 250, "gap": 0, "overlap": 10}]:
+                     "beat": 250, "gap": 0, "overlap": 10},
+                    # Five fingers up and down, each held 50 ms into the next, so the blends after each
+                    # attack run while a tail is kept: the pose as shown keeps it on its key (#427).
+                    {"seq": [[60,1],[62,2],[64,3],[65,4],[67,5],[65,4],[64,3],[62,2],[60,1]], "hand": "right",
+                     "beat": 250, "gap": 0, "overlap": 50}]:
                 result = sample_legato(case)
                 assert result["step"] <= .012, (case, result)
                 assert result["attack"] <= 3.01 and result["attacked"] == len(case["seq"]), (case, result)
