@@ -10,6 +10,10 @@
 
 - 配布用 zip を Linux x64（`--target linux-x64`）と macOS arm64（`--target macos-arm64`）向けにも作れるようにしました（`distribution/package.py`）。既定は今までどおり Windows x64 で、Windows の zip の中身は変わりません。CI（Native packages）が3つの OS で zip を作り、同じ MusicXML・MIDI を同梱モデルと既定のモデルで変換し、`motion` も動かして、Linux と macOS の出力が Windows と1バイトも違わないかを確かめます。zip は CI の外に出さず、公開や署名・公証はしていません（#305、#401、#402）。
 
+#### 実験
+
+- 同じ指を短い間隔で使い直すことにコストをかける試験的な指定 `--recovery-weight`（既定0）と `--recovery-ms`（既定200）を加えました。固定手の BEM-1 だけで使えます。付けないときの出力は変わりません（#224、#417、#420）。
+
 #### 資料
 
 - 外部の運指推定手法（Nakamura 2020、Ramoneda 2022 の ArGNNThumb-s、Gao 2023、Chen・Lin 2026）が論文に書いている値を、出典の表、評価に使った曲、指標、左右の手の扱いと一緒に [docs/published-results.md](docs/published-results.md) にまとめました。分割と指標が論文ごとに違うため順位にはせず、#381 でこちらが測った値とは別の表にしています。本文を読めなかった Iman・Ahn 2024 は値を載せず未確認としています（#15、#418、#419）。
