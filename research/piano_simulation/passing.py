@@ -41,10 +41,11 @@ CASES = [(name, ioi) for name, tempi in (("C D E F G A B C", (0.3, 0.4, 0.5)), (
                                          ("G A B C D E", (0.5,)), ("C D E F G A B", (0.4, 0.5)), ("G A B C D E F", (0.5,)))
          for ioi in tempi]          # s from note to note
 MANNERED = CASES[1]                 # the passage that is also played in the other manners
+LOUD = 0.4                          # m/s
 MANNERS = {                         # (speed of note i of n in m/s, seconds that its key is held, for `ioi` s from note to note)
     "even": lambda i, n, ioi: (SPEED, ioi),
     "soft": lambda i, n, ioi: (0.15, ioi),
-    "loud": lambda i, n, ioi: (0.4, ioi),
+    "loud": lambda i, n, ioi: (LOUD, ioi),
     "growing": lambda i, n, ioi: (0.15 + 0.25 * i / (n - 1), ioi),
     "detached": lambda i, n, ioi: (SPEED, 0.6 * ioi),
     "accented": lambda i, n, ioi: (0.2 if i % 2 else 0.35, ioi if i % 2 else 0.6 * ioi),
@@ -63,6 +64,7 @@ EARLY = 0.003                       # m, room beyond what is asked at which the 
 INNER, CAREFUL = 6, 0.05            # times that a step is worked out anew, for what comes to matter by it, and rad that count as a long step
 NEAR, BENT = 1e-4, 1e-3             # m, rad, that count as small: misses of tips and room, joints beyond their range
 HOME, FIRM = 0.5, 0.05              # rad, the same for the distance from the first plan, and for that joint of the little finger
+THROUGH = 0.5                       # for a note of LOUD: share of the time to the let-off for which a finger that came to its key still goes down on it
 SLIDE = 0.02                        # s, how far the way of the tips along and across the keys is evened out
 THUMB_UP = 0.2                      # s, in which the thumb comes up. Faster, its muscles cannot stop it before it hits the index finger
 LAG = 10                            # rows of the plan by which a finger that comes up may stay behind the first plan
@@ -285,6 +287,11 @@ def first_asked(goal, gap=0.06):
     return list(goal.onsets), list(goal.speeds), [t - gap for t in goal.ends]
 
 
+def goal_of(asked, gap=0.06):
+    """What a passage is to sound like if `asked` is its first try, the other way round than `first_asked`."""
+    return Wanted(list(asked[0]), list(asked[1]), [t + gap for t in asked[2]])
+
+
 def passage(notes, start=START, ioi=0.4, gap=0.06, up=0.1, settle=0.1, asked=None, thumb_up=THUMB_UP):
     """(places, strokes, travels, seconds) for notes [(finger, MIDI number)] of the right hand going up white keys, one every `ioi` seconds.
 
@@ -323,6 +330,15 @@ def passage(notes, start=START, ioi=0.4, gap=0.06, up=0.1, settle=0.1, asked=Non
     return tuple(places), strokes, travels, onsets[-1] + ioi + AFTER
 
 
+def momentum(places, strokes, notes, goal):
+    """{place: share} for `Performer`: a finger that has just come to its key goes into it without a stop, the more so the louder the
+    note. From rest on the key, a thumb that has just passed under cannot make it fast enough. Up to SPEED it can, and stopping
+    on the key first makes the speed surer. How loud is what the note should sound like (goal), not the speed that a try asks for: that one
+    is corrected from try to try, and the way into the key would change with it."""
+    wanted = {tuple(note): speed for note, speed in zip(notes, goal.speeds)}
+    return {place: THROUGH * float(np.clip((wanted[places[place].finger, places[place].note] - SPEED) / (LOUD - SPEED), 0, 1)) for place in strokes}
+
+
 def placement(keyboard, places, clear=True):
     """(aside, deeper) of the places: fingers in the middle of the gap between the black keys but clear of the next white keys,
     and a thumb that has passed a little away from the finger that it passed. After the ring finger it reaches so far that it
@@ -355,18 +371,24 @@ def play(notes, shift=None, guided=True, timestep=STEP, slips=True, changed=True
 
     shift: (aside, deeper) in m that are added to `placement`, one value for each place. slips: see extensor.py.
     changed: with the changes to the plan of #377: idle end joints planned as the slips can hold them (also when `slips` is
-    False), fingers clear of the keys beside their own (see `placement`), and a thumb that comes up more slowly.
-    goal: when the notes are wanted, only to tell which touches of the keys belong to them.
+    False), fingers clear of the keys beside their own (see `placement`), a thumb that comes up more slowly, and fingers that go into
+    the key of a loud note without a stop on it (see `momentum`).
+    goal: when the notes are wanted, to tell which touches of the keys belong to them, and how loud. Without it, what is `asked` is
+    taken for what is wanted, so give it with an `asked` that has been corrected.
     """
     places, strokes, travels, seconds = passage(notes, **({} if changed else {"thumb_up": 0.1}), **timing)
+    if goal is None:
+        asked = timing.get("asked")
+        goal = goal_of(asked, timing.get("gap", 0.06)) if asked else wanted(len(notes), timing.get("ioi", 0.4))
     piano = BodyPiano(places, timestep=timestep, slips=slips)
     piano.aside[:], piano.deeper[:] = np.array(placement(piano.keyboard, places, clear=changed)) + (0 if shift is None else np.asarray(shift))
     tight = (piano.slips or Slips(piano.model)) if changed else None
     around = partial(guide, held=needed(places, strokes, travels), tight=tight) if guided else None
     performer = Performer(piano, piano.ready(aim=True), strokes, seconds, travels=travels, guide=around,
-                          arm={"thumb": 1.0, "pro_sup": 1.0, "deviation": 1.0}, apart=APART if guided else None)
+                          arm={"thumb": 1.0, "pro_sup": 1.0, "deviation": 1.0}, apart=APART if guided else None,
+                          through=momentum(places, strokes, notes, goal) if changed else None)
     planned = min(nearest(piano, q) for q in performer.path)
-    meter = piano.step = Watch(piano, allowed(notes, goal or wanted(len(notes), timing.get("ioi", 0.4))))
+    meter = piano.step = Watch(piano, allowed(notes, goal))
     meter.look()
     performer.play()
     mujoco.mj_forward(piano.model, piano.data)
