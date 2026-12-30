@@ -572,7 +572,7 @@ class Performer(Holder):
     KEY = 0.3            # share of the key's inertia that counts when a finger on the key is off its plan
     ARCH = 0.03          # extra height halfway through a move between keys, m per 0.3 m, at most
 
-    def __init__(self, body, ready, strokes, seconds, interval=0.002, trunk=None, arm=None, pedal=(), guide=None, travels=None, apart=None):
+    def __init__(self, body, ready, strokes, seconds, interval=0.002, trunk=None, arm=None, pedal=(), guide=None, travels=None, apart=None, through=None):
         """strokes: {place index: [Stroke]}; only onset, speed, hold and up are used.
 
         trunk: rows of (flexion, side bend, turn) to add to the posture, one per time in
@@ -580,10 +580,14 @@ class Performer(Holder):
         guide: called with this object once the tips are planned; gives a posture per time that the body stays near to,
         instead of the one before. travels: {place index: (s, s)} when its finger sets off for it, at the earliest, and is there.
         A place with a travel but no stroke is only gone to. apart: see `reach`.
+        through: {place index: share}. A finger comes to rest on its key before it takes it along. At these places one that has just
+        come to its key is still on its way down by then, for this share of the time from there to the let-off.
         """
         q, self.activation = ready
         super().__init__(body, q, interval=interval, effort=self.EFFORT)
-        self.travels = travels or {}
+        self.travels, self.through = travels or {}, through or {}
+        if not all(0 <= share <= 1 for share in self.through.values()):
+            raise ValueError("through takes shares")
         self.lead, self.row = round(self.LEAD / interval), 0
         self.kp, self.kd = body.gains()
         self.trunk = trunk
@@ -654,13 +658,14 @@ class Performer(Holder):
             begin = touch - 1.875 * self.LIFT / s.speed
             if begin < rested - 1e-9:
                 raise ValueError(f"the stroke at {s.onset} s would begin before the finger is up again")
-            if (there != here).any():
+            moved = (there != here).any()
+            if moved:
                 leave, there_at = self.travels.get(place, (left, begin))
                 leave, there_at = max(leave, left), min(there_at, begin)
                 if not leave < there_at:
                     raise ValueError(f"no time to travel to place {place}")
                 shift, above = self._move(shift, above, here, there, leave, there_at)
-            down = -self.LIFT * smooth((times - begin) / (touch - begin)) - 2 * way * smooth((times - touch) / (2 * half))
+            down = -self.LIFT * smooth((times - begin) / (touch + self.through.get(place, 0.0) * moved * half - begin)) - 2 * way * smooth((times - touch) / (2 * half))
             down = np.maximum(-bed - self.LIFT, down)
             up = -(bed + self.LIFT) * (1 - smooth((times - s.onset - s.hold) / s.up))
             dip = np.where(times > s.onset + s.hold, up, np.where(times > begin, down, dip))
