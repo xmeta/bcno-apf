@@ -10,6 +10,10 @@
 
 - 配布用 zip を Linux x64（`--target linux-x64`）と macOS arm64（`--target macos-arm64`）向けにも作れるようにしました（`distribution/package.py`）。既定は今までどおり Windows x64 で、Windows の zip の中身は変わりません。CI（Native packages）が3つの OS で zip を作り、同じ MusicXML・MIDI を同梱モデルと既定のモデルで変換し、`motion` も動かして、Linux と macOS の出力が Windows と1バイトも違わないかを確かめます。zip は CI の外に出さず、公開や署名・公証はしていません（#305、#401、#402）。
 
+#### 実験
+
+- 同じ指を短い間隔で使い直すことにコストをかける試験的な指定 `--recovery-weight`（既定0）と `--recovery-ms`（既定200）を加えました。固定手の BEM-1 だけで使えます。付けないときの出力は変わりません（#224、#417、#420）。
+
 ### 2026-12-29
 
 #### 実験

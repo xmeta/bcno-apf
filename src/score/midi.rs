@@ -779,15 +779,28 @@ pub(super) fn run(
                 .map(|p| (p.path, p.relaxed))
                 .map_err(|e| format!("MIDI hand {hand}: BEM-2: {e}"))?
         } else {
-            let plan = bem::solve_history(
-                notes,
-                &pins,
-                &clock,
-                width,
-                model.weights.unwrap_or(bem::DEFAULT),
-                model.relaxed,
-                model.history.map(|h| (h, &parts[1 - hand][..])),
-            )
+            let weights = model.weights.unwrap_or(bem::DEFAULT);
+            let plan = match model.recovery {
+                Some(recovery) => bem::solve_recovery_located(
+                    notes,
+                    &pins,
+                    &clock,
+                    width,
+                    weights,
+                    model.relaxed,
+                    recovery,
+                )
+                .map_err(|e| e.message),
+                None => bem::solve_history(
+                    notes,
+                    &pins,
+                    &clock,
+                    width,
+                    weights,
+                    model.relaxed,
+                    model.history.map(|h| (h, &parts[1 - hand][..])),
+                ),
+            }
             .map_err(|e| format!("MIDI hand {hand}: no fingering (or beam exhausted): {e}"))?;
             (plan.path, plan.relaxed)
         };

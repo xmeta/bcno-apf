@@ -12,13 +12,16 @@ type Result<T> = std::result::Result<T, String>;
 // --auto-hands cost of each inverted key pair when --cross-weight is not given.
 // At 0 both hands can swap over a whole piece; see evaluation/cross_weight.md.
 const DEFAULT_CROSS_WEIGHT: i64 = 20;
-const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts | --hand-model FILE] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps] [--strict | --relaxation-report FILE.json] [--history-model FILE] [--span-model NAME]
+const HELP: &str = "bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} [--left | --split-midi N | --two-parts | --hand-model FILE] [--beam N] [--bpm N] [--weights FILE | --classic] [--repair-staff-overlaps] [--strict | --relaxation-report FILE.json] [--history-model FILE] [--span-model NAME] [--recovery-weight 0..1000 [--recovery-ms MS]]
   BEM-1 は楽譜の sound tempo を使用（既定120 BPM）。--classic で旧モデル。
   --span-model は指の開きの表: parncutt（既定、半音）、balliauw-large / balliauw-medium / balliauw-small（14鍵単位）。
   BEM-1 の解き方（固定手、--hand-model、--auto-hands、MIDI）で使え、--classic、--context-model、--weights、--repair-learned-hands とは併用できない。
+  --recovery-weight は試験的（既定0で今と同じ）。同じ指を前の打鍵から δ ms で使い直すと floor(重み×(T−δ)²/δ²) を足す（δ<T のとき）。
+  T は --recovery-ms（既定200、1〜2000。1つか、親指から順にコンマで5つ）。仮説の値で、生理学の定数ではない。
+  固定手の BEM-1 だけで使え、--auto-hands、--classic、--context-model、--history-model、--repair-learned-hands とは併用できない。
 bcno-apf INPUT.{musicxml,mxl} OUTPUT.{musicxml,mxl} --context-model FILE [--left | --split-midi N | --two-parts] [--beam N] [--bpm N]
   --context-model は BEM-2 文脈依存モデル（MusicXML/MXL/MIDI の固定手のみ）。
-bcno-apf INPUT.{mid,midi} OUTPUT.json (--left | --split-midi N | --hand-model FILE) [--beam N] [--bpm N] [--weights FILE] [--context-model FILE] [--strict | --relaxation-report FILE.json] [--history-model FILE] [--repair-midi] [--span-model NAME]
+bcno-apf INPUT.{mid,midi} OUTPUT.json (--left | --split-midi N | --hand-model FILE) [--beam N] [--bpm N] [--weights FILE] [--context-model FILE] [--strict | --relaxation-report FILE.json] [--history-model FILE] [--repair-midi] [--span-model NAME] [--recovery-weight 0..1000 [--recovery-ms MS]]
   MIDI 入力は実験的。指番号を JSON で出力する。
 bcno-apf midi-timeline INPUT.mid OUTPUT.json [--repair-midi] [--tempo-map]
 bcno-apf compare-timeline INPUT.mid INPUT.{musicxml,mxl} (--left | --split-midi N)
@@ -203,6 +206,8 @@ pub fn run() -> Result<()> {
     let mut adaptive = false;
     let mut width = None;
     let mut span_model = None;
+    let mut recovery_weight = None;
+    let mut recovery_ms = None;
     while let Some(a) = opts.next() {
         match a.as_str() {
             "--span-model" => {
@@ -306,6 +311,22 @@ pub fn run() -> Result<()> {
                         .ok_or("--split-midi requires MIDI 22..108")?,
                 );
             }
+            "--recovery-weight" => {
+                if recovery_weight.is_some() {
+                    return Err("--recovery-weight が2回あります".into());
+                }
+                recovery_weight = Some(
+                    opts.next()
+                        .and_then(|s| s.parse::<i64>().ok())
+                        .ok_or("--recovery-weight は 0〜1000 の整数です")?,
+                );
+            }
+            "--recovery-ms" => {
+                if recovery_ms.is_some() {
+                    return Err("--recovery-ms が2回あります".into());
+                }
+                recovery_ms = Some(recovery_times(opts.next().ok_or(HELP)?)?);
+            }
             "--beam" => {
                 width = Some(
                     opts.next()
@@ -319,6 +340,21 @@ pub fn run() -> Result<()> {
     }
     if model.classic && (model.weights.is_some() || model.bpm.is_some()) {
         return Err("--classic は --weights や --bpm と併用できません".into());
+    }
+    if recovery_ms.is_some() && recovery_weight.is_none() {
+        return Err("--recovery-ms は --recovery-weight と一緒に指定してください".into());
+    }
+    if let Some(weight) = recovery_weight {
+        if auto_hands
+            || model.classic
+            || model.context_model.is_some()
+            || model.history.is_some()
+            || model.learned_repair_budget.is_some()
+        {
+            return Err("--recovery-weight は固定手の BEM-1 だけで使えます（--auto-hands、--classic、--context-model、--history-model、--repair-learned-hands とは併用できません）".into());
+        }
+        let ms = recovery_ms.unwrap_or([bem::RECOVERY_DEFAULT_MS; 5]);
+        model.recovery = Some(bem::Recovery::new(weight, ms)?);
     }
     if !model.relaxed && (model.classic || (auto_hands && !midi::is_midi(&args[0]))) {
         return Err("--strict cannot be combined with --classic or MusicXML --auto-hands".into());
@@ -1328,6 +1364,23 @@ struct Model {
     joint_budget: Option<usize>,
     adaptive_refine: bool,
     browser_adaptive_budget: Option<usize>,
+    // Opt-in cost for using a finger again before it has recovered (#224).
+    recovery: Option<bem::Recovery>,
+}
+
+// One recovery time for every finger, or five separated by commas, thumb first.
+fn recovery_times(text: &str) -> Result<[i64; 5]> {
+    let error = || "--recovery-ms は 1〜2000 の整数を1つか、コンマで区切って5つです".to_string();
+    let values = text
+        .split(',')
+        .map(|v| v.parse::<i64>().ok().filter(|t| (1..=2000).contains(t)))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(error)?;
+    match values[..] {
+        [t] => Ok([t; 5]),
+        [a, b, c, d, e] => Ok([a, b, c, d, e]),
+        _ => Err(error()),
+    }
 }
 // A fixed staff split can put two voices of one staff in the same hand. If
 // their intervals overlap beyond the playable span, move the later voice to
@@ -2059,15 +2112,27 @@ fn generate(
                     )
                 })?
         } else {
-            bem::solve_history_located(
-                notes,
-                fixed,
-                &clock,
-                width,
-                model.weights.unwrap_or(bem::DEFAULT),
-                model.relaxed,
-                model.history.map(|h| (h, &parts[1 - hand].0[..])),
-            )
+            let weights = model.weights.unwrap_or(bem::DEFAULT);
+            match model.recovery {
+                Some(recovery) => bem::solve_recovery_located(
+                    notes,
+                    fixed,
+                    &clock,
+                    width,
+                    weights,
+                    model.relaxed,
+                    recovery,
+                ),
+                None => bem::solve_history_located(
+                    notes,
+                    fixed,
+                    &clock,
+                    width,
+                    weights,
+                    model.relaxed,
+                    model.history.map(|h| (h, &parts[1 - hand].0[..])),
+                ),
+            }
             .map(|s| {
                 report.add(hand, notes, &s.path, &s.relaxed, events);
                 Some(s.path)
