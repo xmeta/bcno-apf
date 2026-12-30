@@ -18,6 +18,7 @@ python validate.py                           # about 30 s on 4 cores, writes ref
 python make_reference.py                     # writes reference/stroke.json
 python -m unittest test_body test_body_piano test_pedal  # about 2 min
 python -m unittest test_repetition test_leap test_chord  # about 4 min
+python -m unittest test_field                 # about 20 s, one test is left out without torch
 python validate_body.py                      # about 10 s, writes reference/body.json
 ```
 
@@ -46,6 +47,7 @@ sim.state(); sim.contacts(); sim.diagnostics(); sim.provenance()
 | `chord.py`, `posture.py` | Chords with every set of fingers, and hands that leave the neighbour keys alone (#228) |
 | `extensor.py` | The tendons that straighten the fingers, split into a slip to the middle and one to the end joint (#377) |
 | `passing.py` | The right thumb passes under the hand (#227) |
+| `field.py` | Distance between thumb and fingers: MuJoCo's search against learned fields (#377). Fitting needs `torch`, which is not in `requirements.txt` |
 | `report.py` | Tables of the searches |
 | `choice.py` | Repeated notes where the search picks the finger of every note (#228) |
 | `transfer.py` | Kept plans at tempos and speeds that were not searched (#228) |
