@@ -233,52 +233,101 @@ def main():
             assert not page.locator("#panel").is_visible()
             # Cinema mode hides the controls 3.5 s after the last pointer movement, but
             # keeps them while the pointer rests on them (#359). The count starts at the
-            # last movement, not when the pointer leaves, so each check waits 4 s after
-            # the last move. frame() is called directly so slow rendering cannot skip it.
-            play.click()
-            page.wait_for_function("document.querySelector('#play').textContent.includes('\\u505c\\u6b62')")
-            page.wait_for_timeout(4000)
-            page.evaluate("ivory.frame()")
-            assert not page.evaluate("document.body.classList.contains('cinema')")
-            page.mouse.move(640, 300)
-            page.wait_for_timeout(4000)
-            page.evaluate("ivory.frame()")
-            assert page.evaluate("document.body.classList.contains('cinema')")
-            rest_on(play)
-            page.wait_for_timeout(4000)
-            page.evaluate("ivory.frame()")
-            assert not page.evaluate("document.body.classList.contains('cinema')")
-            # Keyboard focus alone restores hidden controls (#396). Start with
-            # a stationary pointer outside both control regions.
-            page.mouse.move(640, 300)
+            # last movement, not when the pointer leaves, so each check moves the clock
+            # 4 s past the last move. The test controls the page's performance.now()
+            # instead of waiting in real time (#423); playback itself follows the audio
+            # clock and is not affected. frame() is called directly so slow rendering
+            # cannot skip it.
+            page.evaluate("""() => { window.__realNow = performance.now.bind(performance);
+                window.__clockOffset = 0;
+                performance.now = () => window.__realNow() + window.__clockOffset; }""")
+            def elapse(ms):
+                """Move the page's performance.now() ms forward and draw one frame (#423)."""
+                page.evaluate(f"window.__clockOffset += {ms}; ivory.frame()")
             cinema = "document.body.classList.contains('cinema')"
             focused = "!!document.activeElement.closest('header,footer') && document.activeElement.matches(':focus-visible')"
             playing = "document.querySelector('#play').textContent.includes('\u505c\u6b62')"
-            page.wait_for_function(cinema, timeout=15000)
+            in_header = "!!document.activeElement.closest('header')"
+            in_footer = "!!document.activeElement.closest('footer')"
+            in_controls = "!!document.activeElement.closest('header,footer')"
+            play.click()
+            page.wait_for_function("document.querySelector('#play').textContent.includes('\\u505c\\u6b62')")
+            elapse(4000)
+            assert not page.evaluate(cinema)
+            page.mouse.move(640, 300)
+            elapse(4000)
+            assert page.evaluate(cinema)
+            rest_on(play)
+            elapse(4000)
+            assert not page.evaluate(cinema)
+            # Keyboard focus alone restores hidden controls (#396). Start with
+            # a stationary pointer outside both control regions.
+            page.mouse.move(640, 300)
+            elapse(4000)
+            assert page.evaluate(cinema)
             assert page.evaluate(playing)
             assert not page.evaluate("!!document.querySelector('header:hover,footer:hover')")
             # The next keyboard focus must restore controls, even if it first
-            # lands in the header. Then navigate to the footer.
+            # lands in the header. The header keeps them while it has focus (#423).
             page.keyboard.press("Tab")
             assert page.evaluate(focused)
-            page.wait_for_function("!(" + cinema + ")")
+            elapse(0)
+            assert not page.evaluate(cinema)
             for _ in range(40):
-                if page.evaluate("!!document.activeElement.closest('footer')"):
+                if page.evaluate(in_header):
                     break
                 page.keyboard.press("Tab")
-            assert page.evaluate("!!document.activeElement.closest('footer') && " + focused)
-            page.wait_for_timeout(4000)
-            page.evaluate("ivory.frame()")
+            assert page.evaluate(in_header + " && " + focused)
+            elapse(4000)
+            assert page.evaluate(playing)
+            assert not page.evaluate(cinema)
+            # Then navigate to the footer.
+            for _ in range(40):
+                if page.evaluate(in_footer):
+                    break
+                page.keyboard.press("Tab")
+            assert page.evaluate(in_footer + " && " + focused)
+            elapse(4000)
             assert page.evaluate(playing)
             assert not page.evaluate(cinema)
             # Leave the controls using real keyboard navigation, not blur().
             for _ in range(40):
                 page.keyboard.press("Tab")
-                if not page.evaluate("!!document.activeElement.closest('header,footer')"):
+                if not page.evaluate(in_controls):
                     break
-            assert not page.evaluate("!!document.activeElement.closest('header,footer')")
-            page.wait_for_function(cinema, timeout=15000)
+            assert not page.evaluate(in_controls)
+            elapse(4000)
+            assert page.evaluate(cinema)
             assert page.evaluate(playing)
+            # Moving backwards with Shift+Tab enters the footer from the end, and the
+            # controls come back and stay there and in the header (#423).
+            page.keyboard.press("Shift+Tab")
+            assert page.evaluate(in_footer + " && " + focused)
+            elapse(0)
+            assert not page.evaluate(cinema)
+            elapse(4000)
+            assert page.evaluate(playing)
+            assert not page.evaluate(cinema)
+            for _ in range(40):
+                if page.evaluate(in_header):
+                    break
+                page.keyboard.press("Shift+Tab")
+            assert page.evaluate(in_header + " && " + focused)
+            elapse(4000)
+            assert page.evaluate(playing)
+            assert not page.evaluate(cinema)
+            # Leaving backwards past the first header control hides them again.
+            for _ in range(40):
+                page.keyboard.press("Shift+Tab")
+                if not page.evaluate(in_controls):
+                    break
+            assert not page.evaluate(in_controls)
+            elapse(4000)
+            assert page.evaluate(cinema)
+            assert page.evaluate(playing)
+            # Give the page its real clock back. The pointer moves in rest_on() restart
+            # the 3.5 s count on that clock.
+            page.evaluate("performance.now = window.__realNow")
             rest_on(play)
             play.click()
             page.wait_for_function("document.querySelector('#play').textContent.includes('\\u518d\\u751f')", timeout=15000)
