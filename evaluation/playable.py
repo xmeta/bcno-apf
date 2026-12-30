@@ -49,7 +49,7 @@ def together(on, off):
         held.append(i)
 
 
-def reaches(recordings):
+def reaches(recordings, rare=RARE):
     """allowed[a, b, distance + WIDEST]: whether finger b may hold the key that far above finger a's."""
     seen = np.zeros((5, 5, 2*WIDEST + 1))
     for rows in recordings:
@@ -68,7 +68,7 @@ def reaches(recordings):
             count = seen[a, b]
             if a != b and count.sum() >= FEW:
                 share = np.cumsum(count)/count.sum()
-                inside = np.flatnonzero((share > RARE) & (share - count/count.sum() < 1 - RARE))
+                inside = np.flatnonzero((share > rare) & (share - count/count.sum() < 1 - rare))
                 allowed[a, b, inside[0]:inside[-1] + 1] = True
         # One finger can press two neighbouring keys, and a repeated note may overlap itself.
         allowed[a, a, WIDEST - 2:WIDEST + 3] = True
