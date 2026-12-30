@@ -122,10 +122,14 @@ pub enum Learned {
     Window(super::window::Window),
     Recurrent(super::recurrent::Recurrent),
     Networks(super::networks::Networks),
+    Joint(Vec<Vec<f32>>),
 }
 impl Learned {
     /// A file of text or, for networks, packed by `pack_model`.
     pub fn decode(file: &[u8]) -> Option<Self> {
+        if let Some(bytes) = file.strip_prefix(b"BCNO-JOINT-F32-V1\n") {
+            return super::joint_weights::load(bytes).map(Self::Joint);
+        }
         let mut lines = super::packed::Lines::new(file)?;
         match lines.next()?.text()? {
             super::window::FORMAT => super::window::Window::decode(lines).map(Self::Window),
@@ -149,6 +153,7 @@ impl Learned {
             Self::Window(w) => w.source(notes, clock)?,
             Self::Recurrent(r) => r.source(notes, pins, clock)?,
             Self::Networks(n) => n.source(notes, other, pins, clock)?,
+            Self::Joint(_) => return Err("Joint requires both hands in joint refingering".into()),
         };
         Ok(Potentials { notes, source })
     }

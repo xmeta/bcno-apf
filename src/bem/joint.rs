@@ -505,6 +505,7 @@ fn event_dp_bounds(
         clock,
         weights,
         SearchOptions {
+            hand_costs: &[],
             hands: &[],
             budget,
             upper: upper.as_ref(),
@@ -618,6 +619,7 @@ fn prefix_capacity(limit: usize, width: usize, onsets: usize) -> usize {
 
 /// How one exact or beam search runs: its budget, bounds, beam and kept candidates.
 struct SearchOptions<'a> {
+    hand_costs: &'a [[i64; 2]],
     // Hand pin per note (0 right, 1 left); empty pins nothing.
     hands: &'a [Option<usize>],
     budget: usize,
@@ -658,6 +660,7 @@ fn search_impl<const RELEASE: bool>(
     options: SearchOptions<'_>,
 ) -> Result<Vec<Candidate>, Failure> {
     let SearchOptions {
+        hand_costs,
         hands,
         budget,
         upper,
@@ -721,6 +724,11 @@ fn search_impl<const RELEASE: bool>(
             if !hands.is_empty() && !split_allowed(mask, ids, hands) {
                 continue;
             }
+            let learned_cost: i64 = ids
+                .iter()
+                .enumerate()
+                .map(|(j, &i)| hand_costs.get(i).map_or(0, |c| c[(mask >> j) & 1]))
+                .sum();
             let mut groups = [Vec::new(), Vec::new()];
             for (j, &i) in ids.iter().enumerate() {
                 let h = (mask >> j) & 1;
@@ -762,7 +770,7 @@ fn search_impl<const RELEASE: bool>(
                             Failure::Budget
                         })?;
                         let mut state = *old;
-                        let mut value = *score;
+                        let mut value = *score + learned_cost;
                         let mut feasible = true;
                         let mut released = [0u8; 2];
                         for (h, (idx, fs)) in [(ri, r), (li, l)].into_iter().enumerate() {
@@ -1052,6 +1060,63 @@ pub(crate) struct ScaledHistory<'a> {
     pub(crate) scale: i64,
 }
 
+pub(crate) struct JointCache {
+    order: Vec<usize>,
+    notes: Vec<Note>,
+    times: Vec<(i64, i64)>,
+    state: Vec<f32>,
+    odds: Vec<f32>,
+}
+
+impl JointCache {
+    pub(crate) fn search_costs(&self) -> Vec<[i64; 2]> {
+        let mut costs = vec![[0; 2]; self.order.len()];
+        for (&i, &z) in self.order.iter().zip(&self.odds) {
+            costs[i] =
+                [z, -z].map(|v| (100. * f64::from(super::kernel::sigmoid(v))).round() as i64);
+        }
+        costs
+    }
+    pub(crate) fn hand_cost(&self, path: &[(usize, usize)]) -> i64 {
+        self.order
+            .iter()
+            .zip(&self.odds)
+            .map(|(&i, &z)| {
+                let wrong = if path[i].0 == 1 { -z } else { z };
+                (1000. * f64::from(super::kernel::sigmoid(wrong))).round() as i64
+            })
+            .sum()
+    }
+}
+
+pub(crate) fn joint_cache(
+    learned: &history::Learned,
+    notes: &[Note],
+    clock: &Clock,
+) -> Result<Option<JointCache>, String> {
+    let history::Learned::Joint(w) = learned else {
+        return Ok(None);
+    };
+    let mut order: Vec<_> = (0..notes.len()).collect();
+    order.sort_by_key(|&i| (notes[i].on, notes[i].p, i));
+    let notes: Vec<_> = order.iter().map(|&i| notes[i]).collect();
+    let times: Vec<_> = notes
+        .iter()
+        .map(|n| {
+            let a = clock.micros(n.on);
+            (a, clock.micros(n.off).max(a.saturating_add(1)))
+        })
+        .collect();
+    let (state, odds) = super::joint_weights::encode_timed(w, &notes, &times)?;
+    Ok(Some(JointCache {
+        order,
+        notes,
+        times,
+        state,
+        odds,
+    }))
+}
+
 pub(crate) fn refinger(
     notes: &[Note],
     pins: &[Option<usize>],
@@ -1059,9 +1124,29 @@ pub(crate) fn refinger(
     clock: &Clock,
     weights: Features,
     model: ScaledHistory<'_>,
-    mut alternative: Option<&mut [i8]>,
+    output: (Option<&mut [i8]>, Option<&JointCache>),
 ) -> Result<(i64, i64), String> {
+    let (mut alternative, joint_cache) = output;
     let ScaledHistory { learned, scale } = model;
+    let joint_prob = if let history::Learned::Joint(w) = learned {
+        let cache = joint_cache.ok_or("missing Joint encoder cache")?;
+        let hands: Vec<_> = cache.order.iter().map(|&i| path[i].0 == 1).collect();
+        let p = super::joint_weights::decode_hands(
+            w,
+            &cache.notes,
+            &cache.times,
+            &cache.state,
+            &cache.odds,
+            Some(&hands),
+        )?;
+        let mut result = vec![[0.; 5]; notes.len()];
+        for (&i, p) in cache.order.iter().zip(p) {
+            result[i] = p;
+        }
+        Some(result)
+    } else {
+        None
+    };
     let mut total = 0;
     for hand in 0..2 {
         let group = hand_notes(notes, path, hand);
@@ -1074,7 +1159,15 @@ pub(crate) fn refinger(
             .iter()
             .map(|(_, n)| *n)
             .collect();
-        let mut costs = learned.potentials(&ns, &other, &ps, clock)?;
+        let mut costs = if let Some(p) = &joint_prob {
+            let rows: Vec<_> = group.iter().map(|(i, _)| p[*i]).collect();
+            history::Potentials {
+                notes: &ns,
+                source: super::recurrent::costs(&rows)?,
+            }
+        } else {
+            learned.potentials(&ns, &other, &ps, clock)?
+        };
         let decode = |potentials: &history::Potentials| {
             solve_learned(
                 &ns,
@@ -1652,6 +1745,7 @@ fn physical_anytime(
         clock,
         weights,
         SearchOptions {
+            hand_costs: &[],
             hands: &[],
             budget,
             upper: upper.as_ref(),
@@ -2006,6 +2100,31 @@ pub(crate) fn joint_candidates_with_hands(
         cross_weight,
         limits,
         false,
+        &[],
+    )
+    .map(|(paths, _)| paths)
+}
+
+pub(crate) fn joint_candidates_guided(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    hands: &[Option<usize>],
+    clock: &Clock,
+    weights: Features,
+    cross_weight: i64,
+    guidance: (JointLimits, &[[i64; 2]]),
+) -> Result<Vec<Candidate>, Failure> {
+    let (limits, hand_costs) = guidance;
+    candidates_impl(
+        notes,
+        pins,
+        hands,
+        clock,
+        weights,
+        cross_weight,
+        limits,
+        false,
+        hand_costs,
     )
     .map(|(paths, _)| paths)
 }
@@ -2037,6 +2156,7 @@ pub(crate) fn joint_candidates_releasing(
         cross_weight,
         limits,
         true,
+        &[],
     )
 }
 
@@ -2050,7 +2170,23 @@ fn candidates_impl(
     cross_weight: i64,
     limits: JointLimits,
     release: bool,
+    hand_costs: &[[i64; 2]],
 ) -> Result<(Vec<Candidate>, Vec<Release>), Failure> {
+    if !hand_costs.is_empty()
+        && (hand_costs.len() != notes.len()
+            || hand_costs
+                .iter()
+                .flatten()
+                .any(|&c| !(0..=100).contains(&c)))
+    {
+        return Err(Failure::Invalid);
+    }
+    let learned_cost = |path: &[(usize, usize)]| -> i64 {
+        path.iter()
+            .enumerate()
+            .map(|(i, &(h, _))| hand_costs.get(i).map_or(0, |c| c[h]))
+            .sum()
+    };
     validate_hands(notes, hands)?;
     let JointLimits {
         width,
@@ -2072,6 +2208,7 @@ fn candidates_impl(
         clock,
         weights,
         SearchOptions {
+            hand_costs,
             hands,
             budget,
             upper: None,
@@ -2104,7 +2241,7 @@ fn candidates_impl(
                 continue;
             };
             let crossed = inverted_pairs(&ended, &path).ok_or(Failure::Invalid)? as i64;
-            let total = base + cross_weight * crossed;
+            let total = base + cross_weight * crossed + learned_cost(&path);
             if rank == 0 && total + penalty != c {
                 return Err(Failure::Invalid);
             }
@@ -2124,7 +2261,7 @@ fn candidates_impl(
         }
         if replay_joint(&ended, pins, path, clock, weights)
             .zip(inverted_pairs(&ended, path))
-            .map(|(base, n)| base + cross_weight * n as i64)
+            .map(|(base, n)| base + cross_weight * n as i64 + learned_cost(path))
             != Some(*c)
         {
             return Err(Failure::Invalid);

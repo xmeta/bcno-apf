@@ -2086,6 +2086,14 @@ fn generate(
     let mut edits = Vec::new();
     let mut fingering_count = 0usize;
     let parts = [normalize_attacks(&hands[0])?, normalize_attacks(&hands[1])?];
+    let joint_probs = match model.history {
+        Some(h @ bem::history::Learned::Joint(_)) => Some(bem::joint_fixed_probabilities(
+            h,
+            [&parts[0].0, &parts[1].0],
+            &clock,
+        )?),
+        _ => None,
+    };
     for (hand, events) in hands.iter().enumerate() {
         let (notes, fixed, mapping) = &parts[hand];
         let path = if let Some(fingers) = &repaired_fingers {
@@ -2123,6 +2131,7 @@ fn generate(
                     model.relaxed,
                     recovery,
                 ),
+                None if joint_probs.is_some() => bem::solve_joint_fixed(notes,fixed,&clock,width,weights,model.relaxed,&joint_probs.as_ref().unwrap()[hand]),
                 None => bem::solve_history_located(
                     notes,
                     fixed,
@@ -3803,6 +3812,7 @@ fn release_legato_handles_the_longest_input() {
 #[cfg(test)]
 fn fake_search(path: &[(usize, usize)]) -> JointSearch {
     JointSearch {
+        joint_cache: None,
         paths: vec![(0, path.to_vec())],
         width: 16,
         attempts: vec![16],
@@ -4431,6 +4441,7 @@ struct Blocked {
 
 // Result of one joint search: its candidates, the width that solved it, and how it got there.
 struct JointSearch {
+    joint_cache: Option<bem::joint::JointCache>,
     paths: Vec<bem::joint::Candidate>,
     width: usize,
     attempts: Vec<usize>,
@@ -4456,6 +4467,32 @@ fn search_joint(
     adaptive: bool,
 ) -> std::result::Result<JointSearch, bem::SolveError> {
     let mut releases = Vec::new();
+    let mut cached_notes = Vec::new();
+    let mut joint_cache = None;
+    let mut guided = |notes: &[Note], limits: bem::joint::JointLimits| {
+        if cached_notes.as_slice() != notes {
+            joint_cache = model
+                .history
+                .map(|h| bem::joint::joint_cache(h, notes, clock))
+                .transpose()
+                .map_err(|_| bem::joint::Failure::Invalid)?
+                .flatten();
+            cached_notes = notes.to_vec();
+        }
+        let costs = joint_cache
+            .as_ref()
+            .map(|c| c.search_costs())
+            .unwrap_or_default();
+        bem::joint::joint_candidates_guided(
+            notes,
+            fixed,
+            hand_pins,
+            clock,
+            model.weights.unwrap_or(bem::DEFAULT),
+            cross_weight,
+            (limits, &costs),
+        )
+    };
     // A beam that runs out once more keeps one state per set of held keys.
     // --release-on-block retries by releasing the held notes instead.
     let widths = if model.release_on_block {
@@ -4501,15 +4538,7 @@ fn search_joint(
             candidates: model.hand_candidates.unwrap_or(1),
             diverse,
         };
-        match bem::joint::joint_candidates_with_hands(
-            physical,
-            fixed,
-            hand_pins,
-            clock,
-            model.weights.unwrap_or(bem::DEFAULT),
-            cross_weight,
-            limits,
-        ) {
+        match guided(physical, limits) {
             Ok(paths) => {
                 result = Some((paths, w));
                 break;
@@ -4593,6 +4622,7 @@ fn search_joint(
                     Ok((paths, w, blocked)) => {
                         // The width that kept each way to hold the keys did not solve it.
                         return Ok(JointSearch {
+                            joint_cache: None,
                             paths,
                             width: w,
                             attempts,
@@ -4632,15 +4662,7 @@ fn search_joint(
             candidates: model.hand_candidates.unwrap_or(1),
             diverse: false,
         };
-        let outcome = match bem::joint::joint_candidates_with_hands(
-            physical,
-            fixed,
-            hand_pins,
-            clock,
-            model.weights.unwrap_or(bem::DEFAULT),
-            cross_weight,
-            limits,
-        ) {
+        let outcome = match guided(physical, limits) {
             Ok(wider) if wider[0].0 < paths[0].0 => {
                 paths = wider;
                 width = ADAPTIVE_COMPARE_BEAM;
@@ -4652,6 +4674,7 @@ fn search_joint(
         compared = Some((ADAPTIVE_COMPARE_BEAM, outcome));
     }
     Ok(JointSearch {
+        joint_cache,
         paths,
         width,
         attempts,
@@ -4966,6 +4989,7 @@ fn solve_joint(
         }
     }
     let JointSearch {
+        joint_cache,
         paths,
         width,
         attempts,
@@ -4979,6 +5003,14 @@ fn solve_joint(
     let mut details = CandidateDetails::default();
     let mut switches = Vec::new();
     let mut best = None;
+    let joint_cache = match joint_cache {
+        Some(c) => Some(c),
+        None => model
+            .history
+            .map(|h| bem::joint::joint_cache(h, &physical, clock))
+            .transpose()?
+            .flatten(),
+    };
     for (rank, (seed_cost, mut path)) in paths.into_iter().enumerate() {
         let inversions =
             bem::joint::inverted_pairs(&physical, &path).ok_or("invalid joint diagnostic")?;
@@ -5002,7 +5034,7 @@ fn solve_joint(
                     learned,
                     scale: model.finger_scale.unwrap_or(bem::history::WEIGHT_FACTOR),
                 },
-                alternative,
+                (alternative, joint_cache.as_ref()),
             )?
         } else {
             (seed_cost - penalty, 0)
@@ -5030,7 +5062,8 @@ fn solve_joint(
             switches.push(count);
             repeat_cost = weight * count as i64;
         }
-        let score = total + penalty * bem::history::WEIGHT_FACTOR + repeat_cost;
+        let hand_cost = joint_cache.as_ref().map_or(0, |c| c.hand_cost(&path));
+        let score = total + penalty * bem::history::WEIGHT_FACTOR + repeat_cost + hand_cost;
         if scores.iter().all(|&previous| score < previous) {
             best = Some((path, seed_cost, base, total, rank, inversions, penalty));
         }

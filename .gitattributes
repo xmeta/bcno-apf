@@ -24,3 +24,7 @@ Cargo.lock linguist-generated=false
 *.woff binary
 *.woff2 binary
 /distribution/*.sh text eol=lf
+
+distribution/joint.model -text -diff
+
+src/bem/joint_golden/*.bin binary
