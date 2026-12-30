@@ -4490,8 +4490,7 @@ fn search_joint(
             clock,
             model.weights.unwrap_or(bem::DEFAULT),
             cross_weight,
-            limits,
-            &costs,
+            (limits, &costs),
         )
     };
     // A beam that runs out once more keeps one state per set of held keys.
@@ -5035,8 +5034,7 @@ fn solve_joint(
                     learned,
                     scale: model.finger_scale.unwrap_or(bem::history::WEIGHT_FACTOR),
                 },
-                alternative,
-                joint_cache.as_ref(),
+                (alternative, joint_cache.as_ref()),
             )?
         } else {
             (seed_cost - penalty, 0)

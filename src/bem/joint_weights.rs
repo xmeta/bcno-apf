@@ -135,8 +135,10 @@ pub(super) fn load(bytes: &[u8]) -> Option<Vec<Vec<f32>>> {
         let count = shape.iter().try_fold(1usize, |n, d| n.checked_mul(*d))?;
         let (raw, next) = rest.split_at_checked(count.checked_mul(4)?)?;
         let values: Vec<_> = raw
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
             .collect();
         if values.iter().any(|v| !v.is_finite()) {
             return None;
@@ -187,7 +189,7 @@ fn bilstm(
     hidden: usize,
 ) -> Option<Vec<f32>> {
     use super::kernel::{recur, Blocks, LONG};
-    if width == 0 || hidden == 0 || input.len() % width != 0 {
+    if width == 0 || hidden == 0 || !input.len().is_multiple_of(width) {
         return None;
     }
     let n = input.len() / width;
@@ -253,13 +255,13 @@ fn pool(weights: &[Vec<f32>], x: &[f32], attacks: &[usize]) -> Option<Vec<f32>> 
     }
     let mut means = vec![0.; x.len()];
     let mut counts = vec![0usize; n];
-    for (&a, row) in attacks.iter().zip(x.chunks_exact(W)) {
+    for (&a, row) in attacks.iter().zip(x.as_chunks::<W>().0.iter()) {
         counts[a] += 1;
         for (v, r) in means[a * W..][..W].iter_mut().zip(row) {
             *v += r;
         }
     }
-    for (row, count) in means.chunks_exact_mut(W).zip(counts) {
+    for (row, count) in means.as_chunks_mut::<W>().0.iter_mut().zip(counts) {
         if count != 0 {
             for v in row {
                 *v /= count as f32;
@@ -269,7 +271,7 @@ fn pool(weights: &[Vec<f32>], x: &[f32], attacks: &[usize]) -> Option<Vec<f32>> 
     let mut result = Vec::with_capacity(x.len());
     let scale = tensor(weights, "pool.weight")?;
     let shift = tensor(weights, "pool.bias")?;
-    for (&a, row) in attacks.iter().zip(x.chunks_exact(W)) {
+    for (&a, row) in attacks.iter().zip(x.as_chunks::<W>().0.iter()) {
         let mean = &means[a * W..][..W];
         let input: Vec<_> = row.iter().chain(mean).copied().collect();
         let gate = linear(
@@ -292,11 +294,13 @@ fn pool(weights: &[Vec<f32>], x: &[f32], attacks: &[usize]) -> Option<Vec<f32>> 
 
 /// Final shared state normalization and hand logits.
 fn hand_logits(weights: &[Vec<f32>], state: &[f32]) -> Option<Vec<f32>> {
-    if state.len() % 160 != 0 || state.iter().any(|v| !v.is_finite()) {
+    if !state.len().is_multiple_of(160) || state.iter().any(|v| !v.is_finite()) {
         return None;
     }
     state
-        .chunks_exact(160)
+        .as_chunks::<160>()
+        .0
+        .iter()
         .map(|row| {
             Some(
                 linear(
@@ -357,7 +361,7 @@ fn encode(
         return None;
     }
     let mut entered = Vec::with_capacity(n * 96);
-    for row in features.chunks_exact(98) {
+    for row in features.as_chunks::<98>().0 {
         entered.extend(enter(weights, row)?);
     }
     let state = bilstm(weights, "lstm", &entered, 96, 80)?;
@@ -389,7 +393,12 @@ fn finger_scores(
     }
     let side = if left { "side.1" } else { "side.0" };
     let mut x = Vec::with_capacity(n * 160);
-    for (s, f) in state.chunks_exact(160).zip(features.chunks_exact(98)) {
+    for (s, f) in state
+        .as_chunks::<160>()
+        .0
+        .iter()
+        .zip(features.as_chunks::<98>().0.iter())
+    {
         x.extend(
             linear(
                 f,
@@ -411,7 +420,7 @@ fn finger_scores(
     }
     let tail = bilstm(weights, "tail", &x, 160, 128)?;
     let mut out = Vec::with_capacity(n * 30);
-    for row in tail.chunks_exact(256) {
+    for row in tail.as_chunks::<256>().0 {
         out.extend(linear(
             row,
             tensor(weights, "outer.weight")?,
@@ -659,8 +668,10 @@ mod tests {
         let reference =
             std::fs::read(std::env::var("BCNO_JOINT_ENTER_REFERENCE").unwrap()).unwrap();
         let expected: Vec<_> = reference
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
             .collect();
         let actual = enter(&tensors, &input).unwrap();
         assert_eq!(actual.len(), expected.len());
@@ -684,8 +695,10 @@ mod tests {
                     .collect();
                 let raw = std::fs::read(dir.join(format!("{name}-{n}.bin"))).unwrap();
                 let expected: Vec<_> = raw
-                    .chunks_exact(4)
-                    .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|b| f32::from_le_bytes(*b))
                     .collect();
                 let actual = bilstm(&weights, name, &x, width, hidden).unwrap();
                 assert_eq!(actual.len(), expected.len());
@@ -709,8 +722,10 @@ mod tests {
         let y = pool(&w, &x, &[0, 0, 1, 2, 2, 2, 3]).unwrap();
         let raw = std::fs::read(dir.join("pool.bin")).unwrap();
         let expected: Vec<_> = raw
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
             .collect();
         assert_eq!(y.len(), expected.len());
         assert!(y.iter().all(|v| v.is_finite()));
@@ -729,18 +744,16 @@ mod tests {
         let dir = std::path::PathBuf::from(std::env::var("BCNO_JOINT_REFERENCE_DIR").unwrap());
         let w = load(&std::fs::read(dir.join("weights.bin")).unwrap()).unwrap();
         for n in [1, 7, 33] {
-            let bias: Vec<_> = (0..8 * n * n)
-                .map(|i| (i as i32 % 13 - 6) as f32 / 16.)
-                .collect();
+            let bias: Vec<_> = (0..8 * n * n).map(|i| (i % 13 - 6) as f32 / 16.).collect();
             for layer in 0..3 {
-                let mut x: Vec<_> = (0..n * 160)
-                    .map(|i| (i as i32 % 17 - 8) as f32 / 8.)
-                    .collect();
+                let mut x: Vec<_> = (0..n * 160).map(|i| (i % 17 - 8) as f32 / 8.).collect();
                 super::super::networks::joint_block(&w, layer, &mut x, &bias).unwrap();
                 let raw = std::fs::read(dir.join(format!("block-{layer}-{n}.bin"))).unwrap();
                 let expected: Vec<_> = raw
-                    .chunks_exact(4)
-                    .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|b| f32::from_le_bytes(*b))
                     .collect();
                 assert_eq!(x.len(), expected.len());
                 assert!(x.iter().all(|v| v.is_finite()));
@@ -767,8 +780,10 @@ mod tests {
         let actual = relations(&w, &on, &off, &pitch).unwrap();
         let raw = std::fs::read(dir.join("relation.bin")).unwrap();
         let expected: Vec<_> = raw
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
             .collect();
         assert_eq!(actual.len(), expected.len());
         let error = actual
@@ -795,8 +810,10 @@ mod tests {
             let y = encode(&w, &x, &on, &off, &pitch, &a).unwrap();
             let raw = std::fs::read(dir.join(format!("encode-{n}.bin"))).unwrap();
             let expected: Vec<_> = raw
-                .chunks_exact(4)
-                .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
                 .collect();
             assert_eq!(y.len(), expected.len());
             assert!(y.iter().all(|v| v.is_finite()));
@@ -817,8 +834,10 @@ mod tests {
         let check = |name: String, y: Vec<f32>| {
             let raw = std::fs::read(dir.join(format!("{name}.bin"))).unwrap();
             let expected: Vec<_> = raw
-                .chunks_exact(4)
-                .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
                 .collect();
             assert_eq!(y.len(), expected.len());
             assert!(y.iter().all(|v| v.is_finite()));
@@ -831,12 +850,8 @@ mod tests {
             assert!(error <= 1e-4);
         };
         for n in [1, 7, 33] {
-            let state: Vec<_> = (0..n * 160)
-                .map(|i| (i as i32 % 17 - 8) as f32 / 8.)
-                .collect();
-            let x: Vec<_> = (0..n * 98)
-                .map(|i| (i as i32 % 19 - 9) as f32 / 8.)
-                .collect();
+            let state: Vec<_> = (0..n * 160).map(|i| (i % 17 - 8) as f32 / 8.).collect();
+            let x: Vec<_> = (0..n * 98).map(|i| (i % 19 - 9) as f32 / 8.).collect();
             check(format!("hand-{n}"), hand_logits(&w, &state).unwrap());
             for side in 0..2 {
                 check(
@@ -859,11 +874,13 @@ mod tests {
             w[i] = (0..size).map(|j| j as f32).collect();
         }
         let (p, t) = chain_tables(&w).unwrap();
-        for i in 0..9800 {
-            assert_eq!(p[i], (i + (i / 100) * 25 + i % 25) as f32);
+        assert_eq!(p.len(), 9800);
+        for (i, &value) in p.iter().enumerate() {
+            assert_eq!(value, (i + (i / 100) * 25 + i % 25) as f32);
         }
-        for i in 0..6125 {
-            assert_eq!(t[i], (i + i % 125) as f32);
+        assert_eq!(t.len(), 6125);
+        for (i, &value) in t.iter().enumerate() {
+            assert_eq!(value, (i + i % 125) as f32);
         }
     }
     #[test]
@@ -874,19 +891,19 @@ mod tests {
         for n in [2, 4, 33] {
             let notes: Vec<_> = (0..n)
                 .map(|i| crate::Note {
-                    p: (40 + i % 48) as i32,
-                    on: (i / 3 * 100000) as i32,
-                    off: (i / 3 * 100000 + 200000) as i32,
+                    p: (40 + i % 48),
+                    on: (i / 3 * 100000),
+                    off: (i / 3 * 100000 + 200000),
                 })
                 .collect();
-            let x: Vec<_> = (0..n * 30)
-                .map(|i| (i as i32 % 17 - 8) as f32 / 8.)
-                .collect();
+            let x: Vec<_> = (0..n * 30).map(|i| (i % 17 - 8) as f32 / 8.).collect();
             let y = probabilities(&w, &x, &notes).unwrap();
             let raw = std::fs::read(dir.join(format!("crf-{n}.bin"))).unwrap();
             let expected: Vec<_> = raw
-                .chunks_exact(4)
-                .map(|b| f32::from_le_bytes(b.try_into().unwrap()) as f64)
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b) as f64)
                 .collect();
             assert_eq!(y.len() * 5, expected.len());
             for row in &y {
@@ -1046,8 +1063,10 @@ mod tests {
         let x = features(&notes).unwrap();
         let raw = std::fs::read(dir.join("features.bin")).unwrap();
         let expected: Vec<_> = raw
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
             .collect();
         assert_eq!(x.len(), expected.len());
         let error = x
@@ -1074,8 +1093,10 @@ mod tests {
             let y = windowed(&w, &notes, 30000).unwrap();
             let raw = std::fs::read(dir.join(format!("window-{n}.bin"))).unwrap();
             let expected: Vec<_> = raw
-                .chunks_exact(4)
-                .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
                 .collect();
             assert_eq!(y.len(), expected.len());
             assert!(y.iter().all(|v| v.is_finite()));
@@ -1125,8 +1146,10 @@ mod tests {
             ] {
                 let raw = std::fs::read(dir.join(format!("predict-{name}-{n}.bin"))).unwrap();
                 let expected: Vec<_> = raw
-                    .chunks_exact(4)
-                    .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|b| f32::from_le_bytes(*b))
                     .collect();
                 assert_eq!(y.len(), expected.len());
                 assert!(y.iter().all(|v| v.is_finite()));

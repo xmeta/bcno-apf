@@ -1124,9 +1124,9 @@ pub(crate) fn refinger(
     clock: &Clock,
     weights: Features,
     model: ScaledHistory<'_>,
-    mut alternative: Option<&mut [i8]>,
-    joint_cache: Option<&JointCache>,
+    output: (Option<&mut [i8]>, Option<&JointCache>),
 ) -> Result<(i64, i64), String> {
+    let (mut alternative, joint_cache) = output;
     let ScaledHistory { learned, scale } = model;
     let joint_prob = if let history::Learned::Joint(w) = learned {
         let cache = joint_cache.ok_or("missing Joint encoder cache")?;
@@ -2112,9 +2112,9 @@ pub(crate) fn joint_candidates_guided(
     clock: &Clock,
     weights: Features,
     cross_weight: i64,
-    limits: JointLimits,
-    hand_costs: &[[i64; 2]],
+    guidance: (JointLimits, &[[i64; 2]]),
 ) -> Result<Vec<Candidate>, Failure> {
+    let (limits, hand_costs) = guidance;
     candidates_impl(
         notes,
         pins,
