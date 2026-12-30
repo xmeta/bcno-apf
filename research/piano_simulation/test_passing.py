@@ -146,6 +146,30 @@ class PassingTest(unittest.TestCase):
         self.assertAlmostEqual(growing[-1], passing.THROUGH)
         self.assertTrue((np.diff(growing) >= 0).all())
 
+    def test_how_loud_is_what_is_wanted_and_not_what_a_try_asks_for(self):
+        class Planned(Exception):
+            pass
+
+        def planned(**more):
+            """(speeds of the strokes, shares) that `play` gives to the performer."""
+            with mock.patch.object(passing, "Performer", side_effect=Planned) as performer, self.assertRaises(Planned):
+                play(notes, ioi=0.4, **more)
+            strokes, through = performer.call_args.args[2], performer.call_args.kwargs["through"]
+            self.assertEqual(set(strokes), set(through))
+            return {s.speed for group in strokes.values() for s in group}, set(through.values())
+
+        notes = PASSAGES["C D E F G A B C"]
+        even, loud = (passing.wanted(8, 0.4, manner) for manner in ("even", "loud"))
+        for goal in (even, loud):
+            np.testing.assert_allclose(passing.goal_of(first_asked(goal)).ends, goal.ends)
+        self.assertEqual(planned(), ({SPEED}, {0.0}))
+        # Only asked: it is what is wanted
+        self.assertEqual(planned(asked=first_asked(loud)), ({passing.LOUD}, {passing.THROUGH}))
+        self.assertEqual(planned(asked=first_asked(even)), ({SPEED}, {0.0}))
+        # Both, and they differ, as after a correction
+        self.assertEqual(planned(asked=first_asked(loud), goal=even), ({passing.LOUD}, {0.0}))
+        self.assertEqual(planned(asked=first_asked(even), goal=loud), ({SPEED}, {passing.THROUGH}))
+
     def test_flaws(self):
         good = found()
         self.assertEqual(flaws(good, NOTES, GOAL), {})
@@ -550,7 +574,7 @@ class PassingTest(unittest.TestCase):
         notes = PASSAGES[name]
         goal = passing.wanted(len(notes), 0.5)
         result = play(notes, ioi=0.5)
-        result = play(notes, ioi=0.5, asked=correct(result, notes, goal, first_asked(goal)))
+        result = play(notes, ioi=0.5, asked=correct(result, notes, goal, first_asked(goal)), goal=goal)
         self.assertEqual(passing.NOTE_FLAWS & set(flaws(result, notes, goal)), set())
         self.assertGreater(result["room_m"], 0)
 

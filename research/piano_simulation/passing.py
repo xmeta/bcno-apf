@@ -287,6 +287,11 @@ def first_asked(goal, gap=0.06):
     return list(goal.onsets), list(goal.speeds), [t - gap for t in goal.ends]
 
 
+def goal_of(asked, gap=0.06):
+    """What a passage is to sound like if `asked` is its first try, the other way round than `first_asked`."""
+    return Wanted(list(asked[0]), list(asked[1]), [t + gap for t in asked[2]])
+
+
 def passage(notes, start=START, ioi=0.4, gap=0.06, up=0.1, settle=0.1, asked=None, thumb_up=THUMB_UP):
     """(places, strokes, travels, seconds) for notes [(finger, MIDI number)] of the right hand going up white keys, one every `ioi` seconds.
 
@@ -328,7 +333,8 @@ def passage(notes, start=START, ioi=0.4, gap=0.06, up=0.1, settle=0.1, asked=Non
 def momentum(places, strokes, notes, goal):
     """{place: share} for `Performer`: a finger that has just come to its key goes into it without a stop, the more so the louder the
     note. From rest on the key, a thumb that has just passed under cannot make it fast enough. Up to SPEED it can, and stopping
-    on the key first makes the speed surer."""
+    on the key first makes the speed surer. How loud is what the note should sound like (goal), not the speed that a try asks for: that one
+    is corrected from try to try, and the way into the key would change with it."""
     wanted = {tuple(note): speed for note, speed in zip(notes, goal.speeds)}
     return {place: THROUGH * float(np.clip((wanted[places[place].finger, places[place].note] - SPEED) / (LOUD - SPEED), 0, 1)) for place in strokes}
 
@@ -365,12 +371,15 @@ def play(notes, shift=None, guided=True, timestep=STEP, slips=True, changed=True
 
     shift: (aside, deeper) in m that are added to `placement`, one value for each place. slips: see extensor.py.
     changed: with the changes to the plan of #377: idle end joints planned as the slips can hold them (also when `slips` is
-    False), fingers clear of the keys beside their own (see `placement`), and a thumb that comes up more slowly, and fingers that go into
+    False), fingers clear of the keys beside their own (see `placement`), a thumb that comes up more slowly, and fingers that go into
     the key of a loud note without a stop on it (see `momentum`).
-    goal: when the notes are wanted, to tell which touches of the keys belong to them, and how loud.
+    goal: when the notes are wanted, to tell which touches of the keys belong to them, and how loud. Without it, what is `asked` is
+    taken for what is wanted, so give it with an `asked` that has been corrected.
     """
     places, strokes, travels, seconds = passage(notes, **({} if changed else {"thumb_up": 0.1}), **timing)
-    goal = goal or wanted(len(notes), timing.get("ioi", 0.4))
+    if goal is None:
+        asked = timing.get("asked")
+        goal = goal_of(asked, timing.get("gap", 0.06)) if asked else wanted(len(notes), timing.get("ioi", 0.4))
     piano = BodyPiano(places, timestep=timestep, slips=slips)
     piano.aside[:], piano.deeper[:] = np.array(placement(piano.keyboard, places, clear=changed)) + (0 if shift is None else np.asarray(shift))
     tight = (piano.slips or Slips(piano.model)) if changed else None
