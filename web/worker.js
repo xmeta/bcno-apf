@@ -1,13 +1,13 @@
 self.onmessage = async ({data}) => {
  try {
   const start = performance.now();
-  const [wasm, model] = await Promise.all(['bcno-apf.wasm','event.packed'].map(async name => {
+  const [wasm, model] = await Promise.all(['bcno-apf.wasm','joint.model'].map(async name => {
    const r = await fetch(new URL(name,self.location.href));
    if (!r.ok) throw new Error('Cannot load '+name);
    return r.arrayBuffer();
   }));
   const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',model)),b=>b.toString(16).padStart(2,'0')).join('');
-  if(hash !== '0aa648ea820c1fcb93a0d01a03798d96fccc70c2e3402b5c8d3005b67e1710d0') throw new Error('Model checksum mismatch');
+  if(hash !== '458f516e67b1b281012efbcfb55711cfd535e41d5c98a748f7d825427becad33') throw new Error('Model checksum mismatch');
   const {instance:{exports:e}} = await WebAssembly.instantiate(wasm);
   const input = new Uint8Array(data.input);
   if(!e.browser_prepare(input.length,model.byteLength)) throw new Error('Input or model size rejected');

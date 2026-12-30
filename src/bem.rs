@@ -7,6 +7,7 @@ pub mod hands;
 pub mod history;
 #[allow(dead_code)]
 pub(crate) mod joint;
+mod joint_weights;
 mod kernel;
 #[cfg(test)]
 mod motion_research;
@@ -1096,6 +1097,79 @@ pub fn solve_history(
 ) -> Result<Plan, String> {
     solve_history_located(notes, pins, clock, width, weights, relaxed, history)
         .map_err(|e| e.message)
+}
+
+/// Joint probabilities for fixed staff hands in physical pitch.
+pub(crate) fn joint_fixed_probabilities(
+    model: &history::Learned,
+    parts: [&[Note]; 2],
+    clock: &Clock,
+) -> Result<[Vec<[f64; 5]>; 2], String> {
+    let history::Learned::Joint(w) = model else {
+        return Err("expected Joint model".into());
+    };
+    let mut all: Vec<_> = parts
+        .iter()
+        .enumerate()
+        .flat_map(|(h, ns)| {
+            ns.iter().enumerate().map(move |(i, n)| {
+                (
+                    h,
+                    i,
+                    Note {
+                        p: if h == 1 { 124 - n.p } else { n.p },
+                        ..*n
+                    },
+                )
+            })
+        })
+        .collect();
+    all.sort_by_key(|(h, i, n)| (n.on, n.p, *h, *i));
+    if all.is_empty() {
+        return Ok([Vec::new(), Vec::new()]);
+    }
+    let ns: Vec<_> = all.iter().map(|v| v.2).collect();
+    let times: Vec<_> = ns
+        .iter()
+        .map(|n| {
+            let a = clock.micros(n.on);
+            (a, clock.micros(n.off).max(a.saturating_add(1)))
+        })
+        .collect();
+    let hands: Vec<_> = all.iter().map(|v| v.0 == 1).collect();
+    let (_, p) = joint_weights::predict_timed(w, &ns, &times, Some(&hands))?;
+    let mut out = [vec![[0.; 5]; parts[0].len()], vec![[0.; 5]; parts[1].len()]];
+    for ((h, i, _), row) in all.into_iter().zip(p) {
+        out[h][i] = row;
+    }
+    Ok(out)
+}
+
+pub(crate) fn solve_joint_fixed(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    width: Option<usize>,
+    weights: Features,
+    relaxed: bool,
+    p: &[[f64; 5]],
+) -> Result<Plan, SolveError> {
+    if notes.len() != pins.len() || notes.len() != p.len() {
+        return Err(String::from("Joint length mismatch").into());
+    }
+    let potentials = history::Potentials {
+        notes,
+        source: recurrent::costs(p)?,
+    };
+    solve_learned(
+        notes,
+        pins,
+        clock,
+        width,
+        weights.map(|w| w * history::WEIGHT_FACTOR),
+        relaxed,
+        &potentials,
+    )
 }
 
 /// `solve_history`, keeping the tick of the attack where the search stopped.

@@ -154,6 +154,77 @@ fn apart(clock: &Clock, from: i32, to: i32) -> i64 {
     }
 }
 
+/// Adapt Joint PyTorch tensors to the existing optimized block decoder.
+#[allow(dead_code)]
+pub(super) fn joint_block(
+    weights: &[Vec<f32>],
+    layer: usize,
+    x: &mut [f32],
+    bias: &[f32],
+) -> Option<()> {
+    use super::joint_weights::tensor;
+    const W: usize = 160;
+    let n = x.len() / W;
+    if layer >= 3 || n == 0 || n > 512 || x.len() != n * W || bias.len() != 8 * n * n {
+        return None;
+    }
+    let get = |name: &str| tensor(weights, &format!("blocks.{layer}.{name}"));
+    let mut rows: Vec<Vec<f32>> = Vec::new();
+    for (name, inputs, outputs) in [
+        ("norms.0", 0, W),
+        ("attend.enter", W, 3 * W),
+        ("attend.leave", W, W),
+        ("norms.1", 0, W),
+        ("along.enter", W, 2 * W),
+        ("along.along", 9, W),
+        ("along.norm", 0, W),
+        ("along.leave", W, W),
+        ("norms.2", 0, W),
+        ("mix.0", W, 2 * W),
+        ("mix.3", 2 * W, W),
+    ] {
+        let w = get(&format!("{name}.weight"))?;
+        let b = get(&format!("{name}.bias"))?;
+        if b.len() != outputs {
+            return None;
+        }
+        if inputs == 0 {
+            if w.len() != outputs {
+                return None;
+            }
+            rows.push(w.to_vec());
+        } else {
+            if w.len() != inputs * outputs {
+                return None;
+            }
+            rows.push(
+                (0..inputs)
+                    .flat_map(|i| (0..outputs).map(move |j| w[j * inputs + i]))
+                    .collect(),
+            );
+        }
+        rows.push(b.to_vec());
+    }
+    let bytes: Vec<Vec<u8>> = rows
+        .iter()
+        .map(|r| r.iter().flat_map(|v| v.to_le_bytes()).collect())
+        .collect();
+    let mut lines = bytes.iter().map(|b| super::packed::Line::Numbers(b));
+    let block = Block::decode_radius(&mut lines, W, 4)?;
+    block.run(
+        x,
+        bias,
+        Shape {
+            notes: n,
+            width: W,
+            heads: 8,
+        },
+        0..n,
+        &mut Room::default(),
+    );
+    Some(())
+}
+
 impl Block {
     fn decode<'a>(lines: &mut impl Iterator<Item = Line<'a>>, width: usize) -> Option<Self> {
         Self::decode_radius(lines, width, REACH)
