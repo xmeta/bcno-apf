@@ -11,3 +11,7 @@ Two SKY-Piano work examples, 1,130 uniquely matched MIDI notes (same pitch, onse
 EventV1: 775/1130 exact hand and finger. Joint guided search: 801/1130 with one candidate, 806/1130 with eight candidates. Candidate count differs from baseline. These are exploratory results, not a generalization claim. Independent held-out comparison remains outstanding.
 
 Owner authorized publication of model weights; source recordings and private evaluation data are not included. The historical EventV1 model card remains available in the repository.
+
+## Public inference regression
+
+Run `python evaluation/joint_golden.py` with NumPy and PyTorch (reference generated with PyTorch 2.11.0+cu128 on CPU). The script reconstructs the Python model from the SHA-256-pinned public packed weights and uses only synthetic notes. `cargo test --release --locked public_golden_predict` checks all 18 reference arrays (1, 7, 33, 385, 513, 769 notes; 18,788 scalar values), including automatic and fixed hands and window boundaries, with absolute tolerance 1e-4. No private checkpoint or Python installation is needed for the Rust test.

@@ -1,4 +1,4 @@
-﻿"""Export Joint reference weights locally; no training data or weights are committed."""
+﻿"""Export Joint reference weights locally without exporting training data."""
 import argparse
 import hashlib
 import json

@@ -1110,11 +1110,14 @@ mod tests {
         }
     }
     #[test]
-    #[ignore = "requires local checkpoint and Python reference"]
-    fn actual_predict() {
-        let dir = std::path::PathBuf::from(std::env::var("BCNO_JOINT_REFERENCE_DIR").unwrap());
-        let w = load(&std::fs::read(dir.join("weights.bin")).unwrap()).unwrap();
-        for n in [1, 7, 33, 385] {
+    fn public_golden_predict() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bem/joint_golden");
+        let raw = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("distribution/joint.model"),
+        )
+        .unwrap();
+        let w = load(raw.strip_prefix(b"BCNO-JOINT-F32-V1\n").unwrap()).unwrap();
+        for n in [1, 7, 33, 385, 513, 769] {
             let notes: Vec<_> = (0..n)
                 .map(|i| crate::Note {
                     p: 40 + i % 3 + 12 * (i / 3 % 4),
@@ -1151,7 +1154,9 @@ mod tests {
                     .iter()
                     .map(|b| f32::from_le_bytes(*b))
                     .collect();
+                assert_eq!(raw.len(), y.len() * 4);
                 assert_eq!(y.len(), expected.len());
+                assert!(expected.iter().all(|v| v.is_finite()));
                 assert!(y.iter().all(|v| v.is_finite()));
                 let error = y
                     .iter()
