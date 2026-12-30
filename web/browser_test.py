@@ -492,6 +492,12 @@ def main():
                 assert all(r["fast"] or r["peak"] <= (1 if r["held"] else 2.5) + 1e-6 for r in report), (case, report)
                 assert result["step"] / .004 <= max(r["peak"] for r in report) * 1.05, (case, result)
                 assert all(0 < r["earlyMs"] <= 125 + case["overlap"] for r in result["releases"]), (case, result)
+                if case["gap"]:
+                    # A short gap between different fingers still keeps the released finger on its key (#427).
+                    assert any(r["held"] and r["gap"] > 0 for r in report), (case, report)
+                if case["overlap"]:
+                    # An overlap tail stays on its key to its end where the planned wrist lets it (#427).
+                    assert len(result["releases"]) < len(case["seq"]) - 1, (case, result["releases"])
             # Default playback still solves each frame on its own and jumps at the thumb attack.
             legacy = sample_legato({"seq": [[60,1],[62,2],[64,3],[65,1]], "hand": "right",
                                     "beat": 250, "gap": 0, "overlap": 0}, legacy=True)
