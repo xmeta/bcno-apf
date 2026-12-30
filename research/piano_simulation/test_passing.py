@@ -110,6 +110,42 @@ class PassingTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             Performer(piano, ready, {}, 1.0, travels={2: (0.8, 0.8)})
 
+    def test_a_finger_that_came_to_its_key_goes_into_it_without_a_stop(self):
+        piano = BodyPiano((Place("r", 1, 72), Place("r", 2, 74), Place("r", 2, 76)))
+        ready = piano.ready()
+        strokes = {0: [Stroke(1, 0.4, SPEED)], 1: [Stroke(2, 0.3, SPEED)], 2: [Stroke(2, 0.9, SPEED)]}
+        stopping, through = (Performer(piano, ready, strokes, 1.2, travels={2: (0.5, 0.8)}, **more) for more in ({}, {"through": {0: 0.5, 2: 0.5}}))
+        thumb, index = (through.first.index(i) for i in (0, 1))
+        late = through.times > 0.6
+        np.testing.assert_array_equal(stopping.height[:, thumb], through.height[:, thumb])                       # where they began
+        np.testing.assert_array_equal(stopping.height[~late, index], through.height[~late, index])
+        self.assertGreater(np.abs(stopping.height[late, index] - through.height[late, index]).max(), 1e-3)
+        speeds = []
+        for performer in (stopping, through):
+            height, down = performer.height[late, index], -np.gradient(performer.height[late, index], performer.interval)
+            speeds.append(down[(height < 0.002) & (height > -0.001) & (performer.times[late] < 0.9)].min())     # around the top of the key
+            at = np.argmin(np.abs(performer.times[late] - 0.9))
+            self.assertAlmostEqual(down[at], SPEED, delta=0.01)                 # at the let-off nothing changes
+            self.assertAlmostEqual(height[at], -piano.p["letoff_depth"], delta=1e-3)
+        self.assertLess(speeds[0], 0.01)
+        self.assertGreater(speeds[1], 0.05)
+        for wrong in (-0.1, 1.1, float("nan")):
+            with self.assertRaises(ValueError):
+                Performer(piano, ready, {}, 0.2, through={0: wrong})
+
+    def test_only_loud_notes_are_gone_into_without_a_stop(self):
+        notes = PASSAGES["C D E F G A B C"]
+        places, strokes, _, _ = passage(notes, ioi=0.4)
+        share = {manner: passing.momentum(places, strokes, notes, passing.wanted(8, 0.4, manner)) for manner in passing.MANNERS}
+        for manner in ("even", "soft", "detached"):
+            self.assertEqual(set(share[manner].values()), {0.0})
+        np.testing.assert_allclose(list(share["loud"].values()), passing.THROUGH)
+        self.assertEqual(set(share["loud"]), set(strokes))
+        growing = [share["growing"][place] for place in strokes]
+        self.assertEqual(growing[0], 0)
+        self.assertAlmostEqual(growing[-1], passing.THROUGH)
+        self.assertTrue((np.diff(growing) >= 0).all())
+
     def test_flaws(self):
         good = found()
         self.assertEqual(flaws(good, NOTES, GOAL), {})

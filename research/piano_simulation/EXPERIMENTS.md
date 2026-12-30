@@ -283,14 +283,17 @@ An earlier form of this table added up the whole time of every touch that had at
 | even, from the table above | 0.25 | the whole step | 32 | 32 | 32 | 8 of 8 |
 | soft | 0.15 | the whole step | 32 | 18 | 18 | 8 of 8 |
 | growing | from 0.15 to 0.4 | the whole step | 32 | 24 | 24 | 8 of 8 |
-| accented | 0.35 and 0.2 by turns | 60% and the whole step by turns | 32 | 24 | 23 | 8 of 8 |
+| accented | 0.35 and 0.2 by turns | 60% and the whole step by turns | 32 | 24 | 22 | 8 of 8 |
 | detached | 0.25 | 60% of the step | 25 | 15 | 15 | 6 of 8 |
-| loud | 0.4 | the whole step | 25 | 0 | 0 | 0 of 8 |
+| loud | 0.4 | the whole step | 32 | 21 | 18 | 8 of 8 |
 
-- *Presses where a finger has no note* last 0.020 s (growing), 0.048 s (loud), 0.073 s (accented), 0.076 s (detached) and 0.115 s (soft) per try on average, against 0.015 s for the even one. With soft notes most of it is a finger on its own key at another time.
-- *Loud* was not found in these tries. The second thumb, just passed under, reached 0.24 to 0.35 m/s, mostly less than the 0.32 that would do, though it was asked for up to 0.5; asking for up to 0.7 did not help the one hand that was looked at. In the fourth try a key sounded twice in 6 of 8 hands, in 5 of them E, next to the thumb on F.
+- *Presses where a finger has no note* last 0.016 s (loud), 0.030 s (growing), 0.076 s (detached), 0.079 s (accented) and 0.115 s (soft) per try on average, against 0.015 s for the even one. With soft notes most of it is a finger on its own key at another time.
+- *Loud* was not found at first (`reference/passing_manners_stopping.json`, the same hands and tries): none of 32 tries passed, and in 7 a wrong or a second key sounded. The second thumb, just passed under, reached 0.24 to 0.35 m/s though it was asked for up to 0.5. Every finger was planned to come to rest on its key and then to take it along, and from rest this thumb was still too slow at the let-off. Now a finger that has just come to its key goes on into it without that stop, the more so the louder the note (`momentum`: not at all up to 0.25 m/s, up to half of the time to the let-off at 0.4). The thumb reaches 0.31 to 0.35 m/s, and all eight hands pass in their third and fourth try. What still fails is speed alone, in the first two tries. The effort, as the mean over all tries, went from 3.96 to 3.51.
+- This was worked out on the first four of the eight hands of the loud passage, where 10 of 16 tries passed. On the other four, 11 of 16 did. It is the same passage, though, so it is no test on other music.
+- *First tried for every note*, soft ones too: loud passed as often (21), but soft fell from 18 to 13, and the even octaves that were played before the run was stopped (0.3, 0.4 and half of 0.5 s) from 80 of 80 to 60, because the first try of each hand came out too loud. Detached rose from 15 to 21. The rule that it is only for loud notes was made after seeing this.
+- Soft and detached came out the same to the last digit as before, as nothing changes for them. Nor does it for the even passages above: their table was made before this change, and one hand of each of the twelve cases was played again, with the same result to the last digit. Growing and accented have some louder notes: as many tries passed (24 each), and for accented one less at half the step.
 - *Detached* failed in two hands because B sounded a second time while the little finger was on C, and in the first try of two hands the thumb went 12 mm into a finger.
-- The first try of every hand failed in all these manners. They need the corrections, and the placement was chosen by looking at the first of the eight hands.
+- The first try of every hand failed in all these manners but loud, where two passed. They need the corrections, and the placement was chosen by looking at the first of the eight hands.
 
 **What split tendons do.** This was worked out with the last version, before the changes above. Between the version with one tendon (`reference/passing_one_tendon.json`, 1 ms steps) and that one the tendons, the plan and the time step all changed, so 30 tries that passed with one tendon and 266 with split ones do not show what the tendons do. All four combinations of split tendons and changed plan were therefore played with the same hands, tries, limits and 0.5 ms steps (`reference/passing_versions.json`, made with commit `e2908e2`; there `python passing.py OUT.jsonl slips changed` leaves out one or both). Tries that passed everything, of 384, and in brackets those that also passed at half the step:
 
