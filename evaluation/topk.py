@@ -21,6 +21,12 @@ recall@1 is top1 for ours and may differ from it for theirs. Ties go to the lowe
 The search upstream does not give out its scores. The sequences are scored again here and only their
 order is checked against the order in which the search returned them. Unknown fingers are not counted.
 Ranking hand and finger together (ten classes) is not done here: neither side has those probabilities.
+
+For rankings of all five fingers (not "beam") the probabilities are also judged: "nll" is the mean of
+minus the log probability of the finger (at least FLOOR), "brier" the multiclass Brier score (the
+squared errors of the five probabilities summed, then averaged over notes: 0 to 2), "ece" the calibration error of the most probable finger over BINS equal bins, pooled
+over all notes. Lower is better for all three. Ours are marginals and theirs "step" conditionals.
+No set here has several accepted fingerings for a note, so only one is counted right.
 All are development data; see published.py for how the labels differ.
 """
 import argparse
@@ -39,7 +45,9 @@ import published
 
 BEAM = 10
 SEED = 42
-METRICS = ("top1", "recall@1", "recall@2", "recall@3", "mrr")
+METRICS = ("top1", "recall@1", "recall@2", "recall@3", "mrr", "nll", "brier")
+BINS = 10
+FLOOR = 1e-12
 
 
 def checked(probability, size):
@@ -51,9 +59,10 @@ def checked(probability, size):
 
 
 def count(rows, probability, partial=False, best=None):
-    """[notes with a known finger, then the sum over them of each of METRICS].
+    """[notes with a known finger, the sum over them of each of METRICS, then for each of BINS
+    of the largest probability: notes, the sum of that probability, notes where its finger is right].
 
-    With `partial` a finger of probability 0 is not ranked. `best` are the fingers of the system's
+    With `partial` a finger of probability 0 is not ranked, and nll, brier and the bins stay 0. `best` are the fingers of the system's
     own prediction, by default the most probable ones."""
     p = checked(probability, len(rows))
     best = p.argmax(1) + 1 if best is None else np.abs(np.asarray(best))
@@ -63,8 +72,23 @@ def count(rows, probability, partial=False, best=None):
     mine = p[np.arange(len(p)), truth][:, None]
     rank = 1 + (p > mine).sum(1) + ((p == mine) & (np.arange(5) < truth[:, None])).sum(1)
     listed = (mine[:, 0] > 0) if partial else np.ones(len(p), bool)
+    nll = brier = 0.
+    bins = np.zeros((3, BINS))
+    if not partial:
+        nll = -np.log(np.maximum(mine[:, 0], FLOOR)).sum()
+        brier = ((p - np.eye(5)[truth])**2).sum()
+        top = p.max(1)
+        at = np.minimum((top*BINS).astype(int), BINS - 1)
+        for row, value in enumerate((np.ones(len(p)), top, p.argmax(1) == truth)):
+            bins[row] = np.bincount(at, value, BINS)
     return np.array([len(p), (best == truth + 1).sum(), *((listed & (rank <= k)).sum() for k in (1, 2, 3)),
-                     (listed/rank).sum()], float)
+                     (listed/rank).sum(), nll, brier, *bins.ravel()], float)
+
+
+def calibration_error(total):
+    """ECE of counts of count() summed over any works."""
+    _, confidence, right = total[1 + len(METRICS):].reshape(3, BINS)
+    return np.abs(right - confidence).sum()/total[0] if total[0] else float("nan")
 
 
 def beam_probabilities(candidates, scores):
@@ -182,7 +206,8 @@ def report(tables, ours):
     others = [n for n in tables if n not in ours]
     for at, metric in enumerate(METRICS, 1):
         said = set()
-        for base in others:
+        judged = metric not in ("nll", "brier")  # a beam ranking has no probabilities to judge
+        for base in (n for n in others if judged or not n.endswith(" beam")):
             names = [base, *ours]
             found = overall.summarize({n: as_counts(tables[n], at) for n in names}, np.random.default_rng(SEED))
             for what, kind, name, rate, low, high in found:
@@ -193,7 +218,13 @@ def report(tables, ours):
                     said.add((kind, name))
                     yield f"{metric:9} {kind:17} {value}  {name}"
                 if name != base:
-                    yield f"{metric:9} {kind:17} lead {low:+.4f} to {high:+.4f}  {name} over {base}"
+                    better = "" if judged else f" (lower is better: below 0, {name} is better)"
+                    yield f"{metric:9} {kind:17} lead {low:+.4f} to {high:+.4f}  {name} over {base}{better}"
+    for name, table in tables.items():
+        if not name.endswith(" beam"):
+            for kind, groups in table.items():
+                error = calibration_error(sum(groups.values()))
+                yield f"{'ece':9} {kind:17} {error:.4f}  {name} (lower is better)"
 
 
 def main():
@@ -224,7 +255,7 @@ def main():
         with np.load(options.cv/f"{name}.npz") as saved:
             overall.check(name, saved, data, works, held, options.cv, cache, candidates, mosa, options.unrecorded)
     others = [o for o in overall.recordings(options, works, data, held) if o[0] != "MOSA"]
-    tables = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: np.zeros(len(METRICS) + 1))))
+    tables = defaultdict(lambda: defaultdict(lambda: defaultdict(lambda: np.zeros(1 + len(METRICS) + 3*BINS))))
     with ProcessPoolExecutor(options.jobs) as pool:
         def add(found, what):
             for part in found:
@@ -244,7 +275,7 @@ def main():
             add(pool.map(play_published, [(options.argnn, system, items[i::32]) for i in range(32)]), system)
     same_denominators(tables)
     options.save.write_text(json.dumps(dict(
-        made_by=made_by(options), metrics=["notes", *METRICS], beam=BEAM, mode=overall.mode(options.as_played), cache=cache,
+        made_by=made_by(options), metrics=["notes", *METRICS], then="notes, confidence and right of each of the bins", bins=BINS, beam=BEAM, mode=overall.mode(options.as_played), cache=cache,
         candidates=candidates, clone=external.COMMITS["argnn"], weights=external.CHECKPOINTS,
         networks={f"{n}.{i}": external.digest(options.cv/f"{n}.{i}.pt")
                   for n in options.names for i in range(len(held))},
