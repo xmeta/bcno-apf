@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import json
 import tempfile
@@ -123,6 +124,40 @@ def sky_cache(folder, rows):
         np.savez(path, rows=rows, y=y, about=json.dumps(about))
         entries[path.name] = motion_model.entry([], None, path, about)
     motion_model.seal(folder, entries)
+
+    def test_rehand_moves_only_notes_without_a_finger(self):
+        vam = [(*r[:4], 0 if n % 3 == 0 else r[4]) for n, r in enumerate(piece(90, 1))]
+        data = {"fe000": piece(90), "vam": vam}
+        options = types.SimpleNamespace(out=Path("."), rehand="n", device="cpu")
+        with unittest.mock.patch.object(joint_model, "restore") as restore, \
+                unittest.mock.patch.object(joint_model, "predict", lambda model, rows: (np.full(len(rows), 5.),)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            found = joint_model.rehanded(data, data, 2, options)
+        self.assertEqual(restore.call_args[0][0], Path("n.2.pt"))
+        self.assertEqual(found["fe000"], data["fe000"])
+        for old, new in zip(vam, found["vam"]):
+            self.assertEqual((old[:3], old[4]), (new[:3], new[4]))
+            if old[4]:
+                self.assertEqual(old[3], new[3])
+        self.assertNotEqual(found["vam"], vam)
+
+    def test_rehand_takes_only_a_run_of_these_notes(self):
+        data = {f"fe{i:03}": piece(20, i) for i in range(5)}
+        works = {k: dict(work=k, train=True) for k in data}
+        with tempfile.TemporaryDirectory() as tmp:
+            options = types.SimpleNamespace(out=Path(tmp), rehand="n")
+            models = {}
+            for i in range(len(joint_model.folds(works))):
+                (options.out/f"n.{i}.pt").write_bytes(bytes([i]))
+                models[str(i)] = hashlib.sha256(bytes([i])).hexdigest()
+            for change, fine in ((dict(), True), (dict(models={}), False), (dict(notes="other"), False)):
+                about = dict(joint_model.identity(data, works), models=models) | change
+                np.savez(options.out/"n.npz", identity=json.dumps(about))
+                if fine:
+                    self.assertEqual(joint_model.rehand_record(options, data, works), models)
+                else:
+                    with self.assertRaises(ValueError):
+                        joint_model.rehand_record(options, data, works)
 
 
 @unittest.skipUnless(joint_model and motion_model, "needs numpy, pandas, scipy and torch")

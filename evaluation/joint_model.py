@@ -441,10 +441,55 @@ def beside(data, works, held, number, more, about):
     return extra
 
 
+def rehanded(data, rest, number, options):
+    """{recording of `rest`: its rows}, the notes of PianoVAM without a finger in new hands.
+
+    Their hands were guessed by a vote of their neighbours. The network of --rehand that did not learn
+    fold `number` gives them again, moved where a hand could not span what it holds by the reaches of
+    FurElise in `rest`; a note with a finger keeps its hand. The held recordings keep the old hands, so
+    that the run is scored on the same notes as any other. These notes teach no hand and no finger:
+    what changes is the hand in whose sequence they are read.
+    """
+    import playable
+    import reach_study
+    model = restore(options.out/f"{options.rehand}.{number}.pt").to(options.device)
+    allowed = playable.reaches([data[k] for k in rest if k.startswith("fe")])
+    result, moved, total = {}, 0, 0
+    for k in rest:
+        rows = data[k]
+        unknown = [i for i, r in enumerate(rows) if r[4] == 0]
+        if k.startswith("fe") or not unknown:
+            result[k] = rows
+            continue
+        signed = np.array([-r[4] if r[3] else r[4] for r in rows])
+        hand = reach_study.ways(rows, signed, predict(model, rows)[0], allowed)["network, reachable"]
+        result[k] = [r if r[4] else (*r[:3], int(h), r[4]) for r, h in zip(rows, hand)]
+        moved += sum(int(hand[i]) != rows[i][3] for i in unknown)
+        total += len(unknown)
+    print(f"fold {number}: {moved} of {total} notes without a finger changed hands", flush=True)
+    return result
+
+
+def rehand_record(options, data, works):
+    """The digests of the networks of --rehand, after checking that it was run on these notes and folds."""
+    with np.load(options.out/f"{options.rehand}.npz") as saved:
+        about = json.loads(str(saved["identity"]))
+    now = json.loads(json.dumps(identity(data, works)))
+    if any(about.get(k) != v for k, v in now.items()):
+        raise ValueError(f"{options.rehand} was made with other notes, works or folds")
+    found = {str(i): hashlib.sha256((options.out/f"{options.rehand}.{i}.pt").read_bytes()).hexdigest()
+             for i in range(len(folds(works)))}
+    if about.get("models") != found:
+        raise ValueError(f"the networks of {options.rehand} are not recorded as those of its run")
+    return found
+
+
 def run_fold(task):
     data, held, number, options, more, about = task
-    began, rest = time.time(), [rows for k, rows in data.items() if k not in held]
-    extra = {}
+    began, learned = time.time(), {k: rows for k, rows in data.items() if k not in held}
+    if getattr(options, "rehand", None):
+        learned = rehanded(data, learned, number, options)
+    rest, extra = list(learned.values()), {}
     if more:
         # Other performances of a work that is scored here must not teach it.
         works = json.loads(options.works.read_text(encoding="utf-8"))
@@ -538,6 +583,7 @@ def run(options):
     works = json.loads(options.works.read_text(encoding="utf-8"))
     data = load(options.pianovam, options.labels, works)
     options.out.mkdir(exist_ok=True)
+    rehand = rehand_record(options, data, works) if getattr(options, "rehand", None) else None
     more, about = added(options, works)
     tasks = [(data, held, i, options, more, about) for i, held in enumerate(folds(works))
              if options.folds is None or i in options.folds]
@@ -551,6 +597,7 @@ def run(options):
     keys = sorted({k.split("/")[0] for k in found})
     np.savez(options.out/f"{options.name}.npz", **found, identity=json.dumps(
         dict(**identity(data, works), scored=keys, settings=settings, pretrained=pretrained, printed=scores,
+             rehand=rehand,
              mosa=[apart(about, i) for i in range(len(folds(works)))] if options.mosa else None,
              models={i: hashlib.sha256((options.out/f"{options.name}.{i}.pt").read_bytes()).hexdigest()
                      for _, _, i, *_ in tasks} if options.kind == "joint" else {})),
@@ -662,6 +709,8 @@ def main():
             c.add_argument("--name", required=True)
             c.add_argument("--kind", choices=("joint", "split"), default="joint")
             c.add_argument("--folds", type=int, nargs="+")
+            c.add_argument("--rehand", help="name of a run in `out`: its networks give new hands to the PianoVAM "
+                                            "notes without a finger that each fold learns")
             c.add_argument("--jobs", type=int, default=4)
     c = commands.add_parser("report")
     c.add_argument("works", type=Path)
@@ -672,6 +721,8 @@ def main():
         p.error("--mosa needs --sky")
     if getattr(options, "source", False) and not options.printed:
         p.error("--source needs --printed")
+    if getattr(options, "rehand", None) and options.rehand == options.name:
+        p.error("--rehand needs a run of another --name")
     if getattr(options, "source", False) and getattr(options, "kind", "joint") == "split":
         p.error("--source is of the joint network, not of --kind split")
     {"run": run, "fit": fit, "pretrain": pretrain, "report": report}[options.command](options)
