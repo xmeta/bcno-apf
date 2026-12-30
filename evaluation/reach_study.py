@@ -1,6 +1,6 @@
 """Two questions about the held pairs that no fingering keeps within reach (issue 393).
 
-    python evaluation/reach_study.py hands PIANOVAM labels.json works.json OUT NAME...
+    python evaluation/reach_study.py hands PIANOVAM labels.json works.json OUT CACHE CANDIDATES NAME...
     python evaluation/reach_study.py tables PIANOVAM labels.json works.json CACHE CANDIDATES --printed scores.npz
 
 hands: how well is the hand of a note without a finger guessed? In PianoVAM such notes get a hand
@@ -19,7 +19,8 @@ allows more lets fewer labelled pairs fall outside and also permits more fingeri
 to be read together. PDMX is never learned from: its printed fingers are the check by people.
 
 "Outside at best" is what playable.decode finds with no preference among the fingers: an upper bound
-on what cannot be avoided, as in leftovers.py.
+on what cannot be avoided, as in leftovers.py. A table of distances in semitones that were seen held is
+no proof of what a hand can or cannot reach.
 """
 import argparse
 import json
@@ -34,7 +35,6 @@ import leftovers
 import playable
 from recurrent_model import infer_hands
 
-SURE = 20.  # log-odds that keep a note with a visible finger in its hand
 VOTE = 2.   # log-odds of a voted hand, which reachability may overturn
 
 
@@ -53,10 +53,9 @@ def ways(rows, signed, network, allowed):
     net = np.where(signed, signed < 0, network > 0).astype(int)
     result = {}
     for name, hand, odds in (("vote", vote, (vote*2 - 1)*VOTE), ("network", net, network)):
-        odds = np.where(signed, np.where(signed < 0, SURE, -SURE), odds)
         result[name] = hand
-        moved = playable.share(rows, odds, allowed)
-        result[name + ", reachable"] = np.where(signed, hand, moved)
+        fixed = np.where(signed, signed < 0, -1)
+        result[name + ", reachable"] = playable.share(rows, odds, allowed, fixed=fixed)
     return result
 
 
@@ -71,6 +70,16 @@ def outside(v):
     other = n["held pairs"] - n["known pairs"]
     rest = n["outside reach at best"] - n["known outside reach at best"]
     return n["known outside reach at best"]/max(1, n["known pairs"]), rest/max(1, other), int(other)
+
+
+def left_odds(name, saved, data, held):
+    """{recording: the run's log-odds of the left hand}, one finite number for each note."""
+    result = {}
+    for k in (k for keys in held for k in keys):
+        result[k] = saved[f"{k}/left"]
+        if result[k].shape != (len(data[k]),) or not np.isfinite(result[k]).all():
+            raise ValueError(f"{name} does not hold one finite hand score for each note of {k}")
+    return result
 
 
 def hand_study(data, works, held, networks):
@@ -143,7 +152,7 @@ def table_lines(made, totals):
     """made[fold] = tables(); totals[name, data set] = counts of leftovers.WHAT."""
     yield ("Outside: share of held pairs with both fingers labelled; 'best' is the upper bound over all held pairs. "
            "Cells: allowed (finger, finger, distance) of two different fingers, mean of the folds; spans in "
-           "semitones, the widest of the folds.")
+           "semitones, the widest of the folds. Distances seen held are no proof of what a hand can reach.")
     for name in made[0]:
         cells = np.mean([t[name].sum() - sum(t[name][f, f].sum() for f in range(5)) for t in made])
         spans = ", ".join(f"{a}-{b} {max(span(t[name], a, b) for t in made)}" for a, b in ((1, 2), (1, 5), (2, 3), (4, 5)))
@@ -165,9 +174,11 @@ def main():
         for name in ("pianovam", "labels", "works"):
             c.add_argument(name, type=Path)
     h.add_argument("out", type=Path)
+    for c in (h, t):
+        for name in ("cache", "candidates"):
+            c.add_argument(name, type=Path)
     h.add_argument("names", nargs="+")
-    for name in ("cache", "candidates"):
-        t.add_argument(name, type=Path)
+    h.add_argument("--unrecorded", action="store_true", help="accept runs that did not record their networks")
     t.add_argument("--printed", type=Path, required=True)
     t.add_argument("--jobs", type=int, default=4)
     options = p.parse_args()
@@ -175,14 +186,18 @@ def main():
     data = joint_model.load(options.pianovam, options.labels, works)
     held = joint_model.folds(works)
     if options.what == "hands":
+        import motion_model
+        import score_hands
+        cache = motion_model.digest(motion_model.manifest(options.cache))
+        candidates = score_hands.digest_files(options.candidates)
+        _, mosa = joint_model.mosa(options.cache, options, works)
+        mosa = [joint_model.apart(mosa, i) for i in range(len(held))]
         networks = defaultdict(float)
         for name in options.names:
             with np.load(options.out/f"{name}.npz") as saved:
-                for keys in held:
-                    for k in keys:
-                        if len(saved[f"{k}/left"]) != len(data[k]):
-                            raise ValueError(f"{name} holds other notes of {k}")
-                        networks[k] = networks[k] + saved[f"{k}/left"]/len(options.names)
+                overall.check(name, saved, data, works, held, options.out, cache, candidates, mosa, options.unrecorded)
+                for k, v in left_odds(name, saved, data, held).items():
+                    networks[k] = networks[k] + v/len(options.names)
         for line in hand_study(data, works, held, networks):
             print(line)
         return

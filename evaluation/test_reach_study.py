@@ -44,6 +44,26 @@ class ReachStudyTest(unittest.TestCase):
         np.testing.assert_array_equal(found["network"][signed == 0], 1 - hand[signed == 0])
         np.testing.assert_array_equal(found["network, reachable"], hand)
 
+    def test_a_given_hand_is_never_moved_however_many_reaches_it_breaks(self):
+        allowed = playable.reaches([self.data["fe001"]])
+        # Both hands would rather not: the third right note breaks two reaches, more than the odds that
+        # once held it in its hand could outweigh.
+        rows = [(0, 1, 72, 0, 1), (0, 1, 76, 0, 3), (0, 1, 30, 0, 5), (0, 1, 33, 1, 0)]
+        moved = playable.share(rows, np.array([-20., -20., -20., -2.]), allowed)
+        self.assertEqual(moved[2], 1)
+        kept = playable.share(rows, np.array([-20., -20., -20., -2.]), allowed, fixed=[0, 0, 0, -1])
+        np.testing.assert_array_equal(kept, [0, 0, 0, 1])
+        signed = np.array([1, 3, 5, 0])
+        found = reach_study.ways(rows, signed, np.full(4, -2.), allowed)
+        np.testing.assert_array_equal(found["network, reachable"], kept)
+
+    def test_network_scores_must_be_one_finite_number_for_each_note(self):
+        good = {f"{k}/left": np.zeros(len(rows)) for k, rows in self.data.items()}
+        self.assertEqual(set(reach_study.left_odds("n", good, self.data, self.held)), set(self.data))
+        for bad in (np.zeros(3), np.zeros((160, 1)), np.full(160, np.nan)):
+            with self.assertRaises(ValueError):
+                reach_study.left_odds("n", good | {"vam/left": bad}, self.data, self.held)
+
     def test_the_hand_report_counts_wrong_hands(self):
         networks = {k: np.array([5. if r[3] else -5. for r in rows]) for k, rows in self.data.items()}
         lines = list(reach_study.hand_study(self.data, None, self.held, networks))
