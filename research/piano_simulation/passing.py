@@ -1,6 +1,6 @@
-"""Passages in which the right thumb passes under the hand (#227).
+"""Passages in which the right thumb passes under the hand, or going down the hand over the thumb (#227).
 
-    python passing.py OUT.jsonl [slips] [changed]    # all cases; finished ones are skipped. The words leave that out: see `play`
+    python passing.py OUT.jsonl [slips] [changed] [manners] [down]    # finished cases are skipped. The words: see `main`
 
 A plan for the fingertips alone sends the thumb through the other fingers, because the shapes of the fingers do not collide in
 this model. `guide` finds a way around them. As with the chords, what is asked of each finger is corrected after every try.
@@ -37,6 +37,13 @@ PASSAGES = {                        # [(finger, MIDI number)]
     "C D E F G A B": list(zip((1, 2, 3, 4, 1, 2, 3), (72, 74, 76, 77, 79, 81, 83))),
     "G A B C D E F": list(zip((1, 2, 3, 4, 1, 2, 3), (67, 69, 71, 72, 74, 76, 77))),
 }
+
+
+def backwards(name):
+    return " ".join(reversed(name.split()))
+
+
+PASSAGES.update({backwards(name): notes[::-1] for name, notes in list(PASSAGES.items())})       # the same keys and fingers, going down
 CASES = [(name, ioi) for name, tempi in (("C D E F G A B C", (0.3, 0.4, 0.5)), ("G A B C D E F G", (0.5,)), ("C D E F G A", (0.3, 0.4, 0.5, 0.6)),
                                          ("G A B C D E", (0.5,)), ("C D E F G A B", (0.4, 0.5)), ("G A B C D E F", (0.5,)))
          for ioi in tempi]          # s from note to note
@@ -80,6 +87,7 @@ DEEPEST = -0.012                    # m, how deep thumb and fingers may still ov
 TIP, BESIDE = 0.007, 0.0025          # m, half as wide as a fingertip, and its room to a white key on the right
 WHITE = (0, 2, 4, 5, 7, 9, 11)
 APART = 0.004                       # m, planned between the thumb and the other fingers
+LEANT = 0.003                       # m, further to the right for the thumb that ends a way down
 CLEAR = 0.004                       # m, idle fingertips above the tops of the black keys
 OFF, TIGHT, BEYOND = 0.0005, 0.0005, 0.002     # m, m, rad: a posture of the plan may miss its tips, the room and the joint ranges by this
 REFINE = 8                          # times that postures are added between two others where the way in between misses by more
@@ -293,7 +301,7 @@ def goal_of(asked, gap=0.06):
 
 
 def passage(notes, start=START, ioi=0.4, gap=0.06, up=0.1, settle=0.1, asked=None, thumb_up=THUMB_UP):
-    """(places, strokes, travels, seconds) for notes [(finger, MIDI number)] of the right hand going up white keys, one every `ioi` seconds.
+    """(places, strokes, travels, seconds) for notes [(finger, MIDI number)] of the right hand going up or down white keys, one every `ioi` seconds.
 
     Unless asked otherwise, each finger starts up `gap` before the next key sounds. Once a thumb that has passed under sounds its key, the other
     fingers move on together and are over their next keys `settle` before the next note. A finger that has no note before or
@@ -304,17 +312,21 @@ def passage(notes, start=START, ioi=0.4, gap=0.06, up=0.1, settle=0.1, asked=Non
     if any(n not in scale for _, n in notes):
         raise ValueError("a passage goes over white keys")
     asked = asked or first_asked(Wanted(onsets, [SPEED] * len(notes), [t + ioi for t in onsets]), gap)
-    turns = [0] + [i for i, (finger, _) in enumerate(notes) if finger == 1 and i]
-    if notes[0][0] != 1 or len(turns) == 1:
-        raise ValueError("a passage starts with the thumb, which passes under at least once")
+    down, thumbs = notes[0][1] > notes[-1][1], [i for i, (finger, _) in enumerate(notes) if finger == 1]
+    # Where the hand gets a new place: going up with a thumb that has passed under, going down after a thumb over which the others pass
+    turns = [0] + [i + down for i in thumbs[:-1]] if down else thumbs
+    if len(thumbs) < 2 or notes[-1 if down else 0][0] != 1:
+        raise ValueError("a passage starts with the thumb, or going down ends with it, and passes it at least once")
     places, strokes, travels = [], {}, {}
     for turn, end in zip(turns, turns[1:] + [len(notes)]):
         if len({finger for finger, _ in notes[turn:end]}) < end - turn:
             raise ValueError("each finger plays once at most before the thumb passes again")
-    used = {finger for finger, _ in notes}
+    used = set(range(1, 6)) if down else {finger for finger, _ in notes}     # going down, fingers without a note would sink onto keys
     for number, turn in enumerate(turns):
         end = turns[number + 1] if number + 1 < len(turns) else len(notes)
-        window = onsets[turn] + up - gap, onsets[turn] + ioi - settle
+        thumb = onsets[turn - down]                 # the others go to their places while it plays
+        window = thumb + up - gap, thumb + ioi - settle
+        lowest = min(n for _, n in notes[turn:end])
         plays = {finger: i for i, (finger, _) in enumerate(notes) if turn <= i < end}
         for finger in sorted(used):
             place = len(places)
@@ -324,7 +336,7 @@ def passage(notes, start=START, ioi=0.4, gap=0.06, up=0.1, settle=0.1, asked=Non
                 strokes[place] = [Stroke(finger, asked[0][i], asked[1][i], hold=asked[2][i] - asked[0][i],
                                          up=thumb_up if finger == 1 else up)]
             else:
-                places.append(Place("r", finger, scale[scale.index(notes[turn][1]) + finger - 1]))
+                places.append(Place("r", finger, scale[scale.index(lowest) + finger - 1]))
             if number and finger != 1:
                 travels[place] = window
     return tuple(places), strokes, travels, onsets[-1] + ioi + AFTER
@@ -339,12 +351,25 @@ def momentum(places, strokes, notes, goal):
     return {place: THROUGH * float(np.clip((wanted[places[place].finger, places[place].note] - SPEED) / (LOUD - SPEED), 0, 1)) for place in strokes}
 
 
-def placement(keyboard, places, clear=True):
+def placement(keyboard, places, clear=True, little=False):
     """(aside, deeper) of the places: fingers in the middle of the gap between the black keys but clear of the next white keys,
     and a thumb that has passed a little away from the finger that it passed. After the ring finger it reaches so far that it
     slips off the front of a key unless it goes down further in. There is little more room between two black keys than a fingertip
     needs, so the middle and ring fingers play in front of them once no thumb has to pass there any more. clear=False: without regard
-    to the next white keys and the black keys, and with less room between the thumb and the key before it."""
+    to the next white keys and the black keys, and with less room between the thumb and the key before it.
+    Going down, the hand has the same places the other way round, but for two that would press the key on the left as well: the thumb
+    that ends the way is LEANT further to the right, and a little finger that starts it (little=True) as far as it can be."""
+    turned = [place.note for place in places if place.finger == 1]
+    if turned[0] > turned[-1]:
+        size = len({place.finger for place in places})
+        order = [i for start in range(0, len(places), size) for i in range(len(places) - size - start, len(places) - start)]
+        aside, deeper = (x[np.argsort(order)] for x in placement(keyboard, [places[i] for i in order], clear))
+        for i, place in enumerate(places):
+            if place.finger == 1 and place.note == turned[-1]:
+                aside[i] += LEANT
+            if place.finger == 5 and i < size and little:
+                aside[i] = keyboard.white_width / 2 + keyboard.gap - TIP - BESIDE
+        return aside, deeper
     aside, deeper, thumbs = np.zeros(len(places)), np.zeros(len(places)), []
     for i, place in enumerate(places):
         if place.finger == 1:
@@ -381,7 +406,7 @@ def play(notes, shift=None, guided=True, timestep=STEP, slips=True, changed=True
         asked = timing.get("asked")
         goal = goal_of(asked, timing.get("gap", 0.06)) if asked else wanted(len(notes), timing.get("ioi", 0.4))
     piano = BodyPiano(places, timestep=timestep, slips=slips)
-    piano.aside[:], piano.deeper[:] = np.array(placement(piano.keyboard, places, clear=changed)) + (0 if shift is None else np.asarray(shift))
+    piano.aside[:], piano.deeper[:] = np.array(placement(piano.keyboard, places, clear=changed, little=notes[0][0] == 5)) + (0 if shift is None else np.asarray(shift))
     tight = (piano.slips or Slips(piano.model)) if changed else None
     around = partial(guide, held=needed(places, strokes, travels), tight=tight) if guided else None
     performer = Performer(piano, piano.ready(aim=True), strokes, seconds, travels=travels, guide=around,
@@ -546,12 +571,15 @@ def attempt(name, ioi, draw, manner="even", slips=True, changed=True):
 
 
 def main(path, *words):
-    """words: `slips` and `changed` are left out if named; `manners`: the passage of MANNERED in every other manner, not CASES."""
+    """words: `slips` and `changed` are left out if named; `manners`: the passage of MANNERED in every other manner, not CASES;
+    `down`: the same going down."""
     options = {name: name not in words for name in ("slips", "changed")}
-    if set(words) - {*options, "manners"}:
-        raise SystemExit("words: slips, changed, manners")
+    if set(words) - {*options, "manners", "down"}:
+        raise SystemExit("words: slips, changed, manners, down")
     manners = [name for name in MANNERS if name != "even"] if "manners" in words else ["even"]
     path, cases = Path(path), [MANNERED] if "manners" in words else CASES
+    if "down" in words:
+        cases = [(backwards(name), ioi) for name, ioi in cases]
     hands = [(*case, draw, manner) for case in cases for manner in manners for draw in range(DRAWS)]
     before = finished(path, REVISION)
     done = {(r["passage"], r["ioi"], r["draw"], r["manner"]) for r in before}

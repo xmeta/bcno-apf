@@ -295,6 +295,31 @@ An earlier form of this table added up the whole time of every touch that had at
 - *Detached* failed in two hands because B sounded a second time while the little finger was on C, and in the first try of two hands the thumb went 12 mm into a finger.
 - The first try of every hand failed in all these manners but loud, where two passed. They need the corrections, and the placement was chosen by looking at the first of the eight hands.
 
+**Going down.** The same keys and fingers in the other direction (`python passing.py OUT.jsonl down`, `reference/passing_down.json`): the thumb holds its key while the middle or ring finger goes over it. This is a first version. The octaves are far less sure than going up, 19 of 127 tries against 128 of 128. The six notes are 55 of 158 against 79 of 160, with more tries that passed at 0.4 and 0.6 s. Same hands, limits and corrections, four tries for each of eight hands; a hand stops when no plan is found:
+
+| Passage | From note to note (s) | Tries | Only the right keys | Notes right | and the thumb touches nothing | and the body within its limits | also at half the time step | Hands with a try that passed | going up: passed, of 32 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| C B A G F E D C | 0.3 | 32 | 30 | 5 | 2 | 1 | 1 | 1 of 8 | 32 |
+| C B A G F E D C | 0.4 | 32 | 30 | 9 | 9 | 9 | 8 | 6 of 8 | 32 |
+| C B A G F E D C | 0.5 | 31 | 27 | 4 | 4 | 3 | 2 | 2 of 8 | 32 |
+| G F E D C B A G | 0.5 | 32 | 32 | 7 | 6 | 6 | 6 | 5 of 8 | 32 |
+| A G F E D C | 0.3 | 32 | 31 | 21 | 2 | 2 | 1 | 2 of 8 | 21 |
+| A G F E D C | 0.4 | 30 | 24 | 15 | 15 | 15 | 15 | 7 of 8 | 9 |
+| A G F E D C | 0.5 | 32 | 24 | 13 | 13 | 13 | 12 | 6 of 8 | 20 |
+| A G F E D C | 0.6 | 32 | 27 | 13 | 13 | 13 | 13 | 5 of 8 | 11 |
+| E D C B A G | 0.5 | 32 | 32 | 25 | 12 | 12 | 12 | 4 of 8 | 18 |
+| B A G F E D C | 0.4 | 26 | 21 | 0 | 0 | 0 | 0 | 0 of 8 | 26 |
+| B A G F E D C | 0.5 | 20 | 5 | 0 | 0 | 0 | 0 | 0 of 8 | 19 |
+| F E D C B A G | 0.5 | 20 | 5 | 0 | 0 | 0 | 0 | 0 of 8 | 25 |
+
+- *With the middle finger over the thumb* (octaves and six notes) 74 of 285 tries passed, 70 of them also at half the step, and 38 of 72 hands have one. By try 0, 15, 27 and 32 hands passed. The corrections had not settled after four tries, and more were not played.
+- *With the ring finger over the thumb* (seven notes) none of 66 tries passed. The thumb goes 5 to 10 mm into a finger and presses the key at its left, so that key sounds too early. In 9 of 24 hands not even the first posture was found. Eight other places for the ring finger and the thumb, tried on the first hand of B to C at 0.5 s, did not pass either. This means that no way was found here, not that there is none.
+- *What fails otherwise:* of 205 tries of the first kind that were played and did not pass, 98 failed only by time, speed or release, and in 84 the thumb touches a finger, by up to 4 mm. In the fourth try the thumb is the most common reason. At 0.3 s it hardly ever stays clear. 6 tries broke off without a plan.
+- *Presses where a finger has no note* last 0.11 to 0.22 s per try in the first kind, against 0.031 s on average going up. Most are the thumb on the key at its left, over which it leans as the hand moves on. That key is the next one, and its note is often too soft.
+- *How it is planned:* the hand has the same places as going up, in the opposite order, with three changes that were found on the first hand of four cases. All five fingers are planned, also those without a note, because an idle little finger sank onto the keys. The little finger that starts the way goes down 5.5 mm further right, because it sounded B together with C. The thumb that ends the way is 3 mm further right. The thumb over which the others pass was also tried 3 mm further right on four hands and 1.5 mm on two: it pressed the next key for less time, but at 3 mm on all four and at 1.5 mm on one a note sounded twice, as it presses the key at its right as well.
+- *Differences in the last digit can grow:* the same hands were played before with one sum in another order. In 14 of 96 the numbers changed, and one try more passed. Counts that differ by one or two say nothing.
+- The way up is not changed by this: one hand of each of the twelve cases, and one with loud notes, came out the same to the last digit.
+
 **What split tendons do.** This was worked out with the last version, before the changes above. Between the version with one tendon (`reference/passing_one_tendon.json`, 1 ms steps) and that one the tendons, the plan and the time step all changed, so 30 tries that passed with one tendon and 266 with split ones do not show what the tendons do. All four combinations of split tendons and changed plan were therefore played with the same hands, tries, limits and 0.5 ms steps (`reference/passing_versions.json`, made with commit `e2908e2`; there `python passing.py OUT.jsonl slips changed` leaves out one or both). Tries that passed everything, of 384, and in brackets those that also passed at half the step:
 
 | | Plan as it was | Changed plan |
@@ -367,7 +392,7 @@ With one tendon, better were the octave at 0.3 and 0.4 s and the thumb after the
 
 In the first round (pull request 366) 54 of 160 tries at six notes had right notes and a clear thumb and one passed everything. The last key was not judged then.
 
-Limits: later tries of a hand are not always better, because the correction takes one note at a time. `placement` and the plan were worked out on passages from C at 0.3 to 0.6 s, so those are not untouched tests. One loudness, one direction, one hand, white keys, no comparison with people. These tries show that this model, simulated in steps of 0.5 and 0.25 ms and with all that is assumed in it, can do it. They show nothing about a human body. "No try passed" means these tries did not find a way, not that there is none.
+Limits: later tries of a hand are not always better, because the correction takes one note at a time. `placement` and the plan were worked out on passages from C at 0.3 to 0.6 s, so those are not untouched tests. The right hand only, white keys, no comparison with people. These tries show that this model, simulated in steps of 0.5 and 0.25 ms and with all that is assumed in it, can do it. They show nothing about a human body. "No try passed" means these tries did not find a way, not that there is none.
 
 ### Would a learned distance field help the plan?
 

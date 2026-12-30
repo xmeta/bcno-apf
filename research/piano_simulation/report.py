@@ -2,7 +2,7 @@
 
 `versions` and `versions_table` compare the passages with and without split tendons and the changed plan.
 
-Writes reference/repetition.json, leap.json, chord.json, passing.json and passing_manners.json (summaries) and prints Markdown tables.
+Writes reference/repetition.json, leap.json, chord.json, passing.json, passing_manners.json and passing_down.json (summaries) and prints Markdown tables.
 """
 from collections import Counter
 import json
@@ -13,7 +13,7 @@ import numpy as np
 
 from chord import CHORDS, LET_GO, flaws, strain
 from leap import START, accepted, failures, played_well, strained
-from passing import CASES, MANNERS, NOTE_FLAWS, PASSAGES, counts, wanted, well_played
+from passing import CASES, MANNERS, NOTE_FLAWS, PASSAGES, backwards, counts, wanted, well_played
 from passing import flaws as passing_flaws
 from repetition import TRIES
 from validate import REFERENCE
@@ -277,8 +277,8 @@ def passings(results):
     Every try is judged again from what was measured, so all of them by the present rules.
     """
     keep = ("flaws", "error", "arm_effort", "coarse_arm_effort", "thumb_clear", "room_m", "planned_room_m", "over_rad", "over_joint", "onsets", "releases", "strays")
-    rows, order = [], list(MANNERS)
-    for r in sorted(results, key=lambda r: (CASES.index((r["passage"], r["ioi"])), order.index(r.get("manner", "even")), r["draw"])):
+    rows, order, cases = [], list(MANNERS), CASES + [(backwards(name), ioi) for name, ioi in CASES]
+    for r in sorted(results, key=lambda r: (cases.index((r["passage"], r["ioi"])), order.index(r.get("manner", "even")), r["draw"])):
         notes = PASSAGES[r["passage"]]
         goal = wanted(len(notes), r["ioi"], r.get("manner", "even"))
 
@@ -400,7 +400,7 @@ def choice_table(rows, grid):
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
     grid, ablations, sizes = (load(folder / f"{name}.jsonl") for name in ("grid", "ablations", "sizes"))
-    for name, rows in (("grid", grid), ("ablations", ablations), ("sizes", sizes), *((n, load(folder / f"{n}.jsonl")) for n in ("choice", "leap", "chord", "passing", "passing_manners"))):
+    for name, rows in (("grid", grid), ("ablations", ablations), ("sizes", sizes), *((n, load(folder / f"{n}.jsonl")) for n in ("choice", "leap", "chord", "passing", "passing_manners", "passing_down"))):
         if len({r.get("revision") for r in rows}) > 1:
             raise SystemExit(f"{name}: results of different code are mixed")
     summary = {"grid": summarise(grid), "ablations": summarise(ablations), "sizes": summarise(sizes)}
@@ -422,7 +422,7 @@ if __name__ == "__main__":
     if struck:
         (REFERENCE / "chord.json").write_text(json.dumps(struck, separators=(",", ":")) + "\n", encoding="utf-8")
         chord_table(struck)
-    for name in ("passing", "passing_manners"):
+    for name in ("passing", "passing_manners", "passing_down"):
         if passed := passings(load(folder / f"{name}.jsonl")):
             (REFERENCE / f"{name}.json").write_text(json.dumps(passed, separators=(",", ":")) + "\n", encoding="utf-8")
             passing_table(passed)
