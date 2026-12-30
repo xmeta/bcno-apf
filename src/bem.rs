@@ -12,6 +12,8 @@ mod kernel;
 mod motion_research;
 mod networks;
 mod packed;
+#[cfg(test)]
+mod recovery_tests;
 mod recurrent;
 mod window;
 use crate::{x, Note};
@@ -235,6 +237,69 @@ fn speed_excess_legacy_contract() {
     assert_eq!(speed_excess(2, 21), 0);
 }
 pub const DEFAULT: Features = [2, 2, 16, 3, 5, 12, 6, 2, 10];
+
+/// Opt-in cost for using a finger again before it has recovered (#224, phase A).
+/// An attack by finger f `delta` ms after that finger's previous attack costs
+/// `floor(weight * (ms[f] - delta)^2 / delta^2)` while `delta < ms[f]`; the first
+/// attack of a finger costs nothing. Times run from onset to onset and add up the
+/// rounded gaps between attacks, as the other timing features do. `ms` is a
+/// tunable hypothesis, not a measured physiological constant. Weight 0 is the
+/// plain BEM-1 objective.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Recovery {
+    weight: i64,
+    ms: [i64; 5],
+}
+
+/// Recovery time of every finger when none is given.
+pub const RECOVERY_DEFAULT_MS: i64 = 200;
+
+impl Recovery {
+    /// `weight` 0..=1000 and every time 1..=2000 ms. These bounds keep each
+    /// penalty below 1000 * 2000^2 = 4e9.
+    pub fn new(weight: i64, ms: [i64; 5]) -> Result<Self, String> {
+        if !(0..=1000).contains(&weight) {
+            return Err("--recovery-weight は 0〜1000 の整数です".into());
+        }
+        if ms.iter().any(|t| !(1..=2000).contains(t)) {
+            return Err("--recovery-ms は 1〜2000 の整数です".into());
+        }
+        Ok(Self { weight, ms })
+    }
+
+    fn penalty(&self, f: usize, delta: i64) -> i64 {
+        let t = self.ms[f];
+        if delta >= t {
+            return 0;
+        }
+        self.weight * (t - delta).pow(2) / delta.pow(2)
+    }
+
+    // One attack `gap` ms after the previous one, played by `fingers`. Costs are
+    // taken from the state before the attack and every finger of a chord is then
+    // updated at once. A finger whose elapsed time reaches its recovery time is
+    // `RESTED`: every later delta is larger, so every later penalty is 0 and
+    // states that differ only there have the same future costs.
+    fn step(&self, rest: Rest, gap: i64, fingers: &[usize]) -> (Rest, i64) {
+        let mut next = [RESTED; 5];
+        let mut total = 0;
+        for (f, (&r, new)) in rest.iter().zip(&mut next).enumerate() {
+            let elapsed = (r != RESTED).then(|| i64::from(r) + gap);
+            if fingers.contains(&f) {
+                total += elapsed.map_or(0, |d| self.penalty(f, d));
+                *new = 0;
+            } else if let Some(d) = elapsed.filter(|&d| d < self.ms[f]) {
+                *new = u16::try_from(d).expect("elapsed below 2000 ms");
+            }
+        }
+        (next, total)
+    }
+}
+
+// Elapsed ms since each finger's last attack, as of the latest attack.
+type Rest = [u16; 5];
+const RESTED: u16 = u16::MAX;
+
 fn cost(a: Features, b: Features) -> i64 {
     a.into_iter().zip(b).map(|(x, y)| x * y).sum()
 }
@@ -358,6 +423,8 @@ struct Node {
     posture: u32,
     prior: Option<u8>,
     recent: history::Recent,
+    // Used only with a recovery cost; otherwise all `RESTED`, so states do not split.
+    rest: Rest,
 }
 // What a hand position passes on: its notes still held, as an index into the layer's
 // list, its wrist, and the finger if it was a single note. `recent` holds the attack's
@@ -1066,6 +1133,40 @@ pub fn solve_history_located(
     .map_err(SolveError::from)
 }
 
+/// `solve_history_located` without a history model, plus an opt-in recovery
+/// cost (#224). With weight 0 this is exactly `solve_history_located`. Otherwise
+/// the general search runs for every input, also monophonic ones, because the
+/// fast monophonic search keeps only the last two fingers. Without a beam the
+/// search is exact for the combined objective; with one it is approximate.
+pub fn solve_recovery_located(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    width: Option<usize>,
+    weights: Features,
+    relaxed: bool,
+    recovery: Recovery,
+) -> Result<Plan, SolveError> {
+    if recovery.weight == 0 {
+        return solve_history_located(notes, pins, clock, width, weights, relaxed, None);
+    }
+    if notes.len() != pins.len() {
+        return Err(String::from("note/pin length mismatch").into());
+    }
+    sparse_or_relaxed_core(
+        notes,
+        pins,
+        clock,
+        width,
+        |_, _| weights,
+        &mut None,
+        relaxed,
+        None,
+        Some(&recovery),
+    )
+    .map_err(SolveError::from)
+}
+
 // Private hand-repair caller owns the shared transition remainder.
 // Counts DP trials, not history-model inference, replay, memory or time.
 #[allow(dead_code)]
@@ -1298,32 +1399,49 @@ fn sparse_or_relaxed(
     relaxed: bool,
     history: Option<&history::Potentials>,
 ) -> Result<Plan, SearchFailure> {
-    let hard = sparse_search(
+    sparse_or_relaxed_core(
         notes,
         pins,
         clock,
         width,
-        &model,
+        model,
         &mut limits,
-        None,
+        relaxed,
         history,
-    );
-    match hard {
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sparse_or_relaxed_core(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    width: Option<usize>,
+    model: impl Fn(&Attack, bool) -> Features,
+    limits: &mut Option<SearchLimits>,
+    relaxed: bool,
+    history: Option<&history::Potentials>,
+    recovery: Option<&Recovery>,
+) -> Result<Plan, SearchFailure> {
+    let search = |limits: &mut Option<SearchLimits>, relax| {
+        sparse_core(
+            notes,
+            pins,
+            clock,
+            width,
+            &model,
+            limits,
+            relax,
+            history,
+            |_, _| 0,
+            recovery,
+        )
+    };
+    match search(limits, None) {
         Err(SearchFailure::NoFeasibleState {
             truncated: false, ..
-        }) if relaxed => {
-            let relax = Some(RELAXATION);
-            sparse_search(
-                notes,
-                pins,
-                clock,
-                width,
-                &model,
-                &mut limits,
-                relax,
-                history,
-            )
-        }
+        }) if relaxed => search(limits, Some(RELAXATION)),
         result => result,
     }
 }
@@ -1368,6 +1486,26 @@ fn sparse_objective(
     history: Option<&history::Potentials>,
     extra_cost: impl Fn(i64, i64) -> i64,
 ) -> Result<Plan, SearchFailure> {
+    sparse_core(
+        notes, pins, clock, width, model, limits, relax, history, extra_cost, None,
+    )
+}
+
+// `sparse_objective` with an optional recovery cost. With it, a state is also told
+// apart by the elapsed time of each finger, so the search stays exact without a beam.
+#[allow(clippy::too_many_arguments)]
+fn sparse_core(
+    notes: &[Note],
+    pins: &[Option<usize>],
+    clock: &Clock,
+    width: Option<usize>,
+    model: impl Fn(&Attack, bool) -> Features,
+    limits: &mut Option<SearchLimits>,
+    relax: Option<Relaxation>,
+    history: Option<&history::Potentials>,
+    extra_cost: impl Fn(i64, i64) -> i64,
+    recovery: Option<&Recovery>,
+) -> Result<Plan, SearchFailure> {
     // Previous fingers that can lead into one posture: none or one of five.
     const ORIGINS: usize = 6;
     let mut truncated = false;
@@ -1375,7 +1513,10 @@ fn sparse_objective(
         posture: 0,
         prior: None,
         recent: history::Recent::default(),
+        rest: [RESTED; 5],
     };
+    // With a recovery cost: the slot in `best` of each posture, origin and rest.
+    let mut keyed: StateMap<(usize, Rest), usize> = StateMap::default();
     let mut layer = vec![(start_node, 0i64, usize::MAX)];
     let mut postures = vec![Posture::default()];
     let mut next_postures = Vec::new();
@@ -1413,6 +1554,7 @@ fn sparse_objective(
         held_ids.clear();
         ids.clear();
         best.clear();
+        keyed.clear();
         for (rank, &(old, total, _)) in layer.iter().enumerate() {
             let from = postures[old.posture as usize];
             let with = |pitch: Option<i32>, f: Option<u8>| pitch.zip(f.map(usize::from));
@@ -1461,7 +1603,9 @@ fn sparse_objective(
                     }
                     let id = *ids.entry(posture).or_insert_with(|| {
                         next_postures.push(posture);
-                        best.resize(best.len() + ORIGINS, None);
+                        if recovery.is_none() {
+                            best.resize(best.len() + ORIGINS, None);
+                        }
                         index(next_postures.len() - 1)
                     });
                     let fixed = grip.strain * weights[0] + grip.black * weights[4] + extra;
@@ -1483,12 +1627,23 @@ fn sparse_objective(
                     posture,
                     prior: if single { from.last } else { None },
                     recent: old.recent,
+                    rest: old.rest,
                 };
                 let mut total = total + cost(a, weights) + fixed + extra_cost(a[1], attack.ms);
                 if let Some(history) = history {
                     total += history.advance(&mut node.recent, start, &fs[..end - start]);
                 }
-                let entry = &mut best[posture as usize * ORIGINS + origin];
+                let mut slot = posture as usize * ORIGINS + origin;
+                if let Some(recovery) = recovery {
+                    let (rest, penalty) = recovery.step(old.rest, attack.ms, &fs[..end - start]);
+                    node.rest = rest;
+                    total += penalty;
+                    slot = *keyed.entry((slot, rest)).or_insert_with(|| {
+                        best.push(None);
+                        best.len() - 1
+                    });
+                }
+                let entry = &mut best[slot];
                 if entry.is_none() {
                     if limits.is_some_and(|l| found >= l.states) {
                         return Err(SearchFailure::StateLimit {
@@ -1567,7 +1722,13 @@ fn sparse_objective(
     let mut state = State::default();
     let mut replay = 0;
     let mut broken = [0; 2];
+    let mut rest = [RESTED; 5];
     for (t, (attack, fs)) in attacks.iter().zip(seq.into_iter().rev()).enumerate() {
+        if let Some(recovery) = recovery {
+            let penalty;
+            (rest, penalty) = recovery.step(rest, attack.ms, &fs[..attack.notes.len()]);
+            replay += penalty;
+        }
         let weights = model(attack, t == 0);
         let (mut next, a) = if let Some(relax) = relax {
             let (next, a, counts) = attack.advance_relaxed(state, fs);
