@@ -378,15 +378,16 @@ Limits: later tries of a hand are not always better, because the correction take
 
 | Method | New plans: error, middle / 99% / largest (mm) | Shapes that touch, taken for clear: before `guide`, of 770 | – at random postures, of 912 | Error of the slope on new plans, middle / 99% | Time per posture (µs) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| MuJoCo's search (used now) | 0.00 / 0.00 / 0.00 | 0 | 0 | what the others are measured by | 46 |
-| Exact links, thumb as points | 0.00 / 0.11 / 0.15 | 0 | 0 | 0% / 8% | 1,852 |
-| `links`, degree 7 (after RDF) | 0.25 / 0.73 / 0.80 | 9 | 9 | 6% / 46% | 996 |
-| `links`, degree 11 | 0.07 / 0.34 / 0.62 | 4 | 5 | 4% / 18% | 1,681 |
-| `joints` (after Neural JSDF) | 0.04 / 0.23 / 0.43 | 1 | 2 | 2% / 19% | 1,457 |
-| `chain` (after RNDF) | 0.07 / 0.52 / 1.63 | 3 | 5 | 3% / 18% | 5,210 |
-| `pair` (joints straight to the distance) | 0.04 / 0.28 / 0.45 | 0 | 7 | 3% / 18% | 7 |
+| MuJoCo's search (used now) | 0.00 / 0.00 / 0.00 | 0 | 0 | what the others are measured by | 55 |
+| Exact links, thumb as points | 0.00 / 0.11 / 0.15 | 0 | 0 | 0% / 8% | 2,169 |
+| `links`, degree 7 (after RDF) | 0.25 / 0.73 / 0.80 | 9 | 9 | 6% / 46% | 1,144 |
+| `links`, degree 11 | 0.07 / 0.34 / 0.62 | 4 | 5 | 4% / 18% | 2,033 |
+| `joints` (after Neural JSDF) | 0.04 / 0.24 / 0.39 | 1 | 2 | 2% / 13% | 1,633 |
+| `chain` (after RNDF) | 0.08 / 0.53 / 1.71 | 2 | 7 | 3% / 21% | 5,169 |
+| `pair` (joints straight to the distance) | 0.04 / 0.28 / 0.45 | 0 | 7 | 3% / 18% | 8 |
 
 - Every posture counts once, and a method that gives anything but finite numbers is refused, not scored. None did. Slopes are measured on 200 postures of each set.
+- The networks are kept with what made them: hashes of the postures, of the code that fits them and of the weights, versions, seed, time and width. `compare` refuses kept networks where any of it differs. The same is in `reference/field.json`. They are fitted for a time, so another run takes another number of steps and gives slightly other numbers.
 - No learned field reaches the 0.1 mm at 99% that #377 names as a goal for now. The thumb taken as points does not quite reach it either (0.11 mm), even in exact fields, and `links`, `joints` and `chain` all use these points.
 - Every learned one takes some touching shapes for clear ones somewhere. Finished plans hold no touching shapes, so the misses were counted before `guide` and at random postures.
 - Only `pair` is faster than the search, 6 times, when it gets 300 postures at once. The times of the point methods say more about our plain programs than about the methods: each asks about 150 points for each of 16 links.

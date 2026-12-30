@@ -2,6 +2,7 @@ import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -111,7 +112,6 @@ class FieldTest(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("torch"), "the networks need torch, which nothing else here does")
     def test_networks_learn(self):
-        from unittest import mock
         with mock.patch.object(field, "drawn", side_effect=lambda hand, plans, count, rng: np.repeat(self.angles, 4, 0)):
             for kind in ("joints", "chain", "pair"):
                 weights, steps = field.fit(kind, 0, None, 10, 64)
@@ -119,6 +119,53 @@ class FieldTest(unittest.TestCase):
                 true = self.hand.exact(self.angles)[:, 0]
                 off = np.abs(net(self.angles)[:, 0] - true)
                 self.assertLess(np.median(off), 0.3 * np.std(true), kind)
+
+
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "the networks need torch, which nothing else here does")
+    def test_kept_networks_are_used_only_if_they_would_be_made_the_same_way(self):
+        plans, weights = self.angles, {"0.weight": np.ones((2, 3), np.float32)}
+        calls = []
+
+        class Here:                                                 # does at once what a pool of processes would
+            def __init__(self, workers):
+                pass
+
+            __enter__ = lambda self: self
+            __exit__ = lambda self, *error: None
+
+            def submit(self, f, *args):
+                calls.append(args)
+                return mock.Mock(result=lambda: (weights, 7))
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(field, "ProcessPoolExecutor", Here):
+            first = field.fitted(folder, plans, 5, 16)
+            again = field.fitted(folder, plans, 5, 16)
+            self.assertEqual(len(calls), 12)                        # three kinds, four fingers, once
+            self.assertEqual(first[1:], again[1:])
+            self.assertEqual(again[1]["pair"], [7] * 4)
+            np.testing.assert_array_equal(again[0]["chain"][3]["0.weight"], weights["0.weight"])
+            moved = plans.copy()
+            moved[3, 5] += 1e-9
+            with self.assertRaisesRegex(ValueError, "other postures_sha256"):
+                field.fitted(folder, moved, 5, 16)
+            for name, value, word in (("SEED", 1, "seed"), ("LOOSE", 0.2, "code_sha256"), ("network", lambda *args: None, "code_sha256")):
+                with mock.patch.object(field, name, value), self.assertRaisesRegex(ValueError, f"other {word}"):
+                    field.fitted(folder, plans, 5, 16)
+            with mock.patch.object(passing, "REVISION", "x"), self.assertRaisesRegex(ValueError, "other model_revision"):
+                field.fitted(folder, plans, 5, 16)
+            path = Path(folder) / "networks_5_16.npz"
+            (Path(folder) / "networks_6_16.npz").write_bytes(path.read_bytes())         # under the name of another
+            with self.assertRaisesRegex(ValueError, "other seconds"):
+                field.fitted(folder, plans, 6, 16)
+            with np.load(path) as saved:
+                arrays = {name: saved[name] for name in saved.files}
+            np.savez(path, **{**arrays, "pair/2/0.weight": 2 * arrays["pair/2/0.weight"]})
+            with self.assertRaisesRegex(ValueError, "not those that were kept"):
+                field.fitted(folder, plans, 5, 16)
+            np.savez(path, **{name: x for name, x in arrays.items() if name != "made"})         # as they were kept before
+            with self.assertRaisesRegex(ValueError, "made with other"):
+                field.fitted(folder, plans, 5, 16)
+            self.assertEqual(len(calls), 12)
 
 
 if __name__ == "__main__":

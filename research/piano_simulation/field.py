@@ -13,6 +13,8 @@ The learned ones are small ones of our own after published ideas, not the author
   chain     the same with one head per link, each fed by the one before, after Chen et al. 2023 (RNDF, arXiv 2309.16085)
   pair      a network from the joint angles straight to the four distances, without points
 """
+import hashlib
+import inspect
 import json
 import os
 import re
@@ -473,6 +475,52 @@ def judged(found, true, turned=None, wanted=None):
     return row
 
 
+KINDS, SEED = ("joints", "chain", "pair"), 0
+
+
+def digest(arrays):
+    """SHA-256 of named arrays: names, types, shapes and contents."""
+    whole = hashlib.sha256()
+    for name in sorted(arrays):
+        x = np.ascontiguousarray(arrays[name])
+        whole.update(f"{name} {x.dtype.str} {x.shape}\n".encode())
+        whole.update(x.tobytes())
+    return whole.hexdigest()
+
+
+def conditions(plans, seconds, wide):
+    """All that the networks depend on, but for the speed of the computer: they are fitted for a time, not for a number of steps."""
+    import torch
+    code = "".join(inspect.getsource(part) for part in (fit, network, drawn, Hand, to_link, to_ellipsoid))
+    numbers = {name: globals()[name] for name in ("LOOSE", "WIDER", "POINT", "FAR", "CAPSULE", "ELLIPSOID")}
+    return {"postures_sha256": digest({"fit": plans}), "code_sha256": hashlib.sha256((code + json.dumps(numbers)).encode()).hexdigest(),
+            "model_revision": passing.REVISION, "kinds": list(KINDS), "seed": SEED, "seconds": seconds, "width": wide,
+            "torch": torch.__version__, "numpy": np.__version__, "mujoco": mujoco.__version__}
+
+
+def fitted(folder, plans, seconds, wide):
+    """The networks, from DIR if they are there: ({kind: [weights of each finger]}, {kind: [steps]}, how they were made).
+
+    Refuses networks that were made in another way than they would be now, or that changed since."""
+    path, now = Path(folder) / f"networks_{seconds}_{wide}.npz", conditions(plans, seconds, wide)
+    if not path.exists():
+        with ProcessPoolExecutor(int(os.environ.get("WORKERS", os.cpu_count()))) as pool:
+            jobs = {(kind, f): pool.submit(fit, kind, f, plans, seconds, wide, SEED) for kind in KINDS for f in range(4)}
+            done = {key: job.result() for key, job in jobs.items()}
+        arrays = {f"{kind}/{f}/{name}": np.asarray(x) for (kind, f), (weights, steps) in done.items() for name, x in {**weights, "steps": steps}.items()}
+        np.savez(path, made=json.dumps({**now, "weights_sha256": digest(arrays)}), **arrays)
+    with np.load(path) as saved:
+        made = json.loads(str(saved["made"])) if "made" in saved.files else {}
+        arrays = {name: saved[name] for name in saved.files if name != "made"}
+    if other := sorted(name for name in now if made.get(name) != now[name]):
+        raise ValueError(f"{path} was made with other {', '.join(other)}. Move it away to fit anew")
+    if made.get("weights_sha256") != digest(arrays):
+        raise ValueError(f"{path}: the weights are not those that were kept")
+    each = {kind: [{name.split("/")[2]: x for name, x in arrays.items() if name.startswith(f"{kind}/{f}/")} for f in range(4)] for kind in KINDS}
+    steps = {kind: [int(w.pop("steps")) for w in rows] for kind, rows in each.items()}
+    return each, steps, made
+
+
 def write(result, out):
     """One line for each set of postures of each method."""
     text = json.dumps({**result, "methods": "HERE"}, indent=1)
@@ -486,16 +534,8 @@ def compare(folder, out="reference/field.json", seconds=600, wide=128):
     hand, sets, rng = Hand(), postures(folder), np.random.default_rng(1)
     low, high = hand.ranges.T
     tests = {"plans": sets["after"][::3], "before": sets["before"][::3], "anywhere": rng.uniform(low, high, (3000, 20))}
-    kinds, networks, kept = ("joints", "chain", "pair"), {}, Path(folder) / f"networks_{seconds}_{wide}.npz"
-    if not kept.exists():
-        with ProcessPoolExecutor(int(os.environ.get("WORKERS", os.cpu_count()))) as pool:
-            jobs = {(kind, f): pool.submit(fit, kind, f, sets["fit"], seconds, wide) for kind in kinds for f in range(4)}
-            done = {key: job.result() for key, job in jobs.items()}
-        np.savez(kept, **{f"{kind}/{f}/{name}": x for (kind, f), (weights, steps) in done.items() for name, x in {**weights, "steps": steps}.items()})
-    with np.load(kept) as saved:
-        for kind in kinds:
-            each = [{name.split("/")[2]: saved[name] for name in saved.files if name.startswith(f"{kind}/{f}/")} for f in range(4)]
-            networks[kind] = Networks(hand, kind, [{k: v for k, v in w.items() if k != "steps"} for w in each], wide), [int(w["steps"]) for w in each]
+    weights, steps, stamp = fitted(folder, sets["fit"], seconds, wide)
+    networks = {kind: (Networks(hand, kind, weights[kind], wide), steps[kind]) for kind in KINDS}
     import torch
     torch.set_num_threads(1)
     links = {order: Links(hand, order - 1, rng) for order in (8, 12)}
@@ -519,7 +559,7 @@ def compare(folder, out="reference/field.json", seconds=600, wide=128):
         rows[method] = {"numbers": numbers, "us_per_posture": round(min(took), 1),
                         **{name: judged(measure(q), true[name], slopes(measure, few[name]), steep[name]) for name, q in tests.items()}}
         print(method, json.dumps(rows[method]), flush=True)
-    result = {"revision": passing.REVISION, "field_seconds": seconds, "width": wide, "steps": {k: n for k, (_, n) in networks.items()},
+    result = {"revision": passing.REVISION, "fitting": stamp, "steps": steps,
               "fitted_on": len(sets["fit"]), "tested_on": {name: len(q) for name, q in tests.items()}, "methods": rows}
     write(result, out)
 
