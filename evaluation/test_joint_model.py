@@ -113,18 +113,6 @@ class Joint(unittest.TestCase):
         for a, b in zip(found, joint_model.predict(model.cpu(), rows)):
             np.testing.assert_allclose(a, b, atol=1e-3)
 
-
-def sky_cache(folder, rows):
-    """A cache of one recording for training and one to watch, sealed by a manifest."""
-    entries = {}
-    for split, player in (("train", "3"), ("watch", "13")):
-        path, about = folder/f"{split}.npz", dict(kind="sky", split=split, player="sky" + player,
-                                                  piece="mozart_k545_1", take="t1")
-        y = np.random.default_rng(0).normal(size=(200, 51, 3)).astype("f4")*50
-        np.savez(path, rows=rows, y=y, about=json.dumps(about))
-        entries[path.name] = motion_model.entry([], None, path, about)
-    motion_model.seal(folder, entries)
-
     def test_rehand_moves_only_notes_without_a_finger(self):
         vam = [(*r[:4], 0 if n % 3 == 0 else r[4]) for n, r in enumerate(piece(90, 1))]
         data = {"fe000": piece(90), "vam": vam}
@@ -143,7 +131,7 @@ def sky_cache(folder, rows):
 
     def test_rehand_takes_only_a_run_of_these_notes(self):
         data = {f"fe{i:03}": piece(20, i) for i in range(5)}
-        works = {k: dict(work=k, train=True) for k in data}
+        works = {k: dict(work=k, player=k, train=True) for k in data}
         with tempfile.TemporaryDirectory() as tmp:
             options = types.SimpleNamespace(out=Path(tmp), rehand="n")
             models = {}
@@ -158,6 +146,18 @@ def sky_cache(folder, rows):
                 else:
                     with self.assertRaises(ValueError):
                         joint_model.rehand_record(options, data, works)
+
+
+def sky_cache(folder, rows):
+    """A cache of one recording for training and one to watch, sealed by a manifest."""
+    entries = {}
+    for split, player in (("train", "3"), ("watch", "13")):
+        path, about = folder/f"{split}.npz", dict(kind="sky", split=split, player="sky" + player,
+                                                  piece="mozart_k545_1", take="t1")
+        y = np.random.default_rng(0).normal(size=(200, 51, 3)).astype("f4")*50
+        np.savez(path, rows=rows, y=y, about=json.dumps(about))
+        entries[path.name] = motion_model.entry([], None, path, about)
+    motion_model.seal(folder, entries)
 
 
 @unittest.skipUnless(joint_model and motion_model, "needs numpy, pandas, scipy and torch")
