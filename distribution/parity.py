@@ -31,8 +31,15 @@ INFO = "platform.json"
 PREVIEW_SHA256 = "28603450b46bfeca6e3a3dcd943bc4b6e458f0b2821ab3a0d8666f7efee94122"
 PREVIEW_MODEL = "bcno-apf-windows-x64/models/event.packed"
 # wide.musicxml has a chord that no hand split can play, so --auto-hands stops on it.
-# Its error message is compared instead of an output file.
-EXPECTED_ERRORS = {"wide-event-auto.json"}
+# Its error message is compared instead of an output file. Each entry gives the exit
+# code and the text that marks that error, so that any other failure (a model that
+# does not load, a crash) is still rejected.
+EXPECTED_ERRORS = {"wide-event-auto.json": (1, "joint preflight: IntrinsicAttack")}
+ERROR_SUFFIX = ".stderr.txt"
+
+
+def expected_outputs(examples=EXAMPLES):
+    return {name + ERROR_SUFFIX if name in EXPECTED_ERRORS else name for name, _, _ in cases(examples)}
 
 
 def extract_model(archive, output, digest=PREVIEW_SHA256):
@@ -117,10 +124,12 @@ def run(package, output, examples=EXAMPLES):
             result = subprocess.run(command, cwd=work, capture_output=True)
             stderr = result.stderr.decode("utf-8", "replace").replace("\r\n", "\n")
             if name in EXPECTED_ERRORS:
-                if result.returncode == 0 or (work / name).exists():
-                    failures.append(f"{name}: expected an error, got exit {result.returncode}")
+                code, marker = EXPECTED_ERRORS[name]
+                if result.returncode != code or (work / name).exists() or marker not in stderr:
+                    failures.append(f"{name}: expected exit {code} with {marker!r}, "
+                                    f"got exit {result.returncode}\n{stderr.strip()}")
                 else:
-                    (output / (name + ".stderr.txt")).write_text(stderr, encoding="utf-8", newline="\n")
+                    (output / (name + ERROR_SUFFIX)).write_text(stderr, encoding="utf-8", newline="\n")
                 continue
             if result.returncode != 0 or not (work / name).is_file():
                 failures.append(f"{name}: exit {result.returncode}\n{stderr.strip()}")
@@ -142,12 +151,22 @@ def files(directory):
     return {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file() and p.name != INFO}
 
 
-def compare(base, others):
-    expected = files(base)
-    if not expected:
+def compare(base, others, examples=EXAMPLES):
+    """Every directory must hold exactly the outputs that cases() names, and the
+    others must match the base byte for byte."""
+    wanted = expected_outputs(examples)
+    if not base.is_dir():
         raise SystemExit(f"{base}: no outputs")
+    expected = files(base)
     lines = []
     ok = True
+    for directory in [base] + [o for o in others if o.is_dir()]:
+        present = set(files(directory))
+        if present != wanted:
+            ok = False
+            missing = ", ".join(sorted(wanted - present)) or "none"
+            extra = ", ".join(sorted(present - wanted)) or "none"
+            lines.append(f"- {directory.name}: missing {missing}; unexpected {extra}")
     for other in others:
         if not other.is_dir():
             ok = False
