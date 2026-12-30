@@ -2,8 +2,9 @@
 
 `versions` and `versions_table` compare the passages with and without split tendons and the changed plan.
 
-Writes reference/repetition.json, leap.json, chord.json and passing.json (summaries) and prints Markdown tables.
+Writes reference/repetition.json, leap.json, chord.json, passing.json and passing_manners.json (summaries) and prints Markdown tables.
 """
+from collections import Counter
 import json
 from pathlib import Path
 import sys
@@ -12,13 +13,14 @@ import numpy as np
 
 from chord import CHORDS, LET_GO, flaws, strain
 from leap import START, accepted, failures, played_well, strained
-from passing import CASES, NOTE_FLAWS, PASSAGES, counts, wanted_onsets, well_played
+from passing import CASES, MANNERS, NOTE_FLAWS, PASSAGES, counts, wanted, well_played
 from passing import flaws as passing_flaws
 from repetition import TRIES
 from validate import REFERENCE
 
 MEASURES = ("activation", "activation_squared", "positive_work", "negative_work", "co_contraction",
             "peak_finger_tension", "peak_mean_activation", "roughness")
+NOTES = "C", "C sharp", "D", "E flat", "E", "F", "F sharp", "G", "G sharp", "A", "B flat", "B"
 PARETO = ("activation", "positive_work", "peak_finger_tension")
 # 3CC-r fatigue rates of the hand muscles (1/s), Rakshit et al. 2021, as listed in MyoSim 0.3.0.
 FATIGUE, RECOVERY = 0.01227, 0.00134
@@ -274,13 +276,14 @@ def passings(results):
 
     Every try is judged again from what was measured, so all of them by the present rules.
     """
-    keep = ("flaws", "error", "arm_effort", "coarse_arm_effort", "thumb_clear", "room_m", "planned_room_m", "over_rad", "over_joint", "onsets", "releases")
-    rows = []
-    for r in sorted(results, key=lambda r: (CASES.index((r["passage"], r["ioi"])), r["draw"])):
-        notes, onsets = PASSAGES[r["passage"]], wanted_onsets(r["passage"], r["ioi"])
+    keep = ("flaws", "error", "arm_effort", "coarse_arm_effort", "thumb_clear", "room_m", "planned_room_m", "over_rad", "over_joint", "onsets", "releases", "strays")
+    rows, order = [], list(MANNERS)
+    for r in sorted(results, key=lambda r: (CASES.index((r["passage"], r["ioi"])), order.index(r.get("manner", "even")), r["draw"])):
+        notes = PASSAGES[r["passage"]]
+        goal = wanted(len(notes), r["ioi"], r.get("manner", "even"))
 
         def judged(t):
-            return t if "error" in t else {**t, "flaws": passing_flaws(t, notes, onsets), "thumb_clear": t["room_m"] > 0}
+            return t if "error" in t else {**t, "flaws": passing_flaws(t, notes, goal), "thumb_clear": t["room_m"] > 0}
 
         def short(t):
             return t and {k: round(t[k], 4) if isinstance(t[k], float) else t[k] for k in keep if k in t}
@@ -289,23 +292,54 @@ def passings(results):
         by_effort = sorted(filter(counts, tries), key=lambda t: t["arm_effort"])
         if [t["arm_effort"] for t in by_effort][:len(r["replays"])] != [t["coarse_arm_effort"] for t in r["replays"]] or bool(by_effort) != bool(r["replays"]):
             raise ValueError("other tries would be played again by the present rules: run passing.py again")
-        rows.append({**{k: r[k] for k in ("passage", "ioi", "draw", "revision", "shift")}, "tries": [short(t) for t in tries],
+        rows.append({**{k: r[k] for k in ("passage", "ioi", "draw", "revision", "shift")}, "manner": r.get("manner", "even"), "tries": [short(t) for t in tries],
                      **{k: [short(judged(t)) for t in r[k]] for k in ("replays", "checks")}, "unguided": short(r["unguided"] and judged(r["unguided"]))})
     return rows
 
 
 def passing_table(rows):
-    """How often the notes, the thumb and the whole body were right, for each tempo."""
-    print("| Passage | From note to note (s) | Tries | Only the right keys | Notes right | and the thumb touches nothing | and the body within its limits | also at half the time step | Hands with right notes and a thumb that touches nothing |")
-    print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
-    for name, ioi in CASES:
-        hands = [r for r in rows if (r["passage"], r["ioi"]) == (name, ioi)]
+    """How often the notes, the thumb and the whole body were right, for each tempo and manner."""
+    print("| Passage | From note to note (s) | Manner | Tries | Only the right keys | Notes right | and the thumb touches nothing | and the body within its limits | also at half the time step | Hands with right notes and a thumb that touches nothing |")
+    print("| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    for name, ioi, manner in dict.fromkeys((r["passage"], r["ioi"], r["manner"]) for r in rows):
+        hands = [r for r in rows if (r["passage"], r["ioi"], r["manner"]) == (name, ioi, manner)]
         tries = [t for r in hands for t in r["tries"]]
         keys = lambda t: "error" not in t and not {"missed notes", "extra notes"} & set(t["flaws"])
         notes = lambda t: "error" not in t and not NOTE_FLAWS & set(t["flaws"])
         found = [len(tries), *(sum(map(rule, tries)) for rule in (keys, notes, well_played, counts)),
                   sum(counts(t) for r in hands for t in r["replays"]), sum(any(map(well_played, r["tries"])) for r in hands)]
-        print(f"| {name} | {ioi} | " + " | ".join(map(str, found[:-1])) + f" | {found[-1]} of {len(hands)} |")
+        print(f"| {name} | {ioi} | {manner} | " + " | ".join(map(str, found[:-1])) + f" | {found[-1]} of {len(hands)} |")
+    print()
+
+
+def presses(t):
+    """The touches of a try in which a finger pressed down with WEIGHT or more on a key where it had no note at that time."""
+    return [s for s in t["strays"] if s[4] > 0]
+
+
+def stray_table(rows):
+    """How long fingers pressed on keys where they had no note, hard enough to push them down, in all tries.
+
+    Apart: keys that the finger never plays, and its own keys at another time. All pressing is counted by the step, so a short
+    peak in a long light touch counts only as long as the peak lasts. Tries that broke off have no measurements: they are counted
+    apart, and all other columns are only about the measured ones."""
+    print("| Passage | From note to note (s) | Manner | Tries | broken off | measured | with such a press | s per try, a key it never plays | s per try, its own key at another time | Longest (s) | Largest force down (N) | s per try, touches of any force | Most common: finger on key |")
+    print("| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
+    cases = list(dict.fromkeys((r["passage"], r["ioi"], r["manner"]) for r in rows))
+    for case in [*cases, None]:
+        played = [t for r in rows if case in (None, (r["passage"], r["ioi"], r["manner"])) for t in r["tries"]]
+        tries = [t for t in played if "error" not in t]
+        cells = (*(case or ("Together", "", "")), len(played), len(played) - len(tries), len(tries))
+        if not tries:
+            print("| " + " | ".join(map(str, (*cells, *["N/A"] * 7))) + " |")
+            continue
+        pressed = [s for t in tries for s in presses(t)]
+        mean = [sum(s[4] for s in pressed if s[2] == own) / len(tries) for own in (False, True)]
+        often = Counter((finger, key) for finger, key, *_ in pressed).most_common(3)
+        cells = (*cells, sum(any(presses(t)) for t in tries), *(f"{x:.3f}" for x in mean),
+                 *(f"{max((s[at] for s in pressed), default=0):.2f}" for at in (4, 6)), f"{sum(s[3] for t in tries for s in t['strays']) / len(tries):.3f}",
+                 ", ".join(f"{finger} on {NOTES[key % 12]} ({n})" for (finger, key), n in often))
+        print("| " + " | ".join(map(str, cells)) + " |")
     print()
 
 
@@ -317,7 +351,7 @@ def versions(folder):
         results = load(Path(folder) / f"{name}.jsonl")
         if len({r["revision"] for r in results}) > 1 or any((r.get("slips", slips), r.get("changed", changed)) != (slips, changed) for r in results):
             raise ValueError(f"{name}: results of different versions are mixed")
-        found[name] = [{**r, **{k: [{n: v for n, v in t.items() if n not in ("onsets", "releases")} for t in r[k]] for k in ("tries", "replays", "checks")},
+        found[name] = [{**r, **{k: [{n: v for n, v in t.items() if n not in ("onsets", "releases", "strays")} for t in r[k]] for k in ("tries", "replays", "checks")},
                         "unguided": None} for r in passings(results)]
     return found
 
@@ -366,7 +400,7 @@ def choice_table(rows, grid):
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
     grid, ablations, sizes = (load(folder / f"{name}.jsonl") for name in ("grid", "ablations", "sizes"))
-    for name, rows in (("grid", grid), ("ablations", ablations), ("sizes", sizes), *((n, load(folder / f"{n}.jsonl")) for n in ("choice", "leap", "chord", "passing"))):
+    for name, rows in (("grid", grid), ("ablations", ablations), ("sizes", sizes), *((n, load(folder / f"{n}.jsonl")) for n in ("choice", "leap", "chord", "passing", "passing_manners"))):
         if len({r.get("revision") for r in rows}) > 1:
             raise SystemExit(f"{name}: results of different code are mixed")
     summary = {"grid": summarise(grid), "ablations": summarise(ablations), "sizes": summarise(sizes)}
@@ -388,10 +422,11 @@ if __name__ == "__main__":
     if struck:
         (REFERENCE / "chord.json").write_text(json.dumps(struck, separators=(",", ":")) + "\n", encoding="utf-8")
         chord_table(struck)
-    passed = passings(load(folder / "passing.jsonl"))
-    if passed:
-        (REFERENCE / "passing.json").write_text(json.dumps(passed, separators=(",", ":")) + "\n", encoding="utf-8")
-        passing_table(passed)
+    for name in ("passing", "passing_manners"):
+        if passed := passings(load(folder / f"{name}.jsonl")):
+            (REFERENCE / f"{name}.json").write_text(json.dumps(passed, separators=(",", ":")) + "\n", encoding="utf-8")
+            passing_table(passed)
+            stray_table(passed)
     picked = choices(load(folder / "choice.jsonl"))
     if picked:
         (REFERENCE / "choice.json").write_text(json.dumps(picked, separators=(",", ":")) + "\n", encoding="utf-8")

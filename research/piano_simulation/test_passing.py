@@ -17,12 +17,13 @@ from control import Stroke
 from passing import APART, PASSAGES, attempt, correct, counts, first_asked, flaws, nearest, passage, placement, play, well_played
 
 NOTES = PASSAGES["C D E F G A"]
-ONSETS = [0.4 + 0.5 * i for i in range(6)]
+GOAL = passing.wanted(6, 0.5)
+ONSETS = GOAL.onsets
 
 
 def found(**changes):
     keys = [n for _, n in NOTES]
-    return {"onsets": [(k, t, SPEED) for k, t in zip(keys, ONSETS)], "releases": [(k, t, 0.1) for k, t in zip(keys, passing.let_go(ONSETS))],
+    return {"onsets": [(k, t, SPEED) for k, t in zip(keys, ONSETS)], "releases": [(k, t, 0.1) for k, t in zip(keys, GOAL.ends)],
             "room_m": 0.001, "thumb_clear": True, "over_rad": 0.0, "overlap_m": 0.0, "penetration_m": 0.0, "arm_effort": 2.0, **changes}
 
 
@@ -59,9 +60,10 @@ class PassingTest(unittest.TestCase):
                 tip = keyboard.middle(place.note) + x
                 rooms = [abs(tip - keyboard.middle(n)) for n in (place.note - 1, place.note + 1) if keyboard.is_black(n)]
                 self.assertGreater(min(rooms), keyboard.black_width / 2 + 0.005)
-                if not keyboard.is_black(place.note + 1):
-                    edge = keyboard.middle(place.note) + keyboard.white_width / 2 + keyboard.gap
-                    self.assertGreaterEqual(edge - tip, passing.TIP + passing.BESIDE - 1e-12)
+                for side in (-1, 1):
+                    if not keyboard.is_black(place.note + side):       # a white key follows on that side
+                        edge = keyboard.middle(place.note) + side * (keyboard.white_width / 2 + keyboard.gap)
+                        self.assertGreaterEqual(side * (edge - tip), passing.TIP + passing.BESIDE - 1e-12)
 
     def test_the_room_for_the_thumb_and_its_slope(self):
         piano = BodyPiano(passage(NOTES)[0])
@@ -110,7 +112,7 @@ class PassingTest(unittest.TestCase):
 
     def test_flaws(self):
         good = found()
-        self.assertEqual(flaws(good, NOTES, ONSETS), {})
+        self.assertEqual(flaws(good, NOTES, GOAL), {})
         on, up = good["onsets"], good["releases"]
         for name, wrong in (("missed notes", {"onsets": on[:-1]}), ("extra notes", {"onsets": on + [(75, 1.0, 0.1)]}),
                             ("extra notes", {"onsets": on + [on[0]]}), ("time", {"onsets": [(72, 0.421, SPEED)] + on[1:]}),
@@ -120,12 +122,12 @@ class PassingTest(unittest.TestCase):
                             ("thumb in finger", {"room_m": 0.0}),
                             ("thumb in finger", {"room_m": float("nan")}), ("time", {"onsets": [(72, float("nan"), SPEED)] + on[1:]}),
                             ("speed", {"onsets": [(72, 0.4, float("nan"))] + on[1:]})):
-            self.assertEqual(list(flaws(found(**wrong), NOTES, ONSETS)), [name], wrong)
-        self.assertEqual(len(flaws(found(over_rad=0.06), NOTES, ONSETS)), 1)
+            self.assertEqual(list(flaws(found(**wrong), NOTES, GOAL)), [name], wrong)
+        self.assertEqual(len(flaws(found(over_rad=0.06), NOTES, GOAL)), 1)
 
     def test_a_thumb_that_touches_a_finger_never_counts(self):
         for room, clear in ((0.0001, True), (0.0, False), (-0.0005, False), (-0.0011, False), (float("nan"), False)):
-            wrong = flaws(found(room_m=room), NOTES, ONSETS)
+            wrong = flaws(found(room_m=room), NOTES, GOAL)
             self.assertEqual((counts({"flaws": wrong}), well_played({"flaws": wrong})), (clear, clear), room)
             if np.isfinite(room):
                 with mock.patch.object(passing, "nearest", return_value=room), mock.patch.object(passing.Performer, "play"):
@@ -151,7 +153,7 @@ class PassingTest(unittest.TestCase):
             report.passings([lenient])
         with mock.patch("builtins.print") as shown:
             report.passing_table(report.passings([run(0.001), run(-0.0005)]))
-        self.assertIn("| C D E F G A | 0.5 | 8 | 8 | 8 | 4 | 4 | 4 | 1 of 2 |", [c.args[0] for c in shown.call_args_list if c.args])
+        self.assertIn("| C D E F G A | 0.5 | even | 8 | 8 | 8 | 4 | 4 | 4 | 1 of 2 |", [c.args[0] for c in shown.call_args_list if c.args])
 
     def test_a_way_that_misses_between_its_postures_is_refused(self):
         places, strokes, travels, seconds = passage(NOTES[:4])
@@ -314,10 +316,17 @@ class PassingTest(unittest.TestCase):
 
     def test_the_plan_as_it_was_before(self):
         keyboard, places = self.keyboard_and_places()
-        now, before = placement(keyboard, places)[0], placement(keyboard, places, clear=False)[0]
-        for place, a, b in zip(places, now, before):
-            # All but the thumb, not only the finger on E with F next to it, go down a little further left.
-            self.assertTrue(a == b if place.finger == 1 else 0.0004 < b - a < 0.0015, (place, a, b))
+        now, before = (np.array(placement(keyboard, places, clear=clear)) * 1000 for clear in (True, False))
+        moved = {(place.finger, place.note): tuple(np.round(a - b, 1)) for place, a, b in zip(places, now.T, before.T)}
+        # (to the right, further in) in mm. The middle finger on E keeps clear of F and the second thumb of the finger before it.
+        # Once that thumb has passed, the middle finger plays in front of the black keys.
+        self.assertEqual({k: v for k, v in moved.items() if any(v)}, {(3, 76): (-0.9, 0), (1, 77): (2, 0), (3, 81): (0, -6)})
+        # Clear of the white key to the left as well, but not a finger over which the hand will lean to the right.
+        for name, last in (("C D E F G A B C", (5, 84)), ("C D E F G A B", (4, 77))):
+            places = passage(PASSAGES[name])[0]
+            i = [(p.finger, p.note) for p in places].index(last)
+            now, before = (placement(BodyPiano(places).keyboard, places, clear=clear)[0][i] for clear in (True, False))
+            self.assertTrue(now == before if last[0] == 4 else now > before + 0.0005, (name, now, before))
         strokes = passage(NOTES, ioi=0.5, thumb_up=0.1)[1]
         self.assertEqual({s.up for group in strokes.values() for s in group}, {0.1})
         self.assertEqual([strokes_[0].up for strokes_ in passage(NOTES, ioi=0.5)[1].values() if strokes_[0].finger == 1], [passing.THUMB_UP] * 2)
@@ -339,6 +348,91 @@ class PassingTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             passing.main("nowhere.jsonl", "tendons")
 
+    def test_a_finger_on_a_key_that_it_does_not_play_is_recorded(self):
+        piano = BodyPiano((Place("r", 2, 74), Place("r", 3, 76)))
+        goal = passing.Wanted([0.3], [SPEED], [0.5])
+        # aside: m to the right, a white key to the left, where the finger does not belong. The same stroke of the right finger on the
+        # right key is no stray at its time, one when the note is wanted at another time, and one when another finger has the note.
+        for aside, note, time, strays in ((0.0, (3, 76), 0.0, []), (-0.0235, (3, 76), 0.0, [(3, 74, False)]),
+                                          (0.0, (3, 76), 1.0, [(3, 76, True)]), (0.0, (2, 76), 0.0, [(3, 76, False)])):
+            piano.aside[1] = aside
+            ready = piano.ready(aim=True)
+            watch = piano.step = passing.Watch(piano, passing.allowed([note], goal._replace(onsets=[0.3 + time], ends=[0.5 + time])))
+            Performer(piano, ready, {1: [Stroke(3, 0.3, SPEED)]}, 0.5).play()
+            found = watch.read()["strays"]
+            self.assertEqual([tuple(s[:3]) for s in found if s[4] > 0], strays)
+            for *_, seconds, pressed, most, down in found:
+                self.assertTrue(0 <= pressed <= seconds <= 0.5 and (pressed > 0) == (down >= passing.WEIGHT) and down <= most < 20, found)
+        watch.clear()
+        self.assertEqual(watch.read()["strays"], [])
+
+    def test_a_finger_has_its_key_only_around_its_note(self):
+        goal = passing.wanted(3, 0.5)
+        found = passing.allowed([(1, 72), (2, 74), (1, 72)], goal)
+        self.assertEqual(set(found), {(1, 72), (2, 74)})
+        np.testing.assert_allclose(found[1, 72], [(0.3, 1.0), (1.3, 2.0)])     # s: 0.1 before the onset, 0.1 after the end
+
+    def test_a_short_press_and_a_long_light_touch_are_told_apart(self):
+        piano = BodyPiano((Place("r", 2, 74),))
+        light, hard = 0.5 * passing.WEIGHT, 3 * passing.WEIGHT
+        for steps in ([hard] * 5, [light] * 500, [light] * 250 + [hard] * 5 + [light] * 245, [passing.WEIGHT] * 500):
+            watch = passing.Watch(piano)
+            for down in steps:
+                watch.stray((3, 76), down, down)
+            (_, _, _, seconds, pressed, _, most), = watch.read()["strays"]
+            self.assertAlmostEqual(seconds, len(steps) * piano.timestep)
+            self.assertAlmostEqual(pressed, sum(d >= passing.WEIGHT for d in steps) * piano.timestep)
+            self.assertAlmostEqual(most, max(steps), 5)
+
+    def test_the_report_adds_up_the_time_of_the_presses(self):
+        row = {"passage": "C D E F G A", "ioi": 0.5, "manner": "even"}
+        light, peak, own = (3, 77, False, 0.4, 0.0, 0.5, 0.5), (1, 76, False, 0.3, 0.01, 2.0, 1.5), (2, 74, True, 0.1, 0.05, 1.0, 1.0)
+        tries = [{"flaws": {}, "strays": s} for s in ([], [light], [light, peak], [own])] + [{"error": "x"}]
+        with redirect_stdout(io.StringIO()) as printed:
+            report.stray_table([{**row, "tries": tries}])
+        self.assertIn("| C D E F G A | 0.5 | even | 5 | 1 | 4 | 2 | 0.003 | 0.013 | 0.05 | 1.50 | 0.300 | 1 on E (1), 2 on D (1) |", printed.getvalue())
+
+    def test_a_case_in_which_every_try_broke_off_does_not_stop_the_report(self):
+        broken = {"passage": "C D E F G A", "ioi": 0.4, "manner": "even", "tries": [{"error": "x"}] * 4}
+        good = {**broken, "ioi": 0.5, "tries": [{"flaws": {}, "strays": [(1, 76, False, 0.4, 0.2, 2.0, 1.5)]}, {"error": "x"}]}
+        nothing = " | ".join(["N/A"] * 7)
+        for rows, lines in (([broken, good], ("| C D E F G A | 0.4 | even | 4 | 4 | 0 | " + nothing, "| C D E F G A | 0.5 | even | 2 | 1 | 1 | 1 | 0.200",
+                                              "| Together |  |  | 6 | 5 | 1 | 1 | 0.200")),
+                            ([broken], ("| Together |  |  | 4 | 4 | 0 | " + nothing,)), ([], ("| Together |  |  | 0 | 0 | 0 | " + nothing,))):
+            with redirect_stdout(io.StringIO()) as printed:
+                report.stray_table(rows)
+            for line in lines:
+                self.assertIn(line, printed.getvalue())
+            self.assertEqual(len({line.count("|") for line in printed.getvalue().splitlines() if line}), 1)     # as many cells in every row
+
+    def test_the_other_tables_take_a_case_in_which_every_try_broke_off(self):
+        with mock.patch.object(passing, "play", side_effect=ValueError("x")):
+            row = {**attempt("C D E F G A", 0.5, 1), "revision": "x"}
+        self.assertEqual([t["error"] for t in row["tries"]], ["x"])
+        with redirect_stdout(io.StringIO()) as printed:
+            rows = report.passings([row])
+            report.passing_table(rows)
+            report.stray_table(rows)
+            report.versions_table({name: rows for name in report.VERSIONS})
+        self.assertIn("| C D E F G A | 0.5 | even | 1 | 0 | 0 | 0 | 0 | 0 | 0 of 1 |", printed.getvalue())
+
+    def test_the_other_manners_have_their_own_file(self):
+        asked = []
+
+        class Pool:
+            def __init__(self, *_): pass
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+            def submit(self, _, *hand, **__): asked.append(hand)
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(passing, "ProcessPoolExecutor", Pool), mock.patch.object(passing, "as_completed", lambda _: []):
+            passing.main(Path(folder) / "a.jsonl")
+            even, asked[:] = list(asked), []
+            passing.main(Path(folder) / "b.jsonl", "manners")
+        self.assertEqual((len(even), {h[3] for h in even}), (len(passing.CASES) * passing.DRAWS, {"even"}))
+        self.assertEqual({h[3] for h in asked}, set(passing.MANNERS) - {"even"})
+        self.assertEqual(({h[:2] for h in asked}, len(asked)), ({passing.MANNERED}, 5 * passing.DRAWS))
+
     def test_the_work_of_the_slips_is_kept_apart(self):
         for slips in (True, False):
             piano = BodyPiano((Place("r", 3, 76),), slips=slips, timestep=passing.STEP)
@@ -354,14 +448,26 @@ class PassingTest(unittest.TestCase):
                                        + read["slip_work_J"] - read["slip_negative_work_J"], places=12)
 
     def test_correct(self):
-        asked = first_asked(ONSETS)
-        self.assertEqual(correct(found(), NOTES, ONSETS, asked)[0], ONSETS)
+        asked = first_asked(GOAL)
+        self.assertEqual(correct(found(), NOTES, GOAL, asked)[0], ONSETS)
         on = found()["onsets"]
-        times, speeds, lifts = correct(found(onsets=[(72, 0.41, 0.8 * SPEED)] + on[1:], releases=[(72, 0.92, 0.1)]), NOTES, ONSETS, asked)
+        times, speeds, lifts = correct(found(onsets=[(72, 0.41, 0.8 * SPEED)] + on[1:], releases=[(72, 0.92, 0.1)]), NOTES, GOAL, asked)
         self.assertLess(times[0], ONSETS[0])
         self.assertGreater(speeds[0], SPEED)
         self.assertLess(lifts[0], asked[2][0])
         self.assertEqual((times[1:], lifts[1:]), (asked[0][1:], asked[2][1:]))
+
+    def test_each_note_has_its_own_speed_and_end(self):
+        goal = passing.wanted(6, 0.5, "accented")
+        self.assertEqual((goal.speeds[:2], goal.ends[1]), ([0.35, 0.2], ONSETS[2]))
+        self.assertAlmostEqual(goal.ends[0], ONSETS[0] + 0.3)
+        good = found(onsets=[(k, t, v) for (_, k), t, v in zip(NOTES, goal.onsets, goal.speeds)],
+                     releases=[(k, t, 0.1) for (_, k), t in zip(NOTES, goal.ends)])
+        self.assertEqual((flaws(good, NOTES, goal), list(flaws(good, NOTES, GOAL))), ({}, ["speed", "release"]))
+        asked = first_asked(goal)
+        self.assertEqual(correct(good, NOTES, goal, asked), tuple(asked))
+        speeds, lifts = correct(found(), NOTES, goal, asked)[1:]
+        self.assertTrue(speeds[0] > 0.35 and speeds[1] < 0.2 and lifts[0] < asked[2][0] and lifts[1] == asked[2][1])
 
     def test_every_try_that_counts_is_played_again_by_effort(self):
         efforts, replayed = iter((3.0, 2.0, 2.5, 4.0)), []
@@ -405,10 +511,11 @@ class PassingTest(unittest.TestCase):
         self.play_all("C D E F G A B C")
 
     def play_all(self, name):
-        notes, onsets = PASSAGES[name], passing.wanted_onsets(name, 0.5)
+        notes = PASSAGES[name]
+        goal = passing.wanted(len(notes), 0.5)
         result = play(notes, ioi=0.5)
-        result = play(notes, ioi=0.5, asked=correct(result, notes, onsets, first_asked(onsets)))
-        self.assertEqual(passing.NOTE_FLAWS & set(flaws(result, notes, onsets)), set())
+        result = play(notes, ioi=0.5, asked=correct(result, notes, goal, first_asked(goal)))
+        self.assertEqual(passing.NOTE_FLAWS & set(flaws(result, notes, goal)), set())
         self.assertGreater(result["room_m"], 0)
 
 
