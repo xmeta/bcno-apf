@@ -1,0 +1,97 @@
+{
+ "revision": "554ad675eb54",
+ "fitting": {
+  "postures_sha256": "5a66e8f8b9183b0a2ccd57e5cce51b0d085bd6f72efbb4e64de027cdf0bc14a0",
+  "code_sha256": "82cf28a1de0e045979634f05762bb9630cb41cd0cfffc63bb0884e4addfbe740",
+  "model_revision": "554ad675eb54",
+  "kinds": [
+   "joints",
+   "chain",
+   "pair"
+  ],
+  "seed": 0,
+  "seconds": 600,
+  "width": 128,
+  "torch": "2.16.0+cpu",
+  "numpy": "2.5.5",
+  "mujoco": "4.2.0",
+  "weights_sha256": "645042b97be2cc25c2b4232501a9812367d3f7c386224601b197424f9a4de530"
+ },
+ "steps": {
+  "joints": [
+   42537,
+   42768,
+   42705,
+   42503
+  ],
+  "chain": [
+   18048,
+   18257,
+   18137,
+   18095
+  ],
+  "pair": [
+   47650,
+   50234,
+   48612,
+   47600
+  ]
+ },
+ "fitted_on": 46704,
+ "tested_on": {
+  "plans": 3800,
+  "before": 3800,
+  "anywhere": 3000
+ },
+ "methods": {
+  "search": {
+   "numbers": 0,
+   "us_per_posture": 54.9,
+   "plans": {"pairs": 3960, "error_mm": [2.78e-14, 1.38e-08, 2.12e-08, 3.56e-08], "near_pairs": 789, "near_error_mm": [4.16e-14, 1.77e-08, 2.48e-08, 3.56e-08], "touching": 0, "missed": 0, "apart": 15200, "invented": 0, "taken_for_planned_room": 0, "slope_error_share": [0.0, 0.0, 0.0, 0.0]},
+   "before": {"pairs": 3781, "error_mm": [2.78e-14, 1.32e-08, 2.77e-08, 1.44e-07], "near_pairs": 766, "near_error_mm": [3.3e-14, 2.98e-08, 6.31e-08, 1.44e-07], "touching": 770, "missed": 0, "apart": 14430, "invented": 0, "taken_for_planned_room": 0, "slope_error_share": [0.0, 0.0, 0.0, 0.0]},
+   "anywhere": {"pairs": 2547, "error_mm": [2.43e-14, 1.96e-08, 5.13e-08, 0.000777], "near_pairs": 861, "near_error_mm": [2.78e-14, 4.73e-08, 1.11e-07, 0.000777], "touching": 912, "missed": 0, "apart": 11088, "invented": 0, "taken_for_planned_room": 0, "slope_error_share": [0.0, 0.0, 0.0, 0.0]}
+  },
+  "exact links, points": {
+   "numbers": 0,
+   "us_per_posture": 2169.1,
+   "plans": {"pairs": 3960, "error_mm": [2.08e-14, 0.0833, 0.112, 0.151], "near_pairs": 789, "near_error_mm": [1.82e-14, 0.0865, 0.11, 0.151], "touching": 0, "missed": 0, "apart": 15200, "invented": 0, "taken_for_planned_room": 0, "slope_error_share": [6.5e-12, 0.0626, 0.0828, 0.204]},
+   "before": {"pairs": 3781, "error_mm": [1.39e-14, 0.0798, 0.116, 0.161], "near_pairs": 766, "near_error_mm": [1.17e-14, 0.0904, 0.127, 0.195], "touching": 770, "missed": 0, "apart": 14430, "invented": 0, "taken_for_planned_room": 0, "slope_error_share": [4.99e-12, 0.043, 0.113, 0.301]},
+   "anywhere": {"pairs": 2547, "error_mm": [0.000352, 0.0772, 0.129, 0.263], "near_pairs": 861, "near_error_mm": [0.00144, 0.098, 0.17, 0.263], "touching": 912, "missed": 0, "apart": 11088, "invented": 0, "taken_for_planned_room": 0, "slope_error_share": [0.00247, 0.0713, 0.355, 0.519]}
+  },
+  "links 8": {
+   "numbers": 8192,
+   "us_per_posture": 1144.0,
+   "plans": {"pairs": 3960, "error_mm": [0.251, 0.64, 0.73, 0.804], "near_pairs": 789, "near_error_mm": [0.233, 0.447, 0.527, 0.63], "touching": 0, "missed": 0, "apart": 15200, "invented": 0, "taken_for_planned_room": 0, "slope_error_share": [0.0559, 0.285, 0.457, 0.633]},
+   "before": {"pairs": 3781, "error_mm": [0.185, 0.633, 0.74, 1.1], "near_pairs": 766, "near_error_mm": [0.172, 0.706, 0.825, 1.1], "touching": 770, "missed": 9, "apart": 14430, "invented": 14, "taken_for_planned_room": 0, "slope_error_share": [0.0641, 0.293, 0.616, 0.782]},
+   "anywhere": {"pairs": 2547, "error_mm": [0.134, 0.626, 0.85, 1.52], "near_pairs": 861, "near_error_mm": [0.201, 0.675, 0.934, 1.52], "touching": 912, "missed": 9, "apart": 11088, "invented": 10, "taken_for_planned_room": 0, "slope_error_share": [0.0575, 0.34, 0.787, 1.24]}
+  },
+  "links 12": {
+   "numbers": 27648,
+   "us_per_posture": 2032.6,
+   "plans": {"pairs": 3960, "error_mm": [0.0702, 0.257, 0.34, 0.62], "near_pairs": 789, "near_error_mm": [0.118, 0.188, 0.24, 0.281], "touching": 0, "missed": 0, "apart": 15200, "invented": 0, "taken_for_planned_room": 0, "slope_error_share": [0.0352, 0.129, 0.177, 0.2]},
+   "before": {"pairs": 3781, "error_mm": [0.0353, 0.259, 0.388, 0.623], "near_pairs": 766, "near_error_mm": [0.099, 0.334, 0.453, 0.853], "touching": 770, "missed": 4, "apart": 14430, "invented": 3, "taken_for_planned_room": 0, "slope_error_share": [0.0329, 0.122, 0.232, 0.478]},
+   "anywhere": {"pairs": 2547, "error_mm": [0.0477, 0.299, 0.475, 0.735], "near_pairs": 861, "near_error_mm": [0.074, 0.302, 0.507, 1.25], "touching": 912, "missed": 5, "apart": 11088, "invented": 3, "taken_for_planned_room": 0, "slope_error_share": [0.0338, 0.172, 0.357, 0.595]}
+  },
+  "joints": {
+   "numbers": 204304,
+   "us_per_posture": 1633.4,
+   "plans": {"pairs": 3960, "error_mm": [0.0398, 0.15, 0.244, 0.391], "near_pairs": 789, "near_error_mm": [0.0279, 0.0893, 0.113, 0.18], "touching": 0, "missed": 0, "apart": 15200, "invented": 0, "taken_for_planned_room": 0, "slope_error_share": [0.0162, 0.0731, 0.13, 0.25]},
+   "before": {"pairs": 3781, "error_mm": [0.0428, 0.166, 0.245, 0.337], "near_pairs": 766, "near_error_mm": [0.0307, 0.124, 0.171, 0.242], "touching": 770, "missed": 1, "apart": 14430, "invented": 0, "taken_for_planned_room": 0, "slope_error_share": [0.0149, 0.0696, 0.122, 0.447]},
+   "anywhere": {"pairs": 2547, "error_mm": [0.0886, 0.335, 0.488, 0.923], "near_pairs": 861, "near_error_mm": [0.0565, 0.186, 0.297, 0.831], "touching": 912, "missed": 2, "apart": 11088, "invented": 5, "taken_for_planned_room": 0, "slope_error_share": [0.0338, 0.174, 0.507, 0.878]}
+  },
+  "chain": {
+   "numbers": 533008,
+   "us_per_posture": 5169.4,
+   "plans": {"pairs": 3960, "error_mm": [0.0828, 0.387, 0.531, 1.71], "near_pairs": 789, "near_error_mm": [0.071, 0.289, 0.348, 0.428], "touching": 0, "missed": 0, "apart": 15200, "invented": 0, "taken_for_planned_room": 0, "slope_error_share": [0.0255, 0.077, 0.214, 0.425]},
+   "before": {"pairs": 3781, "error_mm": [0.0822, 0.403, 0.67, 1.18], "near_pairs": 766, "near_error_mm": [0.0929, 0.169, 0.226, 0.307], "touching": 770, "missed": 2, "apart": 14430, "invented": 2, "taken_for_planned_room": 0, "slope_error_share": [0.0208, 0.116, 0.228, 0.44]},
+   "anywhere": {"pairs": 2547, "error_mm": [0.14, 0.623, 1.01, 2.92], "near_pairs": 861, "near_error_mm": [0.0898, 0.333, 0.561, 1.03], "touching": 912, "missed": 7, "apart": 11088, "invented": 8, "taken_for_planned_room": 0, "slope_error_share": [0.0456, 0.334, 0.658, 1.19]}
+  },
+  "pair": {
+   "numbers": 203268,
+   "us_per_posture": 8.4,
+   "plans": {"pairs": 3960, "error_mm": [0.0422, 0.186, 0.282, 0.454], "near_pairs": 789, "near_error_mm": [0.0414, 0.177, 0.299, 0.412], "touching": 0, "missed": 0, "apart": 15200, "invented": 0, "taken_for_planned_room": 0, "slope_error_share": [0.0262, 0.111, 0.181, 0.238]},
+   "before": {"pairs": 3781, "error_mm": [0.038, 0.16, 0.239, 0.392], "near_pairs": 766, "near_error_mm": [0.0474, 0.175, 0.29, 0.518], "touching": 770, "missed": 0, "apart": 14430, "invented": 0, "taken_for_planned_room": 0, "slope_error_share": [0.0153, 0.108, 0.237, 0.271]},
+   "anywhere": {"pairs": 2547, "error_mm": [0.15, 0.539, 0.778, 1.21], "near_pairs": 861, "near_error_mm": [0.149, 0.568, 0.798, 1.21], "touching": 912, "missed": 7, "apart": 11088, "invented": 8, "taken_for_planned_room": 1, "slope_error_share": [0.0641, 0.257, 0.521, 0.553]}
+  }
+ }
+}
