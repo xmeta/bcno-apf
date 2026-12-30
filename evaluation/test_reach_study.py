@@ -1,9 +1,13 @@
 import unittest
 
-import numpy as np
-
-import playable
-import reach_study
+try:
+    import numpy as np
+    import playable
+    import reach_study
+except ModuleNotFoundError as error:
+    if error.name != "numpy":
+        raise
+    reach_study = None
 
 
 def piece(finger):
@@ -15,6 +19,7 @@ def piece(finger):
     return rows
 
 
+@unittest.skipUnless(reach_study, "needs numpy")
 class ReachStudyTest(unittest.TestCase):
     def setUp(self):
         self.data = {"fe000": piece((5, 3, 1, 3)), "fe001": piece((5, 3, 1, 3)), "vam": piece((5, 0, 1, 3))}
