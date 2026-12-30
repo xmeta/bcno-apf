@@ -480,8 +480,8 @@ def main():
                     history.replaceState(null,'',legacy?location.pathname:'?motion=legato');
                     const hi=hand==="left"?0:1;
                     ivory.loadJoint({schema:"joint-attack-v1",status:"feasible",divisions:1000,default_bpm:60,
-                        notes:seq.map(([pitch,finger],i)=>({pitch,hand,finger,onset_tick:i*beat,
-                            physical_end_tick:(i+1)*beat-gap+(i+1<seq.length?overlap:0)}))});
+                        notes:seq.flatMap((step,i)=>(Array.isArray(step[0])?step:[step]).map(([pitch,finger])=>({pitch,hand,finger,
+                            onset_tick:i*beat,physical_end_tick:(i+1)*beat-gap+(i+1<seq.length?overlap:0)})))});
                     const notes=ivory.notes,end=Math.max(...notes.map(n=>n.e)),h=ivory.hands[hi];
                     // Independent key geometry, as for the shared-station checks above.
                     const expected=p=>{let white=0;for(let q=21;q<p;q++)if(![1,3,6,8,10].includes(q%12))white++;
@@ -530,7 +530,14 @@ def main():
                      "hand": "right", "beat": 250, "gap": 0, "overlap": 0},
                     {"seq": [[64,1],[55,5],[64,1],[55,5]], "hand": "left", "beat": 250, "gap": 0, "overlap": 0},
                     {"seq": [[60,1],[62,2],[64,3],[65,1],[67,2]], "hand": "right", "beat": 250, "gap": 5, "overlap": 0},
-                    {"seq": [[55,1],[50,2],[48,4],[50,2],[55,1]], "hand": "left", "beat": 250, "gap": 0, "overlap": 10}]:
+                    {"seq": [[55,1],[50,2],[48,4],[50,2],[55,1]], "hand": "left", "beat": 250, "gap": 0, "overlap": 10},
+                    # Two-note chords held 10 ms into the next chord: tails kept together stay on their keys (#427).
+                    {"seq": [[[60,1],[62,2]],[[64,3],[65,4]],[[60,1],[62,2]],[[64,3],[65,4]]], "hand": "right",
+                     "beat": 250, "gap": 0, "overlap": 10},
+                    # Five fingers up and down, each held 50 ms into the next, so the blends after each
+                    # attack run while a tail is kept: the pose as shown keeps it on its key (#427).
+                    {"seq": [[60,1],[62,2],[64,3],[65,4],[67,5],[65,4],[64,3],[62,2],[60,1]], "hand": "right",
+                     "beat": 250, "gap": 0, "overlap": 50}]:
                 result = sample_legato(case)
                 assert result["step"] <= .012, (case, result)
                 assert result["attack"] <= 3.01 and result["attacked"] == len(case["seq"]), (case, result)
@@ -541,6 +548,12 @@ def main():
                 assert all(r["fast"] or r["peak"] <= (1 if r["held"] else 2.5) + 1e-6 for r in report), (case, report)
                 assert result["step"] / .004 <= max(r["peak"] for r in report) * 1.05, (case, result)
                 assert all(0 < r["earlyMs"] <= 125 + case["overlap"] for r in result["releases"]), (case, result)
+                if case["gap"]:
+                    # A short gap between different fingers still keeps the released finger on its key (#427).
+                    assert any(r["held"] and r["gap"] > 0 for r in report), (case, report)
+                if case["overlap"]:
+                    # An overlap tail stays on its key to its end where the planned wrist lets it (#427).
+                    assert len(result["releases"]) < len(case["seq"]) - 1, (case, result["releases"])
             # Default playback still solves each frame on its own and jumps at the thumb attack.
             legacy = sample_legato({"seq": [[60,1],[62,2],[64,3],[65,1]], "hand": "right",
                                     "beat": 250, "gap": 0, "overlap": 0}, legacy=True)

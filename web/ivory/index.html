@@ -171,8 +171,9 @@ function solvePose(active,wrist=null,spread=null,onlyHand=-1,extra=null){
   for(let f=0;f<5;f++)for(let j=1;j<=3;j++)apply(f,j);
   const restTips=h.tips.map(b=>b.getWorldPosition(V()));
   const goals=[],contacts=[];
-  // With planned legato motion, a short overlap tail is posed as released (see legatoEnd).
-  const end=legatoEnabled()?legatoEnd:n=>n.e;
+  // With planned legato motion, a short overlap tail is posed as released (see legatoEnd), unless
+  // a shown pose keeps the finger on its key through it (see legatoKeep).
+  const end=legatoEnabled()?legatoShownEnd:n=>n.e;
   for(let f=0;f<5;f++){
    const ns=list.filter(n=>n.f===f+1),now=ns.filter(n=>n.t<=t&&end(n)>t),prev=ns.filter(n=>end(n)<=t).at(-1),next=ns.find(n=>n.t>t);
    if(now.length){goals.push({f,g:target(now[0]),w:1,contact:true});contacts.push({f,n:now[0]});missed+=now.length-1;continue;}
@@ -352,11 +353,45 @@ function legatoEnabled(){
 }
 // A note held a little past the next attack of the same hand (overlapping legato) is posed as
 // released at that attack, so the overlap does not become its own short wrist target. Its key and
-// sound still last to the note's end, and the lift is listed as planned.
-const LEGATO_OVERLAP=.06;let legatoEnds=new WeakMap();
+// sound still last to the note's end, and the lift is listed as planned, unless the finger is
+// kept on its key (see legatoKeep).
+const LEGATO_OVERLAP=.06;let legatoEnds=new WeakMap(),legatoKeeps=new WeakMap(),legatoView=null;
 function legatoEnd(n){legatoPlan(n.h);return legatoEnds.get(n)??n.e;}
+// The wrist plan always treats an overlap tail as released. When the attack that ends it is
+// held, the shown pose keeps the finger on its key to the note's end where the pose as shown, after
+// every blend, keeps it within LEGATO_TOLERANCE_MM every LEGATO_KEEP_STEP through the tail (#345,
+// #427). Tails are decided in order of their notes, and each check keeps the earlier kept tails it
+// overlaps on their keys too, so that tails kept together are checked together: every kept tail
+// within LEGATO_TOLERANCE_MM, every other contact within LEGATO_TOLERANCE_MM or no farther off than
+// without this tail, and no collision or missed note. Only solves of a shown pose (legatoView) see
+// kept tails; planning solves never do, so the plan does not depend on the order of seeks.
+const LEGATO_KEEP_STEP=.01;
+function legatoShownEnd(n){const e=legatoEnd(n);return legatoView&&e<n.e&&legatoView(n)?n.e:e;}
+function legatoKeep(n){if(legatoEnd(n)>=n.e)return false;while(!legatoKeepStep(n));return legatoKeeps.get(n);}
+// Check one time of a tail per call, so playback can decide tails ahead a little per frame.
+let legatoKeepWork=new WeakMap();
+function legatoKeepStep(n){
+ const e=legatoEnd(n);if(e>=n.e||legatoKeeps.has(n))return true;
+ const hi=n.h,done=keep=>{legatoKeeps.set(n,keep);legatoKeepWork.delete(n);return true;};
+ let st=legatoKeepWork.get(n);
+ if(!st){
+  const seg=legatoPlan(hi).segs.find(s=>s.start===e&&s.into);if(!seg||!legatoMid(seg,hi).held)return done(false);
+  const before=m=>m.t<n.t||m.t===n.t&&m.p<n.p,overlaps=m=>legatoEnd(m)<n.e&&m.e>e;
+  const kept=new Set(notes.filter(m=>m!==n&&m.h===hi&&legatoEnd(m)<m.e&&before(m)&&overlaps(m)&&legatoKeep(m)));
+  const times=[];for(let x=e;x<n.e;x+=LEGATO_KEEP_STEP)times.push(x);times.push(n.e-1e-6);
+  legatoKeepWork.set(n,{kept,times,i:0,base:null});return false;
+ }
+ // Each time takes two steps: the pose shown without this tail, then with it.
+ const saved=t,time=st.times[st.i],kept=st.kept,shown=set=>{t=time;const r=legatoHandPose(hi,notes.filter(m=>m.t<=time&&m.e>time),m=>set.has(m)),h=hands[hi];t=saved;
+  return {clash:r.clearance.collisionPairs||r.missed,err:new Map(r.active.filter(m=>m.h===hi).map(m=>[m,h.tips[m.f-1].getWorldPosition(V()).distanceTo(target(m))*1000]))};};
+ if(!st.base){st.base=shown(kept);return false;}
+ const base=st.base,with_=shown(new Set([...kept,n]));st.base=null;
+ const keep=!with_.clash&&[...with_.err].every(([m,d])=>m===n||kept.has(m)&&legatoEnd(m)<=time?d<=LEGATO_TOLERANCE_MM:d<=Math.max(LEGATO_TOLERANCE_MM,base.err.get(m)??0));
+ if(!keep)return done(false);
+ return ++st.i<st.times.length?false:done(true);
+}
 function legatoPlan(hi){
- if(legatoNotes!==notes){legatoNotes=notes;legatoPlans=[null,null];legatoEnds=new WeakMap();}
+ if(legatoNotes!==notes){legatoNotes=notes;legatoPlans=[null,null];legatoEnds=new WeakMap();legatoKeeps=new WeakMap();legatoKeepWork=new WeakMap();}
  if(legatoPlans[hi])return legatoPlans[hi];
  const ns=notes.filter(n=>n.h===hi).sort((a,b)=>a.t-b.t);
  // Only attacks in the last LEGATO_OVERLAP of a note can shorten it: find the first by bisection.
@@ -385,15 +420,17 @@ function legatoStep(into,hi){
  if(!into.seg.wrist){legatoFree(into.seg,hi);return;}
  const seg=into.seg,a=into.prev.wrist,b=seg.wrist,saved=t,w=[null,null];
  const clash=()=>motionStats.collisionPairs+motionStats.missed;
- // Holding the released key needs no gap and different fingers for the two notes.
- if(!into.cands){into.cands=[.5,.75,.25,1];into.ci=0;into.pick=null;into.landed=null;
-  into.holdable=into.gap===0&&!into.prev.set.some(n=>seg.set.some(m=>m.f===n.f&&m!==n));return;}
+ // Holding the released key needs different fingers for the two notes. Where it can, try the
+ // wrist anywhere on the line between the two free solves, ending with each free solve itself.
+ if(!into.cands){into.ci=0;into.pick=null;into.landed=null;
+  into.holdable=!into.prev.set.some(n=>seg.set.some(m=>m.f===n.f&&m!==n));
+  into.cands=into.holdable?[.5,.625,.375,.75,.25,.875,.125,0,1]:[.5,.75,.25,1];return;}
  // An even split first; s=1 puts the wrist where the free solve puts it, so the attack still lands.
  const s=into.cands[into.ci];w[hi]=a.clone().lerp(b,s);
  if(into.landed===null){t=seg.start;into.landed=Math.max(0,...solvePose(seg.set,w,null,hi))<=LEGATO_TOLERANCE_MM&&!clash();t=saved;
   if(!into.landed&&s<1){into.ci++;into.landed=null;}return;}
  t=into.prev.end-1e-6;const before=Math.max(0,...solvePose(into.prev.set,w,null,hi)),held=into.holdable&&before<=LEGATO_TOLERANCE_MM&&!clash();t=saved;
- const pick=into.pick;if(!pick||held&&!pick.held||held===pick.held&&before<pick.before)into.pick={s,held,before,p:w[hi].clone()};
+ const pick=into.pick;if(!pick||held&&!pick.held||held===pick.held&&before<pick.before)into.pick={held,before,p:w[hi].clone()};
  into.ci++;into.landed=null;
  if(!held&&into.ci<into.cands.length)return;
  const best=into.pick,d1=a.distanceTo(best.p),d2=best.p.distanceTo(b),room=.5*(into.prev.end-into.prev.start),space=.5*(seg.end-seg.start);
@@ -427,6 +464,9 @@ function legatoPrefetch(budget=4){
  queue.sort((a,b)=>a[0]-b[0]);
  for(const [,hi,into] of queue)while(!legatoReady(into)){if(performance.now()-start>budget)return;
   if(!into.mid)legatoStep(into,hi);else legatoAttackPose(into,hi);}
+ // Then the overlap tails of the next 1.5 s, in the order legatoKeep decides them.
+ const tails=notes.filter(n=>n.e>t&&n.t<t+1.5&&legatoEnd(n)<n.e&&!legatoKeeps.has(n)).sort((a,b)=>a.t-b.t||a.p-b.p);
+ for(const n of tails)while(!legatoKeepStep(n))if(performance.now()-start>budget)return;
 }
 // The planned wrist and finger blends at a time inside a hand's stretch of notes or in a joined
 // gap, or null.
@@ -463,32 +503,47 @@ function handClearance(h){
  return {minGapMm:minGap*1000,collisionPairs:collisions};
 }
 function legatoSolve(active,onlyHand=-1){
- const sounding=active;active=active.filter(n=>legatoEnd(n)>t);
- const errors=[],lifted=sounding.filter(n=>legatoEnd(n)<=t).map(n=>[n.h,n.p]);let minGapMm=Infinity,collisionPairs=0,missed=0;
+ // Decide the kept tails a shown solve can see, here outside it: tails under way, and tails that
+ // ended lately enough to still set a released finger's goal in solvePose. legatoPrefetch decides
+ // them ahead during playback.
+ for(const n of notes)if((onlyHand===-1||n.h===onlyHand)&&n.e>t-.3&&legatoEnd(n)<=t&&legatoEnd(n)<n.e)legatoKeep(n);
+ const errors=[],lifted=[];let minGapMm=Infinity,collisionPairs=0,missed=0;
  for(let hi=0;hi<hands.length;hi++){
   if(onlyHand!==-1&&onlyHand!==hi)continue;
-  const plan=active.some(n=>n.h===hi)?legatoWrist(hi,t):null,w=[null,null],h=hands[hi];if(plan)w[hi]=plan.p;
-  if(plan&&(plan.pre||plan.post)){
-   // Blend the joints of this time's pose toward the pose at the attack: with both keys under
-   // the fingers when the released key is held, or, solved once at the midpoint wrist, as after
-   // the attack when it is not.
-   const blend=plan.pre??plan.post;
-   if(plan.pre&&!plan.pre.held)for(const n of active)if(n.h===hi&&!plan.pre.into.seg.set.includes(n))lifted.push([n.h,n.p]);
-   // A held blend keeps both fingers on their keys, so solve it at this time's wrist.
-   let other;if(plan.pre&&!plan.pre.held)other=legatoAttackPose(blend.into,hi);
-   else{solvePose(active,w,null,hi,plan.pre?blend.into.seg.set:blend.into.prev.set);other=snapshotHand(h);}
-   solvePose(active,w,null,hi);missed+=motionStats.missed;blendHand(h,other,plan.pre?plan.pre.u:1-plan.post.u);
-  }else{solvePose(active,plan?w:null,null,hi);missed+=motionStats.missed;}
-  errors.push(...active.filter(n=>n.h===hi).map(n=>h.tips[n.f-1].getWorldPosition(V()).distanceTo(target(n))*1000));
-  const c=handClearance(h);minGapMm=Math.min(minGapMm,c.minGapMm);collisionPairs+=c.collisionPairs;
+  const r=legatoHandPose(hi,active,n=>legatoKeeps.get(n)),h=hands[hi];lifted.push(...r.lifted);missed+=r.missed;
+  errors.push(...r.active.filter(n=>n.h===hi).map(n=>h.tips[n.f-1].getWorldPosition(V()).distanceTo(target(n))*1000));
+  minGapMm=Math.min(minGapMm,r.clearance.minGapMm);collisionPairs+=r.clearance.collisionPairs;
  }
  motionStats={minGapMm,collisionPairs,missed,lifted};return errors;
+}
+// The pose of one hand as shown at time t, with the overlap tails that kept() says stay on their keys.
+function legatoHandPose(hi,sounding,kept){
+ const shownEnd=n=>legatoEnd(n)<n.e&&kept(n)?n.e:legatoEnd(n),active=sounding.filter(n=>shownEnd(n)>t);
+ const lifted=sounding.filter(n=>n.h===hi&&shownEnd(n)<=t).map(n=>[n.h,n.p]);let missed=0;
+ const shown=(...args)=>{const view=legatoView;legatoView=kept;try{return solvePose(...args);}finally{legatoView=view;}};
+ const plan=active.some(n=>n.h===hi)?legatoWrist(hi,t):null,w=[null,null],h=hands[hi];if(plan)w[hi]=plan.p;
+ // A kept tail lifts from the surface of its key over LEGATO_FADE after its end, as after a held attack.
+ const tail=plan&&notes.find(n=>n.h===hi&&n.e<=t&&t<n.e+LEGATO_FADE&&legatoEnd(n)<n.e&&kept(n));
+ let surfaced=null;if(tail){shown(active,w,null,hi,[tail]);surfaced=snapshotHand(h);}
+ if(plan&&(plan.pre||plan.post)){
+  // Blend the joints of this time's pose toward the pose at the attack: with both keys under
+  // the fingers when the released key is held, or, solved once at the midpoint wrist, as after
+  // the attack when it is not.
+  const blend=plan.pre??plan.post;
+  if(plan.pre&&!plan.pre.held)for(const n of active)if(n.h===hi&&!plan.pre.into.seg.set.includes(n))lifted.push([n.h,n.p]);
+  // A held blend keeps both fingers on their keys, so solve it at this time's wrist.
+  let other;if(plan.pre&&!plan.pre.held)other=legatoAttackPose(blend.into,hi);
+  else{shown(active,w,null,hi,plan.pre?blend.into.seg.set:blend.into.prev.set);other=snapshotHand(h);}
+  shown(active,w,null,hi);missed+=motionStats.missed;blendHand(h,other,plan.pre?plan.pre.u:1-plan.post.u);
+ }else{shown(active,plan?w:null,null,hi);missed+=motionStats.missed;}
+ if(surfaced)blendHand(h,surfaced,1-ease((t-tail.e)/LEGATO_FADE));
+ return {active,lifted,missed,clearance:handClearance(h)};
 }
 // Each note whose finger the plan lifts before its physical release, with the planned lift time
 // and how early that is; this solves every transition of the hand.
 function legatoReleases(hi){
  const plan=legatoPlan(hi),out=new Map();
- for(const n of notes)if(n.h===hi&&legatoEnd(n)<n.e)out.set(n,legatoEnd(n));
+ for(const n of notes)if(n.h===hi&&legatoEnd(n)<n.e&&!legatoKeep(n))out.set(n,legatoEnd(n));
  for(const s of plan.segs)if(s.into){const i=legatoMid(s,hi);if(!i.held&&i.pre>0)for(const n of i.prev.set)if(!s.set.includes(n)){const lift=s.start-i.gap-i.pre;if(lift<(out.get(n)??n.e))out.set(n,lift);}}
  return [...out].map(([n,lift])=>({p:n.p,f:n.f,t:n.t,e:n.e,lift,earlyMs:(n.e-lift)*1000}));
 }
