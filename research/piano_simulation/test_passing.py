@@ -44,9 +44,35 @@ class PassingTest(unittest.TestCase):
         self.assertNotIn(3, strokes)
         self.assertIn(3, travels)
 
+    def test_going_down_the_hand_has_the_same_places_the_other_way_round(self):
+        up, down = PASSAGES["C D E F G A B C"], PASSAGES["C B A G F E D C"]
+        self.assertEqual(down, up[::-1])
+        places, strokes, travels, seconds = passage(down, ioi=0.5)
+        self.assertEqual([(p.finger, p.note) for p in places], [(1, 77), (2, 79), (3, 81), (4, 83), (5, 84), (1, 72), (2, 74), (3, 76), (4, 77), (5, 79)])
+        first, second = passage(up, ioi=0.5)[0][:5], passage(up, ioi=0.5)[0][5:]
+        self.assertEqual(places, second + first)
+        heard = sorted((s.onset, s.finger, places[i].note) for i, group in strokes.items() for s in group)
+        self.assertEqual([(finger, note) for _, finger, note in heard], down)
+        self.assertEqual(seconds, passage(up, ioi=0.5)[3])
+        self.assertEqual(sorted(travels), [6, 7, 8, 9])         # the others pass over the thumb while it plays F
+        for leave, there in travels.values():
+            self.assertGreater(leave, heard[4][0])
+            self.assertLess(there, heard[5][0])
+
+        # The places on the keys are the same too, but for the thumb that ends the way and a little finger that starts it.
+        keyboard = BodyPiano(places).keyboard
+        rising = np.array(placement(keyboard, first + second))
+        rising = np.hstack([rising[:, 5:], rising[:, :5]])
+        for little in (False, True):
+            aside, deeper = np.array(placement(keyboard, places, little=little)) - rising
+            np.testing.assert_allclose(deeper, 0, atol=1e-12)
+            self.assertAlmostEqual(aside[5], passing.LEANT)
+            self.assertEqual(aside[4] > 0.005, little)
+            np.testing.assert_allclose(np.delete(aside, [4, 5]), 0, atol=1e-12)
+
     def test_what_is_no_passage(self):
         for notes in ([(1, 72), (2, 73), (1, 74)], [(2, 72), (1, 74)], [(1, 72), (2, 74)], [(1, 72), (2, 74), (2, 76), (1, 77)],
-                      [(1, 72), (2, 74), (1, 76), (2, 77), (2, 79)]):
+                      [(1, 72), (2, 74), (1, 76), (2, 77), (2, 79)], [(1, 76), (2, 74), (1, 72), (2, 71)], [(2, 74), (1, 72)]):
             with self.assertRaises(ValueError):
                 passage(notes)
 
@@ -489,6 +515,11 @@ class PassingTest(unittest.TestCase):
             passing.main(Path(folder) / "a.jsonl")
             even, asked[:] = list(asked), []
             passing.main(Path(folder) / "b.jsonl", "manners")
+            manners, asked[:] = list(asked), []
+            passing.main(Path(folder) / "c.jsonl", "down")
+            down, asked[:] = list(asked), manners
+        self.assertEqual({h[:2] for h in down}, {(passing.backwards(name), ioi) for name, ioi in passing.CASES})
+        self.assertEqual(len(down), len(even))
         self.assertEqual((len(even), {h[3] for h in even}), (len(passing.CASES) * passing.DRAWS, {"even"}))
         self.assertEqual({h[3] for h in asked}, set(passing.MANNERS) - {"even"})
         self.assertEqual(({h[:2] for h in asked}, len(asked)), ({passing.MANNERED}, 5 * passing.DRAWS))
